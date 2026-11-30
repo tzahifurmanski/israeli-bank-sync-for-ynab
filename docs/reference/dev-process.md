@@ -292,6 +292,13 @@ job is green without a review when:
   later push (re-read the review against the final diff), while one with findings is reviewed in
   full on every push.
 
+**Setting it up in a new repository or a fork.** The job needs two things: the
+`CLAUDE_CODE_OAUTH_TOKEN` secret on the repository, and the Claude GitHub App installed on it.
+Claude Code's installer (`/install-github-app`) does both, and then opens a pull request that
+replaces this workflow with its template and adds a mention workflow, `claude.yml`. Close that
+pull request without merging: the secret and the App are all this repository needs, and
+`workflow-guards.test.ts` refuses both of its files (DECISIONS #112).
+
 **How the job is held together.** Each agent step sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'`:
 the action runs in print mode, which ends with the main agent's turn, so a background agent's
 findings were never posted (DECISIONS #49). The prompt passes `--comment`, without which the

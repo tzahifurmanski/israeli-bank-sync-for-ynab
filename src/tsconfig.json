@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "../dist",
+    // ".." (repo root), not "." — src/credentials/* imports the canonical
+    // ProviderType/CREDENTIAL_FIELDS registry from
+    // mcp-servers/israeli-banks/src/types.ts, which sits outside src/. This
+    // tsconfig is consumed by ts-jest for diagnostics ONLY (the root
+    // typecheck program is tsconfig.eslint.json — `typecheck:root`); ts-jest
+    // never emits, so nothing ever writes ../dist and widening rootDir stays safe.
+    "rootDir": ".."
+  },
+  "include": ["./**/*.ts"]
+}

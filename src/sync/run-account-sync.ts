@@ -1,0 +1,414 @@
+/**
+ * Per-account real sync routine — the heart of the pipeline.
+ *
+ * Produces a real review session JSON (openable in `/review`) for ONE account+range
+ * by reusing the existing building blocks: `splitDateRange` → fetch (windowed) →
+ * `matchTransactions` → `createSyncSession`. Emits `SyncEvent`s for live progress.
+ *
+ * **All I/O is INJECTED** via `deps` (the scraper fetch, YNAB reads, session writes),
+ * so this module is unit-tested with fakes — no network, no Puppeteer, no fs. The
+ * real adapters live in the spawned CLI (`mcp-servers/israeli-banks/src/sync-cli.ts`),
+ * the only place that imports the heavyweight `ScraperClient`/`YnabClient`.
+ *
+ * Per-account failure isolation: ANY error in this routine — fetch, classification,
+ * YNAB history, matching, session write — emits `account-error` and returns (never
+ * throws), so one account failing cannot fail the whole run. A single `try/catch`
+ * wraps the entire body (from the first fetch through the `account-done` emit) so a
+ * failure can never land between two emitted events undetected — see `runAccountSync`.
+ */
+
+import { splitDateRange, formatWindowLog } from './sync-windows.js';
+import { addDaysYmd, israelYmd } from './calendar.js';
+import { matchTransactions, HISTORY_LOOKBACK_DAYS } from './matcher.js';
+import { createSyncSession, isIgnoredBankRow, requireDirective } from './session-writer.js';
+import { type CategoryRules } from './category-rules.js';
+import { type DecisionLookup } from './sync-decisions.js';
+import { redact } from './redact.js';
+import type {
+  ProviderTransaction,
+  YnabTransaction,
+  SplitShape,
+  SyncSession,
+  SyncSessionCategory,
+  PayeeCategoryMapping,
+  ResolvedRowDirective,
+} from './types.js';
+import { NETWORK_FAILURE } from './sync-events.js';
+import { NO_SPAN, timed, type SpanHandle } from './sync-timings.js';
+import type { SyncEvent, SyncErrorType } from './sync-events.js';
+
+/** What the routine needs to know about one account to sync it. */
+export interface AccountSyncInput {
+  ynabAccountId: string;
+  ynabAccountName: string;
+  /** Raw config provider string (e.g. "oneZero", "visaCal") — the scraper's ProviderType. */
+  provider: string;
+  itemName?: string;
+  providerAccountNumber?: string;
+  /** Inclusive fetch start, YYYY-MM-DD. */
+  startDate: string;
+  /** Inclusive fetch end, YYYY-MM-DD; defaults to (and is clamped to) today. */
+  endDate?: string;
+  /** Max months per fetch window (≤6 hard limit; ≤3 for Isracard). Default 4. */
+  maxMonths?: number;
+}
+
+/** Injected I/O — fakes in tests, real clients in the CLI. */
+export interface AccountSyncDeps {
+  /** Fetch + normalize one window of provider transactions for this account. */
+  fetchWindow(input: AccountSyncInput, start: string, end: string): Promise<ProviderTransaction[]>;
+  /** Existing YNAB transactions for this account, for matching. */
+  getYnabTransactions(input: AccountSyncInput, sinceDate: string): Promise<YnabTransaction[]>;
+  /** Budget-wide payee→category map (built once per run). */
+  payeeCategoryMap: Map<string, PayeeCategoryMapping>;
+  /** Non-hidden YNAB categories snapshot (fetched once per run). */
+  categories: SyncSessionCategory[];
+  /** Known YNAB payee names (fetched once per run). */
+  existingPayees: string[];
+  /** Learned payee aliases (normalized bank description → preferred payee name). */
+  payeeAliases: Map<string, string>;
+  /** Learned "how this payee is usually split" shapes (`buildSplitShapeMap` in matcher.ts,
+   *  built once per run from the SAME history array as `payeeCategoryMap` — zero extra API
+   *  calls). Threaded into `createSyncSession` as the pre-fill source for a row whose resolved
+   *  category turns out to be unassignable. */
+  splitShapes: Map<string, SplitShape>;
+  /**
+   * Optional category-convention rules (standalone PR3): a provider-independent
+   * fallback that pre-fills a `source: 'rule'` category suggestion for rows
+   * alias/history left uncategorized. The CLI loads + validates them ONCE per
+   * run (fail-fast, like provider rules); absent → behavior unchanged.
+   */
+  categoryRules?: CategoryRules;
+  /**
+   * Rows already reconciled in an earlier review (YNAB row ↔ bank tx). Without it, a YNAB
+   * pending row we already updated is re-offered on every sync — YNAB cannot record that we
+   * handled it, since `import_id` is not settable on an existing transaction. Also carries the
+   * IGNORES — rows the user Skipped in a finished review — which the session holds out of review
+   * (`ignoredRows`). Pass `EMPTY_DECISION_LOOKUP` to opt out.
+   */
+  decisions: DecisionLookup;
+  /** Persist the session; returns its path. */
+  writeSession(session: SyncSession): Promise<string>;
+  /**
+   * Optional server-side diagnostic sink for the fetch-window summary (stderr in
+   * the CLI). Secrets-free; lets a real run prove ≤6-month windowing in its logs.
+   */
+  logWindow?: (line: string) => void;
+  /**
+   * Optional provider-rules classifier (PR2 wiring): one RESOLVED directive per
+   * row, index-aligned with the input rows. The CLI binds this to
+   * `classifyProviderRows` + `resolveDirectives`; absent → every row is treated
+   * as `regular` and behavior is unchanged.
+   */
+  classifyRows?: (provider: string, rows: ProviderTransaction[]) => ResolvedRowDirective[];
+  /**
+   * Optional pause between two fetch windows of this account — never before the first.
+   * Each window is its own bank login, and a long lookback (up to 12 months) is 4
+   * back-to-back Isracard logins; the worker binds this to its cancel-aware stagger
+   * sleep. A rejection (cancel mid-pause) ends the account via the usual
+   * `account-error` path, so no further window is fetched.
+   */
+  betweenWindows?: () => Promise<void>;
+  /** Injected clock (ms epoch) — defaults to the wall clock in production. */
+  now?: number;
+  /**
+   * This account's timing span (`sync-timings.ts`): the routine records its YNAB history read
+   * (`ynab.history`), matching (`match`) and categorize + session write (`write`) under it.
+   * The fetch windows are recorded by the injected `fetchWindow` itself. Absent → not timed.
+   */
+  span?: SpanHandle;
+}
+
+export interface AccountSyncResult {
+  accountId: string;
+  sessionId?: string;
+  stats?: { fetched: number; matched: number; neu: number; pending: number; skipped: number };
+  error?: { type: SyncErrorType; message: string };
+}
+
+/**
+ * Message-based fallback patterns for `classifyError` below. Used ONLY
+ * when a thrown value carries no `syncErrorType` — chiefly a plain `Error` from the
+ * YNAB client (`mcp-servers/ynab/src/ynab-client.ts`), which this pipeline never
+ * itself classifies: `YNAB API request timed out after ${timeoutMs}ms` (its
+ * `AbortSignal.timeout`) and `YNAB API error (429): …` (its rate-limit response) both
+ * used to fall all the way through to 'unknown'.
+ *
+ * `NETWORK_FAILURE` is imported from `sync-events.ts` — a Node/fetch transport
+ * failure looks the same regardless of which layer threw it, so there is exactly
+ * one definition instead of two kept in sync by hand (see its doc comment there).
+ *
+ * `BLOCKED_FAILURE` stays a SEPARATE, narrower rule set here rather than reusing
+ * `classifyScraperError`'s (sync-events.ts) — that one also matches Isracard's
+ * "Block Automation" wording, which would misclassify an unrelated YNAB-side 429
+ * as an Isracard-style block; this one only needs to recognize the YNAB API's own
+ * rate-limit shape (`YNAB API error (429): …`) and a generic "too many requests"
+ * phrase for any other injected dep (`fetchWindow`, `getYnabTransactions`,
+ * `writeSession`, …) that throws a bare transport error.
+ */
+const BLOCKED_FAILURE = /\b429\b|too many requests/i;
+
+/** The message-based fallback itself — see `NETWORK_FAILURE`/`BLOCKED_FAILURE` above. */
+function classifyErrorMessage(message: string): SyncErrorType {
+  if (NETWORK_FAILURE.test(message)) return 'network';
+  if (BLOCKED_FAILURE.test(message)) return 'blocked';
+  return 'unknown';
+}
+
+/**
+ * Map a thrown value to a client-safe classification. Honors an attached
+ * `syncErrorType` first (set by the pipeline's own scraper-error classification);
+ * when none is attached (or it isn't a string), falls back to matching the raw
+ * `Error` message via `classifyErrorMessage` above rather than defaulting straight
+ * to 'unknown'.
+ */
+function classifyError(err: unknown): { type: SyncErrorType; message: string } {
+  const message = err instanceof Error ? err.message : String(err);
+  let attachedType: SyncErrorType | undefined;
+  if (err && typeof err === 'object' && 'syncErrorType' in err) {
+    const t = (err as { syncErrorType?: unknown }).syncErrorType;
+    if (typeof t === 'string') attachedType = t as SyncErrorType;
+  }
+  return { type: attachedType ?? classifyErrorMessage(message), message };
+}
+
+const ZERO_STATS = { fetched: 0, matched: 0, neu: 0, pending: 0, skipped: 0 } as const;
+
+export async function runAccountSync(
+  input: AccountSyncInput,
+  deps: AccountSyncDeps,
+  onEvent: (e: SyncEvent) => void
+): Promise<AccountSyncResult> {
+  const accountId = input.ynabAccountId;
+  const emit = (e: Omit<SyncEvent, 'v' | 'accountId'>): void => onEvent({ v: 1, accountId, ...e });
+
+  emit({ type: 'phase', phase: 'connect' });
+
+  // ONE try/catch wraps the entire routine below (`syncAccountBody`) — fetch,
+  // classification, YNAB history, matching, session listing/writing. Any throw here
+  // (including a rejected promise from an injected dep) is caught, classified,
+  // emitted as a single `account-error`, and returned — never re-thrown — so a
+  // failure can never land between two emitted events undetected, and this account
+  // can never both emit `account-error` and `account-done`.
+  try {
+    return await syncAccountBody(input, deps, emit, accountId);
+  } catch (err) {
+    const error = classifyError(err);
+    emit({ type: 'account-error', errorType: error.type, message: error.message });
+    return { accountId, error };
+  }
+}
+
+/**
+ * The full per-account sync body — everything `runAccountSync`'s try/catch wraps
+ * (fetch, cross-window dedup, provider-rules classification, matching, categorize +
+ * persist). Split out so the exported entry point stays a thin wrapper: connect
+ * emit -> delegate -> classify-and-emit on failure. Moved verbatim from the former
+ * try body — no logic changed.
+ */
+async function syncAccountBody(
+  input: AccountSyncInput,
+  deps: AccountSyncDeps,
+  emit: (e: Omit<SyncEvent, 'v' | 'accountId'>) => void,
+  accountId: string
+): Promise<AccountSyncResult> {
+  const now = deps.now ?? Date.now();
+  const maxMonths = input.maxMonths ?? 4;
+  const windows = splitDateRange(input.startDate, input.endDate, maxMonths, now);
+  deps.logWindow?.(formatWindowLog(input.provider, windows, maxMonths));
+
+  const firstWindow = windows[0];
+  const lastWindow = windows[windows.length - 1];
+  if (!firstWindow || !lastWindow) {
+    // Nothing in range (e.g. a future start) — done with zero work, no session.
+    emit({ type: 'account-done', fetched: 0, matched: 0, neu: 0, pending: 0 });
+    return { accountId, stats: { ...ZERO_STATS } };
+  }
+  const fetchDateRange = { start: firstWindow.start, end: lastWindow.end };
+
+  // Fetch — windowed.
+  emit({ type: 'phase', phase: 'fetch' });
+  const providerTxs: ProviderTransaction[] = [];
+  for (const [i, w] of windows.entries()) {
+    if (i > 0) await deps.betweenWindows?.();
+    const txs = await deps.fetchWindow(input, w.start, w.end);
+    providerTxs.push(...txs);
+    // Fetch progress tick — deliberately the RAW running total, not the deduped one
+    // below: this is "how much have we pulled so far", not a final count, so it stays
+    // monotonically increasing across the fetch phase even though the settled
+    // `fetched` count (in the `counts` event after matching, and in `stats`) can come
+    // out lower once cross-window duplicates are dropped.
+    emit({ type: 'counts', fetched: providerTxs.length });
+  }
+
+  // Cross-window dedup: the loop above concatenates every window's rows with no
+  // dedup, so a row a provider hands back in TWO adjacent windows — a boundary-day
+  // transaction, or any provider whose windowed response trails into the next
+  // window's range — would otherwise be counted, matched and offered twice. Dedup by
+  // identifier + date + amount, first occurrence wins. A row with NO identifier is
+  // NEVER deduped: two genuine same-day same-amount purchases look identical without
+  // one, and merging them would silently drop a real transaction. Everything
+  // downstream (classification, matching, the final fetched count) uses this deduped
+  // array.
+  const seenKeys = new Set<string>();
+  const dedupedTxs: ProviderTransaction[] = [];
+  let droppedDuplicates = 0;
+  for (const tx of providerTxs) {
+    if (tx.identifier !== undefined) {
+      const key = `${tx.identifier}|${tx.date}|${tx.amount}`;
+      if (seenKeys.has(key)) {
+        droppedDuplicates++;
+        continue;
+      }
+      seenKeys.add(key);
+    }
+    dedupedTxs.push(tx);
+  }
+  if (droppedDuplicates > 0) {
+    // Same diagnostic channel `logWindow` already uses for the fetch-window summary
+    // (stderr in the real worker, via `logDiag` — see sync-cli-core.ts) — no new dep.
+    // Redacted like every other diagnostic on this channel (see the `classifyRows`
+    // unresolved-transfer-target notice in sync-cli-core.ts) — provider text can
+    // theoretically end up embedded in this line via a future change, and nothing
+    // downstream re-checks it before it reaches stderr/the UI.
+    deps.logWindow?.(
+      redact(
+        `[sync] ${input.provider}/${accountId}: dropped ${droppedDuplicates} duplicate row(s) repeated across fetch windows`
+      )
+    );
+  }
+
+  // --- provider-rules classification (PR2 wiring), run BEFORE matching so a
+  // `transfer` directive can drive the matcher's transfer-placeholder tier (a
+  // rule-classified CC payment may claim a pending YNAB transfer to the same
+  // card even though the placeholder's estimated amount matches nothing).
+  // Classified in ONE call over the FULL fetched set — batch rules (the cc-split
+  // date-pairing) must see every row, exactly as the legacy scripts did (the old
+  // post-match classify over new+pending let a pair straddling the matched
+  // boundary silently degrade to regular). Directives are keyed by row object
+  // identity — matchTransactions forwards the same references into its result.
+  // No classifier injected → all-regular directives, provably unchanged behavior.
+  const allDirectives = deps.classifyRows ? deps.classifyRows(input.provider, dedupedTxs) : [];
+  const directiveByTx = new Map<ProviderTransaction, ResolvedRowDirective>(
+    dedupedTxs.map((tx, i) => [tx, allDirectives[i] ?? { kind: 'regular' }])
+  );
+  /** Total lookup: every fetched row was seeded above, so a miss can only mean row object
+   *  identity broke between classify and match (a future clone/re-materialization step) —
+   *  and a silently-regular directive is exactly the invisible degrade this pipeline
+   *  refuses everywhere else. Fail loud instead of defaulting — `requireDirective`
+   *  (session-writer.ts) is the same throw-on-miss helper `createSyncSession` uses. */
+  const directiveOf = (tx: ProviderTransaction): ResolvedRowDirective =>
+    requireDirective(directiveByTx, tx, 'classify→match');
+
+  // Match against existing YNAB transactions for this account. `decisions` carries the rows
+  // already reconciled in an earlier review, so they count as matched rather than being
+  // offered as pending updates again (YNAB itself cannot record that we handled them).
+  emit({ type: 'phase', phase: 'match' });
+  // The widest matching tier (a schedule-merged row, SCHEDULE_MATCH_DRIFT_DAYS) looks that far
+  // before a bank date, so history must start that far before the window — or a YNAB row just
+  // before the range is never seen and the bank row on the start date is re-created as a
+  // duplicate. The after side needs no widening — `sinceDate` has no upper bound, so the
+  // fetch already reaches every later transaction.
+  const historySince = addDaysYmd(fetchDateRange.start, -HISTORY_LOOKBACK_DAYS);
+  const span = deps.span ?? NO_SPAN;
+  const ynabTxs = await timed(span, 'ynab.history', () =>
+    deps.getYnabTransactions(input, historySince)
+  );
+  const matchSpan = span.child('match');
+  const matchResult = matchTransactions(dedupedTxs, ynabTxs, {
+    provider: input.provider,
+    decisions: deps.decisions,
+    directives: directiveByTx,
+  });
+  matchSpan.end({ outcome: 'ok' });
+
+  // Partition NEW rows out of the session: rule-driven `skip` directives, plus an
+  // UNCONDITIONAL future-dated guard for ALL providers (YNAB rejects dates after
+  // today, so a future row could never import; string compare is safe for ISO
+  // dates). "Today" is the Israel calendar date of the run's clock — the same wall-clock
+  // conversion `parseProviderDate` applied to every tx.date. Israel's day starts at
+  // 22:00Z in winter and 21:00Z in summer, so a run in that late-evening-UTC band must not
+  // skip rows dated "today" in Israel — the old hardcoded +2h got this wrong only between
+  // 21:00 and 22:00 UTC during daylight time, which is exactly the window the SUMMER test
+  // below pins.
+  const todayYmd = israelYmd(now);
+  const keptNew: ProviderTransaction[] = [];
+  const skippedTransactions: Array<{ transaction: ProviderTransaction; reason: string }> = [];
+  matchResult.newTransactions.forEach((tx) => {
+    const directive = directiveOf(tx);
+    if (tx.date > todayYmd) {
+      skippedTransactions.push({
+        transaction: tx,
+        reason: `Future-dated (${tx.date} is after today ${todayYmd}) — YNAB rejects future dates`,
+      });
+      return;
+    }
+    if (directive.kind === 'skip') {
+      skippedTransactions.push({ transaction: tx, reason: directive.reason });
+      return;
+    }
+    keptNew.push(tx);
+  });
+
+  // The forwarded MatchResult reflects the partition, so session stats stay
+  // consistent (matched + pending + new + skipped === totalFetched).
+  const forwardedMatchResult = {
+    ...matchResult,
+    newTransactions: keptNew,
+    stats: { ...matchResult.stats, new: keptNew.length },
+  };
+
+  // Rows the user Skipped (= ignored) in an earlier finished review land in the session's
+  // "Ignored" group, not in review, so they are not counted as review work here either.
+  const ignoredNew = keptNew.filter((tx) => isIgnoredBankRow(deps.decisions, accountId, tx));
+  const ignoredPending = matchResult.pendingMatches.filter((m) =>
+    isIgnoredBankRow(deps.decisions, accountId, m.provider, m.ynab.id)
+  );
+  const counts = {
+    fetched: dedupedTxs.length, // the SETTLED count — cross-window duplicates already dropped
+    matched: matchResult.stats.matched,
+    // AFTER skip partitioning and ignores — what will actually land in review
+    neu: keptNew.length - ignoredNew.length,
+    pending: matchResult.stats.pending - ignoredPending.length,
+  };
+  emit({ type: 'counts', ...counts });
+
+  // Categorize + persist (createSyncSession auto-resolves payee/category).
+  emit({ type: 'phase', phase: 'categorize' });
+  const writeSpan = span.child('write');
+  // "Skipped" here is the rule/future-dated partition above — the same list
+  // `createSyncSession` counts, so this matches the session's own stats.skipped.
+  const stats = { ...counts, skipped: skippedTransactions.length };
+
+  // Always a new session, never an open one reused by account + range (DECISIONS #101).
+  const session = createSyncSession({
+    matchResult: forwardedMatchResult,
+    provider: input.provider,
+    ynabAccountId: accountId,
+    ynabAccountName: input.ynabAccountName,
+    fetchDateRange,
+    categories: deps.categories,
+    payeeCategoryMap: deps.payeeCategoryMap,
+    existingPayees: deps.existingPayees,
+    payeeAliases: deps.payeeAliases,
+    splitShapes: deps.splitShapes,
+    // ONE identity-keyed map, the same one already threaded into `matchTransactions` above —
+    // no positionally-aligned array to drift out of sync with it. It carries an entry for
+    // every fetched row (including matched/skipped ones `createSyncSession` never looks up),
+    // so every lookup `createSyncSession` performs (over `keptNew` and `pendingMatches[].provider`,
+    // both subsets of `dedupedTxs`) is guaranteed to hit.
+    directives: directiveByTx,
+    ...(deps.categoryRules !== undefined ? { categoryRules: deps.categoryRules } : {}),
+    skippedTransactions,
+    ignores: deps.decisions,
+    // Same injected clock the windowing/future-date logic above already uses — so the
+    // session id is deterministic under a pinned/fake clock instead of a second,
+    // uncontrolled `new Date()` read inside session creation.
+    now: new Date(now),
+  });
+  await deps.writeSession(session);
+  writeSpan.end({ outcome: 'ok' });
+  emit({ type: 'session', sessionId: session.id });
+  emit({ type: 'account-done', ...counts, sessionId: session.id });
+  return { accountId, sessionId: session.id, stats };
+}

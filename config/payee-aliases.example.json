@@ -1,0 +1,8 @@
+{
+  "$schema": "./payee-aliases.schema.json",
+  "aliases": {
+    "בי דראגסטורס": "BE",
+    "דקטלון": "Decathlon",
+    "שופרסל דיל תל אביב": "שופרסל"
+  }
+}

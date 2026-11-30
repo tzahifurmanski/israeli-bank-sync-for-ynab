@@ -1,0 +1,1140 @@
+import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
+import { classifyProviderRows, resolveDirectives, type ProviderRules } from './provider-rules.js';
+import { providerKey } from './matcher.js';
+import {
+  buildDecisionLookup,
+  DECISION_SCHEMA_VERSION,
+  EMPTY_DECISION_LOOKUP,
+  type SyncDecision,
+} from './sync-decisions.js';
+import type { SyncEvent, SyncErrorType } from './sync-events.js';
+import { providerTx } from './test-support/index.js';
+import { indexAccounts } from './account-names.js';
+import type {
+  ProviderTransaction,
+  ResolvedRowDirective,
+  SplitShape,
+  YnabTransaction,
+  SyncSession,
+} from './types.js';
+
+const NOW = Date.parse('2026-05-31T12:00:00.000Z'); // "today" = 2026-05-31
+
+function makeInput(over: Partial<AccountSyncInput> = {}): AccountSyncInput {
+  return {
+    ynabAccountId: 'acct-1',
+    ynabAccountName: 'Max - 7101',
+    provider: 'max',
+    startDate: '2026-05-01',
+    maxMonths: 4,
+    ...over,
+  };
+}
+
+interface DepsState {
+  written: SyncSession[];
+  fetchCalls: Array<{ start: string; end: string }>;
+}
+
+// This file's default fetched row. Deliberately NOT the shared `providerTx` default — many
+// tests below build a companion hand-rolled YNAB transaction dated 2026-05-10 to (not-)match
+// it (pending-tier date/amount matching), so the date in particular is load-bearing across the
+// file, not merely cosmetic. Delegates to the shared builder for the type shape/merge behavior.
+function makeTx(over: Partial<ProviderTransaction> = {}): ProviderTransaction {
+  return providerTx({
+    date: '2026-05-10',
+    amount: -100,
+    description: 'Cafe',
+    identifier: 'tx-1',
+    ...over,
+  });
+}
+
+// An id-less row, matching makeTx()'s other defaults. Built as a fresh literal (not
+// `makeTx({ identifier: undefined })`) because `exactOptionalPropertyTypes` forbids
+// assigning `undefined` to an optional `string` field — the whole point of this fixture
+// is a row that's genuinely MISSING the field, not one carrying an explicit `undefined`.
+function makeIdLessTx(
+  over: Partial<Omit<ProviderTransaction, 'identifier'>> = {}
+): ProviderTransaction {
+  return { date: '2026-05-10', amount: -100, description: 'Cafe', type: 'normal', ...over };
+}
+
+function makeDeps(over: Partial<AccountSyncDeps>, state: DepsState): AccountSyncDeps {
+  return {
+    fetchWindow: async (_input, start, end) => {
+      state.fetchCalls.push({ start, end });
+      return [makeTx()];
+    },
+    getYnabTransactions: async () => [],
+    payeeCategoryMap: new Map(),
+    categories: [],
+    existingPayees: [],
+    payeeAliases: new Map(),
+    splitShapes: new Map(),
+    decisions: EMPTY_DECISION_LOOKUP,
+    writeSession: async (s) => {
+      state.written.push(s);
+      return `/tmp/${s.id}.json`;
+    },
+    now: NOW,
+    ...over,
+  };
+}
+
+function collect(): { events: SyncEvent[]; onEvent: (e: SyncEvent) => void } {
+  const events: SyncEvent[] = [];
+  return { events, onEvent: (e) => events.push(e) };
+}
+
+function freshState(): DepsState {
+  return { written: [], fetchCalls: [] };
+}
+
+describe('runAccountSync', () => {
+  it('runs the happy path: fetch → match → write a session, returning its id + stats', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const res = await runAccountSync(makeInput(), makeDeps({}, state), onEvent);
+
+    expect(res.error).toBeUndefined();
+    expect(res.sessionId).toBeDefined();
+    expect(res.stats).toEqual({ fetched: 1, matched: 0, neu: 1, pending: 0, skipped: 0 });
+
+    expect(state.written).toHaveLength(1);
+    const session = state.written[0]!;
+    expect(session.ynabAccountId).toBe('acct-1');
+    expect(session.provider).toBe('max');
+    expect(session.status).toBe('pending_review');
+    expect(session.fetchDateRange).toEqual({ start: '2026-05-01', end: '2026-05-31' }); // end defaulted to today
+    expect(session.stats.new).toBe(1);
+    // The session id is derived from `deps.now` (seconds-granular, injected — not a second,
+    // uncontrolled wall-clock read inside session creation), so its value is exact and pinned.
+    expect(session.id).toBe('2026-05-31T12-00-00_max_7101');
+    expect(res.sessionId).toBe(session.id);
+  });
+
+  it('applies learned payee aliases to the written session', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    await runAccountSync(
+      makeInput(),
+      makeDeps(
+        {
+          fetchWindow: async () => [makeTx({ description: 'בי דראגסטורס אשדוד' })],
+          // key is the normalized bank description → preferred payee name
+          payeeAliases: new Map([['בי דראגסטורס אשדוד', 'BE']]),
+        },
+        state
+      ),
+      onEvent
+    );
+    expect(state.written[0]!.newTransactions[0]!.payeeName).toBe('BE');
+  });
+
+  it('applies category-convention rules to the written session (standalone PR3)', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    await runAccountSync(
+      makeInput(),
+      makeDeps(
+        {
+          fetchWindow: async () => [makeTx({ description: 'רולדין תל אביב' })],
+          categories: [
+            {
+              groupName: 'Variable Expenses',
+              groupId: 'grp-var',
+              categories: [
+                {
+                  id: 'cat-dining',
+                  name: 'Going out/Dining Out',
+                  fullName: 'Variable Expenses / Going out/Dining Out',
+                },
+              ],
+            },
+          ],
+          categoryRules: { rules: [{ pattern: 'רולדין', categoryName: 'Going out/Dining Out' }] },
+        },
+        state
+      ),
+      onEvent
+    );
+    const row = state.written[0]!.newTransactions[0]!;
+    expect(row.categoryId).toBe('cat-dining');
+    expect(row.categorySuggestion).toMatchObject({ source: 'rule', confidence: 'medium' });
+  });
+
+  it('threads AccountSyncDeps.splitShapes into the written session', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const shape: SplitShape = {
+      payeeName: 'cafe',
+      originalPayeeName: 'Cafe',
+      lines: [
+        { categoryId: 'cat-a', categoryName: 'A', amount: -50000, memo: null },
+        { categoryId: 'cat-b', categoryName: 'B', amount: -50000, memo: null },
+      ],
+      total: -100000,
+      date: '2026-05-01',
+      count: 3,
+    };
+    await runAccountSync(
+      makeInput(),
+      makeDeps({ splitShapes: new Map([['cafe', shape]]) }, state),
+      onEvent
+    );
+    expect(state.written[0]!.splitShapes).toEqual([shape]);
+  });
+
+  it('emits phases in order and a final account-done carrying the counts', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const res = await runAccountSync(makeInput(), makeDeps({}, state), onEvent);
+
+    const phases = events.filter((e) => e.type === 'phase').map((e) => e.phase);
+    expect(phases).toEqual(['connect', 'fetch', 'match', 'categorize']);
+
+    // every event is tagged with the account + protocol version
+    for (const e of events) {
+      expect(e.accountId).toBe('acct-1');
+      expect(e.v).toBe(1);
+    }
+
+    const last = events[events.length - 1]!;
+    expect(last.type).toBe('account-done');
+    expect(last).toMatchObject({
+      fetched: 1,
+      matched: 0,
+      neu: 1,
+      pending: 0,
+      sessionId: res.sessionId,
+    });
+
+    // a counts event carries the match results
+    const matchCounts = events.find((e) => e.type === 'counts' && e.matched !== undefined);
+    expect(matchCounts).toMatchObject({ matched: 0, neu: 1, pending: 0 });
+  });
+
+  it('matches against the injected YNAB transactions (matched, not new)', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const ynab: YnabTransaction = {
+      id: 'y1',
+      date: '2026-05-10',
+      amount: -100000, // -100 currency × 1000 milliunits
+      payee_name: 'Cafe',
+      memo: null,
+      import_id: null,
+      cleared: 'cleared',
+    };
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps({ getYnabTransactions: async () => [ynab] }, state),
+      onEvent
+    );
+    expect(res.stats).toMatchObject({ fetched: 1, matched: 1, neu: 0, pending: 0 });
+    expect(state.written[0]!.stats.new).toBe(0);
+  });
+
+  it('matches by import_id through the account provider even when the amount was edited in YNAB', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    // makeTx() (the default fetched row) has identifier 'tx-1'; makeInput() has provider 'max' —
+    // so this row carries the LEGACY id 'ys:max:tx-1' the pipeline wrote before import ids gained
+    // a date and an amount. The amount deliberately does NOT match the fetched row (-100 on
+    // 2026-05-10): the import_id tier must find it regardless. The DATE is now load-bearing —
+    // a legacy id names a counterparty for some providers, so it is only honoured within
+    // MATCH_LOOKBACK_DAYS (a row a month away is next month's instance, not this one).
+    const ynab: YnabTransaction = {
+      id: 'y1',
+      date: '2026-05-11',
+      amount: -999000,
+      payee_name: 'Cafe',
+      memo: null,
+      import_id: 'ys:max:tx-1',
+      cleared: 'cleared',
+      category_id: 'cat-x',
+    };
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps({ getYnabTransactions: async () => [ynab] }, state),
+      onEvent
+    );
+    expect(res.stats).toEqual({ fetched: 1, matched: 1, neu: 0, pending: 0, skipped: 0 });
+    expect(state.written).toHaveLength(1);
+    expect(state.written[0]!.stats.new).toBe(0);
+    expect(state.written[0]!.newTransactions).toHaveLength(0);
+  });
+
+  it('fetches YNAB history from the widest tier (the 10-day schedule merge) before the window start', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    let sinceSeen: string | undefined;
+    await runAccountSync(
+      makeInput(), // default start '2026-05-01' → expect '2026-04-21' (10 days earlier)
+      makeDeps(
+        {
+          getYnabTransactions: async (_input, since) => {
+            sinceSeen = since;
+            return [];
+          },
+        },
+        state
+      ),
+      onEvent
+    );
+    expect(sinceSeen).toBe('2026-04-21');
+  });
+
+  it('matches a bank row on the window start against a cleared YNAB row posted the day before', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps(
+        {
+          fetchWindow: async () => [
+            makeTx({ date: '2026-05-01', amount: -100, identifier: 'w-1' }),
+          ],
+          // The fake ignores `sinceDate` (unlike production's `getYnabTransactions`), so this
+          // passes today too — kept as a behavioural pin for the match itself, not the fetch
+          // bound the test above covers.
+          getYnabTransactions: async () => [
+            {
+              id: 'y-early',
+              date: '2026-04-30', // one day before the window start
+              amount: -100000,
+              payee_name: 'Shop',
+              memo: null,
+              import_id: null,
+              cleared: 'cleared',
+              category_id: 'cat-1',
+            },
+          ],
+        },
+        state
+      ),
+      onEvent
+    );
+    expect(res.stats?.matched).toBe(1);
+  });
+
+  it('splits a >maxMonths range into windows and fetches each, accumulating counts', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2026-01-31', maxMonths: 4 }),
+      makeDeps(
+        {
+          // Distinct identifier PER WINDOW (derived from the window's own `start`) — a
+          // cross-window dedup pass (below) must not collapse four DISTINCT
+          // transactions into one just because the default fake would otherwise repeat
+          // 'tx-1' across every window call. (Also re-implements the default's
+          // fetchCalls bookkeeping since this override replaces it entirely.)
+          fetchWindow: async (_input, start, end) => {
+            state.fetchCalls.push({ start, end });
+            return [makeTx({ identifier: `tx-${start}` })];
+          },
+        },
+        state
+      ),
+      onEvent
+    );
+    expect(state.fetchCalls).toHaveLength(4);
+    expect(state.fetchCalls[0]).toEqual({ start: '2025-01-01', end: '2025-04-30' });
+    expect(state.fetchCalls[3]).toEqual({ start: '2026-01-01', end: '2026-01-31' });
+    expect(res.stats?.fetched).toBe(4); // 1 DISTINCT tx per window × 4
+    expect(state.written[0]!.fetchDateRange).toEqual({ start: '2025-01-01', end: '2026-01-31' });
+  });
+
+  // DECISIONS #104: a reconciliation keyed without a bank identifier stops reserving its YNAB
+  // row once that key is missing from the fetch. "The fetch" must be every window together: if
+  // one window were matched on its own, an owner fetched by ANOTHER window would read as gone.
+  it('matches every window together, so a pending owner in a later window keeps its row', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    // Windows 2026-01-01..04-30 and 2026-05-01..05-31. The owner is in the second one.
+    const owner = makeIdLessTx({ date: '2026-05-01', description: 'Office Hub Ltd' });
+    const lookalike = makeTx({ date: '2026-04-30', identifier: 'w-look', description: 'Other' });
+    const decisions = buildDecisionLookup({
+      schemaVersion: DECISION_SCHEMA_VERSION,
+      decisions: [
+        {
+          ynabAccountId: 'acct-1',
+          providerKey: providerKey(owner),
+          ynabTransactionId: 'y-reconciled',
+          bankAmount: -100000,
+          at: '2026-05-02T10:00:00.000Z',
+        },
+      ],
+    });
+    const res = await runAccountSync(
+      makeInput({ startDate: '2026-01-01', maxMonths: 4 }),
+      makeDeps(
+        {
+          fetchWindow: async (_input, start, end) => {
+            state.fetchCalls.push({ start, end });
+            return start === '2026-01-01' ? [lookalike] : [owner];
+          },
+          getYnabTransactions: async () => [
+            {
+              id: 'y-reconciled',
+              date: '2026-05-01',
+              amount: -100000,
+              payee_name: 'Office Hub',
+              memo: null,
+              import_id: null,
+              cleared: 'cleared',
+              category_id: 'cat-1',
+            },
+          ],
+          decisions,
+        },
+        state
+      ),
+      onEvent
+    );
+
+    expect(state.fetchCalls).toHaveLength(2);
+    expect(res.stats).toEqual({ fetched: 2, matched: 1, neu: 1, pending: 0, skipped: 0 });
+    expect(state.written[0]!.newTransactions.map((r) => r.provider)).toEqual([lookalike]);
+  });
+
+  // Each window is its own bank login; back-to-back logins are what trips Isracard's
+  // IP-level "Block Automation". The pause goes BETWEEN windows — never before the first.
+  it('calls betweenWindows once between each pair of window fetches, never before the first', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const trace: string[] = [];
+    await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      makeDeps(
+        {
+          fetchWindow: async (_input, start) => {
+            trace.push(`fetch:${start}`);
+            return [makeTx({ identifier: `tx-${start}` })];
+          },
+          betweenWindows: async () => {
+            trace.push('pause');
+          },
+        },
+        state
+      ),
+      onEvent
+    );
+    expect(trace).toEqual([
+      'fetch:2025-01-01',
+      'pause',
+      'fetch:2025-05-01',
+      'pause',
+      'fetch:2025-09-01',
+    ]);
+  });
+
+  it('a rejecting betweenWindows ends the account with account-error and fetches no further window', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      makeDeps(
+        {
+          betweenWindows: () => Promise.reject(new Error('Cancelled before this account finished')),
+        },
+        state
+      ),
+      onEvent
+    );
+    expect(state.fetchCalls).toHaveLength(1);
+    expect(state.written).toHaveLength(0);
+    expect(res.error?.message).toBe('Cancelled before this account finished');
+    expect(events.at(-1)).toMatchObject({ type: 'account-error' });
+  });
+
+  // `providerTxs.push(...txs)` inside the per-window loop concatenates every window's
+  // rows with no dedup — a boundary-day row a provider returns in two adjacent windows (or
+  // any trailing-overlap response) was counted, matched and offered TWICE.
+  describe('cross-window dedup', () => {
+    it('dedups a row repeated across fetch windows: same identifier+date+amount counts once', async () => {
+      const state = freshState();
+      const lines: string[] = [];
+      const res = await runAccountSync(
+        // 2 windows over a 6-month range at maxMonths=4: 2026-01-01..2026-04-30 and
+        // 2026-05-01..2026-06-30. The default fetchWindow fake returns the SAME row
+        // (identifier 'tx-1', 2026-05-10, -100) for every window call — exactly what a
+        // provider whose windowed API repeats a boundary-day row would hand back.
+        makeInput({ startDate: '2026-01-01', endDate: '2026-06-30', maxMonths: 4 }),
+        makeDeps({ logWindow: (l) => lines.push(l) }, state),
+        collect().onEvent
+      );
+
+      expect(state.fetchCalls).toHaveLength(2); // sanity: the range really did split
+      expect(res.stats).toEqual({ fetched: 1, matched: 0, neu: 1, pending: 0, skipped: 0 });
+      expect(state.written[0]!.newTransactions).toHaveLength(1);
+      expect(state.written[0]!.stats.totalFetched).toBe(1);
+
+      // ONE diagnostic naming the dropped count + the account, via the SAME channel
+      // logWindow already uses for the fetch-window summary — no new dep.
+      expect(lines).toHaveLength(2); // [0] window summary, [1] the dedup notice
+      expect(lines[1]).toContain('dropped 1');
+      expect(lines[1]).toContain('acct-1');
+    });
+
+    it('never dedups an id-less row — two genuine same-day same-amount purchases both survive', async () => {
+      const state = freshState();
+      const res = await runAccountSync(
+        makeInput({ startDate: '2026-01-01', endDate: '2026-06-30', maxMonths: 4 }),
+        makeDeps(
+          {
+            fetchWindow: async (_input, start, end) => {
+              state.fetchCalls.push({ start, end });
+              return [makeIdLessTx()];
+            },
+          },
+          state
+        ),
+        collect().onEvent
+      );
+
+      expect(state.fetchCalls).toHaveLength(2);
+      expect(res.stats).toEqual({ fetched: 2, matched: 0, neu: 2, pending: 0, skipped: 0 });
+      expect(state.written[0]!.newTransactions).toHaveLength(2);
+    });
+  });
+
+  it('logs the fetch windows via the injected logWindow (provider + bounds, no secrets)', async () => {
+    const state = freshState();
+    const lines: string[] = [];
+    await runAccountSync(
+      makeInput({ provider: 'isracard', startDate: '2026-03-01', maxMonths: 3 }),
+      makeDeps({ logWindow: (l) => lines.push(l) }, state),
+      collect().onEvent
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('isracard');
+    expect(lines[0]).toContain('2026-03-01'); // window start
+    expect(lines[0]).toContain('<=3mo'); // the cap, for ≤6-month verification
+    expect(lines[0]).not.toMatch(/op:\/\/|password|token/i);
+  });
+
+  it('isolates a fetch failure: emits account-error, writes nothing, resolves (never throws)', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        fetchWindow: async () => {
+          throw new Error('scrape failed for op://YNAB-Automation/Max/password');
+        },
+      },
+      state
+    );
+    const res = await runAccountSync(makeInput(), deps, onEvent);
+
+    expect(res.error).toBeDefined();
+    expect(res.error?.type).toBe('unknown');
+    expect(res.sessionId).toBeUndefined();
+    expect(state.written).toHaveLength(0); // no session on failure
+
+    const errEvent = events.find((e) => e.type === 'account-error');
+    expect(errEvent).toBeDefined();
+    expect(errEvent?.errorType).toBe('unknown');
+    expect(events.some((e) => e.type === 'account-done')).toBe(false);
+  });
+
+  // The module header claims failure isolation covers the WHOLE routine, but until this
+  // task only the fetch loop was wrapped — everything after it (YNAB history, classification,
+  // session listing/writing) could throw and kill the whole worker. One case per unguarded
+  // dependency call.
+  it.each<[string, (d: AccountSyncDeps) => void]>([
+    [
+      'getYnabTransactions',
+      (d) => {
+        // Deliberately NOT a real-looking YNAB error string: M7's message-based
+        // classifyError fallback (below) now recognizes '429' as 'blocked', so a
+        // filler message containing it would collide with that feature instead of
+        // testing what this case is actually about — that the dependency call is
+        // wrapped by failure isolation at all.
+        d.getYnabTransactions = async () => {
+          throw new Error('boom');
+        };
+      },
+    ],
+    [
+      'writeSession',
+      (d) => {
+        d.writeSession = async () => {
+          throw new Error('ENOSPC');
+        };
+      },
+    ],
+    [
+      'classifyRows',
+      (d) => {
+        d.classifyRows = () => {
+          throw new Error('bad rule');
+        };
+      },
+    ],
+  ])(
+    'isolates a failure in %s: emits account-error, writes nothing, resolves (never throws)',
+    async (_name, breakDep) => {
+      const state = freshState();
+      const { events, onEvent } = collect();
+      const deps = makeDeps({}, state);
+      breakDep(deps);
+
+      const res = await runAccountSync(makeInput(), deps, onEvent);
+
+      expect(res.error).toBeDefined();
+      expect(res.error?.type).toBe('unknown');
+      expect(res.sessionId).toBeUndefined();
+      expect(state.written).toHaveLength(0); // no session on failure, incl. writeSession itself
+
+      // A failure after account-done cannot exist: exactly one account-error, and it's last.
+      expect(events.filter((e) => e.type === 'account-error')).toHaveLength(1);
+      expect(events.at(-1)?.type).toBe('account-error');
+      expect(events.at(-1)).toMatchObject({ type: 'account-error', errorType: 'unknown' });
+      expect(events.some((e) => e.type === 'account-done')).toBe(false);
+    }
+  );
+
+  // `classifyError` only read an attached `err.syncErrorType`, so a plain
+  // `Error` thrown by a dependency this pipeline doesn't itself classify — chiefly the
+  // YNAB client (`mcp-servers/ynab/src/ynab-client.ts`), whose timeouts and 429s are
+  // ordinary `Error`s with no `syncErrorType` — always landed as 'unknown'.
+  describe('classifyError message fallback (no syncErrorType attached)', () => {
+    it.each<[string, SyncErrorType, string]>([
+      [
+        'a YNAB client timeout (AbortSignal.timeout)',
+        'network',
+        'YNAB API request timed out after 30000ms',
+      ],
+      ['a YNAB client 429', 'blocked', 'YNAB API error (429): rate limited'],
+      ['a message matching neither pattern (existing behaviour, kept)', 'unknown', 'EIO'],
+    ])('classifies %s as %s', async (_label, expectedType, message) => {
+      const state = freshState();
+      const { events, onEvent } = collect();
+      const res = await runAccountSync(
+        makeInput(),
+        makeDeps(
+          {
+            getYnabTransactions: async () => {
+              throw new Error(message);
+            },
+          },
+          state
+        ),
+        onEvent
+      );
+
+      expect(res.error?.type).toBe(expectedType);
+      expect(events.at(-1)).toMatchObject({ type: 'account-error', errorType: expectedType });
+    });
+  });
+
+  // A config error is named by the producer (pickAccount, an unsupported provider) and must
+  // survive any wording: a path, an account name or a masked number in its message can look
+  // like a timeout, a 429 or a password problem to the message fallback (DECISIONS #122).
+  it.each([
+    'providerAccountNumber "…0429" matches none of the accounts this login returned (…7101). Edit config/accounts.json: set it to the last digits of one of them.',
+    'provider-rules: transfer target account(s) not found among open YNAB accounts: max transferRules → "Network Savings (timed out)". Fix the name in config/provider-rules.json',
+    'The app cannot sync provider "password429" yet. Edit /Users/x/network/config/accounts.json: remove this account.',
+  ])('keeps an attached config classification whatever the message says: %s', async (message) => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const err = Object.assign(new Error(message), { syncErrorType: 'config' });
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps({ fetchWindow: async () => Promise.reject(err) }, state),
+      onEvent
+    );
+
+    expect(res.error).toEqual({ type: 'config', message });
+    expect(events.at(-1)).toMatchObject({ type: 'account-error', errorType: 'config', message });
+  });
+
+  it('passes a typed error classification through (e.g. requires2FA)', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const err = Object.assign(new Error('register this device first'), {
+      syncErrorType: 'requires2FA',
+    });
+    const res = await runAccountSync(
+      makeInput({ provider: 'hapoalim', ynabAccountName: 'Checking - Poalim' }),
+      makeDeps({ fetchWindow: async () => Promise.reject(err) }, state),
+      onEvent
+    );
+    expect(res.error?.type).toBe('requires2FA');
+    expect(events.find((e) => e.type === 'account-error')?.errorType).toBe('requires2FA');
+  });
+
+  it('does nothing to fetch when the range is empty (start in the future)', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const res = await runAccountSync(
+      makeInput({ startDate: '2027-01-01' }),
+      makeDeps({}, state),
+      onEvent
+    );
+    expect(state.fetchCalls).toHaveLength(0);
+    expect(state.written).toHaveLength(0);
+    expect(res.sessionId).toBeUndefined();
+    expect(res.stats).toEqual({ fetched: 0, matched: 0, neu: 0, pending: 0, skipped: 0 });
+    expect(events[events.length - 1]?.type).toBe('account-done');
+  });
+
+  // ── Reconciled rows (sync-decisions ledger) ────────────────────────────────
+  describe('previously reconciled transactions', () => {
+    const reconciled = (over: Partial<SyncDecision> = {}): SyncDecision => ({
+      ynabAccountId: 'acct-1',
+      providerKey: providerKey(makeTx()),
+      ynabTransactionId: 'ynab-pending',
+      at: '2026-05-20T10:00:00.000Z',
+      ...over,
+    });
+
+    const pendingYnab: YnabTransaction = {
+      id: 'ynab-pending',
+      date: '2026-05-10',
+      amount: -100000,
+      payee_name: 'Cafe',
+      memo: null,
+      import_id: null,
+      cleared: 'uncleared',
+    };
+
+    it('passes the lookup through to the matcher (reconciled pending row → matched)', async () => {
+      const state = freshState();
+      const settled = buildDecisionLookup({
+        schemaVersion: DECISION_SCHEMA_VERSION,
+        decisions: [reconciled()],
+      });
+
+      const res = await runAccountSync(
+        makeInput(),
+        makeDeps({ getYnabTransactions: async () => [pendingYnab], decisions: settled }, state),
+        collect().onEvent
+      );
+
+      expect(res.stats).toEqual({ fetched: 1, matched: 1, neu: 0, pending: 0, skipped: 0 });
+      expect(state.written[0]!.pendingUpdates).toHaveLength(0);
+    });
+
+    it('holds a row the user IGNORED (skipped in a finished review) out of review and its counts', async () => {
+      const state = freshState();
+      const { events, onEvent } = collect();
+      const decisions = buildDecisionLookup({
+        schemaVersion: DECISION_SCHEMA_VERSION,
+        decisions: [],
+        ignored: [
+          {
+            ynabAccountId: 'acct-1',
+            providerKey: providerKey(makeTx()),
+            bankAmount: -100000,
+            at: '2026-05-20T10:00:00.000Z',
+          },
+        ],
+      });
+
+      const res = await runAccountSync(makeInput(), makeDeps({ decisions }, state), onEvent);
+
+      expect(res.stats).toEqual({ fetched: 1, matched: 0, neu: 0, pending: 0, skipped: 0 });
+      // The /sync screen's "Review N" reads these — an ignored row is not review work.
+      expect(events.find((e) => e.type === 'account-done')).toMatchObject({ neu: 0 });
+      expect(state.written[0]!.newTransactions).toHaveLength(0);
+      expect(state.written[0]!.ignoredRows).toHaveLength(1);
+    });
+
+    it('re-offers a row with nothing recorded for it (skipped in a review never finished)', async () => {
+      const state = freshState();
+
+      const res = await runAccountSync(
+        makeInput(),
+        makeDeps(
+          { getYnabTransactions: async () => [pendingYnab], decisions: EMPTY_DECISION_LOOKUP },
+          state
+        ),
+        collect().onEvent
+      );
+
+      expect(res.stats).toEqual({ fetched: 1, matched: 0, neu: 0, pending: 1, skipped: 0 });
+      expect(state.written[0]!.pendingUpdates).toHaveLength(1);
+    });
+
+    it('leaves everything alone with an empty ledger (default behavior)', async () => {
+      const state = freshState();
+      await runAccountSync(makeInput(), makeDeps({}, state), collect().onEvent);
+      expect(state.written[0]!.newTransactions).toHaveLength(1);
+      expect(state.written[0]!.skippedTransactions).toHaveLength(0);
+    });
+  });
+});
+
+// --- provider-rules wiring (standalone PR2): classifyRows + skip partitioning ---
+
+describe('runAccountSync — provider-rules classification (classifyRows)', () => {
+  it('partitions rule-skipped NEW rows into skippedTransactions with the directive reason', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const rows = [
+      makeTx({ identifier: 'tx-1', description: 'דמי מנוי ONE PLUS', amount: -40 }),
+      makeTx({ identifier: 'tx-2', description: 'Cafe' }),
+    ];
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps(
+        {
+          fetchWindow: async () => rows,
+          classifyRows: (_provider, classified) =>
+            classified.map((r): ResolvedRowDirective =>
+              r.description.includes('ONE PLUS')
+                ? { kind: 'skip', reason: 'ONE PLUS fee (nets to zero)' }
+                : { kind: 'regular' }
+            ),
+        },
+        state
+      ),
+      onEvent
+    );
+
+    // stats + events reflect rows AFTER the skip partition
+    expect(res.stats).toEqual({ fetched: 2, matched: 0, neu: 1, pending: 0, skipped: 1 });
+    const done = events[events.length - 1]!;
+    expect(done).toMatchObject({ type: 'account-done', fetched: 2, neu: 1 });
+    const matchCounts = events.find((e) => e.type === 'counts' && e.matched !== undefined);
+    expect(matchCounts).toMatchObject({ neu: 1 });
+
+    const session = state.written[0]!;
+    expect(session.newTransactions).toHaveLength(1);
+    expect(session.newTransactions[0]!.provider.description).toBe('Cafe');
+    expect(session.skippedTransactions).toEqual([
+      { transaction: rows[0], reason: 'ONE PLUS fee (nets to zero)' },
+    ]);
+    // session stats stay consistent: matched + pending + new + skipped === totalFetched
+    expect(session.stats).toEqual({
+      totalFetched: 2,
+      matched: 0,
+      pendingMatches: 0,
+      new: 1,
+      skipped: 1,
+    });
+  });
+
+  it('skips future-dated NEW rows UNCONDITIONALLY (all providers, even without classifyRows)', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    // NOW = 2026-05-31; the provider returns a row dated after today.
+    const future = makeTx({ identifier: 'tx-f', date: '2026-06-15', description: 'Future charge' });
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps({ fetchWindow: async () => [makeTx(), future] }, state),
+      onEvent
+    );
+
+    expect(res.stats).toEqual({ fetched: 2, matched: 0, neu: 1, pending: 0, skipped: 1 });
+    const session = state.written[0]!;
+    expect(session.newTransactions).toHaveLength(1);
+    expect(session.skippedTransactions).toHaveLength(1);
+    expect(session.skippedTransactions[0]!.transaction).toEqual(future);
+    expect(session.skippedTransactions[0]!.reason).toContain('Future-dated');
+    expect(session.skippedTransactions[0]!.reason).toContain('2026-06-15');
+    expect(session.skippedTransactions[0]!.reason).toContain('2026-05-31'); // deterministic clock
+  });
+
+  it('forwards directives into the written session (a transfer directive PRE-MARKS the row, unapproved)', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    await runAccountSync(
+      makeInput(),
+      makeDeps(
+        {
+          fetchWindow: async () => [makeTx({ description: 'העברה למקס איט' })],
+          classifyRows: (_provider, classified) =>
+            classified.map((): ResolvedRowDirective => ({
+              kind: 'transfer',
+              transferPayeeId: 'tp-max',
+              transferAccountId: 'acct-max',
+              transferAccountName: 'Max - 7101',
+            })),
+        },
+        state
+      ),
+      onEvent
+    );
+
+    const row = state.written[0]!.newTransactions[0]!;
+    expect(row.transferPayeeId).toBe('tp-max');
+    expect(row.transferAccountId).toBe('acct-max');
+    expect(row.transferAccountName).toBe('Max - 7101');
+    expect(row.categoryId).toBeNull(); // transfers take no category
+    expect(row.reviewStatus).toBe('pending'); // review-first: approvable, never auto-approved
+  });
+
+  it('classifies the FULL fetched set in ONE call, BEFORE matching (fetch order preserved)', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const calls: Array<{ provider: string; descriptions: string[] }> = [];
+    // one pending match (uncleared, no import_id, same date+amount) + one new row
+    const pendingProvider = makeTx({ identifier: 'tx-p', description: 'Pending Store' });
+    const newProvider = makeTx({ identifier: 'tx-n', description: 'Cafe', amount: -55 });
+    const ynabPending: YnabTransaction = {
+      id: 'y-p',
+      date: '2026-05-10',
+      amount: -100000,
+      payee_name: 'Pending Store',
+      memo: null,
+      import_id: null,
+      cleared: 'uncleared',
+    };
+    const res = await runAccountSync(
+      makeInput({ provider: 'oneZero' }),
+      makeDeps(
+        {
+          fetchWindow: async () => [pendingProvider, newProvider],
+          getYnabTransactions: async () => [ynabPending],
+          classifyRows: (provider, classified) => {
+            calls.push({ provider, descriptions: classified.map((r) => r.description) });
+            // a skip directive on a PENDING row must degrade to regular (row already exists in YNAB)
+            return classified.map((): ResolvedRowDirective => ({ kind: 'skip', reason: 'nope' }));
+          },
+        },
+        state
+      ),
+      onEvent
+    );
+
+    // ONE call over the whole fetched set, in fetch order, BEFORE matching — so batch
+    // rules (the cc-split date-pairing) see every row exactly as the legacy scripts did,
+    // and a transfer directive can drive the matcher's transfer-placeholder tier.
+    expect(calls).toEqual([{ provider: 'oneZero', descriptions: ['Pending Store', 'Cafe'] }]);
+    // the NEW row was rule-skipped; the PENDING row survives (skip never applies to pending)
+    expect(res.stats).toEqual({ fetched: 2, matched: 0, neu: 0, pending: 1, skipped: 1 });
+    const session = state.written[0]!;
+    expect(session.pendingUpdates).toHaveLength(1);
+    expect(session.pendingUpdates[0]!.provider.description).toBe('Pending Store');
+    expect(session.skippedTransactions).toEqual([{ transaction: newProvider, reason: 'nope' }]);
+  });
+
+  it('resolves a cc-split date-pair even when it straddles the new/pending boundary', async () => {
+    // Real engine + real resolver: one כרטיסי אשראי ל row is NEW, its same-date
+    // partner already sits PENDING in YNAB. Classified together they pair up:
+    // smaller → Cal - 7104, larger → VISA. (Classified separately each side would
+    // see a lone row on the date and degrade to regular.)
+    const rules: ProviderRules = {
+      providers: {
+        hapoalim: {
+          ccSplitRule: {
+            descriptionPattern: 'כרטיסי אשראי ל',
+            smallerTargetAccount: 'Cal - 7104',
+            largerTargetAccount: 'VISA - 7102',
+          },
+        },
+      },
+    };
+    const targets = indexAccounts([
+      {
+        id: 'acct-cal',
+        name: 'Cal - 7104',
+        transfer_payee_id: 'tp-cal',
+        deleted: false,
+        closed: false,
+      },
+      {
+        id: 'acct-visa',
+        name: 'VISA - 7102',
+        transfer_payee_id: 'tp-visa',
+        deleted: false,
+        closed: false,
+      },
+    ]);
+    const newCc = makeTx({ identifier: 'cc-n', description: 'כרטיסי אשראי ל', amount: -300 });
+    const pendingCc = makeTx({ identifier: 'cc-p', description: 'כרטיסי אשראי ל', amount: -900 });
+    const ynabPending: YnabTransaction = {
+      id: 'y-cc',
+      date: '2026-05-10',
+      amount: -900000,
+      payee_name: 'כרטיסי אשראי ל',
+      memo: null,
+      import_id: null,
+      cleared: 'uncleared',
+    };
+
+    const state = freshState();
+    await runAccountSync(
+      makeInput({ provider: 'hapoalim' }),
+      makeDeps(
+        {
+          fetchWindow: async () => [newCc, pendingCc],
+          getYnabTransactions: async () => [ynabPending],
+          classifyRows: (provider, rows) =>
+            resolveDirectives(classifyProviderRows(provider, rows, rules), targets),
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    const session = state.written[0]!;
+    expect(session.newTransactions).toHaveLength(1);
+    expect(session.pendingUpdates).toHaveLength(1);
+    // smaller abs(amount) = the NEW row (-300) → Cal - 7104; larger = the PENDING row (-900) → VISA
+    expect(session.newTransactions[0]!.transferPayeeId).toBe('tp-cal');
+    expect(session.newTransactions[0]!.transferAccountName).toBe('Cal - 7104');
+    expect(session.pendingUpdates[0]!.transferPayeeId).toBe('tp-visa');
+    expect(session.pendingUpdates[0]!.transferAccountName).toBe('VISA - 7102');
+  });
+
+  it('a rule-classified transfer claims the pending YNAB transfer PLACEHOLDER (amounts differ)', async () => {
+    // End-to-end wiring of the transfer-placeholder tier: classify-before-match hands the
+    // matcher a transfer directive, the matcher claims the pending transfer to the same
+    // account despite the amount gap, and the session's pending row comes out pre-marked
+    // as that transfer (approvable without a category).
+    const rules: ProviderRules = {
+      providers: {
+        hapoalim: {
+          transferRules: [{ descriptionPattern: 'מקס איט', targetAccount: 'Max - 7101 (A)' }],
+        },
+      },
+    };
+    const targets = indexAccounts([
+      {
+        id: 'acct-max',
+        name: 'Max - 7101 (A)',
+        transfer_payee_id: 'tp-max',
+        deleted: false,
+        closed: false,
+      },
+    ]);
+    const bankRow = makeTx({ identifier: 'max-1', description: 'מקס איט פיננסי', amount: -600 });
+    const placeholder: YnabTransaction = {
+      id: 'y-max-placeholder',
+      date: '2026-05-11', // +1d from the bank row
+      amount: -120000, // estimate — nowhere near −600
+      payee_name: 'Transfer : Max - 7101 (A)',
+      memo: null,
+      import_id: null,
+      cleared: 'uncleared',
+      transfer_account_id: 'acct-max',
+    };
+
+    const state = freshState();
+    const res = await runAccountSync(
+      makeInput({ provider: 'hapoalim' }),
+      makeDeps(
+        {
+          fetchWindow: async () => [bankRow],
+          getYnabTransactions: async () => [placeholder],
+          classifyRows: (provider, rows) =>
+            resolveDirectives(classifyProviderRows(provider, rows, rules), targets),
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    expect(res.stats).toEqual({ fetched: 1, matched: 0, neu: 0, pending: 1, skipped: 0 });
+    const session = state.written[0]!;
+    expect(session.newTransactions).toHaveLength(0);
+    expect(session.pendingUpdates).toHaveLength(1);
+    const row = session.pendingUpdates[0]!;
+    expect(row.ynabTransaction.id).toBe('y-max-placeholder');
+    expect(row.transferPayeeId).toBe('tp-max');
+    expect(row.transferAccountId).toBe('acct-max');
+    expect(row.transferAccountName).toBe('Max - 7101 (A)');
+    expect(row.reviewStatus).toBe('pending'); // review-first, never auto-approved
+  });
+
+  it('future-date guard uses the Israel calendar date (23:00 UTC is already tomorrow in Israel)', async () => {
+    // 2026-05-31T23:00Z is 2026-06-01 02:00 IDT (May is daylight time, +3h) — matching
+    // parseProviderDate's convention for tx.date. A row dated 06-01 is "today", NOT future;
+    // 06-02 is. Note this instant rolls to June 1 under BOTH the old hardcoded +2h and the
+    // correct +3h, so it does NOT by itself discriminate the bug — the SUMMER test below
+    // (21:30Z) is the one that only crosses midnight under the correct +3h offset.
+    const state = freshState();
+    const today = makeTx({ identifier: 'tx-today', date: '2026-06-01', description: 'Late cafe' });
+    const future = makeTx({ identifier: 'tx-fut', date: '2026-06-02', description: 'Tomorrow' });
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps(
+        {
+          fetchWindow: async () => [today, future],
+          now: Date.parse('2026-05-31T23:00:00.000Z'),
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    expect(res.stats).toEqual({ fetched: 2, matched: 0, neu: 1, pending: 0, skipped: 1 });
+    const session = state.written[0]!;
+    expect(session.newTransactions[0]!.provider.identifier).toBe('tx-today'); // kept
+    expect(session.skippedTransactions).toHaveLength(1);
+    expect(session.skippedTransactions[0]!.transaction).toEqual(future);
+    expect(session.skippedTransactions[0]!.reason).toContain('today 2026-06-01');
+  });
+
+  it('future-date guard in SUMMER: 21:30 UTC is already tomorrow in Israel (+3h), so a row dated the Israel "today" is kept', async () => {
+    // 2026-06-30T21:30Z is 2026-07-01 00:30 IDT. The old hardcoded +2h read it as 06-30 and
+    // skipped every row dated 07-01 as "future" for that hour.
+    const state = freshState();
+    const today = makeTx({ identifier: 'tx-today', date: '2026-07-01', description: 'Late cafe' });
+    const future = makeTx({ identifier: 'tx-fut', date: '2026-07-02', description: 'Tomorrow' });
+    const res = await runAccountSync(
+      makeInput(),
+      makeDeps(
+        { fetchWindow: async () => [today, future], now: Date.parse('2026-06-30T21:30:00.000Z') },
+        state
+      ),
+      collect().onEvent
+    );
+
+    expect(res.stats).toEqual({ fetched: 2, matched: 0, neu: 1, pending: 0, skipped: 1 });
+    const session = state.written[0]!;
+    expect(session.newTransactions[0]!.provider.identifier).toBe('tx-today');
+    expect(session.skippedTransactions).toHaveLength(1);
+    expect(session.skippedTransactions[0]!.transaction).toEqual(future);
+    expect(session.skippedTransactions[0]!.reason).toContain('today 2026-07-01');
+  });
+
+  // DECISIONS #124: the fetch runs through Israel's today. Between Israel midnight and the UTC
+  // date change a UTC today ended the last window on yesterday's date, so a row posted after
+  // midnight was neither fetched nor offered until the next sync.
+  it.each([
+    ['01:00 IST', '2026-01-14T23:00:00.000Z', '2026-01-01', '2026-01-15'],
+    ['01:00 IDT', '2026-07-14T22:00:00.000Z', '2026-07-01', '2026-07-15'],
+  ])(
+    'a sync at %s fetches through the Israel day that began an hour ago and offers its rows',
+    async (_label, clock, startDate, israelToday) => {
+      const state = freshState();
+      const sinceMidnight = makeTx({ identifier: 'tx-0030', date: israelToday });
+      const res = await runAccountSync(
+        makeInput({ startDate }),
+        makeDeps(
+          {
+            fetchWindow: async (_input, start, end) => {
+              state.fetchCalls.push({ start, end });
+              return end >= israelToday ? [sinceMidnight] : [];
+            },
+            now: Date.parse(clock),
+          },
+          state
+        ),
+        collect().onEvent
+      );
+
+      expect(state.fetchCalls).toEqual([{ start: startDate, end: israelToday }]);
+      expect(res.stats).toEqual({ fetched: 1, matched: 0, neu: 1, pending: 0, skipped: 0 });
+      expect(state.written[0]!.fetchDateRange).toEqual({ start: startDate, end: israelToday });
+      expect(state.written[0]!.newTransactions[0]!.provider.identifier).toBe('tx-0030');
+    }
+  );
+
+  it('without classifyRows the pipeline is unchanged (no skips, plain rows)', async () => {
+    const state = freshState();
+    const { onEvent } = collect();
+    const res = await runAccountSync(makeInput(), makeDeps({}, state), onEvent);
+    expect(res.stats).toEqual({ fetched: 1, matched: 0, neu: 1, pending: 0, skipped: 0 });
+    const row = state.written[0]!.newTransactions[0]!;
+    expect(row.transferPayeeId).toBeUndefined();
+    expect(state.written[0]!.skippedTransactions).toEqual([]);
+  });
+});

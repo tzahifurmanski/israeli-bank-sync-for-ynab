@@ -1,0 +1,124 @@
+{
+  "$schema": "../../../../config/provider-rules.schema.json",
+  "providers": {
+    "hapoalim": {
+      "transferRules": [
+        { "descriptionPattern": "משיכת מזומן", "targetAccount": "Cash (Wallet)" },
+        { "descriptionPattern": "משיכה מבנקט", "targetAccount": "Cash (Wallet)" },
+        { "descriptionPattern": "זיכוי מבנק דוגמה", "targetAccount": "Investment - Broker" },
+        {
+          "descriptionPattern": "העב' במקבץ",
+          "targetAccount": "Investment - Broker",
+          "note": "brokerage credit (העב' במקבץ-נט)"
+        },
+        { "descriptionPattern": "זיכוי בינלאומי", "targetAccount": "Pension - Alex" }
+      ],
+      "memoPayeeRules": {
+        "descriptionPatterns": ["העברה מהבנק", "העברה לאחר", "העב' לאחר"],
+        "selfTransferPatterns": [
+          { "payeePattern": "^אלכס ישראלי$", "targetAccount": "Checking - One Zero" }
+        ]
+      },
+      "cardTransferRules": [
+        {
+          "descriptionPattern": "ישראכרט",
+          "memoLast4": "7109",
+          "targetAccount": "Isracard - 7109 (A)",
+          "note": "only the ישראכרט בע\"מ variant carries the card id (עבור: מזהה …7109) in its memo"
+        },
+        {
+          "descriptionPattern": "ישראכרט",
+          "memoLast4": "7106",
+          "targetAccount": "Isracard - 7106 (A)",
+          "note": "the ישראכרט-כ.ויזה variant carries the card id (עבור: מזהה …7106); pattern stays unanchored so one shape covers both id-carrying variants"
+        },
+        {
+          "descriptionPattern": "^ישראכרט$",
+          "targetAccount": "Isracard - 7105 (A)",
+          "note": "anchored on purpose — 7105 is the only card paying as a bare, memo-less ישראכרט, so a future ישראכרט-<suffix> variant lands in review rather than on 7105"
+        },
+        { "descriptionPattern": "^כאל$", "targetAccount": "VISA - 7103 (A)" },
+        {
+          "descriptionPattern": "^כרטיסי אשראי( ל)?$",
+          "targetAccount": "Cal - 7104 (A)",
+          "note": "id-less כרטיסי אשראי (ל) charges: until 2026-11 a same-date pair was split by size (smaller → Cal - 7104, larger → VISA - 7102); VISA - 7102 is closed, so every one is the Cal - 7104 (Employer-benefit) card. Anchored to the two observed shapes so an unknown variant lands in review"
+        }
+      ],
+      "categoryRules": [
+        {
+          "descriptionPattern": "החזר הלוואה",
+          "categoryName": "Loan Payments",
+          "note": "loan repayment"
+        },
+        {
+          "descriptionPattern": "הלוואה מסלול",
+          "categoryName": "Loan Payments",
+          "note": "a second loan's deduction"
+        }
+      ]
+    },
+    "oneZero": {
+      "transferRules": [
+        {
+          "descriptionPattern": "ישראכרט-דיירקט",
+          "direction": "outflow",
+          "targetAccount": "Isracard - 7108 (OZ)",
+          "note": "inflow = refund from Isracard Direct → income, not a transfer"
+        },
+        {
+          "descriptionPattern": "טקרייד-טרכארשי",
+          "direction": "outflow",
+          "targetAccount": "Isracard - 7108 (OZ)"
+        },
+        {
+          "descriptionPattern": "ישראכרט בע",
+          "direction": "outflow",
+          "targetAccount": "Isracard - 7107 (OZ)"
+        },
+        {
+          "descriptionPattern": "מ\"עב טרכארשי",
+          "minAmount": 500,
+          "targetAccount": "Isracard - 7107 (OZ)",
+          "note": "abs(amount) > 500 = CC payment; smaller amounts fall to the next rule"
+        },
+        {
+          "descriptionPattern": "מ\"עב טרכארשי",
+          "targetAccount": "Cash (Wallet)",
+          "note": "small חיוב מ-מ\"עב טרכארשי = cash withdrawal"
+        },
+        { "descriptionPattern": "העברה מהפועלים", "targetAccount": "Checking - Poalim" },
+        { "descriptionPattern": "העברה מ SAMPLE", "targetAccount": "Checking - Poalim" },
+        { "descriptionPattern": "SAMPLE ALEX AND", "targetAccount": "Checking - Poalim" }
+      ],
+      "skipRules": [
+        {
+          "descriptionPattern": "דמי מנוי - ONE PLUS",
+          "reason": "ONE PLUS subscription fee (nets to zero monthly)"
+        },
+        {
+          "descriptionPattern": "זיכוי דמי מנוי",
+          "reason": "ONE PLUS subscription fee (nets to zero monthly)"
+        },
+        {
+          "descriptionPattern": "עמידה בתנאי ONE\\+",
+          "reason": "ONE PLUS subscription fee (nets to zero monthly)"
+        }
+      ]
+    },
+    "isracard": {
+      "skipRules": [{ "zeroAmountOnly": true, "reason": "Card fee - zero amount" }]
+    },
+    "amex": {
+      "skipRules": [{ "zeroAmountOnly": true, "reason": "Card fee - zero amount" }]
+    },
+    "visaCal": {
+      "skipRules": [
+        {
+          "memoPattern": "חויבו מתקציב Employer",
+          "zeroAmountOnly": true,
+          "reason": "Fully covered by Employer budget - zero charged amount"
+        }
+      ]
+    }
+  }
+}

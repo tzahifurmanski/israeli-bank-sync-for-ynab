@@ -1,0 +1,16 @@
+{
+  // The type-checking flags every program in the repository is checked under: the sync core,
+  // the scripts and the MCP servers (through tsconfig.base.json) and the web app
+  // (web/tsconfig.json, which takes nothing else from the base). Only checks live here, no
+  // module or emit settings, so web can extend it without inheriting NodeNext or declarations.
+  // src/ci/web-strictness.test.ts fails when web's effective options lose a flag the base has.
+  // DECISIONS #136.
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true
+  }
+}

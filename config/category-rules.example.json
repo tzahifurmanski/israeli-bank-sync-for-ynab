@@ -1,0 +1,17 @@
+{
+  "$schema": "./category-rules.schema.json",
+  "rules": [
+    {
+      "pattern": "בית קפה",
+      "categoryName": "Dining Out",
+      "note": "rules are ordered and the first match wins: keep specific rules above general ones. categoryName must be one of your YNAB categories"
+    },
+    {
+      "pattern": "מאפ(ה|יי?ה|יית)",
+      "categoryName": "Groceries",
+      "note": "bakeries, with their inflections"
+    },
+    { "pattern": "חניו[ןנ]", "categoryName": "Transportation", "note": "parking" },
+    { "pattern": "סונול", "categoryName": "Fuel", "note": "gas station" }
+  ]
+}

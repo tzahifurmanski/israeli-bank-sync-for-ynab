@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/tzahifurmanski/israeli-bank-sync-for-ynab/main/config/category-rules.schema.json",
+  "title": "Israeli Bank Sync for YNAB: Category Rules",
+  "description": "Provider-independent category conventions: an ORDERED rule list that pre-fills a category suggestion (source 'rule', medium confidence) for review rows that alias/history resolution left uncategorized. First match wins and is terminal — list the more specific convention first (the seed puts restaurants/cafés before bakeries so רולדין lands on Dining Out, not Groceries). Each pattern is a JavaScript regex source compiled with the iu flags (case-insensitive) and tested against the RAW bank description OR the RESOLVED payee name; categoryName is a YNAB category NAME resolved emoji/whitespace-tolerantly against the session's category snapshot (unknown or ambiguous names produce no suggestion — never guessed). Committed seed = category-rules.example.json; gitignored live overrides = category-rules.json (live wins WHOLESALE — an ordered list has no per-key merge).",
+  "type": "object",
+  "required": ["rules"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference"
+    },
+    "rules": {
+      "type": "array",
+      "description": "Ordered — the first matching rule wins",
+      "items": { "$ref": "#/definitions/categoryConventionRule" }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "categoryConventionRule": {
+      "type": "object",
+      "description": "One merchant convention (provider-independent).",
+      "required": ["pattern", "categoryName"],
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Regex source (iu flags, case-insensitive) tested against the trimmed raw bank description OR the trimmed resolved payee name"
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "YNAB category NAME, resolved emoji/whitespace-tolerantly against the session snapshot at session time"
+        },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

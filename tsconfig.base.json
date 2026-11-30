@@ -1,0 +1,17 @@
+{
+  // The strictness flags come from tsconfig.strict.json, which web/tsconfig.json extends too
+  // (DECISIONS #136).
+  "extends": "./tsconfig.strict.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true
+  }
+}

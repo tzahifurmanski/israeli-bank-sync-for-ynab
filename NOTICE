@@ -1,0 +1,18 @@
+Israeli Bank Sync for YNAB
+Copyright (C) 2026 Tzahi Furmanski
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, version 3 only (SPDX: AGPL-3.0-only).
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public
+License for more details.
+
+The full text of the licence is in the file LICENSE. Third-party code and
+fonts in this repository keep their own licences, listed in
+THIRD_PARTY_NOTICES.md.
+
+A licence on terms other than the AGPL is available from the copyright
+holder on request; see "Commercial licensing" in README.md.

@@ -1,0 +1,15 @@
+# 22. Refresh an expired OneZero token inside the app
+
+- **Status:** Amended by [#66](0066-treat-a-onezero-token-as-single-use-one-window-and-a-freshness-gate.md), [#89](0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md)
+- **Date:** 2026-07-25
+- **Area:** Providers and patches
+- **Original title:** OneZero OTP refresh in-app (standalone PR 3, 2026-07-25)
+- **Since then:** A token turned out to work for one login only, so every OneZero sync needs a fresh code ([#66](0066-treat-a-onezero-token-as-single-use-one-window-and-a-freshness-gate.md)). A `--force` migration now keeps the phone the dialog captured, and the dialog names the stored number by its last four digits ([#89](0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md)).
+
+**Decision:** when a OneZero sync fails because the stored `otpLongTermToken` expired, the app refreshes it in-place instead of sending the user to a terminal script: the provider-aware `classifyScraperError` (moved to `src/sync/sync-events.ts`) reports `tokenExpired`, `/sync` shows a "Refresh token" CTA, and the dialog drives `POST /api/onezero/otp/request` (CALL_OTP phone call) + `/verify`, writing the fresh token back via `updateBankField` — the dirty/"Retry save" machinery's intended consumer. The pure identity-API flow was extracted to `src/sync/onezero-otp.ts`; `scripts/onezero-get-token.ts` is now a thin CLI wrapper over it (fallback/bootstrap).
+
+**Key sub-decisions:**
+- **Server-side flow state:** the identity API's `otpContext` is parked in a globalThis-backed registry (`web/src/lib/onezero-otp-flows.ts`) under a random `flowId` — the ONLY thing the browser ever sees. Neither the otpContext nor the token is ever serialized into a response; error messages are value-free by construction (`OneZeroOtpError` carries only path + status/field name, and `FetchLike` deliberately has no `text()` so a response body can't leak into a message). `otpCode|otpContext` added to redact's SENSITIVE_KEYS.
+- **Store-first phone, one-time client capture:** the plan's rule was "the OTP factor is never client-supplied". Relaxed for exactly one case — the PR-1 credential-bundle schema has no `phone` field, so a first run has nowhere server-side to read it from. A valid E.164 body phone is accepted only when the store has none, and persisted to the bundle only AFTER a successful verify proves that number actually received the code. When the store has a phone, the request body isn't even read.
+- **Throttle + attempt caps (same-origin defense-in-depth):** the routes are origin-guarded, but each request places a REAL phone call and one otpContext must not be brute-forceable — so: 30s minimum between requests (checked BEFORE calling the identity API), single pending flow (a new code supersedes the old), 5-min TTL, and 5 failed verifies delete the flow (also freeing a user stuck re-typing against a context the API invalidated but keeps 4xx-ing).
+- **Copy hedges:** an expired token is indistinguishable from a changed bank password at the API level, so the dialog says so instead of promising the refresh will fix it.

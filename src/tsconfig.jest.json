@@ -1,0 +1,17 @@
+{
+  // ts-jest's config (src/jest.config.js). Editors and `npm run typecheck` read
+  // src/tsconfig.json and tsconfig.eslint.json instead, so they keep NodeNext.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Transpile each file without type-checking it: `npm run typecheck` already checks every
+    // file Jest runs (DECISIONS #95).
+    "isolatedModules": true,
+    // Jest runs src/ as ESM (`useESM`, --experimental-vm-modules), but the root package.json
+    // has no "type", so under NodeNext a per-file transpile reads src/ as CommonJS and emits
+    // `exports` (ReferenceError at load). The type-checking mode never hit this: it does not
+    // support NodeNext and fell back to ESM output, behind the 151002 warning the old config
+    // silenced.
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
+  }
+}

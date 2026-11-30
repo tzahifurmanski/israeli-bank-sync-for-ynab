@@ -1,0 +1,47 @@
+{
+  "$schema": "./accounts.schema.json",
+  "budgetName": "My Budget",
+  "mappings": [
+    {
+      "ynabAccountId": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "ynabAccountName": "Bank Hapoalim Checking",
+      "provider": "hapoalim",
+      "providerAccountNumber": "12345",
+      "owner": "Shared",
+      "kind": "bank"
+    },
+    {
+      "ynabAccountId": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+      "ynabAccountName": "CAL Credit Card",
+      "provider": "visaCal",
+      "owner": "Alex",
+      "kind": "card"
+    },
+    {
+      "ynabAccountId": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+      "ynabAccountName": "Isracard - Mine",
+      "provider": "isracard",
+      "owner": "Alex"
+    },
+    {
+      "ynabAccountId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "ynabAccountName": "Isracard - Sam",
+      "provider": "isracard",
+      "itemName": "Isracard-Sam",
+      "providerAccountNumber": "1234",
+      "owner": "Sam"
+    },
+    {
+      "ynabAccountId": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "ynabAccountName": "Max Credit Card",
+      "provider": "max"
+    },
+    {
+      "ynabAccountId": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+      "ynabAccountName": "OneZero Bank",
+      "provider": "oneZero",
+      "owner": "Shared",
+      "kind": "bank"
+    }
+  ]
+}

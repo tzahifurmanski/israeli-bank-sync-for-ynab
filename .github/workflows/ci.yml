@@ -1,0 +1,275 @@
+name: CI
+
+on:
+  # No path filter on either trigger, docs-only changes included: this is the only workflow that
+  # runs src/ci, whose guards read the docs, the decision index, the module map, the route table
+  # and the instruction files. A separate docs-only workflow used to cover the changes skipped
+  # here; only 3 of the last 100 commits on main were docs-only, so it cost more than it saved
+  # (DECISIONS #98). src/ci/ci-gates.test.ts fails if a path filter comes back.
+  pull_request:
+  push:
+    branches: [main]
+  # Lets the e2e job be run against main by hand (it is PR-only otherwise — see below).
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # puppeteer@24 (dep of israeli-bank-scrapers) — skip the Chrome fetch on npm ci. Puppeteer
+  # 24 reads PUPPETEER_SKIP_DOWNLOAD; the old PUPPETEER_SKIP_CHROMIUM_DOWNLOAD it ignores.
+  # (The e2e job uses Playwright's own Chromium, installed + cached separately below.)
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  # The coverage-gated run is pinned to Israel time, the zone the app runs in and the one whose
+  # local midnights the scrapers stamp. The sync day arithmetic (src/sync/matcher.ts,
+  # sync-windows.ts, calendar.ts) uses UTC maths or an Asia/Jerusalem Intl formatter and no
+  # host-local Date accessor, so it does not need the pin; the pin keeps the main run on the app's
+  # own zone (web/src/lib/sync-jobs.ts's lookback start and the scripts still read host-local time).
+  # The `unit-utc` job below runs the suites again under TZ=UTC to show nothing else depends on it.
+  TZ: Asia/Jerusalem
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  unit-gates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; keep GITHUB_TOKEN out of .git/config
+
+      # Secret scan of the checked-out tree (DECISIONS #108), before `npm ci` so it reads
+      # only tracked files. A pinned release binary checked against its published SHA-256, not a
+      # marketplace action (gitleaks-action wants a licence key). .gitleaks.toml allowlists nothing
+      # (DECISIONS #119); src/ci/ci-gates.test.ts fails if this step or its --config goes.
+      - name: Secret scan (gitleaks)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          # SHA-256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's checksums file.
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check -
+          mkdir "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" dir . --config .gitleaks.toml --redact --no-banner
+
+      # .nvmrc = the Node the app is run on, so CI tests what actually runs (the import smoke
+      # below runs on it too).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # postinstall applies the repo's patch-package patches; a patch that stops
+      # applying fails this step loudly.
+      - name: Install
+        run: npm ci
+
+      - name: Lint (eslint flat config — src/, scripts/, mcp-servers/, web/ incl. tests + e2e)
+        run: npm run lint
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: 'Typecheck (web incl. tests/e2e · MCP build configs · one root program: src/, scripts/, the MCP servers incl. tests)'
+        run: npm run typecheck
+
+      # The same two suites root `npm test` composes, split for per-step failure
+      # attribution and deliberately reordered: the fast sync suite runs first.
+      # Coverage variants: every PR is measured against the ratcheted
+      # thresholds in each suite's config (src/jest.config.js, each MCP server's
+      # jest.config.js, web/vitest.config.ts) — see "Coverage ratchet" in
+      # docs/reference/dev-process.md.
+      - name: Core sync tests
+        run: npm run test:sync -- --coverage
+
+      - name: Workspace tests
+        run: npm run test:coverage --workspaces
+
+      # The five runs above wrote coverage-summary.json; this fails when a suite's thresholds
+      # have fallen more than 2 points behind what it measures (the ratchet rule).
+      # A measurement below a threshold is already failed by the runners themselves.
+      - name: Coverage thresholds have not drifted
+        run: npm run coverage:drift
+
+      # Fetches no fonts: they are committed files (web/src/app/fonts/), not
+      # downloaded from Google Fonts (DECISIONS #88); a clean build passed with all
+      # outbound network denied. No 1Password, no banks, no YNAB.
+      - name: Build
+        run: npm run build
+        env:
+          # Belt-and-braces only: credentials load at server start (instrumentation
+          # register()), not at build time, so this has no effect on this step.
+          YNAB_SYNC_FAKE_CREDENTIALS: '1'
+
+      # The built stdio servers must at least boot: an ESM `.js`-extension import that
+      # resolves under tsc --noEmit but not at runtime only shows up here. They exit on
+      # stdin EOF; `timeout` turns a hang into a failure instead of eating the job. The review
+      # server makes no request to the app until a tool is called, so it boots with no app.
+      # src/ci/ci-gates.test.ts fails when a server under mcp-servers/ is missing here.
+      - name: Smoke — built MCP servers boot
+        run: |
+          printf '' | timeout 20 node mcp-servers/ynab/dist/index.js
+          printf '' | timeout 20 node mcp-servers/israeli-banks/dist/index.js
+          printf '' | timeout 20 node mcp-servers/review/dist/index.js
+
+  # UTC leg: every suite again without coverage, off Israel time. Measured green under UTC and
+  # America/Los_Angeles; this keeps a host-local date assumption from creeping into a test.
+  # `npm test` = the four workspace suites, then the sync suite.
+  #
+  # Its own job, so it runs alongside unit-gates instead of after it: no job here declares
+  # `needs:`, and a PR waits for the slowest job, not for the sum (DECISIONS #95).
+  unit-utc:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; keep GITHUB_TOKEN out of .git/config
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests under TZ=UTC
+        run: npm test
+        env:
+          TZ: UTC
+
+  # Node 22 leg: the declared minimum in `engines`; every other job runs the .nvmrc Node.
+  # The unit suites only, so a newer-Node-only API in the code shows up here (DECISIONS #146).
+  unit-node22:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; keep GITHUB_TOKEN out of .git/config
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests on Node 22
+        run: npm test
+
+  # macOS leg: the unit suites on the one platform real bank syncs have run on, so a
+  # macOS-only break (a path, a tool in the PATH, a case-insensitive file system) shows up in CI.
+  # Unit suites, the build and the MCP boot smoke only: no coverage run, no Playwright (macOS
+  # minutes cost about 10x Linux's), and no gitleaks (the pinned binary is the linux_x64 build and
+  # unit-gates already scans the same tree). Its own job, so it starts with the others and no job
+  # declares `needs:` (DECISIONS #95, #138, #146).
+  unit-macos:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; keep GITHUB_TOKEN out of .git/config
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests on macOS
+        run: npm test
+
+      - name: Build
+        run: npm run build
+        env:
+          YNAB_SYNC_FAKE_CREDENTIALS: '1'
+
+      # macOS has no `timeout`; perl's alarm survives the exec and ends a hung server.
+      - name: Smoke — built MCP servers boot
+        run: |
+          printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/ynab/dist/index.js
+          printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/israeli-banks/dist/index.js
+          printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/review/dist/index.js
+
+  # Playwright suite (web/e2e, 2 projects) against the two `next dev` servers that
+  # web/playwright.config.ts boots itself. Hermetic: YNAB_SYNC_FAKE_CREDENTIALS=1 is set
+  # per webServer in that config, and every spec stubs its bank/YNAB edges.
+  #
+  # PR-only: a push to main is the same commit a green PR just proved. Use workflow_dispatch
+  # to run it on main by hand. It starts with the other jobs; waiting for unit-gates so that a
+  # red lint would not spend e2e minutes cost every PR ~6 minutes for a gate that fired once in
+  # 64 measured runs (DECISIONS #95).
+  e2e:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; keep GITHUB_TOKEN out of .git/config
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # @playwright/test is hoisted to the root node_modules today; resolving from web/
+      # works whether it stays hoisted or ends up nested under web/node_modules.
+      - name: Playwright version
+        id: pw
+        working-directory: web
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      # The browser build is a function of the Playwright version only — not the lockfile.
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-browsers-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      # Idempotent: skips the browser download on a cache hit, always installs the OS libs
+      # (which are not part of the cache).
+      - name: Install Chromium (+ system deps)
+        run: npx playwright install --with-deps chromium
+
+      # CI=true (set by GitHub) selects the CI profile in web/playwright.config.ts.
+      - name: Playwright e2e (chromium :3141 simulated + chromium-realsync :3142)
+        id: e2e
+        run: npx playwright test --config web/playwright.config.ts
+
+      # Only when something went wrong. A job killed by timeout-minutes counts as CANCELLED
+      # (so `!cancelled()` would skip this step in exactly that case); `always()` still runs
+      # on cancellation, so whatever the html reporter wrote is kept.
+      - name: Upload Playwright report + traces
+        if: ${{ always() && steps.e2e.outcome != 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-artifacts
+          path: |
+            web/playwright-report/
+            web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7

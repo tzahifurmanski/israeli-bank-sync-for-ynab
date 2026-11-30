@@ -1,0 +1,68 @@
+# Dependabot — keeps the lockfile moving without a flood of PRs.
+#
+# npm: ONE root entry — the workspaces (mcp-servers/*, web) resolve through the root
+# package-lock.json, so Dependabot updates their manifests from here too. Minor + patch
+# bumps are grouped into a single weekly PR (every PR costs a full CI run — unit gates +
+# e2e — on the free plan's minutes). Majors come one PR each, so a breaking bump is
+# reviewed on its own.
+#
+# israeli-bank-scrapers majors are ignored on purpose: every upgrade must regenerate and
+# retest its patch-package patch (seven hunks; see docs/patches/UPSTREAM.md). A minor/patch
+# bump that breaks the patch still goes red at `npm ci` (postinstall runs patch-package),
+# which is the right signal.
+# next majors are ignored for the same reason: 16 is the current major (DECISIONS #117), and
+# the 15 → 16 move needed webpack kept by flag, the middleware moved to a proxy and the
+# NEXT_PUBLIC_REAL_SYNC build/dev split re-proven. Next 17 is a deliberate migration PR too,
+# not a bot bump.
+# NB an `ignore` scoped to `update-types` does NOT suppress a security update (measured
+# 2026-09-02): a fix that exists only in a new major arrives as a normal PR, which is the
+# migration-PR trigger. Only a dependency-wide `ignore` would silence the alert. Each such PR
+# is a review trigger for the accepted advisories (DECISIONS #120, scripts/audit-accepted.ts).
+#
+# cooldown: version updates wait 7 days after a release before being proposed (security
+# updates are never delayed). A compromised patch release is typically pulled within hours;
+# `npm ci` on a Dependabot branch runs the new packages' install scripts — on the runner,
+# and on a developer's machine if the branch is checked out to try it.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '07:00'
+      timezone: Asia/Jerusalem
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        # israeli-bank-scrapers is patched (patch-package) and therefore version-pinned
+        # exactly in mcp-servers/israeli-banks/package.json. ANY bump of it breaks the
+        # patch at `npm ci` — which is the signal we want, but NOT at the cost of the
+        # whole weekly group: 6.9.0 took the group PR red and blocked 17 unrelated,
+        # perfectly good bumps with it. Excluded here so it arrives as its own PR,
+        # red on its own, reviewable as the deliberate migration it is.
+        exclude-patterns:
+          - israeli-bank-scrapers
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: israeli-bank-scrapers
+        update-types: ['version-update:semver-major']
+      - dependency-name: next
+        update-types: ['version-update:semver-major']
+    commit-message:
+      prefix: 'chore(deps)'
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '07:00'
+      timezone: Asia/Jerusalem
+    commit-message:
+      prefix: 'ci(deps)'

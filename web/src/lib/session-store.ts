@@ -1,0 +1,372 @@
+import path from 'path';
+import {
+  healLegacyPendingMemos,
+  listSyncSessions,
+  loadSyncSession,
+  readSessionDirectory,
+  removeSyncSessionFiles,
+  sessionDirectorySignature,
+  SessionSchemaError,
+  writeSyncSession,
+  type SessionDirectory,
+  type SessionDirectorySignature,
+} from '@sync/session-writer';
+import { sanitizeSessionCategories } from '@sync/category-policy';
+import {
+  finishedAtMs,
+  isPastRetention,
+  parseRetentionDays,
+  retentionCandidates,
+  SESSION_RETENTION_ENV,
+} from '@sync/session-retention';
+import { logServer } from '@sync/log-file';
+import { PRODUCT_NAME } from '@sync/product';
+import type { SyncSession, RowUpdate } from '@sync/types';
+import { getProjectRoot } from './project-root';
+import { ApiError } from './api-errors';
+import { applyRowPatch } from './row-patch';
+import { sharedWriteLock } from './write-lock';
+
+const VALID_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
+
+/**
+ * Validate that a session ID contains only safe characters.
+ * Prevents path traversal attacks (e.g., "../../etc/passwd").
+ *
+ * Throws a typed `ApiError(400, ...)` — deliberately WITHOUT the offending id in the message
+ *: a traversal attempt like `../etc` would otherwise be echoed straight back into an
+ * HTTP response body, and every route's catch-all used to do exactly that via a bare
+ * `error.message`.
+ */
+function validateSessionId(id: string): void {
+  if (!VALID_SESSION_ID.test(id)) {
+    throw new ApiError(400, 'Invalid session id');
+  }
+}
+
+/**
+ * Per-session lock, keyed by session id, `globalThis`-backed for the same reason as the job
+ * registry in `sync-jobs.ts`: `next dev` compiles each route into its own module graph, so a
+ * module-level Map would be one lock PER ROUTE — the import route and a row PATCH would never
+ * contend, which is the exact race `mutateSession` exists to close.
+ */
+const LOCKS_KEY = '__ynabSyncSessionLocks';
+type LockMap = Map<string, Promise<void>>;
+
+function sessionLocks(): LockMap {
+  const g = globalThis as typeof globalThis & { [LOCKS_KEY]?: LockMap };
+  g[LOCKS_KEY] ??= new Map();
+  return g[LOCKS_KEY];
+}
+
+async function withSessionLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+  const locks = sessionLocks();
+  const existing = locks.get(sessionId) ?? Promise.resolve();
+
+  let release!: () => void;
+  const lock = new Promise<void>((r) => {
+    release = r;
+  });
+  locks.set(sessionId, lock);
+
+  await existing;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (locks.get(sessionId) === lock) {
+      locks.delete(sessionId);
+    }
+  }
+}
+
+/**
+ * Get the sessions directory path: `<project-root>/data/sessions/`.
+ */
+function getSessionsDir(): string {
+  return path.join(getProjectRoot(), 'data', 'sessions');
+}
+
+/**
+ * List all sync sessions (summaries only).
+ */
+export async function listSessions() {
+  return listSyncSessions(getSessionsDir());
+}
+
+/**
+ * Read a session from disk, healing anything the category policy forbids.
+ *
+ * A session written before the sign-aware fix can carry the income-only `Inflow: Ready to Assign`
+ * pre-filled on expense rows; those self-heal here rather than needing a re-sync. This is the
+ * ONE read path — `updateTransaction` goes through it too, so a single-row PATCH can't re-write
+ * the un-healed rows straight back to disk. `sanitizeSessionCategories` only ever touches a row's
+ * `categoryId`/`categoryName`/`categorySuggestion` when `categoryId` is a disallowed NON-NULL
+ * value — a split row's legitimately-`null` `categoryId` (balanced across `splitLines` instead)
+ * is never "disallowed" and is left completely untouched, `splitLines` included. Pending rows
+ * written before `bankMemo` existed get today's memo default (`healLegacyPendingMemos`), so an
+ * empty legacy memo can never wipe a YNAB memo on import.
+ */
+async function readSession(id: string): Promise<SyncSession> {
+  let session: SyncSession;
+  try {
+    session = await loadSyncSession(id, getSessionsDir());
+  } catch (error) {
+    // A file this build must not use is never healed, changed or written back (DECISIONS #125):
+    // refused here with a fixed text, before any caller can touch it.
+    if (error instanceof SessionSchemaError) throw new ApiError(409, SCHEMA_REFUSALS[error.kind]);
+    throw error;
+  }
+  sanitizeSessionCategories(session);
+  healLegacyPendingMemos(session);
+  return session;
+}
+
+/** What the client is told about a session file this build will not open. */
+export const SCHEMA_REFUSALS: Record<SessionSchemaError['kind'], string> = {
+  newer: `This session was written by a newer version of ${PRODUCT_NAME}. Update the app to open it; the file was left as it is.`,
+  invalid:
+    'This session file has a schema version this app does not know, so it was not opened. The file was left as it is.',
+};
+
+/**
+ * Load a full sync session by ID. Healed on read — see {@link readSession}. In-memory only; the
+ * next save persists it.
+ */
+export async function loadSession(id: string) {
+  validateSessionId(id);
+  return readSession(id);
+}
+
+export interface MutateContext {
+  /**
+   * Tell `mutateSession` NOT to write the session back — for a callback that decided to change
+   * nothing (an already-done session, a validation failure). Without it every no-op mutation
+   * would still rewrite the file.
+   */
+  skipWrite(): void;
+}
+
+/**
+ * Read → mutate → write a session as ONE critical section under its per-session lock.
+ *
+ * This is the ONLY way an EXISTING session is mutated by the web app — any web route. (The
+ * sync worker, `scripts/sync-cli.ts`, writes brand-new session files directly via
+ * `writeSyncSession` — correctly so, since it never mutates one that already exists.) A lock
+ * that wraps only the write is not a lock: before this existed the import route did an unlocked
+ * `loadSession`, spent seconds in YNAB round-trips, then saved — and any row PATCH that landed
+ * in between was overwritten by the stale snapshot (and stamped `imported`). The lock is held
+ * for the WHOLE callback, network calls included; the review dialog is modal during an import,
+ * so a concurrent edit is a second tab and should simply queue.
+ *
+ * The callback mutates `session` in place and its return value is passed through. Throwing
+ * skips the write (the file keeps its previous, still-atomic contents).
+ *
+ * `fn` may be sync OR async (`T | Promise<T>`) — several callers (a plain status flip, a bulk
+ * predicate loop) touch nothing async and would otherwise trip `require-await`.
+ */
+export async function mutateSession<T>(
+  id: string,
+  fn: (session: SyncSession, ctx: MutateContext) => T | Promise<T>
+): Promise<T> {
+  validateSessionId(id);
+  return withSessionLock(id, async () => {
+    const session = await readSession(id);
+    let write = true;
+    const result = await fn(session, {
+      skipWrite: () => {
+        write = false;
+      },
+    });
+    if (write) await writeSyncSession(session, getSessionsDir());
+    return result;
+  });
+}
+
+/**
+ * Update a single transaction (new or pending) within a session, under the session lock, and
+ * return the updated session.
+ *
+ * ALL the checking happens inside the lock, in `applyRowPatch` (`./row-patch.ts`), against the
+ * session this critical section just read: a finished session or an already-imported row is a
+ * 409, an unknown row a 404 (naming neither the rowId nor the sessionId), and the
+ * category policy / picker set / split rules are 400s. It then runs `composeRowUpdate`, the
+ * AUTHORITATIVE chokepoint for healing a stale `"Transfer : X"` label and demoting an
+ * approved row the patch made un-importable — every API caller, a direct `curl` included,
+ * reaches it here, before anything touches disk. Throwing skips the write.
+ */
+export async function updateTransaction(
+  sessionId: string,
+  rowId: string,
+  updates: RowUpdate
+): Promise<SyncSession> {
+  return mutateSession(sessionId, (session) => {
+    applyRowPatch(session, rowId, updates);
+    return session;
+  });
+}
+
+/** The removals a snapshot of the directory allows at `now`, and what the plan line says. */
+function planRemovals(
+  snapshot: SessionDirectory,
+  now: number,
+  days: number
+): { ids: string[]; strays: number; finishedDays: string[] } {
+  const entries = snapshot.entries.map((e) => ({ ...e.summary, fileId: e.fileId, entry: e }));
+  const { candidates, strays } = retentionCandidates(entries);
+  const due = candidates.filter((c) =>
+    isPastRetention(finishedAtMs(c.entry, c.entry.mtimeMs), now, days)
+  );
+  return {
+    ids: due.map((c) => c.fileId),
+    strays,
+    finishedDays: due
+      .map((c) => new Date(finishedAtMs(c.entry, c.entry.mtimeMs)).toISOString().slice(0, 10))
+      .sort(),
+  };
+}
+
+function sameSignature(a: SessionDirectorySignature, b: SessionDirectorySignature): boolean {
+  if (a.size !== b.size) return false;
+  for (const [name, stamp] of a) if (b.get(name) !== stamp) return false;
+  return true;
+}
+
+/**
+ * Remove the finished session files the retention rule allows (DECISIONS #125;
+ * `src/sync/session-retention.ts` has the rule). Returns the ids removed.
+ *
+ * - OPT-IN. The window comes from `YNAB_SYNC_SESSION_RETENTION_DAYS` at call time: unset or `0`
+ *   removes nothing, and a value that is not a whole number of days removes NOTHING, with a
+ *   warning.
+ * - One read of the directory proposes the removals, judging each file by its NAME (a file whose
+ *   id differs from its name is passed over, and counted once in a warning). Before anything is
+ *   removed, one line says how many and between which finish dates.
+ * - Each one is then decided AGAIN under its own session lock, against the directory as it is at
+ *   that moment (every rule: the account's newest, its three newest finished, the account id,
+ *   the window), and removed inside that same critical section: a lock must also hold the read.
+ *   The directory is re-read in full only when its signature (each file's inode, size and time)
+ *   changed. So a removal cannot race `mutateSession`: an edit queued behind it finds no file
+ *   (ENOENT, a 404) and never writes one back, and a session an edit changed meanwhile is judged
+ *   by what the edit left.
+ * - A file that cannot be read, or that a newer version wrote, is never removed.
+ * - One run at a time in the whole process. The log says how many were removed, never which: a
+ *   session id ends in a card's last digits.
+ *
+ * Only `scheduleSessionPrune` calls it in production, from the boot hook and after an import or
+ * a close. A GET route never does: a GET must never change anything
+ * (`session-prune-callers.test.ts` holds that).
+ */
+export async function pruneFinishedSessions(now: number = Date.now()): Promise<string[]> {
+  return sharedWriteLock('session-prune')(async () => {
+    const setting = parseRetentionDays(process.env[SESSION_RETENTION_ENV]);
+    if (setting.warning) logServer('warn', `[sessions] ${setting.warning}`);
+    const days = setting.days;
+    if (days === null) return [];
+
+    const dir = getSessionsDir();
+    let snapshot = await readSessionDirectory(dir);
+    const plan = planRemovals(snapshot, now, days);
+    if (plan.strays > 0) {
+      logServer(
+        'warn',
+        `[sessions] retention passes over ${plan.strays} session file(s) whose name does not ` +
+          'match the id inside them; they are left as they are'
+      );
+    }
+    if (plan.ids.length === 0) return [];
+    logServer(
+      'info',
+      `[sessions] retention is on (${SESSION_RETENTION_ENV}=${days}): removing ${plan.ids.length} ` +
+        `finished session(s) that finished between ${plan.finishedDays[0]} and ` +
+        `${plan.finishedDays[plan.finishedDays.length - 1]}`
+    );
+
+    const removed: string[] = [];
+    for (const id of plan.ids) {
+      if (!VALID_SESSION_ID.test(id)) continue; // a file name, but never joined to a path unchecked
+      try {
+        const gone = await withSessionLock(id, async () => {
+          // The lock holds the read: the directory as it is NOW decides.
+          if (!sameSignature(await sessionDirectorySignature(dir), snapshot.signature)) {
+            snapshot = await readSessionDirectory(dir);
+          }
+          if (!planRemovals(snapshot, now, days).ids.includes(id)) return false;
+          await removeSyncSessionFiles(id, dir);
+          // Keep the snapshot true without a full re-read: only this file left it.
+          snapshot.entries = snapshot.entries.filter((e) => e.fileId !== id);
+          snapshot.signature.delete(`${id}.json`);
+          return true;
+        });
+        if (gone) removed.push(id);
+      } catch (error) {
+        logServer('error', '[sessions] could not remove a finished session', { error });
+      }
+    }
+    if (removed.length > 0) {
+      logServer('info', `[sessions] removed ${removed.length} finished session(s)`);
+    }
+    return removed;
+  });
+}
+
+/** One prune at a time, and at most one more queued behind it, process-wide. */
+interface PruneSchedule {
+  running: Promise<void> | null;
+  again: boolean;
+  /** How many prune runs the scheduler has started (tests). */
+  runs: number;
+}
+const PRUNE_KEY = '__ynabSyncSessionPrune';
+function pruneSchedule(): PruneSchedule {
+  const g = globalThis as typeof globalThis & { [PRUNE_KEY]?: PruneSchedule };
+  g[PRUNE_KEY] ??= { running: null, again: false, runs: 0 };
+  return g[PRUNE_KEY];
+}
+
+/**
+ * Start a prune in the background and return at once: the boot hook and the import and close
+ * routes call this, so neither the server's start nor a response waits for it, and a failure is
+ * logged, never thrown. Calls that arrive while one runs fold into ONE more run after it (an
+ * import across several sessions finishes them one by one).
+ */
+export function scheduleSessionPrune(reason: 'boot' | 'import' | 'close'): void {
+  try {
+    const schedule = pruneSchedule();
+    if (schedule.running) {
+      schedule.again = true;
+      return;
+    }
+    schedule.running = (async () => {
+      try {
+        do {
+          schedule.again = false;
+          schedule.runs++;
+          try {
+            await pruneFinishedSessions();
+          } catch (error) {
+            logServer(
+              'error',
+              `[sessions] removing old finished sessions failed (after ${reason})`,
+              { error }
+            );
+          }
+        } while (schedule.again);
+      } finally {
+        schedule.running = null;
+      }
+    })();
+  } catch {
+    // Never into the caller: a prune is housekeeping.
+  }
+}
+
+/** Resolves when no scheduled prune is running (tests and the scenario suite). */
+export function whenSessionPruneSettled(): Promise<void> {
+  return pruneSchedule().running ?? Promise.resolve();
+}
+
+/** Tests only: how many prune runs the scheduler has started in this process. */
+export function __sessionPruneRunsForTests(): number {
+  return pruneSchedule().runs;
+}

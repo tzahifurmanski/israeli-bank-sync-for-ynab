@@ -1,0 +1,157 @@
+// @vitest-environment node
+import { routeRequest } from '@/lib/test-support/route-request';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+// Mock only the one edge this route calls out to — `startSyncJob` itself is covered
+// separately (sync-jobs.test.ts). This exercises the route's real validation
+// (`requireSameOrigin`, `accountIds` filtering, `parseSyncMonths`) end to end.
+const mocks = vi.hoisted(() => ({
+  startSyncJob: vi.fn(),
+}));
+vi.mock('@/lib/sync-jobs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/sync-jobs')>()),
+  startSyncJob: mocks.startSyncJob,
+}));
+
+import { POST } from './route';
+import { SyncAlreadyRunningError } from '@/lib/sync-jobs';
+
+function req(body?: unknown, headers?: Record<string, string>): Request {
+  return routeRequest('/api/sync', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+beforeEach(() => {
+  mocks.startSyncJob.mockReset();
+});
+
+describe('POST /api/sync', () => {
+  it('rejects a cross-site request before starting a job', async () => {
+    const res = await POST(req({ accountIds: ['a'] }, { 'sec-fetch-site': 'cross-site' }));
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'cross-origin request rejected' });
+    expect(mocks.startSyncJob).not.toHaveBeenCalled();
+  });
+
+  it('400s with the exact message when accountIds is missing', async () => {
+    const res = await POST(req({}));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'accountIds (non-empty string[]) is required' });
+  });
+
+  it('400s with the exact message when accountIds is an empty array', async () => {
+    const res = await POST(req({ accountIds: [] }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'accountIds (non-empty string[]) is required' });
+  });
+
+  it('400s with the exact message when accountIds contains only non-string entries', async () => {
+    const res = await POST(req({ accountIds: [123, null, true] }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'accountIds (non-empty string[]) is required' });
+  });
+
+  it('400s "Invalid JSON body" for an unparseable body, without starting a job or echoing the input', async () => {
+    const res = await POST(
+      routeRequest('/api/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: 'not json{{{',
+      })
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Invalid JSON body' });
+    expect(mocks.startSyncJob).not.toHaveBeenCalled();
+  });
+
+  it.each([['null'], ['[]'], ['"text"'], ['42']])(
+    '400s (not a 500) for a JSON body that is not an object: %s',
+    async (raw) => {
+      const res = await POST(
+        routeRequest('/api/sync', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: raw,
+        })
+      );
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'Request body must be a JSON object' });
+      expect(mocks.startSyncJob).not.toHaveBeenCalled();
+    }
+  );
+
+  it('400s with the exact message when months is out of range', async () => {
+    const res = await POST(req({ accountIds: ['a'], months: 13 }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'months must be an integer between 1 and 12' });
+  });
+
+  it('400s with the exact message when months is not an integer', async () => {
+    const res = await POST(req({ accountIds: ['a'], months: 2.5 }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'months must be an integer between 1 and 12' });
+  });
+
+  it('calls startSyncJob once with the string-filtered ids and parsed months, returning the jobId', async () => {
+    mocks.startSyncJob.mockResolvedValue({ jobId: 'job-1' });
+
+    const res = await POST(req({ accountIds: ['a', 'b', 42, null], months: 3 }));
+
+    expect(mocks.startSyncJob).toHaveBeenCalledTimes(1);
+    expect(mocks.startSyncJob).toHaveBeenCalledWith(['a', 'b'], { months: 3 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ jobId: 'job-1' });
+  });
+
+  it('omits months from the options when the client sends none', async () => {
+    mocks.startSyncJob.mockResolvedValue({ jobId: 'job-1' });
+
+    await POST(req({ accountIds: ['a'] }));
+
+    expect(mocks.startSyncJob).toHaveBeenCalledWith(['a'], { months: undefined });
+  });
+
+  it('returns the generic 500 — never the raw message, and never a "Session not found" 404 for a spawn ENOENT', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.startSyncJob.mockRejectedValue(new Error('spawn failed: ENOENT'));
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Failed to start sync' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it('returns the 500 fallback message for a non-Error throw', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.startSyncJob.mockRejectedValue('plain string failure');
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Failed to start sync' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it('409s with the running job id when a sync is already running — the runner attaches to it', async () => {
+    mocks.startSyncJob.mockRejectedValue(new SyncAlreadyRunningError('j-running'));
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'A sync is already running', jobId: 'j-running' });
+  });
+});

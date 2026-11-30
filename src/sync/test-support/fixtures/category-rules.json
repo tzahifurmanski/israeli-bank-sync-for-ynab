@@ -1,0 +1,75 @@
+{
+  "$schema": "../../../../config/category-rules.schema.json",
+  "rules": [
+    {
+      "pattern": "רולדין",
+      "categoryName": "Going out/Dining Out",
+      "note": "café/bakery chain — listed BEFORE the bakery rule so it lands on Dining Out, not Groceries"
+    },
+    { "pattern": "מסעדת דוגמה", "categoryName": "Going out/Dining Out", "note": "restaurant" },
+    {
+      "pattern": "בלונזרי",
+      "categoryName": "Going out/Dining Out",
+      "note": "café — BEFORE the bakery rule"
+    },
+    { "pattern": "טאבולה", "categoryName": "Going out/Dining Out", "note": "restaurant" },
+    { "pattern": "פינת השף", "categoryName": "Going out/Dining Out", "note": "restaurant" },
+    { "pattern": "ארומה", "categoryName": "Going out/Dining Out", "note": "café chain" },
+    {
+      "pattern": "בית קפה",
+      "categoryName": "Going out/Dining Out",
+      "note": "generic café descriptor (e.g. לימונית בית קפה ומאפה) — BEFORE the bakery rule"
+    },
+    {
+      "pattern": "מאפ(ה|יי?ה|יית)",
+      "categoryName": "🍎 Groceries",
+      "note": "bakeries incl. inflections (מאפה נאמן, מאפיית השקד, מאפיה) — kept AFTER the restaurant/café rules"
+    },
+    { "pattern": "אקשן טויס", "categoryName": "Variable Expenses", "note": "toy store" },
+    { "pattern": "ביג טויס", "categoryName": "Variable Expenses", "note": "toy store" },
+    { "pattern": "שילב", "categoryName": "Variable Expenses", "note": "children's clothing" },
+    {
+      "pattern": "חניו[ןנ]",
+      "categoryName": "Variable Expenses",
+      "note": "parking incl. inflections (חניון, חניוני, חניונים)"
+    },
+    {
+      "pattern": "חניי?ה",
+      "categoryName": "Variable Expenses",
+      "note": "parking (חניה, חנייה)"
+    },
+    {
+      "pattern": "ביי-מי",
+      "categoryName": "Variable Expenses",
+      "note": "gift vouchers (ביי-מי שוברי מתנה)"
+    },
+    {
+      "pattern": "IRON PEAK",
+      "categoryName": "🎓 Education/Learning",
+      "note": "gym/fitness (patterns are case-insensitive)"
+    },
+    {
+      "pattern": "(?<!\\p{L})פז(?!\\p{L})",
+      "categoryName": "🚗 Fuel",
+      "note": "gas station — letter-boundary lookarounds keep the 2-letter name from matching inside other words"
+    },
+    { "pattern": "סונול", "categoryName": "🚗 Fuel", "note": "gas station" },
+    {
+      "pattern": "(?<!\\p{L})דלק(?!\\p{L})",
+      "categoryName": "🚗 Fuel",
+      "note": "gas station — bounded so it does not match inside words like דלקת"
+    },
+    { "pattern": "דור אלון", "categoryName": "🚗 Fuel", "note": "gas station" },
+    {
+      "pattern": "תרופות",
+      "categoryName": "🩺 Medical",
+      "note": "medicine — BEFORE the drugstore rule, so a drugstore תרופות row lands on Medical, not Groceries"
+    },
+    {
+      "pattern": "דראגסטורס",
+      "categoryName": "🍎 Groceries",
+      "note": "drugstores default to general goods (medicine rows are caught by the תרופות rule above)"
+    },
+    { "pattern": "סופר פארם", "categoryName": "🍎 Groceries", "note": "drugstore" }
+  ]
+}

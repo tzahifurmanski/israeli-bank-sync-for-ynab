@@ -1,0 +1,24 @@
+# Runtime / generated data (gitignored; holds personal financial session fixtures)
+data/
+
+# Build output
+**/.next/
+**/.next-realsync/
+**/dist/
+**/*.tsbuildinfo
+# Written by `next build` / `next dev` on every run ("should not be edited"); Next 16 writes
+# double-quoted imports into it. ESLint ignores it too.
+web/next-env.d.ts
+
+# Per-developer tool caches (like .idea/ and .vscode/ in .gitignore)
+.serena/
+
+# Claude Code-managed sibling worktrees living under the main checkout — each is a
+# full second copy of the repo, so prettier descending into them fails format:check
+# for every branch the moment any worktree exists.
+.claude/worktrees/
+
+# Hand-written prose docs + CI config — maintained by hand (tables, alignment),
+# not Prettier-managed. Prettier owns CODE formatting; markdown/YAML stays as authored.
+*.md
+.github/

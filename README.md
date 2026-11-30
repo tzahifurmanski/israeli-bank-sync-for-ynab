@@ -1,0 +1,506 @@
+# Israeli Bank Sync for YNAB
+
+[![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
+[![Node.js >=22](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](package.json)
+[![CI](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/actions/workflows/ci.yml/badge.svg)](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/actions/workflows/ci.yml)
+
+**Bank and card transactions, reviewed by you before they reach your budget. Never by guesswork.**
+
+![A recording of the demo on invented data: Sync all fetches six demo accounts at once, the review screen suggests a category for most rows, a person picks one for a toy shop and approves rows, and the import writes 21 transactions to the demo's stand-in budget](docs/images/demo.gif)
+
+- **From your Israeli bank and card accounts to [YNAB](https://www.ynab.com).** It signs in to
+  Bank Hapoalim, Visa Cal, Isracard, Max and OneZero with your own credentials, and matches every
+  transaction against your budget before it offers anything as new.
+- **Deterministic, with no AI in the money path.** Payees and categories come from your YNAB
+  history, payee renames you taught it and rules you wrote. With no evidence, a row gets no
+  category.
+- **A person approves every row.** Nothing is written to YNAB until you approve it on the review
+  screen.
+- **Local only.** It runs on your own machine and listens on `127.0.0.1`, and your credentials
+  stay in 1Password. There is no hosted service. Real syncs run on macOS.
+- **Optional MCP servers for AI agents.** An agent can fetch bank transactions, read or write
+  your budget, and propose a payee, a category and a memo on rows waiting for review. The app
+  does not need them ([For AI agents](#for-ai-agents)).
+
+## Try it in four commands
+
+No bank, no YNAB account and no 1Password needed. Clone the repository, then install and start
+the demo:
+
+```bash
+git clone https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab.git
+cd israeli-bank-sync-for-ynab
+npm install
+npm run demo
+```
+
+The demo's launcher, server and sync worker refuse any connection off your machine
+([the demo](#the-demo) has the details). `npm install` downloads no browser: the Chrome that real
+bank sign-ins use is a separate, one-time step ([Real setup](#real-setup)).
+
+The first `npm run demo` builds the web app once. Timed on an Apple M4 Max on a fast connection,
+`npm install` took about 7 seconds from an empty npm cache and the first `npm run demo` was
+ready after 15 seconds. Later starts take about a second. Expect longer on a slower machine or
+connection.
+
+## Contents
+
+- [Why this exists](#why-this-exists)
+- [What it does](#what-it-does)
+- [The demo](#the-demo)
+- [Real setup](#real-setup)
+- [Related projects](#related-projects)
+- [For AI agents](#for-ai-agents)
+- [How it is built](#how-it-is-built)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+- [Disclaimer](#disclaimer)
+- [Licence](#licence)
+
+## Why this exists
+
+YNAB's own bank import (Direct Import) covers banks in the US and Europe, not Israeli banks
+and card companies. Getting their transactions in means signing in to each provider's website
+or app interface with your own credentials, which the open-source
+[israeli-bank-scrapers](https://github.com/eshaham/israeli-bank-scrapers) library does. Tools
+built on it export the transactions automatically. This one stops before your budget: every
+row is matched against what YNAB already holds, payees and categories are suggested
+deterministically (your YNAB history, payee renames you taught it, rules you wrote), there is
+no AI in the money path, and nothing is imported until a person approves it.
+
+## What it does
+
+- **Matches before it creates.** Each bank row is matched against the budget, strongest evidence
+  first: the import id, the app's record of earlier reconciliations, date and amount, pending
+  and scheduled transactions, and transfer placeholders. Only a row that matches nothing is
+  offered as new, so syncing the same month again does not offer what YNAB already holds.
+- **Updates pending transactions.** A matching YNAB transaction that is still uncleared, such
+  as one you entered by hand, is updated instead of duplicated: it takes the bank's date and
+  amount and keeps your memo (a split keeps its own lines).
+- **Transfers and splits.** Make a row a transfer to another YNAB account, or split it across
+  categories. Provider rules can mark transfers and card payments for you.
+- **Suggests, never decides.** A category comes from a payee rename the app learned from you,
+  then from the payee's history in YNAB (money in and money out kept apart), then from your own
+  category rules. With no evidence, a row gets no category, and a row without one cannot be
+  approved. `Inflow: Ready to Assign` is never put on an expense, and hidden categories are
+  never offered.
+- **Learns as you review.** Renaming a payee is remembered for later syncs. Approving a row
+  fills its category into the same merchant's uncategorized rows in the review, with an undo;
+  those rows still wait for your approval.
+- **Ignore is remembered.** An ignored row is not offered again until you Un-ignore it.
+- **Rules you own.** Provider rules, category rules and learned payee renames are local JSON
+  files, validated against a schema; a broken file is named with the line or path and what to
+  change.
+
+### Supported providers
+
+| Provider | Sign-in | Notes |
+|---|---|---|
+| Bank Hapoalim | A visible browser window | The bank texts a code the first time you sign in from a new device; you type it in that window |
+| Visa Cal | Headless browser | A rejected or unfinished sign-in is tried once more when the last sign-in with that login worked |
+| Isracard | A visible browser window | The login page can ask you to tick "verify you are human". Isracard blocks automation by IP address for days after too many sign-ins, so keep lookbacks short |
+| Max | Headless browser | Not yet run against a real account on the current scraper library version |
+| OneZero | No browser: the bank's API | The first sign-in needs a code read out in a phone call; after that the app reuses a long-lived token. Needs the OneZero app's client certificate in a local file (below). OneZero keeps one phone sign-in per account, so a token refresh signs the OneZero phone app out |
+| Amex | A visible browser window, as for Isracard | Runs on Isracard's platform, so it shares Isracard's "verify you are human" check, its IP block and its pause between sign-ins. Never run against a real account |
+
+**Not supported.** The scraper library also knows Bank Leumi, Discount Bank, Mercantile Bank, Mizrahi-Tefahot, Bank Otsar Ha-Hayal, First International Bank, Union Bank, Bank Massad, Bank Yahav, Behatsdaa and Beyahad Bishvilha, but the app does not sync them: nothing in it was built or tested for them. An account mapped to one of them is a configuration error, named on the dashboard and on the sync screen. The optional [MCP server](mcp-servers/israeli-banks/README.md) calls the library directly and can fetch from any of them.
+
+The lookback is 1 to 12 months. Each bank syncs at the same time as the others, with a pause
+between two sign-ins to the same bank, and cards that share one login are fetched with one
+sign-in. A change on a bank's website can break its provider until the library or this
+project's patch to it catches up ([docs/STATUS.md](docs/STATUS.md) lists every known limit).
+
+## The demo
+
+`npm run demo` runs the real app on invented data: six demo accounts, demo banks and a
+stand-in YNAB on your machine. Sync, review and import all work, and the import goes to the
+stand-in. The first run builds the web app once before it starts. It opens
+http://localhost:3151 (or a free port when that one is taken), a banner on every page says the
+data is invented, and Ctrl-C stops it and removes its temporary files.
+`npm run demo -- --help` lists the options.
+
+While it runs, a network guard in its launcher, server and sync worker refuses a connection,
+lookup or datagram to anything off this machine. The guard is a backstop inside those three
+processes, not a sandbox: a child process they start (the one-time `npm run build` of a first
+run, `ps`, the browser opener, the esbuild binary that transforms TypeScript) runs without it
+([SECURITY.md](SECURITY.md), [decision 129](docs/decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md)).
+`git clone` and `npm install` use the network as usual.
+
+![The review screen: twenty-two invented transactions from six demo accounts, most with a suggested category and where it came from (history or a rule), and two rows that still need a category](docs/images/demo-review.png)
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/demo-dashboard.png" alt="The dashboard: six demo accounts, each with the number of transactions waiting for review"></td>
+    <td width="33%"><img src="docs/images/demo-sync.png" alt="A sync in progress: five accounts done, and the second Max sign-in waiting out a 6-second pause, counted down on screen"></td>
+    <td width="33%"><img src="docs/images/demo-import.png" alt="The import dialog: 19 new transactions to create, 2 pending updates and 1 skipped, across 6 accounts"></td>
+  </tr>
+  <tr>
+    <td>The dashboard: what each account is waiting for</td>
+    <td>Sync all: every bank at once, with each pause counted down</td>
+    <td>Import: only the approved rows, summed up before anything is written</td>
+  </tr>
+</table>
+
+The recording and the screenshots are the demo, on invented data. `scripts/demo-recording.ts`
+and `scripts/demo-screenshots.ts` regenerate them from a running demo.
+
+## Real setup
+
+### Prerequisites
+
+- **Platforms.** macOS is the supported platform for real syncs: it is where they have run.
+  Linux runs the demo and the test suites, and the launcher opens the browser with `xdg-open`
+  there, but no real bank sync has been tried on Linux. Windows is not supported: the server
+  stops a sync by signalling a process group, which only POSIX systems have. CI runs the unit
+  suites on macOS and Linux, and the build and end-to-end suite on Linux.
+- **Node.js 22 or later** (`engines` in `package.json`). CI tests only Node 26, the version in
+  `.nvmrc`.
+- **1Password and its CLI (`op`), for every real sync.** 1Password is the app's only credential
+  store: your bank logins and YNAB token live in one 1Password note, so a real sync needs a
+  1Password account, the desktop app and the CLI, signed in. Turn on the desktop app's CLI
+  integration for a biometric prompt. `npm run demo` needs none of this: no 1Password, no bank
+  and no YNAB account.
+- **A YNAB account** and a personal access token.
+- **The Chrome build Puppeteer pins**, for the bank sign-ins. `npm install` does not download it
+  (`.puppeteerrc.cjs` sets `skipDownload`) and the demo does not need it. Before a first real
+  sync, run `npx puppeteer browsers install chrome` once: naming the browser installs the pinned
+  build even with that setting. A sync that finds no Chrome stops with this command in its
+  message. `npm run doctor` then checks that it starts: an install that exits without error can
+  still leave a broken browser ([why](docs/patches/israeli-bank-scrapers-enddate.md)).
+
+### Set up
+
+1. **Install and build:** `npm install`, then `npm run build`.
+2. **Map your accounts:** `cp config/accounts.example.json config/accounts.json`, then fill in
+   each YNAB account id ([where to find it](#find-your-ynab-account-ids)) and name, its
+   `provider`, and, when one login returns several cards, `providerAccountNumber` (the worker
+   never guesses a card). Provider rules and category rules are optional:
+   `config/provider-rules.example.json` and `config/category-rules.example.json` are templates
+   to copy to the same name without `.example`. Every live file is gitignored.
+3. **Store the credentials (first time):** the app reads one 1Password secure note at start, and
+   `npm run setup:credentials` builds it from 1Password items you create first. In one vault
+   (`YNAB-Automation` unless you set `YNAB_SYNC_OP_VAULT`), create one item per bank or card
+   login with the fields in the table below, and one item named `ynab_api_token` with your YNAB
+   token in its `password` field. Then run `npm run setup:credentials`. For each account in
+   `config/accounts.json` it reads that login's item, writes the note `YNAB-Sync-Credentials`
+   (or the name in `YNAB_SYNC_OP_ITEM`) into the same vault, and reads it back to check it. It
+   prints item and field names, never a value. When an account is added or a password changes
+   outside the app, run `npm run setup:credentials -- --force` to rebuild the note (it keeps
+   what only the note holds, such as the OneZero phone number). Keep the per-provider items:
+   the script and the MCP servers read them.
+4. **OneZero only:** put the OneZero Android app's client certificate and key, as one PEM file,
+   at `config/onezero-client.pem`. This repository does not ship them
+   ([how](docs/reference/setup-and-integrations.md#onezero-client-certificate)).
+5. **Check:** `npm run doctor` prints one line per thing a real sync needs (Node, the install
+   and its patch, Chrome, each file in `config/`, the OneZero certificate when you map a OneZero
+   account, port 3141, the web build, and 1Password with the note), each ok, warning or problem
+   with what to do, and exits 1 when something is a problem. It changes nothing and never signs
+   in to a bank or to YNAB. Its 1Password check lists the vault's item titles, never an item's
+   content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
+6. **Run:** `npm run app`. It builds the web app when the build is stale, starts it on
+   http://localhost:3141, and opens your browser. 1Password asks once, at start.
+
+Then: Dashboard → Sync → Review → Import. New transactions arrive in YNAB cleared and
+unapproved, for a last look there.
+
+<details>
+<summary>Credential items, default names and environment variables</summary>
+
+A mapping in `config/accounts.json` names its 1Password item with `itemName`. Without one, the
+code uses the default below. Several accounts on one provider need one item each, with
+`itemName` set on each mapping (for example `Isracard-Alex` and `Isracard-Sam`).
+
+| Bank | `provider` key | Default item name | Required fields |
+|---|---|---|---|
+| Bank Hapoalim | `hapoalim` | `Hapoalim` | `userCode`, `password` |
+| Visa Cal | `visaCal` | `CAL` | `username`, `password` |
+| Max | `max` | `Max` | `username`, `password` |
+| Isracard | `isracard` | `Isracard` | `id`, `card6Digits`, `password` |
+| OneZero | `oneZero` | `OneZero` | `email`, `password`, `otpLongTermToken` |
+| Amex | `amex` | `Amex` | `id`, `card6Digits`, `password` |
+| YNAB | (none) | `ynab_api_token` | `password` (the API token) |
+
+| Setting | Applies to | Code default |
+|---|---|---|
+| `YNAB_SYNC_OP_VAULT` | the app and the migration script | `YNAB-Automation` |
+| `YNAB_SYNC_OP_ITEM` | the app and the migration script | `YNAB-Sync-Credentials` |
+| `ISRAELI_BANKS_VAULT` | the `israeli-banks` MCP server | `Finance` |
+| `ISRAELI_BANKS_VAULT` | `scripts/fetch-hapoalim.ts`, `scripts/onezero-get-token.ts` | `YNAB-Automation` |
+| `YNAB_TOKEN_REF` | the `ynab` MCP server | `op://YNAB-Automation/ynab_api_token/password` |
+| `YNAB_MCP_ALLOW_WRITES` | the `ynab` MCP server | unset (read-only); `1` = its two writing tools are on |
+| `YNAB_MCP_READ_ONLY` | the `ynab` MCP server | unset; `1` = read-only even with `YNAB_MCP_ALLOW_WRITES=1` |
+| `YNAB_SYNC_APP_URL` | the `review` MCP server | `http://127.0.0.1:3141` (loopback only) |
+| `YNAB_SYNC_SESSION_RETENTION_DAYS` | the app | unset (keep every session) |
+
+Every other setting is in [setup-and-integrations.md](docs/reference/setup-and-integrations.md).
+
+</details>
+
+### Find your YNAB account ids
+
+Each mapping in `config/accounts.json` names its YNAB account by id (`ynabAccountId`: lowercase
+hex in UUID shape). Two ways to find it:
+
+- **In YNAB's web app:** open the account. The address is
+  `https://app.ynab.com/<budget id>/accounts/<account id>`, and its last part is the account id.
+- **From this app, once the credentials note is in place:** `npm run setup:credentials` reads
+  only each mapping's `provider` and `itemName`, so the ids can be filled in after it. Start
+  `npm run app` and open http://localhost:3141/api/ynab/accounts in the browser it opened: it
+  lists each open account of the budget (`YNAB_BUDGET_ID`, else your last-used budget) with its
+  `id` and `name`. The `transferPayeeId` beside them is not needed here.
+
+`ynabAccountName` is a label for you: the app does not match it against YNAB.
+
+### Where your data lives
+
+Everything the app stores is a file in the checkout you run it from, and git ignores all of it.
+
+| Path | What it holds |
+|---|---|
+| `config/accounts.json`, `config/provider-rules.json`, `config/category-rules.json` | Your configuration |
+| `config/payee-aliases.json` | Payee renames the app learned from your reviews |
+| `config/onezero-client.pem` | The OneZero client certificate, if you use OneZero |
+| `data/sessions/` | One review session per account per sync, with the bank rows in plain text |
+| `data/sync-decisions.json` | The ledger: rows already reconciled, and rows you ignored |
+| `data/logs/` | `ynab-sync.log`, rotated, credentials redacted, readable only by you |
+| `data/sync-timings/` | A timing report per sync |
+| `config/backups/`, `data/backups/` | Daily snapshots of the ledger and the learned renames |
+
+Session files are kept until you set `YNAB_SYNC_SESSION_RETENTION_DAYS` (for example `90`); then
+a finished session is removed that many days after it finished, except each account's newest
+ones. Back up the ledger and the
+learned renames yourself: they cannot be rebuilt from YNAB. Your bank and YNAB credentials
+are not among these files: they stay in 1Password and in the app's memory.
+
+### Updating
+
+1. Stop the running app: Ctrl-C in the terminal where `npm run app` runs.
+2. `git pull`
+3. `npm install`. When the pull changed a file in `patches/`, run
+   `rm -rf node_modules/israeli-bank-scrapers && npm install` instead: a plain `npm install`
+   keeps the old patch.
+4. `npm run app -- --build`
+
+The launcher helps when a step is missed. If the app is still running, `npm run app` says it is
+out of date (it was built from another commit, and the pull changed the app's code) and what to
+run, then opens the browser on the old app; it never stops it for you. Edits you made after the
+build without committing them are not detected while the commit is the same. Before it builds,
+it says when `node_modules` does not match `package-lock.json` or lacks a patch, and when your
+Node is older than `engines` asks. It never runs `npm install` itself.
+
+## Related projects
+
+Two well-known open-source projects build on the same
+[israeli-bank-scrapers](https://github.com/eshaham/israeli-bank-scrapers) library. As their
+READMEs describe them (November 2026):
+
+| | This project | [Caspion](https://github.com/brafdlog/caspion) | [moneyman](https://github.com/daniel-hauser/moneyman) |
+|---|---|---|---|
+| Sends transactions to | YNAB | Google Sheets, YNAB, Excel (CSV) or a JSON file | YNAB, Actual Budget, Google Sheets, Buxfer, Azure Data Explorer, PostgreSQL, Telegram, a web address, local JSON files |
+| How it runs | A local web app; you start each sync | A desktop app, with a command-line mode for scheduled runs | On a schedule in GitHub Actions, or in a self-hosted Docker container |
+| A person approves each row before it is written | Yes, on the review screen | Not described in its README | Not described in its README |
+
+If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
+another budgeting app, one of those fits better.
+
+## For AI agents
+
+[llms.txt](llms.txt) is a short map of the project for an agent, and [AGENTS.md](AGENTS.md) the
+rule set for a coding agent changing it. [docs/openapi.yaml](docs/openapi.yaml) describes the
+running app's HTTP routes (OpenAPI 3.1; loopback and same-origin only, no authentication).
+`npm run demo -- --no-open` is a sandbox an agent can drive end to end without touching a bank
+or a budget, and [docs/agents.md](docs/agents.md) walks through it with the review agent.
+
+Three optional MCP servers run from this clone after `npm run build`. They are not published as
+npm packages or listed in an MCP registry.
+
+| Server (the name it reports) | What it does | What it needs |
+|---|---|---|
+| `israeli-banks` (`israeli-bank-sync-banks`) | Fetches one bank's or card company's transactions. Every call is a real sign-in | `op` signed in; one 1Password item per provider, in `ISRAELI_BANKS_VAULT` |
+| `ynab` (`israeli-bank-sync-ynab`) | Reads the YNAB budget. Two tools write to it with no review step; they are off unless `YNAB_MCP_ALLOW_WRITES=1` | `op` signed in; the YNAB token at `YNAB_TOKEN_REF` |
+| `review` (`israeli-bank-sync-review`) | Proposes a payee, a category and a memo on rows waiting for review. Cannot approve, import, close or sync | The running app on this machine (`YNAB_SYNC_APP_URL`); no credentials |
+
+The YNAB server is read-only unless its entry sets `YNAB_MCP_ALLOW_WRITES=1`. Every snippet
+below also sets `YNAB_MCP_READ_ONLY=1`, which keeps writes off even then, because each one gives
+the same agent the review server. The review server hands the agent bank descriptions and memos,
+which other people wrote: treat them as prompt injection, and do not give the same agent the YNAB
+server with writes on, or a shell. The app's routes accept any program on this machine, so an
+agent with a shell can do whatever you can there; [docs/agents.md](docs/agents.md#limit-the-review-agents-tools)
+shows how to give a Claude Code session or Claude Desktop only the review tools, and how to
+check it. Each
+server's README lists its tools and safety notes:
+[banks](mcp-servers/israeli-banks/README.md), [YNAB](mcp-servers/ynab/README.md),
+[review](mcp-servers/review/README.md). Restart the client's MCP connection after a rebuild.
+
+<details>
+<summary>Claude Code</summary>
+
+Copy [`.mcp.json.example`](.mcp.json.example) to `.mcp.json` (gitignored) and start Claude Code
+from the repository root. It asks you to approve a project's servers before it starts them.
+
+```json
+{
+  "mcpServers": {
+    "israeli-banks": {
+      "command": "node",
+      "args": ["mcp-servers/israeli-banks/dist/index.js"],
+      "env": {
+        "ISRAELI_BANKS_VAULT": "YNAB-Automation"
+      }
+    },
+    "ynab": {
+      "command": "node",
+      "args": ["mcp-servers/ynab/dist/index.js"],
+      "env": {
+        "YNAB_TOKEN_REF": "op://YNAB-Automation/ynab_api_token/password",
+        "YNAB_MCP_READ_ONLY": "1"
+      }
+    },
+    "review": {
+      "command": "node",
+      "args": ["mcp-servers/review/dist/index.js"],
+      "env": {
+        "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141"
+      }
+    }
+  }
+}
+```
+
+A project's servers stay "pending approval" until you approve them in `claude`. The bank vault is
+set because its code default differs between the pieces (the table above). Claude Code reads
+servers from `.mcp.json` and from what `claude mcp add` registers, not from a `settings.json`.
+
+</details>
+
+The same servers for `claude mcp add`, Cursor, Codex CLI and VS Code are in
+[docs/agents.md](docs/agents.md#configuration-per-client).
+
+## How it is built
+
+```mermaid
+flowchart LR
+    browser["Browser<br/>(dashboard, sync, review)"]
+    op[("1Password")]
+    banks[("Banks and card companies")]
+    ynab[("YNAB API")]
+
+    subgraph machine ["Your machine"]
+        server["Next.js server<br/>127.0.0.1 only"]
+        worker["Sync worker<br/>one process per sync"]
+        files[("config/ and data/<br/>local files")]
+    end
+
+    browser <-->|"same-origin HTTP"| server
+    server -->|"one read at start,<br/>write-back on change"| op
+    server -->|"spawns; credentials on stdin"| worker
+    worker -->|"progress on stdout"| server
+    worker -->|"signs in, fetches"| banks
+    worker -->|"reads history"| ynab
+    server -->|"imports approved rows"| ynab
+    server -.->|"OneZero token refresh"| banks
+    worker --> files
+    server --> files
+```
+
+The server never starts a browser: every bank fetch happens in the worker it spawns for a sync
+(the server's only call to a bank is OneZero's token refresh), and the import is the only step
+that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Engineering notes
+
+- **Tests.** Thousands of automated tests in five suites: `src/` (the sync core, credentials,
+  launchers, demo and the guards; Jest), the web app, including a scenario suite that runs the
+  real worker, session files and routes together (Vitest), and each of the three MCP servers
+  (Jest). A Playwright suite drives the screens end to end, and its demo walk runs the real
+  import against the stand-in YNAB.
+- **Coverage gates that only go up.** Each suite's thresholds sit one point below what it
+  measures and never go down; line coverage is at least 96% in every suite. CI fails when a
+  threshold falls more than 2 points behind what the suite measures, so the gates keep rising
+  with the code.
+- **Guards for the rules.** Guard tests hold the docs, the workflows and the security rules to
+  the code: every route handler opens with the same-origin check, every command that starts
+  the server binds it to loopback, every relative link in the docs resolves, and this README's
+  images and `npm run` commands exist.
+- **Decisions are written down.** More than a hundred decision records, each with its context,
+  the decision and what follows from it: [docs/DECISIONS.md](docs/DECISIONS.md). The
+  engineering lessons from incidents: [docs/LESSONS.md](docs/LESSONS.md).
+- **Built with AI agents, approved by a person.** Coding agents write most changes; the
+  maintainer scopes the work and approves every merge, and every change passes the same tests,
+  CI and review: [docs/process.md](docs/process.md). The history before the first public commit,
+  and its pull requests and tracker, are private, so older decision records cite pull requests
+  and tickets you cannot open.
+- **CI never reaches a bank or a budget.** It runs a secret scan, lint, format and type checks,
+  every test with coverage, the tests again in UTC and again on macOS, a build, a start-up
+  check of the MCP servers and the end-to-end suite.
+
+## Security
+
+- The server listens on `127.0.0.1` only, checks every request's `Host` header, and refuses
+  requests from other sites (a link that only opens a page is let through).
+- Credentials live in one 1Password note that the app reads once at start and keeps in memory.
+  No route returns one, the sync worker gets them on standard input, and logs are redacted.
+- Nothing reaches YNAB until you approve it on the review screen. The optional YNAB MCP server,
+  whose two writing tools skip that screen, is read-only unless you set
+  `YNAB_MCP_ALLOW_WRITES=1`.
+- `npm audit` reports known advisories in the scraping dependency chain. Each one is assessed
+  and recorded in
+  [decision 120](docs/decisions/0120-accept-the-advisories-that-only-an-upstream-release-clears.md)
+  and summarised in [SECURITY.md](SECURITY.md).
+- Next.js telemetry is switched off in `npm run app` and `npm run demo`.
+- Session files under `data/sessions/` hold bank rows in plain text, and any program running as
+  you can reach the local server.
+- The threat model, the known limits and how to report a vulnerability privately:
+  [SECURITY.md](SECURITY.md).
+
+## Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| You are not sure what is missing, before a first sync or after a change | Run `npm run doctor`. It checks what a real sync needs on this machine, one line each, ok, warning or problem with what to do, and changes nothing. `npm run doctor -- --no-op` skips the one check that can bring up a 1Password prompt. |
+| A blocking credentials screen at start | The 1Password prompt was missed or 1Password is locked. Unlock it and click **Unlock 1Password & Retry**; no restart needed. |
+| "config/accounts.json cannot be used", a sync showing **Configuration error**, or a file listed as **Invalid** | A file in `config/` is not valid JSON, breaks its schema, or names no or the wrong `providerAccountNumber`. The message names the file, the line or path, and what to change, and never shows your values. A rules file listed as **Not present** only means no rules. |
+| OneZero fails with "OneZero client certificate is not set up: …" | The certificate file is missing or unusable; the message names the problem and the path it expected. Nothing was sent to OneZero. See [OneZero client certificate](docs/reference/setup-and-integrations.md#onezero-client-certificate). |
+| OneZero fails with a **Refresh token** button | OneZero no longer accepts the saved token. Click it: a phone call reads you a code, and the new token is saved to the 1Password note. It signs the OneZero phone app out. |
+| Isracard fails with HTTP 429 "Block Automation" | Isracard's block is by IP address and lasts days; waiting is the only fix. Keep lookbacks short and syncs far apart. |
+| The app was restarted during a sync | A running sync's progress lives in memory. Sync again: matching makes it safe. |
+| A sync failed and you want to know why | Read `data/logs/ynab-sync.log`: each line has a time, `server` or `worker`, and the sync's job id. Older lines are in `ynab-sync.log.1` to `.4`. |
+
+The `YNAB_SYNC_` environment variables, the `YNAB-Sync-Credentials` note and the `ynab-sync.log` file keep the project's earlier name on purpose, so that an existing setup keeps working.
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) lists the checks to run
+(`npm run lint`, `npm run typecheck`, `npm run format:check`, `npm test`) and the terms a
+contribution is under, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) applies. `npm run dev:web`
+starts the web app with a simulated sync for development. [docs/README.md](docs/README.md) maps
+every other document, and [docs/STATUS.md](docs/STATUS.md) says what works and what is planned.
+
+## Disclaimer
+
+This is an independent personal project. We are not affiliated, associated, or in any way officially connected with YNAB or any of its subsidiaries or affiliates. The official YNAB website can be found at https://www.ynab.com. The names YNAB and You Need A Budget, as well as related names, tradenames, marks, trademarks, emblems, and images are registered trademarks of YNAB. Nor is the project affiliated with, endorsed by or supported by any bank or card company named here: their names, like YNAB's, are used only to say what it works with.
+
+- **Your own accounts, at your own risk.** Use it only with your own accounts and your own credentials, on your own machine.
+- **Banks may object.** Automated sign-in may conflict with a bank's or card company's terms of use, and it can get your account or your IP address blocked or locked, sometimes for days. Check the terms that apply to you.
+- **Check what you import.** The software can be wrong: it may offer a wrong or duplicate transaction, or miss one. Nothing is imported until you approve it, and you are responsible for reviewing what you import.
+- **Your data is yours to protect.** Everything it stores stays on your machine ([Where your data lives](#where-your-data-lives)), and session files hold bank rows in plain text. Keeping that machine and those files safe is up to you.
+- **Not a financial service.** It is a tool for your own budget, not a financial service, and nothing in it is financial advice.
+- **You supply the OneZero certificate.** This repository does not ship the OneZero client certificate. If you use OneZero, you supply it, and you are responsible for having the right to use it.
+- **No warranty, no liability.** It is provided as is, without any warranty, and to the extent the law allows, its authors and distributors are not liable for any loss or damage from using it. Sections 15 and 16 of the [licence](LICENSE) say this in full.
+
+This section is a plain-language summary, not legal advice.
+
+## Licence
+
+Copyright (C) 2026 Tzahi Furmanski
+
+Israeli Bank Sync for YNAB is free software under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). [LICENSE](LICENSE) holds the full text, [NOTICE](NOTICE) the short notice, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) the third-party code and fonts that keep their own licences.
+
+### Commercial licensing
+
+The project is licensed AGPL-3.0-only, and the AGPL allows commercial use. Its condition is that whoever distributes a copy, or lets people use a modified copy over a network, makes its complete source code available under the same licence. Using the project on other terms, for example inside a closed-source product or in a hosted service whose source you do not publish, needs a separate licence from the copyright holder. To ask for one, start a thread in the repository's [Discussions](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/discussions) or reach the maintainer through their [GitHub profile](https://github.com/tzahifurmanski).
+
+### Name
+
+The licence covers the code, not the project's name. A fork or a product built on this code should use a different name, and must not suggest that this project or its maintainer endorses it.

@@ -1,0 +1,14 @@
+{
+  "decision": 120,
+  "recorded": "2026-11-27",
+  "advisories": [
+    { "id": "GHSA-c475-qrg2-pj4r", "severity": "high", "packages": ["basic-ftp"] },
+    { "id": "GHSA-5pm8-86m8-9m6r", "severity": "moderate", "packages": ["basic-ftp"] },
+    { "id": "GHSA-r4jh-29pc-gfqr", "severity": "moderate", "packages": ["basic-ftp"] },
+    { "id": "GHSA-jmr9-qjv8-65gv", "severity": "high", "packages": ["extract-zip"] },
+    { "id": "GHSA-7pqw-9j4j-h8q3", "severity": "high", "packages": ["extract-zip"] },
+    { "id": "GHSA-mrhx-c7xc-m3w5", "severity": "high", "packages": ["zod"] },
+    { "id": "GHSA-3g3m-2fjr-6pw4", "severity": "moderate", "packages": ["glob"] },
+    { "id": "GHSA-g3hv-75wg-m249", "severity": "moderate", "packages": ["minimatch"] }
+  ]
+}

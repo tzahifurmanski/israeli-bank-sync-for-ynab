@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/tzahifurmanski/israeli-bank-sync-for-ynab/main/config/accounts.schema.json",
+  "title": "Israeli Bank Sync for YNAB: Account Mapping",
+  "description": "Maps YNAB accounts to Israeli bank/credit card providers for transaction syncing",
+  "type": "object",
+  "required": ["mappings"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference"
+    },
+    "mappings": {
+      "type": "array",
+      "description": "List of account mappings",
+      "items": {
+        "$ref": "#/definitions/AccountMapping"
+      },
+      "minItems": 1
+    },
+    "budgetName": {
+      "type": "string",
+      "description": "YNAB budget name shown in the dashboard header (optional; the API falls back to a default if omitted)",
+      "minLength": 1
+    }
+  },
+  "definitions": {
+    "AccountMapping": {
+      "type": "object",
+      "description": "Maps a single YNAB account to an Israeli bank provider",
+      "required": ["ynabAccountId", "ynabAccountName", "provider"],
+      "properties": {
+        "ynabAccountId": {
+          "type": "string",
+          "description": "YNAB account UUID (from ynab_get_accounts tool) — lowercase hex in UUID shape (e.g. 00000000-0000-0000-0000-000000000000); a placeholder must use hex digits too, not letters like x/y/z",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "ynabAccountName": {
+          "type": "string",
+          "description": "Human-readable YNAB account name (for reference only)",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "description": "The provider the app syncs this account from. Only these six: the scraper library knows more banks, but the app does not sync them (see the README's \"Not supported\").",
+          "enum": ["hapoalim", "oneZero", "max", "visaCal", "isracard", "amex"]
+        },
+        "itemName": {
+          "type": "string",
+          "description": "Custom 1Password item name. Use when you have multiple accounts for the same provider (e.g., 'Isracard-Sam'). If omitted, uses the default item name for the provider.",
+          "minLength": 1
+        },
+        "providerAccountNumber": {
+          "type": "string",
+          "description": "Account number from the provider (used to match when provider returns multiple accounts)",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "description": "Who owns this account (any name, e.g. \"Shared\" or a first name); drives the dashboard owner pill. Optional: defaults to 'Shared' in the view-model.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "kind": {
+          "type": "string",
+          "description": "Account kind for dashboard bank/card grouping. Optional — derived from provider if omitted (bank for hapoalim/oneZero, else card).",
+          "enum": ["bank", "card"]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

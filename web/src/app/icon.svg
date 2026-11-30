@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Two arrows exchanging rows between two lists">
+  <rect width="32" height="32" rx="7" fill="#4b3fa8"/>
+  <path d="M8 11h13m0 0-3.5-3.5M21 11l-3.5 3.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M24 21H11m0 0 3.5-3.5M11 21l3.5 3.5" fill="none" stroke="#f2c14e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

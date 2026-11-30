@@ -1,0 +1,27 @@
+# 79. Wait out a Cloudflare challenge, and run Isracard in a visible browser
+
+- **Status:** Active
+- **Date:** 2026-10-16
+- **Area:** Providers and patches
+- **Amends:** [#21](0021-run-hapoalim-sync-in-app-with-a-visible-browser.md), [#54](0054-treat-a-refused-login-page-as-blocked-all-failed-sync-is-a-failure.md)
+
+**Context.** On 2026-10-16 every Isracard card failed with "Blocked or rate-limited" while Cal, Hapoalim and Max synced in the same job. The password was fine, and no Isracard login had run since the four successful ones on 2026-10-10. Isracard has put a Cloudflare bot challenge in front of `digital.isracard.co.il/personalarea/Login` (upstream eshaham/israeli-bank-scrapers issue #1181, open since 2026-09-28, with mask-only PRs #1199 and #1186 unmerged). The challenge page's first response is a 403 with the header `cf-mitigated: challenge`; Cloudflare reloads the page once the check clears, by itself or after the user ticks "verify you are human". The library's `navigateTo` (6.7.1, `base-scraper-with-browser.js`) checks `response.ok()` the moment `goto` resolves and throws `Failed to navigate to url …, status code: 403`, so the browser closed before either could happen. The owner saw exactly that: with `ISRAELI_BANKS_SHOW_BROWSER=true` the window opened on the checkbox and closed at once. Probes with the worker's own puppeteer stack showed the challenge is a per-request score, not a fingerprint rule: the same configuration got 200 in one run and a challenge in the next, headless never cleared a challenge in 60 s, and all three upstream masks were challenged too. The 2026-10-05 403 recorded in #54 fits the upstream timeline and was most likely this challenge, not a seven-login block.
+
+**Decision.** Two parts, one PR.
+1. Patch hunk 6 (`patches/israeli-bank-scrapers+6.7.1.patch`, per #61): `navigateTo` no longer fails on a non-ok response whose `cf-mitigated` header is `challenge`. A new `waitForCloudflareChallenge` waits for the reload(s) with `page.waitForNavigation` until the scraper's `timeout` (120 s when unset) and hands the last response to the existing status check, so a hard 403 after the challenge still fails with the original text, and a challenge that never clears fails with that text plus `(Cloudflare challenge not completed within Nms)`. Pinned by `mcp-servers/israeli-banks/src/patches.test.ts` (source guard and behavioural tests on a fake page).
+2. `isracard` and `amex` move from `HEADLESS_PROVIDERS` to `INTERACTIVE_PROVIDERS` (`src/sync/sync-events.ts`). With no new worker code that gives them the visible-browser `ScraperClient` with the 10-minute timeout (#21's second client), first place in the job order, and the `/sync` banner, which now names the provider(s) whose window is open and mentions the "verify you are human" box. `describeScraperError` turns the challenge-timeout text into "The bank's bot check (Cloudflare) was not completed in time…" instead of #54's "wait a day" advice, which stays for a plain 403/429.
+
+**Alternatives considered.**
+- **The upstream masks as a hunk** (drop `--enable-automation`, hide `navigator.webdriver`, send `accept-language` and `sec-ch-ua`): measured on this machine, every variant was still challenged. Revisit only if a release ships them and a canary shows fewer challenges.
+- **A longer navigation timeout alone:** `goto` already resolves once the challenge page has loaded; the throw is on the status, not on time.
+- **A visible browser without the hunk:** that is what the owner ran; the window closes on the first 403 before anyone can click.
+- **Dropping the library's `detector-dom.min.js` interception:** it is Isracard's own bot detector; the probes showed the interception is not what triggers Cloudflare.
+- **Disconnecting the VPN:** the first theory of the investigation. The VPN's datacenter exit IP may raise the score, but a visible browser passed through the same VPN and upstream users without a VPN report the same 403, so it is not the mechanism.
+- **A persistent Chromium profile per provider** (`--user-data-dir`), so the `cf_clearance` cookie survives the four card logins of one job: plausible, but it keeps bank session cookies on disk and needs its own decision. Ticketed separately, not done here.
+
+**Consequences.**
+- Every Isracard or Amex fetch window opens a Chromium window on the owner's screen, and the owner may have to tick a box in it. A 12-month lookback is four windows per card. The banner says so.
+- The first real Isracard login on this code is the canary; Claude never logs in. If the login page clears but a later API call fails with a 429 "Block Automation", that is Isracard's own IP block and waiting is still the fix.
+- Probing a bank's login page from the development machine feeds the same score the worker is judged by. Measure a few runs per configuration, then stop.
+- On a library upgrade, keep this hunk until a release makes `navigateTo` tolerate a challenge itself.
+- Accepted race (raised by the security and code reviews of PR #162): `waitForNavigation` is armed only after `goto` resolves on the challenge page, with one synchronous `debug` call in between. If Cloudflare's automatic reload has already fired in that gap, the wait runs to the deadline and reports "not completed in time" for a page that is open. The gap is microseconds against a reload that takes seconds, and racing the wait against a title poll would add more surface than it removes. Revisit if the canary ever shows the give-up text with the login page visible.

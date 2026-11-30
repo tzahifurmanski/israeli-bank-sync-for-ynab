@@ -1,0 +1,310 @@
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { renderHook, act, cleanup } from '@testing-library/react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useKeyboardNav, type KeyboardNavActions } from './use-keyboard-nav';
+import { stopRowKeys } from '@/lib/utils';
+
+const ROW_IDS = ['r1', 'r2', 'r3'];
+
+/** Dispatch a real, bubbling keydown so `window`'s listener (and any DOM ancestor's own
+ *  listener, e.g. `stopRowKeys` on a row button) sees it exactly as a browser would. */
+function pressKey(key: string, opts: KeyboardEventInit & { target?: Element } = {}) {
+  const { target, ...init } = opts;
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+  (target ?? document.body).dispatchEvent(event);
+  return event;
+}
+
+afterEach(() => {
+  // Testing Library's auto-cleanup is NOT wired up in this project (nothing in
+  // vitest.setup.ts registers it), so every `renderHook` here — each installing a live
+  // `window.addEventListener('keydown', ...)` — must be explicitly unmounted, or it stays
+  // live into later tests in this file.
+  cleanup();
+  document.body.innerHTML = '';
+});
+
+describe('useKeyboardNav', () => {
+  it('starts with nothing focused', () => {
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    expect(result.current.focusedIndex).toBe(-1);
+    expect(result.current.focusedRowId).toBeNull();
+  });
+
+  it('j / ArrowDown move focus forward, clamped at the last row', () => {
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    act(() => {
+      pressKey('j');
+    });
+    expect(result.current.focusedIndex).toBe(0);
+    act(() => {
+      pressKey('ArrowDown');
+    });
+    expect(result.current.focusedIndex).toBe(1);
+    act(() => {
+      pressKey('j');
+    });
+    expect(result.current.focusedIndex).toBe(2);
+    act(() => {
+      pressKey('j'); // already at the last row
+    });
+    expect(result.current.focusedIndex).toBe(2);
+    expect(result.current.focusedRowId).toBe('r3');
+  });
+
+  it('k / ArrowUp move focus backward, clamped at the first row', () => {
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    act(() => {
+      pressKey('j');
+      pressKey('j');
+    });
+    expect(result.current.focusedIndex).toBe(1);
+    act(() => {
+      pressKey('k');
+    });
+    expect(result.current.focusedIndex).toBe(0);
+    act(() => {
+      pressKey('ArrowUp'); // already at the first row
+    });
+    expect(result.current.focusedIndex).toBe(0);
+  });
+
+  // Each key press is its own `act()` call: `case 'Enter'`/`' '`/`'x'`/`'e'` read
+  // `focusedIndex` directly from the `handleKeyDown` closure (captured by the `useEffect` whose
+  // deps include `focusedIndex`), not via a functional state updater — so the 'j' press must be
+  // allowed to flush and re-render (installing a fresh closure) BEFORE the action key is fired,
+  // or the action key would still see the stale pre-'j' closure and never call the action.
+
+  it('Enter calls onOpenCategoryPicker for the focused row', () => {
+    const onOpenCategoryPicker = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenCategoryPicker }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('Enter');
+    });
+    expect(onOpenCategoryPicker).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('Space calls onToggleApprove for the focused row', () => {
+    const onToggleApprove = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onToggleApprove }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey(' ');
+    });
+    expect(onToggleApprove).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('x calls onToggleSkip for the focused row', () => {
+    const onToggleSkip = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onToggleSkip }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('x');
+    });
+    expect(onToggleSkip).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('e calls onEditPayee for the focused row', () => {
+    const onEditPayee = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onEditPayee }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('e');
+    });
+    expect(onEditPayee).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('Ctrl+f and Cmd+f call onFocusSearch; a plain "f" does not', () => {
+    const onFocusSearch = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onFocusSearch }));
+    act(() => {
+      pressKey('f', { ctrlKey: true });
+    });
+    expect(onFocusSearch).toHaveBeenCalledTimes(1);
+    act(() => {
+      pressKey('f', { metaKey: true });
+    });
+    expect(onFocusSearch).toHaveBeenCalledTimes(2);
+    act(() => {
+      pressKey('f');
+    });
+    expect(onFocusSearch).toHaveBeenCalledTimes(2); // unchanged
+  });
+
+  it('Escape clears focus', () => {
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    act(() => {
+      pressKey('j');
+    });
+    expect(result.current.focusedIndex).toBe(0);
+    act(() => {
+      pressKey('Escape');
+    });
+    expect(result.current.focusedIndex).toBe(-1);
+    expect(result.current.focusedRowId).toBeNull();
+  });
+
+  it('Enter/Space/x/e are no-ops while nothing is focused', () => {
+    const actions: KeyboardNavActions = {
+      onOpenCategoryPicker: vi.fn(),
+      onToggleApprove: vi.fn(),
+      onToggleSkip: vi.fn(),
+      onEditPayee: vi.fn(),
+    };
+    renderHook(() => useKeyboardNav(ROW_IDS, actions));
+    act(() => {
+      pressKey('Enter');
+      pressKey(' ');
+      pressKey('x');
+      pressKey('e');
+    });
+    expect(actions.onOpenCategoryPicker).not.toHaveBeenCalled();
+    expect(actions.onToggleApprove).not.toHaveBeenCalled();
+    expect(actions.onToggleSkip).not.toHaveBeenCalled();
+    expect(actions.onEditPayee).not.toHaveBeenCalled();
+  });
+
+  it('ignores every shortcut while a [role="dialog"] is open', () => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.appendChild(dialog);
+    const onToggleApprove = vi.fn();
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, { onToggleApprove }));
+
+    act(() => {
+      pressKey('j');
+    });
+    expect(result.current.focusedIndex).toBe(-1);
+    act(() => {
+      pressKey(' ');
+    });
+    expect(onToggleApprove).not.toHaveBeenCalled();
+  });
+
+  // ── the guard: a key whose event target is an actual form control is ignored ──
+  // Negative-tested (see the report): the guard in use-keyboard-nav.ts was temporarily
+  // commented out, this test went red, and the guard was restored.
+  describe('typing inside a form control is ignored', () => {
+    it.each(['input', 'textarea', 'select'] as const)(
+      'j targeting a <%s> does not move focus',
+      (tag) => {
+        const el = document.createElement(tag);
+        document.body.appendChild(el);
+        const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+        act(() => {
+          pressKey('j', { target: el });
+        });
+        expect(result.current.focusedIndex).toBe(-1);
+      }
+    );
+
+    it('Escape targeting an input blurs it instead of clearing row focus', () => {
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      renderHook(() => useKeyboardNav(ROW_IDS, {}));
+      act(() => {
+        pressKey('Escape', { target: input });
+      });
+      expect(document.activeElement).not.toBe(input);
+    });
+
+    it('a key NOT targeting a form control is still handled (control proof)', () => {
+      const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+      act(() => {
+        pressKey('j', { target: document.body });
+      });
+      expect(result.current.focusedIndex).toBe(0);
+    });
+  });
+
+  describe('setFocusedRowId', () => {
+    it('focuses the row matching a known id', () => {
+      const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+      act(() => {
+        result.current.setFocusedRowId('r2');
+      });
+      expect(result.current.focusedIndex).toBe(1);
+      expect(result.current.focusedRowId).toBe('r2');
+    });
+
+    it('an unknown row id leaves focus where it was', () => {
+      const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+      act(() => {
+        result.current.setFocusedRowId('r2');
+      });
+      act(() => {
+        result.current.setFocusedRowId('nope');
+      });
+      expect(result.current.focusedIndex).toBe(1);
+    });
+
+    it('null clears focus', () => {
+      const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+      act(() => {
+        result.current.setFocusedRowId('r1');
+      });
+      act(() => {
+        result.current.setFocusedRowId(null);
+      });
+      expect(result.current.focusedIndex).toBe(-1);
+    });
+  });
+
+  it('scrolls the newly-focused row into view', () => {
+    const row = document.createElement('div');
+    row.setAttribute('data-row-id', 'r2');
+    document.body.appendChild(row);
+    const spy = vi.spyOn(row, 'scrollIntoView');
+
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    act(() => {
+      result.current.setFocusedRowId('r2');
+    });
+
+    expect(spy).toHaveBeenCalledExactlyOnceWith({ block: 'nearest', behavior: 'smooth' });
+  });
+
+  it('removes its window keydown listener on unmount', () => {
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    const { unmount } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    unmount();
+    expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+  });
+});
+
+// ── stopRowKeys (web/src/lib/utils.ts) ────────────────────────────────────────
+// The per-row-button guard: a row action button wires this as its own `onKeyDown` so that
+// Space/Enter activating the BUTTON never also bubbles up to `useKeyboardNav`'s window
+// listener and re-triggers the j/k-focused row's action a second time. The PURE unit cases
+// for `stopRowKeys` itself live in web/src/lib/utils.test.ts, next to the function; this file
+// keeps only the end-to-end DOM proof below, since it needs both modules together.
+describe('stopRowKeys (end-to-end with useKeyboardNav)', () => {
+  it('a button wired with stopRowKeys keeps its own Enter from reaching the window-level useKeyboardNav listener', () => {
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    button.addEventListener('keydown', (e) => stopRowKeys(e as unknown as ReactKeyboardEvent));
+
+    const onOpenCategoryPicker = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenCategoryPicker }));
+    act(() => {
+      pressKey('j'); // focus r1 first
+    });
+    act(() => {
+      pressKey('Enter', { target: button });
+    });
+
+    expect(onOpenCategoryPicker).not.toHaveBeenCalled();
+  });
+});

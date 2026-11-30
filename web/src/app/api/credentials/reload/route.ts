@@ -1,0 +1,21 @@
+import { NextResponse } from 'next/server';
+import { loadCredentials, getCredentialStatus } from '@/lib/credentials';
+import { requireSameOrigin } from '@/lib/origin-guard';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+/**
+ * POST /api/credentials/reload
+ * Re-runs the ONE `op read` for the credentials note — potentially
+ * re-prompting the 1Password biometric unlock. This is what the gate's
+ * "Unlock 1Password & Retry" button calls. `loadCredentials` never throws;
+ * the response is always the new public status projection.
+ */
+export async function POST(request: Request) {
+  const rejected = requireSameOrigin(request);
+  if (rejected) return rejected;
+
+  await loadCredentials();
+  return NextResponse.json(getCredentialStatus());
+}

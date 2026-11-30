@@ -1,0 +1,64 @@
+{
+  "$schema": "./provider-rules.schema.json",
+  "providers": {
+    "hapoalim": {
+      "transferRules": [
+        {
+          "descriptionPattern": "משיכת מזומן",
+          "targetAccount": "Cash",
+          "note": "ATM withdrawal: a transfer to your cash account. Every targetAccount must match a YNAB account name byte-exactly"
+        }
+      ],
+      "memoPayeeRules": {
+        "descriptionPatterns": ["העברה מהבנק", "העברה לאחר", "העב' לאחר"],
+        "selfTransferPatterns": [
+          {
+            "payeePattern": "^ישראל ישראלי$",
+            "targetAccount": "Checking - Other Bank"
+          }
+        ]
+      },
+      "cardTransferRules": [
+        {
+          "descriptionPattern": "ישראכרט",
+          "memoLast4": "1234",
+          "targetAccount": "Isracard - 1234",
+          "note": "a card payment whose memo carries the card id (עבור: מזהה …1234)"
+        },
+        {
+          "descriptionPattern": "^כאל$",
+          "targetAccount": "Visa Cal - 5678",
+          "note": "anchored, so an unknown variant lands in review instead of on the wrong card"
+        }
+      ],
+      "categoryRules": [
+        {
+          "descriptionPattern": "החזר הלוואה",
+          "categoryName": "Loan Payments",
+          "note": "loan repayment"
+        }
+      ]
+    },
+    "oneZero": {
+      "transferRules": [
+        {
+          "descriptionPattern": "העברה מהפועלים",
+          "targetAccount": "Checking - Bank Hapoalim",
+          "note": "money moved in from your other bank"
+        }
+      ],
+      "skipRules": [
+        {
+          "descriptionPattern": "דמי מנוי - ONE PLUS",
+          "reason": "subscription fee that is refunded every month"
+        }
+      ]
+    },
+    "isracard": {
+      "skipRules": [{ "zeroAmountOnly": true, "reason": "Card fee - zero amount" }]
+    },
+    "amex": {
+      "skipRules": [{ "zeroAmountOnly": true, "reason": "Card fee - zero amount" }]
+    }
+  }
+}

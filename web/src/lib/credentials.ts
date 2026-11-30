@@ -1,0 +1,387 @@
+/**
+ * Web-side credential lifecycle — in-memory, globalThis-backed state around the
+ * ONE `op read` the app does at startup.
+ *
+ * SERVER-ONLY. This module (transitively) pulls in `node:child_process` via
+ * `@credentials/credential-store` and `@credentials/op-note` — it must never be
+ * imported by a client component. `credentials-gate.tsx` talks to it only through
+ * the `/api/credentials/*` routes; it does NOT import this module directly.
+ *
+ * `loadCredentials()` is called exactly twice in normal operation: once from
+ * `instrumentation.ts` at server boot, and again whenever the gate's "Unlock
+ * 1Password & Retry" button POSTs `/api/credentials/reload`. Everything else
+ * (`getYnabToken`, `getBankCredentialsMap`, `updateBankField`, ...) reads/writes
+ * the single in-memory bundle produced by that load.
+ *
+ * globalThis-backed state: Next.js dev can load separate module instances of this
+ * file per route segment (e.g. `/api/credentials/status` vs `/api/credentials/reload`
+ * vs `instrumentation.ts`), so a plain module-level variable would NOT be shared
+ * across them — see the identical rationale + pattern in `web/src/lib/sync-jobs.ts`.
+ * A globalThis singleton survives that.
+ */
+
+import { loadCredentialBundle, collectSecretValues } from '@credentials/credential-store';
+import { writeNote } from '@credentials/op-note';
+import {
+  CredentialBundleParseError,
+  CredentialReadError,
+  CredentialsNotLoadedError,
+  type CredentialBundle,
+} from '@credentials/types';
+import { describeError, redact, registerSecretValues } from '@sync/redact';
+import { demoCredentialBundle, isDemoMode } from '@sync/demo-mode';
+import { activeLogFile } from '@sync/log-file';
+
+export type CredentialStatusValue = 'unloaded' | 'loading' | 'ready' | 'error';
+export type CredentialErrorKind = 'read' | 'parse' | 'unknown';
+
+interface CredentialState {
+  status: CredentialStatusValue;
+  bundle?: CredentialBundle;
+  errorMessage?: string;
+  errorKind?: CredentialErrorKind;
+  /** True when an in-memory edit (`updateBankField`) hasn't made it back to the 1Password note. */
+  dirty?: boolean;
+  /** Redacted message from the most recent failed `writeNote` retry, while `dirty`. */
+  pendingPersistError?: string;
+}
+
+/** The ONLY thing `getCredentialStatus()` ever returns — values never included. */
+export interface CredentialStatusProjection {
+  status: CredentialStatusValue;
+  errorMessage?: string;
+  errorKind?: CredentialErrorKind;
+  dirty?: boolean;
+  pendingPersistError?: string;
+  /** Item names only (not secret) — useful for diagnostics once the bundle is ready. */
+  bankItemNames?: string[];
+  /** Present (and `true`) only in demo mode: the bundle is the demo's invented one (DECISIONS #129). */
+  demo?: true;
+  /**
+   * The log file the server writes, relative to the project root, while it really writes one
+   * (DECISIONS #125): the gate names it on an error only then.
+   */
+  logFile?: string;
+}
+
+type LoadResult = { status: CredentialStatusValue; errorMessage?: string };
+
+const globalForCredentials = globalThis as typeof globalThis & {
+  __credentialState?: CredentialState;
+  /** The in-flight `loadCredentials()` promise, so concurrent callers share ONE `op read`. */
+  __credentialLoad?: Promise<LoadResult>;
+};
+
+function getState(): CredentialState {
+  return (globalForCredentials.__credentialState ??= { status: 'unloaded' });
+}
+
+/** Test-only: drop the globalThis singleton so each test starts from 'unloaded'. */
+export function __resetCredentialStateForTests(): void {
+  delete globalForCredentials.__credentialState;
+  delete globalForCredentials.__credentialLoad;
+}
+
+/**
+ * TEST-ONLY escape hatch: when the env var `YNAB_SYNC_FAKE_CREDENTIALS` is set
+ * to `'1'`, `loadCredentials()` (and the write paths below) short-circuit —
+ * no `op` invocation, no `loadCredentialBundle`/`writeNote` call at all — so
+ * the app boots to a `'ready'` state without 1Password installed or unlocked.
+ * This exists so the Playwright e2e suite can run hermetically; it must never
+ * change behavior when the var is unset. Demo mode (`isDemoMode()`, DECISIONS #129) takes
+ * the same path with the demo's own bundle: a demo server never runs `op`.
+ *
+ * Real YNAB/bank calls made with the installed fake token/fields will fail
+ * with an ordinary auth error at the actual API/scraper boundary — e2e specs
+ * that exercise those paths already stub that boundary directly (`page.route`
+ * on `/api/sessions/:id/import`, `/api/ynab/*`, etc.) and never reach far
+ * enough to notice.
+ *
+ * Read fresh on every call (never cached at module-load time) so unit tests
+ * that flip it via `vi.stubEnv`/`process.env` mid-run stay deterministic, and
+ * so this can never accidentally "stick" from an earlier import.
+ */
+function isFakeCredentialsMode(): boolean {
+  return process.env.YNAB_SYNC_FAKE_CREDENTIALS === '1' || isDemoMode();
+}
+
+/**
+ * Fresh copy of the obviously-fake ready bundle installed by fake-credentials
+ * mode — a new object each call so nothing can mutate a shared literal. In demo mode
+ * (`isDemoMode`, which also turns fake-credentials mode on) it is the demo's invented bundle:
+ * the demo token and one item per demo login. Demo mode wins over `YNAB_SYNC_FAKE_CREDENTIALS`.
+ */
+function makeFakeBundle(): CredentialBundle {
+  if (isDemoMode()) return demoCredentialBundle();
+  return {
+    schemaVersion: 1,
+    updatedAt: new Date().toISOString(),
+    ynab: { accessToken: 'fake-test-token' },
+    banks: {
+      'Fake-Item': {
+        provider: 'max',
+        fields: { username: 'fake', password: 'fake-password' },
+      },
+    },
+  };
+}
+
+/**
+ * Run (or re-run) the one `op read` for the credentials note — never throws; see
+ * `loadCredentialsOnce` for the state machine. SINGLE-FLIGHT: while a load is in flight,
+ * every further call returns that same promise. `loadCredentialBundle()` is a blocking
+ * `execFileSync` that can sit on the 1Password biometric prompt, and two `POST
+ * /api/credentials/reload` requests in flight at once (the gate's button clicked twice, a
+ * second tab) would otherwise each run their own — two prompts for one unlock. The
+ * promise is dropped the moment it settles: this is not a cache, a later call loads afresh.
+ */
+export function loadCredentials(): Promise<LoadResult> {
+  const g = globalForCredentials;
+  if (g.__credentialLoad) return g.__credentialLoad;
+  const inFlight = loadCredentialsOnce().finally(() => {
+    if (g.__credentialLoad === inFlight) delete g.__credentialLoad;
+  });
+  g.__credentialLoad = inFlight;
+  return inFlight;
+}
+
+/**
+ * Never throws — every failure is captured into the state's `status`/`errorKind`/
+ * `errorMessage` and reflected in the returned object instead. Safe to call
+ * repeatedly: a later call fully overwrites whatever state an earlier call left
+ * (including clearing a stale `dirty`/`pendingPersistError` — a successful reload
+ * reflects the note's actual current content, so any prior "in-memory edit not
+ * yet persisted" is moot).
+ *
+ * DIRTY GUARD: if a previous in-memory edit is still `dirty` (its write-back to
+ * the note failed), reloading would silently DISCARD that edit and restore the
+ * note's OLD value — and that old value isn't just stale, it can be actively
+ * wrong: e.g. a rotated OneZero long-term OTP token may already have
+ * invalidated the note's previous value server-side, so reloading it back in
+ * would restore a dead token. So a dirty call first retries
+ * `persistPendingChanges()` — if that succeeds, there is nothing left to lose
+ * and the reload proceeds normally below. If the retry ALSO fails, the reload
+ * is ABORTED entirely: the current in-memory state (`status: 'ready'`, still
+ * `dirty`, bundle intact) is left untouched, and this returns an explanatory
+ * `errorMessage` WITHOUT flipping `status` to `'error'` — the session keeps
+ * working with the pending edit rather than losing it.
+ *
+ * `loadCredentialBundle()` itself is synchronous (a blocking `execFileSync` call
+ * that can sit on the 1Password biometric prompt) — this function is `async`
+ * purely so callers (the `/api/credentials/reload` route, `instrumentation.ts`)
+ * have a uniform awaitable API. The `await Promise.resolve()` below is what makes
+ * that `async` genuine (rather than a body with no `await` at all) — it just defers
+ * the actual (synchronous, blocking) load to the next microtask.
+ */
+async function loadCredentialsOnce(): Promise<LoadResult> {
+  const state = getState();
+
+  // TEST-ONLY fake-credentials mode: install a fresh fake bundle and return
+  // 'ready' immediately, bypassing the dirty guard/op entirely below. This
+  // also covers `/api/credentials/reload` re-installing the fake bundle.
+  // Deliberately registers nothing with redact(): these are placeholder strings, and
+  // 'fake' (4 chars) would scrub ordinary log text.
+  if (isFakeCredentialsMode()) {
+    state.status = 'ready';
+    state.bundle = makeFakeBundle();
+    delete state.errorMessage;
+    delete state.errorKind;
+    delete state.dirty;
+    delete state.pendingPersistError;
+    return { status: 'ready' };
+  }
+
+  if (state.dirty) {
+    const retry = persistPendingChanges();
+    if (!retry.persisted) {
+      return {
+        status: state.status,
+        errorMessage:
+          'unsaved credential changes could not be written to 1Password — retry save before reloading',
+      };
+    }
+  }
+
+  state.status = 'loading';
+  // Any prior in-memory edit not yet persisted is moot the moment we start a fresh load:
+  // success replaces the bundle wholesale; failure drops it entirely (so there is nothing
+  // left to be "dirty" about either way). (The dirty-guard above already retried/aborted,
+  // so by this point there is nothing pending to clear here — this is just belt-and-braces.)
+  delete state.dirty;
+  delete state.pendingPersistError;
+
+  try {
+    const bundle = await Promise.resolve().then(() => loadCredentialBundle());
+    state.bundle = bundle;
+    state.status = 'ready';
+    delete state.errorMessage;
+    delete state.errorKind;
+    // The web process logs child stderr and renders error text; make sure redact() knows
+    // every loaded value from boot, not only after the first sync registers them.
+    // Additive for the process lifetime: after a reload with rotated values the old ones
+    // stay registered too — over-redacting a stale secret is harmless.
+    registerSecretValues(collectSecretValues(bundle));
+  } catch (error) {
+    state.status = 'error';
+    delete state.bundle;
+    if (error instanceof CredentialReadError) {
+      state.errorKind = 'read';
+      state.errorMessage = redact(error.message);
+    } else if (error instanceof CredentialBundleParseError) {
+      state.errorKind = 'parse';
+      state.errorMessage = redact(error.message);
+    } else {
+      state.errorKind = 'unknown';
+      state.errorMessage = describeError(error);
+    }
+  }
+
+  return state.errorMessage !== undefined
+    ? { status: state.status, errorMessage: state.errorMessage }
+    : { status: state.status };
+}
+
+/**
+ * Public projection of the credential state — status, error info, dirty/persist
+ * info, and (once ready) the bank item names only. NEVER the bundle or any field
+ * value — this is the only thing the `/api/credentials/*` routes are allowed to
+ * serialize back to the client.
+ */
+export function getCredentialStatus(): CredentialStatusProjection {
+  const state = getState();
+  const projection: CredentialStatusProjection = { status: state.status };
+  if (state.errorMessage !== undefined) projection.errorMessage = state.errorMessage;
+  if (state.errorKind !== undefined) projection.errorKind = state.errorKind;
+  if (state.dirty !== undefined) projection.dirty = state.dirty;
+  if (state.pendingPersistError !== undefined) {
+    projection.pendingPersistError = state.pendingPersistError;
+  }
+  if (state.status === 'ready' && state.bundle) {
+    projection.bankItemNames = Object.keys(state.bundle.banks);
+  }
+  if (isDemoMode()) projection.demo = true;
+  const logFile = activeLogFile();
+  if (logFile !== null) projection.logFile = logFile;
+  return projection;
+}
+
+/** Internal accessor — throws {@link CredentialsNotLoadedError} unless the bundle is ready. */
+function getBundle(): CredentialBundle {
+  const state = getState();
+  if (state.status !== 'ready' || !state.bundle) {
+    throw new CredentialsNotLoadedError();
+  }
+  return state.bundle;
+}
+
+/** The loaded YNAB access token. Throws {@link CredentialsNotLoadedError} unless ready. */
+export function getYnabToken(): string {
+  return getBundle().ynab.accessToken;
+}
+
+/**
+ * `{itemName: fields}` projection of every bank/credit-card credential entry, for
+ * injecting into `ScraperClient` (a later task). Throws {@link CredentialsNotLoadedError}
+ * unless ready.
+ */
+export function getBankCredentialsMap(): Record<string, Record<string, string>> {
+  const bundle = getBundle();
+  const map: Record<string, Record<string, string>> = {};
+  for (const [itemName, entry] of Object.entries(bundle.banks)) {
+    map[itemName] = { ...entry.fields };
+  }
+  return map;
+}
+
+/**
+ * Update one field of one bank credential item in the in-memory bundle, then try
+ * to persist the whole bundle back to the 1Password note.
+ *
+ * Throws {@link CredentialsNotLoadedError} unless ready. Throws a plain `Error`
+ * naming `itemName` if no such bank item exists in the bundle.
+ *
+ * The in-memory update (+ bumping `updatedAt`) happens unconditionally, BEFORE the
+ * `writeNote` attempt, so it survives a persist failure — the caller sees the new
+ * value on any subsequent `getBankCredentialsMap()` call regardless of whether the
+ * write-back succeeded. On `writeNote` success, `dirty`/`pendingPersistError` are
+ * cleared. On failure, `dirty` is set and `pendingPersistError` carries the
+ * (redacted here as well as by `writeNote`'s own construction — `execFileSync`'s message
+ * carries captured `op` stderr, which can echo a field value)
+ * error message, and `{ persisted: false, error }` is returned so the caller can
+ * surface it.
+ */
+export function updateBankField(
+  itemName: string,
+  field: string,
+  value: string
+): { persisted: boolean; error?: string } {
+  const state = getState();
+  const bundle = getBundle();
+
+  const entry = bundle.banks[itemName];
+  if (!entry) {
+    throw new Error(`updateBankField: unknown bank credential item "${itemName}"`);
+  }
+
+  entry.fields[field] = value;
+  // A rotated value (a refreshed OneZero token) must be scrubbed from logs from now on, not
+  // only after the next full load or the next sync registers a job's subset.
+  if (!isFakeCredentialsMode()) registerSecretValues([value]);
+  bundle.updatedAt = new Date().toISOString();
+
+  // TEST-ONLY: never call the real (op-backed) writeNote in fake-credentials
+  // mode — report success as if persisted, keeping this path fully hermetic.
+  if (isFakeCredentialsMode()) {
+    delete state.dirty;
+    delete state.pendingPersistError;
+    return { persisted: true };
+  }
+
+  try {
+    writeNote(bundle);
+    delete state.dirty;
+    delete state.pendingPersistError;
+    return { persisted: true };
+  } catch (error) {
+    const message = describeError(error);
+    state.dirty = true;
+    state.pendingPersistError = message;
+    return { persisted: false, error: message };
+  }
+}
+
+/**
+ * Retry `writeNote` for the in-memory bundle when a previous write-back is
+ * still pending (`dirty === true`). A no-op (`{ persisted: true }`) when there is
+ * nothing pending. Never throws — if credentials aren't ready (shouldn't happen
+ * given `dirty` is only ever set from `updateBankField`, which requires ready),
+ * it reports `{ persisted: false, error }` instead of throwing.
+ */
+export function persistPendingChanges(): { persisted: boolean; error?: string } {
+  const state = getState();
+  if (!state.dirty) {
+    return { persisted: true };
+  }
+  // TEST-ONLY: shouldn't happen (updateBankField never sets dirty under
+  // fake-credentials mode), but guard anyway so a retry can never reach the
+  // real (op-backed) writeNote.
+  if (isFakeCredentialsMode()) {
+    delete state.dirty;
+    delete state.pendingPersistError;
+    return { persisted: true };
+  }
+  if (state.status !== 'ready' || !state.bundle) {
+    return { persisted: false, error: 'credentials not loaded' };
+  }
+
+  try {
+    writeNote(state.bundle);
+    delete state.dirty;
+    delete state.pendingPersistError;
+    return { persisted: true };
+  } catch (error) {
+    const message = describeError(error);
+    state.pendingPersistError = message;
+    return { persisted: false, error: message };
+  }
+}

@@ -1,0 +1,166 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - Unreleased
+
+The first release. It syncs Israeli bank and credit card transactions to YNAB, in a local web
+app that you run on your own machine, with a person approving every row.
+
+### Sync
+
+- Sync one account or all of them at once. Each bank signs in in its own lane, with a pause
+  between two sign-ins to the same bank, and cards that share one login are fetched with one
+  sign-in.
+- Choose a lookback of 1 to 12 months. A long lookback is split into requests the bank accepts,
+  and "Sync all" asks first when the lookback is over one month.
+- The sync screen shows each account's progress, counts every pause down, and has a Cancel
+  button. A finished sync's background process ends at once.
+- Failures come with readable messages. A problem in a configuration file is named, with the
+  line or the path and what to change, and never repeats a value from the file.
+- The dashboard says how many accounts need syncing, and says everything is in sync only when
+  every account is up to date. Its greeting follows the time of day on your machine.
+
+### Review and import
+
+- Every bank row is matched against your budget, strongest evidence first: the import id, the
+  app's record of earlier reconciliations, date and amount, pending and scheduled transactions,
+  and transfer placeholders. A row that matches nothing is offered as new.
+- Categories are suggested from payee aliases the app has learned, from the payee's history in
+  YNAB, and from your own category rules. With no evidence, a row gets no category.
+  `Inflow: Ready to Assign` is never put on an expense, and hidden or deleted categories are
+  never offered.
+- Review one account or many on one screen: pick a category, rename the payee, edit the memo,
+  turn a row into a transfer, or split it across categories.
+- Approve or Ignore each row. An ignored row is not offered again until you Un-ignore it.
+  Approving a row fills its category into the same merchant's other uncategorized rows, with an
+  undo; those rows still wait for your approval.
+- Import writes only approved rows: new transactions, updates to pending transactions,
+  transfers and splits. A row with no category, transfer target or complete split cannot be
+  approved.
+- A finished review opens read-only, and an imported row is read-only in any review. Un-ignore
+  in a finished review releases the row for the next sync.
+- When YNAB does not answer an import in time, importing again never creates a second copy. A
+  row YNAB may already have cannot be edited until it is settled, and a row counts as created
+  only when YNAB holds a live copy.
+- A transaction deleted in YNAB cannot be imported again. The app explains why and keeps it
+  under "Ignored", where Un-ignore puts it back.
+- When the app cannot record what a review decided, or has to set a record file aside, the
+  review screen and the dashboard name the kept copy and what to do, and keep the notice until
+  you dismiss it. An account whose review could not be finished after an import is named on the
+  dashboard with the reason.
+- Amounts are formatted by one rule everywhere, rounding half an agora away from zero.
+
+### Providers
+
+- Bank Hapoalim, Visa Cal, Isracard, Max, OneZero and Amex are supported. Only those six can
+  be configured: an account mapped to any other bank is a configuration error that names the
+  file and the place in it, and lists the providers the app syncs. Amex runs on Isracard's platform and has its own
+  dashboard tile and sync row.
+- Hapoalim, Isracard and Amex sign in through a visible browser window, so you can type a
+  text-message code or tick a "verify you are human" check. Visa Cal retries a rejected or
+  unfinished sign-in once when the last sign-in with that login worked.
+- OneZero uses the bank's API and a long-lived token the app reuses, with a "Refresh token"
+  button for when it expires. It needs the OneZero app's client certificate in a local file,
+  and the app warns when other users of your computer can read that file.
+- Provider rules, category rules and payee aliases are local configuration files you edit. A
+  rule's target account matches your YNAB account name ignoring differences in spacing, and
+  `npx tsx scripts/check-provider-rule-targets.ts --run` checks every target without syncing.
+
+### Credentials
+
+- All credentials live in one 1Password secure note that the app reads once at start. Real
+  syncs need 1Password and its CLI; the demo does not.
+- Saving the note never leaves it missing: the old note is set aside, the new one is created,
+  and only then is the old one deleted. A 1Password call that gets no answer stops after 120
+  seconds, and the start-up screen offers Retry.
+- The sync worker and its browser get only the environment variables they need, never a token
+  or other secret from your shell.
+
+### Security and privacy
+
+- The server listens on `127.0.0.1` only and refuses a request with a foreign `Host` header or
+  from another site. No route returns a credential, and secret values are removed from the
+  app's messages.
+- Diagnostics go to a private log file, `data/logs/ynab-sync.log`, with secret values removed.
+  It rotates, and only your user can read it.
+- Writes to the local decision records and alias files are atomic and keep backups.
+- Finished review sessions can be removed after a number of days you choose
+  (`YNAB_SYNC_SESSION_RETENTION_DAYS`). It is off unless you set it.
+- Error screens show the app's own page with a way back, never the error's text, which can
+  quote bank data. A server failure shows a short reference that its log line carries too.
+- Every page carries a footer saying the project is not affiliated with YNAB or any bank or
+  card company, and that it is free software under AGPL-3.0-only with no warranty. The app asks
+  search engines not to index it.
+- The app has a light look only, whatever your computer's appearance setting.
+
+### Demo mode
+
+- `npm run demo` runs the whole app on invented data, with demo banks, a stand-in YNAB on your
+  machine and six accounts: no bank, no YNAB account and no 1Password. A banner marks every
+  page, a network guard refuses connections off your machine, and Ctrl-C stops it and removes
+  its temporary files.
+
+### Agents and MCP
+
+- Optional MCP servers let Claude Code read bank transactions and write to YNAB. The app does
+  not need them, and they run from a clone; they are not published as packages.
+- Every MCP tool is annotated. The YNAB server is read-only unless its entry sets
+  `YNAB_MCP_ALLOW_WRITES=1`, and `YNAB_MCP_READ_ONLY=1` keeps writes off even then. The bank
+  server's fetch tool is marked as not read-only, because each call is a real sign-in that can
+  send an SMS code, lock an account or get your address blocked.
+- The `review` server lets an agent read the sessions waiting for review and propose a payee,
+  a category and a memo on pending rows, through the running app. Each proposal shows an
+  "Agent" chip and waits for your approval. The server cannot approve, skip, import or close
+  anything, "Approve high-confidence" skips rows an agent wrote on, and an approval from a tab
+  that has not seen the latest proposal is refused until it reloads.
+- `docs/agents.md` shows how to give a review agent only the review tools and says why: the
+  app's routes accept any program on your machine. The README shows how to register the servers
+  in Claude Code, and `docs/agents.md` has the configuration for Cursor, Codex CLI and VS Code.
+- `docs/openapi.yaml` describes the app's HTTP routes (OpenAPI 3.1), and `llms.txt` is a short
+  map of the project for an AI agent.
+
+### Setup and tooling
+
+- `npm run app` builds and starts the app and opens your browser. It warns when `node_modules`
+  does not match the lock file or a patch, or Node is too old, and rebuilds when `patches/` or
+  `.nvmrc` change.
+- When the app is already running, `npm run app` says whether it was built from this checkout.
+  After a change to the app's code it says the running app is out of date and how to rebuild,
+  and never stops the app for you. The README's "Updating" section has the steps.
+- `npm run doctor` checks what a real sync needs before you try one: Node, the install and the
+  scraper patch, a Chrome that starts, each file in `config/`, the OneZero certificate, port
+  3141, whether the web build is current, and the 1Password CLI with the credentials note in
+  its vault. Each line says ok, warning or problem with what to do, and it exits 1 on a
+  problem. It changes nothing; `--no-op` skips the 1Password check.
+- `npm run setup:credentials` builds the 1Password note from your per-provider items.
+- `npm install` downloads no Chrome. Run `npx puppeteer browsers install chrome` once before a
+  first real sync; a sync that finds no Chrome stops with that command in its message.
+- Next.js telemetry is off for the build and server that `npm run app` starts.
+- Tests cover the sync core, the MCP servers and the web app, plus a scenario suite that runs
+  the real worker and routes together and end-to-end tests of the screens. CI runs a secret
+  scan, lint, formatting, type checks, every test with coverage thresholds, a build and a
+  start-up check of the MCP servers. No check reaches a bank or a real budget.
+
+### Platforms
+
+- macOS is the supported platform for real syncs. Linux runs the demo and the tests, with
+  `xdg-open` opening the browser. Windows is not supported.
+- Node.js 22 or later.
+
+### Project
+
+- The licence is AGPL-3.0-only. `NOTICE` and the README name the copyright holder, who offers a
+  separate commercial licence, and the README's disclaimer covers use with your own accounts,
+  bank lockouts, reviewing what you import and the OneZero certificate you supply.
+- `docs/process.md` says how the project is built: coding agents write most changes, the
+  maintainer approves every merge, and a person approves every imported row.
+- Every package, the MCP servers and `docs/openapi.yaml` report version 1.0.0.
+
+### Known limits
+
+Isracard and Amex block automation by IP address for days, OneZero keeps one phone sign-in per
+account, and Max and Amex have not been run against a real account.
+[docs/STATUS.md](docs/STATUS.md) lists every known limit.

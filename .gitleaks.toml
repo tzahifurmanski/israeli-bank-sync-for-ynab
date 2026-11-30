@@ -1,0 +1,12 @@
+# Secret scan config for CI (DECISIONS #108). CI runs:
+#   gitleaks dir . --config .gitleaks.toml --redact --no-banner
+# It extends gitleaks' default rules and allowlists nothing. A new allowlist entry is ONE file
+# plus a reason, as an [[allowlists]] block naming its targetRules: never a directory, a glob or a
+# broad regex (src/ci/ci-gates.test.ts rejects a wider path). The one entry there was, for the
+# OneZero client key inside the scrapers patch, went with the key itself (DECISIONS
+# #119): the key now lives only in the user's gitignored config/onezero-client.pem.
+
+title = "Israeli Bank Sync for YNAB gitleaks config"
+
+[extend]
+useDefault = true

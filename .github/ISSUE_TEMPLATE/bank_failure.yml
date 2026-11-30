@@ -1,0 +1,69 @@
+name: Bank or card sync failure
+description: A sync for one provider fails or returns wrong rows.
+labels: [bug, provider]
+body:
+  - type: checkboxes
+    id: no-personal-data
+    attributes:
+      label: Personal data
+      options:
+        - label: I removed all real transactions, names, card and account numbers, tokens and passwords from this report.
+          required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      description: The `provider` key in your accounts configuration. The app syncs only these; another bank is a feature request.
+      options:
+        - hapoalim
+        - oneZero
+        - max
+        - visaCal
+        - isracard
+        - amex
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error text shown in the app
+      description: Copy the message from the sync screen exactly, after removing anything personal.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: The output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      description: The output of `node --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: visible-window
+    attributes:
+      label: Did a visible browser window appear?
+      options:
+        - "Yes"
+        - "No"
+        - Not applicable (the provider has no browser window)
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: When it last worked, how long the lookback was, and whether it fails every time. Do not paste transactions.

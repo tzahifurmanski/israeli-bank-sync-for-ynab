@@ -1,0 +1,20 @@
+# 31. Make the provider a required option of the import-id match tier
+
+- **Status:** Amended by [#40](0040-make-the-import-id-identify-a-transaction-by-adding-date.md)
+- **Date:** 2026-09-02
+- **Area:** Sync and matching
+- **Original title:** The import_id tier takes `provider` as a required option, not a `ProviderTransaction` field or suffix matching (hardening C1, 2026-09-02)
+- **Amends:** [#4](0004-match-transactions-by-import-id-then-date-and-exact.md)
+- **Since then:** Old-format ids are now guarded by date, and in the first pass by amount as well ([#40](0040-make-the-import-id-identify-a-transaction-by-adding-date.md)).
+
+**The bug:** `matchTransactions`' priority-1 import_id tier built its lookup id via `generateImportId(identifier)`, which defaults its `provider` param to `'bank'` — so the tier always compared against `ys:bank:<id>` while every writer (`toYnabTransactions`/`toYnabTransferTransactions`) emits `ys:<provider>:<id>`. The comparison could never match. Every row, on every sync since day one, fell through to the date+amount tiers, which happen to work for most cases — the dead tier had no user-visible symptom until a row's date or amount also disagreed (a bank-side correction, or a split parent's amount pinned to YNAB's, not the bank's).
+
+**Decision:** `MatchOptions.provider` is now a REQUIRED field (no default) — the one caller (`run-account-sync`, one call per account) already has this string in scope, since it's the same value threaded to `toYnabTransactions` for the create path. A default is exactly how the bug happened: a default value only needs to be *wrong once, silently* to break every call site that relies on it, and a required parameter turns that class of bug into a compile error instead of a runtime no-op.
+
+**Why not a field on `ProviderTransaction` instead:** the provider is already known once per sync run (one account = one provider), not per-row — adding it to every transaction would mean stamping an identical string onto every fixture, every session JSON on disk, and every test builder, for a value the matcher already receives as a function argument. `providerKey()` (the sync-decisions ledger's identity function) deliberately stays identifier-based for the same reason: a per-row provider field would be redundant with the call-site context everywhere it's used.
+
+**Why not `ynabTx.import_id.endsWith(':' + identifier)`:** a suffix match can't reproduce two *different* truncation rules at once — the current pipeline keeps the LAST N chars of the identifier (`generateImportId`), while the retired OneZero script kept the FIRST 36 of the whole string (`` `ys:onezr:${id}`.slice(0, 36) ``; the retired Isracard script used the standard last-N form under the code `isrcrd`, and the two coincide only because Isracard identifiers never reach the truncation length) — so a single suffix rule would silently misclassify one of the two shapes. It also false-positives on short numeric identifiers: an Isracard `voucherNumberRatz` a few digits long is a suffix of unrelated ids far more often than an exact 36-char string is.
+
+**Legacy bridge:** `LEGACY_IMPORT_ID_CODES` is an exact-string table (`oneZero → 'onezr'`, `isracard → 'isrcrd'`) pinned by tests, not inferred — `importIdCandidates()` builds the current id plus each legacy id and requires an exact string match against `ynabTx.import_id`, never a substring or suffix heuristic. `!matchedYnabIds.has(...)` still guards it, same as every other tier, so two provider rows sharing an identifier can't both claim the same YNAB row.
+
+**Consequence, live now:** the YNA-46 re-offer rule (a bank row whose import_id matches a YNAB row with `category_id === null` routes to `pendingMatches` instead of `matched`) never fired in production before this fix, because the import_id tier itself never fired. The next real sync is the first time it can — rows that already have a matching import_id but sit Uncategorized in YNAB (e.g. the ~8 rows from the 2026-07-24 import that carried the unassignable "Split" pseudo-category id) will surface as pending updates for the user to categorize or split, until imported.

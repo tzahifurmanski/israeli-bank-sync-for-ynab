@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/tzahifurmanski/israeli-bank-sync-for-ynab/main/config/payee-aliases.schema.json",
+  "title": "Israeli Bank Sync for YNAB: Payee Aliases",
+  "description": "Maps a bank description to a preferred YNAB payee name (no category). Consulted first during sync so user renames auto-apply across syncs.",
+  "type": "object",
+  "required": ["aliases"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference"
+    },
+    "aliases": {
+      "type": "object",
+      "description": "Maps a raw bank description to a preferred YNAB payee name",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "additionalProperties": false
+}

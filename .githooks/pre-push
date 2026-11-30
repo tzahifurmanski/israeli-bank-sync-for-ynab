@@ -1,0 +1,24 @@
+#!/bin/sh
+# Local push guard (DECISIONS #113): refuses a push to main, and scans the outgoing
+# commits for secrets (gitleaks, if installed) and for the private denylist in the git directory.
+# Enable once per clone:  git config core.hooksPath .githooks
+# The logic is in scripts/git-guard.ts; this file only finds the repository and runs it.
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+if [ ! -d node_modules/tsx ]; then
+  if [ "${GIT_GUARD_SKIP:-}" = 1 ]; then
+    echo "!! GIT_GUARD_SKIP=1: the local guard's scans are SKIPPED. Nothing was checked." >&2
+    # Without the script the destination is unknown, so read it here: main is never skippable.
+    while read -r _ _ remote_ref _; do
+      if [ "$remote_ref" = refs/heads/main ]; then
+        echo "git-guard: refusing to push to main. Push a branch and open a pull request." >&2
+        echo "This refusal has no override." >&2
+        exit 1
+      fi
+    done
+    exit 0
+  fi
+  echo "git-guard: node_modules is missing here, so the guard cannot run. Run npm install, or GIT_GUARD_SKIP=1 to go on without the scans." >&2
+  exit 1
+fi
+exec node --import tsx scripts/git-guard.ts pre-push "$@"

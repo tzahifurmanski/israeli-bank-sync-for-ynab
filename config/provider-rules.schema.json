@@ -1,0 +1,179 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/tzahifurmanski/israeli-bank-sync-for-ynab/main/config/provider-rules.schema.json",
+  "title": "Israeli Bank Sync for YNAB: Provider Rules",
+  "description": "Config-driven classification rules per bank/card provider: transfers, memo-payee extraction, CC-payment card mapping, category pre-assignment, and skips. Committed seed = provider-rules.example.json; gitignored live overrides = provider-rules.json (live wins per provider). All *Pattern fields are JavaScript regex sources compiled with the u flag; target accounts are YNAB account NAMES (resolved to ids by the sync wiring).",
+  "type": "object",
+  "required": ["providers"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference"
+    },
+    "providers": {
+      "type": "object",
+      "description": "Keyed by provider id as used in config/accounts.json (hapoalim, oneZero, isracard, amex, visaCal, max, ...)",
+      "additionalProperties": { "$ref": "#/definitions/providerRuleSet" }
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "providerRuleSet": {
+      "type": "object",
+      "description": "Rule groups for one provider. Precedence per row: skipRules, cardTransferRules/ccSplitRule, transferRules, memoPayeeRules, categoryRules, regular.",
+      "properties": {
+        "transferRules": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/transferRule" }
+        },
+        "memoPayeeRules": { "$ref": "#/definitions/memoPayeeRules" },
+        "cardTransferRules": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/cardTransferRule" }
+        },
+        "ccSplitRule": { "$ref": "#/definitions/ccSplitRule" },
+        "categoryRules": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/categoryRule" }
+        },
+        "skipRules": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/skipRule" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "transferRule": {
+      "type": "object",
+      "description": "Description-driven inter-account transfer. First match wins.",
+      "required": ["descriptionPattern", "targetAccount"],
+      "properties": {
+        "descriptionPattern": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Regex source tested against the trimmed transaction description"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["inflow", "outflow"],
+          "description": "Restrict to inflows (amount > 0) or outflows (amount < 0); omit for both"
+        },
+        "minAmount": {
+          "type": "number",
+          "description": "Matches only when abs(amount) is STRICTLY greater than this"
+        },
+        "maxAmount": {
+          "type": "number",
+          "description": "Matches only when abs(amount) is STRICTLY less than this"
+        },
+        "targetAccount": {
+          "type": "string",
+          "minLength": 1,
+          "description": "YNAB account NAME the money moves to/from"
+        },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "memoPayeeRules": {
+      "type": "object",
+      "description": "Hapoalim-style memo extraction: rows matching descriptionPatterns take their real payee from the memo's 'לטובת:' clause and their YNAB memo from the 'עבור:' clause; a memo-payee matching a selfTransferPattern becomes a transfer instead.",
+      "required": ["descriptionPatterns"],
+      "properties": {
+        "descriptionPatterns": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Regex sources; a description matching any of these enables memo-payee extraction for the row"
+        },
+        "selfTransferPatterns": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/selfTransferPattern" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "selfTransferPattern": {
+      "type": "object",
+      "required": ["payeePattern", "targetAccount"],
+      "properties": {
+        "payeePattern": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Regex source tested against the memo-extracted payee"
+        },
+        "targetAccount": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "cardTransferRule": {
+      "type": "object",
+      "description": "CC-payment transfer to a specific card account. First match wins — list a memoLast4-specific rule BEFORE its general variant.",
+      "required": ["descriptionPattern", "targetAccount"],
+      "properties": {
+        "descriptionPattern": { "type": "string", "minLength": 1 },
+        "memoLast4": {
+          "type": "string",
+          "pattern": "^[0-9]{4}$",
+          "description": "Matches only when the memo's card reference number ends in these 4 digits"
+        },
+        "targetAccount": { "type": "string", "minLength": 1 },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ccSplitRule": {
+      "type": "object",
+      "description": "Batch rule for id-less CC payments: per DATE with exactly 2 matching rows, smaller abs(amount) goes to smallerTargetAccount, larger to largerTargetAccount; any other count leaves the rows regular (review) — never guessed.",
+      "required": ["descriptionPattern", "smallerTargetAccount", "largerTargetAccount"],
+      "properties": {
+        "descriptionPattern": { "type": "string", "minLength": 1 },
+        "smallerTargetAccount": { "type": "string", "minLength": 1 },
+        "largerTargetAccount": { "type": "string", "minLength": 1 },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "categoryRule": {
+      "type": "object",
+      "description": "Pre-assign a named YNAB category (resolved to an id by the wiring).",
+      "required": ["descriptionPattern", "categoryName"],
+      "properties": {
+        "descriptionPattern": { "type": "string", "minLength": 1 },
+        "categoryName": { "type": "string", "minLength": 1 },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "skipRule": {
+      "type": "object",
+      "description": "Exclude matching rows from import (reported with the reason). ALL present conditions must hold; at least one condition is required.",
+      "required": ["reason"],
+      "anyOf": [
+        {
+          "$comment": "properties here is a no-op ({key: true}) that lets Ajv strictRequired compile; the real constraint lives in skipRule.properties — see src/sync/config-schemas.test.ts",
+          "required": ["descriptionPattern"],
+          "properties": { "descriptionPattern": true }
+        },
+        {
+          "$comment": "properties here is a no-op ({key: true}) that lets Ajv strictRequired compile; the real constraint lives in skipRule.properties — see src/sync/config-schemas.test.ts",
+          "required": ["memoPattern"],
+          "properties": { "memoPattern": true }
+        },
+        {
+          "required": ["zeroAmountOnly"],
+          "properties": { "zeroAmountOnly": { "const": true } }
+        }
+      ],
+      "properties": {
+        "descriptionPattern": { "type": "string", "minLength": 1 },
+        "memoPattern": { "type": "string", "minLength": 1 },
+        "zeroAmountOnly": {
+          "type": "boolean",
+          "description": "When true, matches only rows whose amount is exactly 0"
+        },
+        "reason": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

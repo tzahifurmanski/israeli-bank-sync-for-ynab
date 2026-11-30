@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/security/policy
+    about: Do not open a public issue for a vulnerability. Read the security policy and use private vulnerability reporting.
+  - name: Ask a question
+    url: https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/discussions
+    about: Questions and ideas that are not bugs go to Discussions.

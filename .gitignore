@@ -1,0 +1,119 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+.next/
+.next-realsync/
+
+# IDE
+.idea/
+.vscode/
+.serena/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment (should never contain secrets, but just in case): .env, .env.local,
+# .env.production, .env.development, .env.*.local. A committed example would be re-included.
+.env*
+!.env.example
+
+# User-specific config (contains real account IDs)
+config/accounts.json
+# ...and its backups, ignored for the same reason as the file itself: the seeding e2e
+# specs swap in a synthetic config and restore from config/accounts.json.e2e-<tag>-bak in
+# afterAll, and a crashed run leaves that copy behind as an untracked, unreviewed
+# duplicate of the user's own config.
+config/accounts.json.*
+
+# Learned payee aliases (auto-written on import; the only alias file read — the example is a template)
+config/payee-aliases.json
+
+# Provider rules: the only rules file read (config/provider-rules.example.json is a template)
+config/provider-rules.json
+
+# Category conventions: the only conventions file read (the example is a template)
+config/category-rules.json
+
+# Allow-list for config/ (DECISIONS #108): whatever else lands there (a new live file, a backup, a
+# scratch copy) stays out of git. Only the committed templates and their schemas are tracked.
+config/*
+!config/*.example.json
+!config/*.schema.json
+
+# Browser captures carry cookies and tokens in their headers
+*.har
+*.trace.zip
+
+# Everything under data/ is runtime data (sessions, fetched transactions, the ledger, backups,
+# exports) and personal financial data: ignored whatever its extension. Only the sessions
+# directory's placeholder is tracked.
+data/*
+!data/sessions/
+data/sessions/*
+!data/sessions/.gitkeep
+
+# Daily snapshots and set-aside copies of the ledger and of the learned aliases
+# (src/sync/store-file.ts). Same data as the files they copy.
+data/backups/
+config/backups/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Test coverage
+coverage/
+
+# TypeScript cache
+*.tsbuildinfo
+
+# Test artifacts (Playwright e2e)
+test-results/
+playwright-report/
+.last-run.json
+.playwright-mcp/
+
+# Merge/patch backups
+*.orig
+
+# Atomic-write temp files (src/sync/write-json-atomic.ts) left behind only by a crash
+# between write and rename
+*.tmp
+
+# Claude Code local files: everything under .claude/ stays out of git (settings, agent worktrees,
+# plans, memory, skills, launch config). Deliberately gitignored rather than merely untracked
+# (found in a security review): the CI review job loads project-scope settings via
+# `settingSources: [user, project, local]`, and — unlike a `.github/workflows/**` edit —
+# adding this file does NOT trip claude-code-action's workflow-integrity refusal. A
+# committed `permissions.allow` entry would therefore silently widen what the reviewing
+# agent may run, in a job holding `id-token: write`. No Claude Code settings file is
+# committed (the MCP servers' example is `.mcp.json.example`); the review workflow also
+# carries an explicit `--disallowedTools` so a deny rule wins over any allow scope regardless.
+
+.claude/
+
+# Project-scoped MCP config: a copy of .mcp.json.example, which may hold your own vault names
+.mcp.json
+
+# Key material and local-only agent files: never commit these
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+.npmrc
+CLAUDE.local.md
+
+# Local databases and bank exports are personal financial data
+*.sqlite
+*.db
+*.ofx
+*.qif
+*.csv
+*.xlsx

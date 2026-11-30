@@ -1,0 +1,8 @@
+{
+  // Superset of tsconfig.json (app + tests + e2e + tool configs): the lint program AND this
+  // workspace's `typecheck` config. tsconfig.json itself stays app-only for `next build`.
+  // NB `exclude` REPLACES the parent's list (tsconfig does not merge arrays): anything
+  // tsconfig.json excludes that should also be excluded here must be repeated below.
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", ".next-realsync"]
+}

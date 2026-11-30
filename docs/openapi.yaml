@@ -1,0 +1,2150 @@
+openapi: 3.1.0
+info:
+  title: Israeli Bank Sync for YNAB local app API
+  version: 1.0.0
+  summary: The HTTP routes of the local review app, every route under web/src/app/api.
+  description: |
+    The HTTP routes of Israeli Bank Sync for YNAB's local web app: every route under `web/src/app/api`, with
+    the shapes read from the route handlers, the parsers they use (`parseJsonBody`,
+    `parseJsonObjectBody`, `sanitizeRowUpdate`, `applyRowPatch`) and the types they return.
+    `src/ci/openapi-guard.test.ts` fails when a route or a method on disk is missing here, or
+    when this document names one that does not exist. It does not compare the shapes with the
+    code, so keep them true when a route changes.
+
+    **Local, single-user software.** The server binds 127.0.0.1 only: nothing on another
+    device can connect to it. There is no authentication, by design. It is single-user
+    software that runs on its owner's machine, and the checks below are what keep other web
+    pages out.
+
+    **Every request must be same-origin, with a loopback Host.** `web/src/proxy.ts` refuses a
+    request whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]` (with an optional
+    port), and a request a browser marks as cross-site, except a top-level page navigation.
+    Every route handler then calls `requireSameOrigin` (`web/src/lib/origin-guard.ts`) as its
+    first statement: the same Host check, a refusal when there is no Host at all, and a
+    refusal when `Sec-Fetch-Site` is anything but `same-origin` or `none`, or, when that header
+    is absent, when `Origin` is not `http://` followed by the request's own Host. A refused
+    request gets 403 and a fixed message. A program on this machine that sends a loopback Host
+    and neither header (curl, for one) passes: a program already running as the user is
+    outside what these checks defend.
+
+    **No route returns a credential value.** The credential routes return a status and the
+    1Password item names only. The OneZero routes never return the code context or a token,
+    and at most the last four digits of a stored phone number.
+
+    **A person approves every row.** Approving rows (the row and bulk PATCH routes) and
+    importing them (`POST /api/sessions/{id}/import`) are meant for the review screen, where a
+    person looks at every row before it is approved. Import writes to the real YNAB budget. A
+    client that calls these routes itself takes on that responsibility.
+
+    **Conventions.** Bodies are JSON, and a body is parsed field by field, never cast. API
+    responses carry `Cache-Control: no-store` (`web/next.config.ts`). An error body is
+    `{ "error": "<message>" }`, sometimes with more fields. The message is the route's own
+    text: an unexpected failure is logged, redacted, to the server's terminal and its log file
+    and answered with a fixed message, never the internal error's text. No route returns the
+    log file; the job state and the credential status name it (`logFile`) only while the
+    server writes one. A session file written by a newer version of the app is never opened:
+    the listing leaves it out, and every route that reads or changes one session answers 409
+    and leaves the file as it is. YNAB amounts are milliunits (1000 is one
+    currency unit, and a negative amount is money out); a bank row's `provider.amount` is in
+    currency units. Dates are `YYYY-MM-DD` Israel calendar days.
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: http://127.0.0.1:3141
+    description: The app on this machine. The server binds 127.0.0.1 only.
+security: []
+tags:
+  - name: Credentials
+    description: The one 1Password note the server reads at boot. Status only, never a value.
+  - name: Dashboard
+    description: The accounts, their sync plan and the state of the config files.
+  - name: Sessions
+    description: One session per account per sync, the rows waiting for review.
+  - name: Review
+    description: Editing, approving and ignoring rows. Meant for the review screen.
+  - name: Import
+    description: Writing approved rows to YNAB, or finishing a review without importing.
+  - name: Sync
+    description: Starting, following and stopping a bank sync job.
+  - name: OneZero
+    description: Refreshing the OneZero sign-in token with a code read out by phone.
+  - name: YNAB
+    description: Reads from the YNAB budget.
+
+paths:
+  /api/credentials/status:
+    get:
+      operationId: getCredentialStatus
+      tags: [Credentials]
+      summary: Credential status and item names, never a value
+      description: >-
+        The state of the credentials note the server read at boot (`unloaded`, `loading`,
+        `ready` or `error`), whether a change made in the app is still unsaved, once ready the
+        names of the bank items in the note, and, while the server writes one, the log file's
+        path. Never the note or any field value. The credential gate polls it while the status
+        is `unloaded` or `loading`. It also carries `build`, the build this server runs, which
+        `npm run app` compares with its checkout to say that an app already running is out of
+        date. Changes nothing.
+      responses:
+        '200':
+          description: The credential status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialStatus'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/credentials/reload:
+    post:
+      operationId: reloadCredentials
+      tags: [Credentials]
+      summary: Read the credentials note again
+      description: >-
+        Runs the one `op read` of the credentials note again. 1Password may ask the person at
+        this machine to unlock it, and the request waits for that; a second call while a read
+        is running waits for the same read. Takes no body. A failed read is not an HTTP error:
+        it is `status: error` with `errorKind` and a redacted `errorMessage`. When a change
+        made in the app is still unsaved (`dirty`), the save is retried first, and if it fails
+        again the reload is skipped and the status comes back still `dirty`.
+      responses:
+        '200':
+          description: The credential status after the read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredentialStatus'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/credentials/persist:
+    post:
+      operationId: persistCredentials
+      tags: [Credentials]
+      summary: Retry a failed write to the credentials note
+      description: >-
+        Writes the in-memory credentials back to the 1Password note after an earlier write
+        failed (`dirty: true` in the status). With nothing pending it does nothing and answers
+        `persisted: true`. Takes no body. A failed write is not an HTTP error: it is
+        `persisted: false` with a redacted `error`.
+      responses:
+        '200':
+          description: Whether the note now holds the in-memory credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersistResult'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/dashboard:
+    get:
+      operationId: getDashboard
+      tags: [Dashboard]
+      summary: Accounts with their sessions, the sync plan and the config files
+      description: >-
+        Joins `config/accounts.json` with the session summaries on disk: one entry per mapped
+        account, the sync screen's plan, the budget name, and the state of every live config
+        file. A missing or invalid `config/accounts.json` is not an error: the account list is
+        empty and `configStatus` says why. A config message names a file and a place, never a
+        value from the file. Changes nothing.
+      responses:
+        '200':
+          description: The dashboard.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dashboard'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to build dashboard`, for example when the project root cannot be found.'
+
+  /api/sessions:
+    get:
+      operationId: listSessions
+      tags: [Sessions]
+      summary: Session summaries, newest first
+      description: >-
+        One summary per session file in `data/sessions/`, newest first. A file that cannot be
+        read, is not a session, or was written by a newer version of the app is skipped, with
+        one logged line. A missing directory is an empty list. Changes nothing.
+
+        With `waiting=1` the answer is an object, `{ waiting: [...] }`: only each account's
+        waiting session (its latest, when that one is not finished; the rule `/review` uses).
+        The review MCP server reads it; an older app answers the plain list, which is how that
+        server tells it apart and refuses it (DECISIONS #131).
+      parameters:
+        - name: waiting
+          in: query
+          required: false
+          description: Exactly `1` for the waiting view. Any other value, or none, is the plain list.
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: The summaries, or with `waiting=1` the waiting sessions.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/SessionSummary'
+                  - type: object
+                    required: [waiting]
+                    properties:
+                      waiting:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SessionSummary'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to list sessions`.'
+
+  /api/sessions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      operationId: getSession
+      tags: [Sessions]
+      summary: One full session
+      description: >-
+        The whole session file: every row waiting for review with its bank data, the
+        suggestions, and the categories and payees as they were at sync time. Session files
+        hold full bank rows in plain text. The read heals in memory only: a category the
+        income-only rule forbids on an expense is cleared, and a pending row written before
+        `bankMemo` existed gets one. Nothing is written. A file a newer version of the app wrote
+        is not opened (409). With session retention on (`YNAB_SYNC_SESSION_RETENTION_DAYS`), an
+        old finished session can be removed between two reads, and then answers 404.
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/InvalidSessionId'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+        '409':
+          $ref: '#/components/responses/SessionSchemaRefused'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to load session`.'
+
+  /api/sessions/{id}/transaction/{rowId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/RowId'
+    patch:
+      operationId: updateSessionRow
+      tags: [Review]
+      summary: Edit one row
+      description: |
+        Edits one row of an open session: its payee, category, memo, transfer target, split
+        lines or review status. A field left out is not touched. Every check runs under the
+        session's lock, on the file as it stands then:
+
+        - a finished session (`imported` or `closed`), or a row already `imported`, is 409;
+        - a row whose first import is unconfirmed (`createOutcomeUnknown`: YNAB never answered
+          the create that carried it, so YNAB may already hold it as first sent) takes a change
+          of `reviewStatus` only; a body with any other field is 409, and nothing is written;
+        - a category the review screen could not have offered, an income-only category on an
+          expense, or split lines that do not balance or lack a category, is 400;
+        - approving a row an AI agent has proposed on (`agentRevision` > 0) needs the body's
+          `agentRevision` to equal the row's, or it is 409 `This row changed since you loaded
+          it; reload`: the screen that sent it has not seen the agent's latest proposal.
+
+        A body carrying `agentProposal` is an AI agent's PROPOSAL, sent by the review MCP server
+        (DECISIONS #131). It may carry only `payeeName`, `categoryId` and `memo` beside the
+        marker (400 otherwise), and applies to a `pending` row only (409). It never clears a
+        field (400: a blank payee or memo, a `null` category or memo), refuses control
+        characters, line separators and direction overrides in the payee, the memo and the
+        reason (400), never changes a transfer's payee or category nor gives a split one category
+        (409), needs a category the session's snapshot holds (400) and keeps the income-only rule
+        (400). A value equal to the row's is left alone. Each changed field is recorded
+        (`categorySuggestion.source: agent`, `agentPayee`, `agentMemo`), `agentRevision` counts
+        the proposal, and a payee change lowers a suggestion made for the earlier payee to the
+        agent's confidence. The row stays `pending`; a person still approves it.
+
+        A change that leaves an approved row no longer approvable sets it back to `pending`.
+        A change that sets `transferPayeeId` to `null`, with no new payee, on a row whose
+        payee is still a transfer label puts the bank's description back as the payee. The
+        response is the row as saved.
+
+        Setting `reviewStatus` to `approved` approves the row for import. This route is meant
+        for the review screen, where a person approves every row; a client that approves rows
+        through it takes on that responsibility.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RowUpdate'
+      responses:
+        '200':
+          description: The row as saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewRow'
+        '400':
+          description: >-
+            The body is not a JSON object or a field fails its check (`Invalid row update`,
+            with `problems` naming each field, never its value); the category is unknown
+            (`Unknown category`) or income-only on an expense; the split lines are invalid
+            (`Invalid split lines`, with the split problems); the session id is invalid; or an
+            agent proposal breaks its rules: `An agent proposal may set only the payee, the
+            category and the memo`, `An agent proposal must set the payee, the category or the
+            memo`, `An agent proposal cannot clear the payee, the category or the memo`, `An
+            agent proposal cannot carry control characters, line separators or direction
+            overrides`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorBody'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+          description: '`Session not found`, or `Transaction not found in session`.'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: >-
+            `This review is finished`, `This transaction is already imported`, `This row's first
+            import may already be in YNAB, so it cannot be edited. Import again, or sync this
+            account again.` (an edit other than `reviewStatus` to a row with
+            `createOutcomeUnknown`, an agent proposal included), `This row changed since you
+            loaded it; reload` (an approval without the row's current `agentRevision`), `An agent
+            may propose only on a row that is still pending review`, `This row is a transfer: an
+            agent may not change its payee or its category`, `This row is a split: an agent may
+            not give it a single category`, or a session file this version will not open (the
+            texts are under `SessionSchemaRefused`).
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to update transaction`.'
+
+  /api/sessions/{id}/transaction/bulk:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    patch:
+      operationId: bulkUpdateSessionRows
+      tags: [Review]
+      summary: Approve or ignore many rows
+      description: |
+        Sets `reviewStatus` on many rows of an open session at once. A row already `imported`
+        is never touched. The actions:
+
+        - `approve-auto-categorized`: pending rows that are approvable, carry a category, and
+          whose suggestion is a high-confidence one from the payee's YNAB history, with no
+          payee, category or memo an AI agent proposed (DECISIONS #131).
+        - `approve-categorized`: pending rows that are approvable (a category, a transfer
+          target, or a complete split).
+        - `skip-uncategorized`: pending rows that are not approvable.
+        - `approve-selected`: the rows in `rowIds` that are approvable.
+        - `skip-selected`: the rows in `rowIds`.
+
+        `updated` counts the rows whose status changed. A skipped row is recorded as ignored
+        when the review is imported or closed, and is not offered by later syncs.
+
+        An approving action refuses the whole request (409 `This row changed since you loaded
+        it; reload`, nothing changed) when a row it would approve has an `agentRevision` that
+        `agentRevisions` does not name with the same value: the screen has not seen an AI
+        agent's latest proposal on it.
+
+        The approve actions approve rows for import. This route is meant for the review
+        screen, where a person approves every row; a client that approves rows through it
+        takes on that responsibility.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkUpdate'
+      responses:
+        '200':
+          description: How many rows changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkUpdateResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, a body that is not an object, an unknown `action` (the message
+            lists the valid ones and never repeats the one sent), `rowIds` missing or too
+            long for a selected action, `agentRevisions` that is not a map of row ids to whole
+            numbers, or an invalid session id.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: >-
+            `This review is finished`, `This row changed since you loaded it; reload`, or a
+            session file this version will not open (the texts are under
+            `SessionSchemaRefused`).
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to bulk update transactions`.'
+
+  /api/sessions/{id}/import:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      operationId: importSession
+      tags: [Import]
+      summary: Write the approved rows to YNAB
+      description: |
+        Writes the session's approved rows to the real YNAB budget. Takes no body. The whole
+        import, YNAB calls included, runs under the session's lock.
+
+        - New rows are created in one call, cleared and unapproved, so they also wait for
+          approval inside YNAB. Approved pending rows update their YNAB transaction one by
+          one; an update that makes a split is read back to prove the split landed.
+        - A row that fails a check (no category, transfer target or complete split; an
+          income-only category on an expense; a transfer label as payee on a row that is not
+          a transfer) is listed in `errors` and stays `approved`. Row errors do not fail the
+          request: the session becomes `partially_imported` and can be imported again.
+          `rowId` is `batch-create` when the create call itself failed.
+        - A create call that failed without a 4xx answer from YNAB (a timeout, a network
+          failure, a 5xx) may have been applied with only the answer lost. Every row it carried
+          is marked `createOutcomeUnknown` and stays `approved`, and the `batch-create` error
+          ends `YNAB may have saved these rows anyway: importing again does not create a second
+          copy.` A 4xx answer marks nothing.
+        - A later import holds back a marked row that has no import id (a bank row without an
+          identifier): it is not sent, since YNAB could not recognise a second copy, and it is
+          listed in `errors` with the text under `ImportResult`. The next sync shows whether
+          YNAB has it. A marked row with an import id is sent again.
+        - A row YNAB refused as a duplicate import id was not imported: it is marked
+          `skipped` and `duplicateImportId`, listed in `duplicateRowIds` (its id in
+          `duplicateImportIds`), recorded as ignored with the reason `duplicate_import_id`, and
+          is not an error. The exception is a marked row: the route then reads the account back
+          (`GET` of its transactions since the row's date, under the same lock), and only a live
+          transaction in this account with that exact import id proves the lost attempt created
+          it. Such a row is `imported`, counted in `created`, and in neither list. With no live
+          copy it is a duplicate as above. When the read-back fails, the row stays `approved`
+          and marked, listed in `errors`.
+        - A session that ends `imported` gets `finishedAt`. After the session file is saved,
+          the learned payee aliases, the ledger's reconciliations and the ignored rows are
+          recorded, each best effort. When one of those captures failed, or a store file had to
+          be set aside or copied first, `storeNotices` says so; the import itself still
+          succeeded.
+        - After the response, the server may remove old finished session files, in the
+          background, when session retention is on (`YNAB_SYNC_SESSION_RETENTION_DAYS`; off
+          unless set). It never delays or fails this response.
+
+        This is the step the review screen's Import button takes after a person approved every
+        row. A client that calls it takes on that responsibility. Never retry a 500 whose body
+        says `ynabWritten: true` (YNAB already holds those rows) or `ynabMayHaveWritten: true`
+        (YNAB may hold them): sync the account again instead.
+      responses:
+        '200':
+          description: What was written, and the rows that were not.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        '400':
+          $ref: '#/components/responses/InvalidSessionId'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: >-
+            `Session has already been imported`: the session is finished (imported or closed).
+            Or a session file this version will not open (the texts are under
+            `SessionSchemaRefused`); nothing was sent to YNAB.
+        '500':
+          description: >-
+            `Failed to import transactions` when nothing reached YNAB. When YNAB accepted some
+            rows, or may have (a create with no answer), but the session file could not be
+            saved, the body carries `ynabWritten: true`, `ynabMayHaveWritten: true` or both, and
+            the counts, and the message says not to import again and where the log is.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ImportNotSavedError'
+                  - $ref: '#/components/schemas/ErrorBody'
+
+  /api/sessions/{id}/close:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      operationId: closeSession
+      tags: [Import]
+      summary: Finish a review without importing
+      description: >-
+        Ends a review with nothing imported: the session becomes `closed`, gets `finishedAt`,
+        and the dashboard stops offering it. Takes no body. Every row the person skipped is
+        recorded in the ledger as ignored, and reconciliations an earlier import failed to
+        record are recorded again. Both are best effort: `captureFailed` says one of them
+        failed, `storeNotices` says what the person must know about the ledger (a failed capture,
+        a file set aside or copied), and `recorded` counts the entries written. The session
+        records whether the capture went through (`ledgerCaptured`), and a repeat close of a
+        finished session runs it again only when it did not. Idempotent: a session already
+        finished answers 200 with `alreadyDone: true` and keeps its status. After the response,
+        the server may remove old finished session files in the background when session
+        retention is on (`YNAB_SYNC_SESSION_RETENTION_DAYS`; off unless set).
+      responses:
+        '200':
+          description: The session's status after the close.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloseResult'
+        '400':
+          $ref: '#/components/responses/InvalidSessionId'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+        '409':
+          $ref: '#/components/responses/SessionSchemaRefused'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to close session`.'
+
+  /api/sessions/{id}/ignored/{rowId}/restore:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/RowId'
+    post:
+      operationId: restoreIgnoredRow
+      tags: [Review]
+      summary: Un-ignore a row
+      description: >-
+        Takes back an ignore. The row was skipped in an earlier review, so the sync held it in
+        this session's `ignoredRows`. The route drops its ignore from the ledger first. In an
+        open session it then moves the row back into review as `pending`. A finished session
+        allows it too, and there the row only leaves `ignoredRows`: nothing is imported from a
+        finished session, and the next sync offers the row. `inReview` says which. Takes no
+        body.
+      responses:
+        '200':
+          description: The row's id, its list, and whether it is back in this review.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestoreResult'
+        '400':
+          $ref: '#/components/responses/InvalidSessionId'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+          description: '`Session not found`, or `Ignored row not found`.'
+        '409':
+          $ref: '#/components/responses/SessionSchemaRefused'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to restore the ignored row`.'
+
+  /api/sync:
+    post:
+      operationId: startSync
+      tags: [Sync]
+      summary: Start a sync job
+      description: |
+        Starts a real sync over the given YNAB account ids: the server spawns the sync worker,
+        which signs in to each bank, matches the rows against YNAB and writes one session per
+        account. It answers at once with the job id; follow the job with
+        `GET /api/sync/status`.
+
+        - One job runs at a time. While one is running, a start is 409 with that job's id, and
+          the caller follows that job instead.
+        - A problem with the config files or the credentials is not an HTTP error: the job is
+          created already finished, and its state says why.
+        - Every call signs in to real banks. Hapoalim, Isracard and Amex open a visible browser
+          on this machine, Hapoalim may send an SMS code, and too many sign-ins can get the
+          machine's IP address blocked by a bank for days.
+
+        Meant for the sync screen. A production build's screen calls it; under `next dev` the
+        screen runs a simulated sync instead, unless `NEXT_PUBLIC_REAL_SYNC=1` was set.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncStart'
+      responses:
+        '200':
+          description: The job was created. Its state may already be final.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStartResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, a body that is not an object, no account id
+            (`accountIds (non-empty string[]) is required`), or `months` outside 1 to 12.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: "`A sync is already running`. The body carries that job's id."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncAlreadyRunningError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to start sync`.'
+
+  /api/sync/status:
+    get:
+      operationId: getSyncStatus
+      tags: [Sync]
+      summary: A job's state
+      description: >-
+        The job's overall status and each account's phase, counts, session id and error, and,
+        while the server writes one, the log file's path (where a failure's details are). Every
+        error message is redacted. The sync screen polls it once a second. A finished
+        job is dropped on the first start 10 minutes or more after it ended, and every job is
+        forgotten when the server restarts. Changes nothing.
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: The job's state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`job query param is required`.'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: '`job not found`.'
+
+  /api/sync/cancel:
+    post:
+      operationId: cancelSync
+      tags: [Sync]
+      summary: Stop a job
+      description: >-
+        Stops a running job: SIGTERM to the worker's process group, SIGKILL five seconds later,
+        and every account not yet finished reads as an error. Sessions already written stay.
+        Takes no body. Idempotent: an unknown or finished job answers `cancelled: false` and
+        nothing is touched.
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Whether a running job was stopped.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`job query param is required`.'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/onezero/otp/request:
+    post:
+      operationId: requestOneZeroCode
+      tags: [OneZero]
+      summary: Ask OneZero to phone a code
+      description: |
+        Starts a OneZero token refresh: OneZero places a voice call that reads out a code (the
+        channel is fixed, not chosen by the client). Answers with a `flowId` for the verify
+        step; the code context stays on the server.
+
+        - The phone number comes from the credentials note. `phone` in the body is read only
+          when the note has none, must be E.164, and is saved only after a successful verify.
+        - At most one attempt every 30 seconds (429 otherwise): every attempt places a real
+          phone call. A new request replaces any code still pending.
+        - Completing a refresh signs the OneZero phone app out: OneZero keeps one phone sign-in
+          per account.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpRequest'
+      responses:
+        '200':
+          description: The call was placed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpRequestResult'
+        '400':
+          description: >-
+            No usable `config/accounts.json`, no OneZero account in it, or no item for that
+            account in the credentials note; no stored phone and none in the body
+            (`errorKind: missingPhone`); a phone that is not E.164; or, when the body is read,
+            malformed JSON or a body that is not an object.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpErrorBody'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          description: '`Please wait before requesting another code.`'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          description: >-
+            The OneZero client certificate file cannot be used (the message says what is wrong,
+            where the file goes, and that nothing was sent), or `OTP request failed
+            unexpectedly`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          $ref: '#/components/responses/OneZeroFailed'
+        '503':
+          $ref: '#/components/responses/CredentialsNotLoaded'
+
+  /api/onezero/otp/verify:
+    post:
+      operationId: verifyOneZeroCode
+      tags: [OneZero]
+      summary: Check the code and save the new token
+      description: |
+        Checks the code against the pending request, then saves a new OneZero token in the
+        credentials note. The token is never in the response.
+
+        - When the note holds the OneZero email and password, the single-use token the code
+          buys is exchanged for OneZero's long-lived `idToken`, and `reusable` is `true`: later
+          syncs need no phone call. Otherwise the single-use token is saved, good for one sync,
+          and `reusable` is `false`.
+        - `persisted: false` means the change is in memory but the write to 1Password failed;
+          `POST /api/credentials/persist` retries it.
+        - A wrong code keeps the request so the code can be typed again (`errorKind: badCode`),
+          up to five failed attempts. A request expires after five minutes
+          (`errorKind: flowExpired`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpVerify'
+      responses:
+        '200':
+          description: The token was saved in memory, and `persisted` says whether in 1Password too.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpVerifyResult'
+        '400':
+          description: >-
+            Malformed JSON, a body that is not an object, or a missing `flowId` or a code that
+            is not 4 to 8 digits; an expired or unknown request (`errorKind: flowExpired`); a
+            code OneZero did not accept (`errorKind: badCode`); or, as for the request, no usable
+            OneZero account or credentials item.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpErrorBody'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          description: >-
+            The OneZero client certificate file cannot be used, or `OTP verification failed
+            unexpectedly`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          $ref: '#/components/responses/OneZeroFailed'
+        '503':
+          $ref: '#/components/responses/CredentialsNotLoaded'
+          description: >-
+            Credentials are not loaded, or the credential store changed while the token was
+            being saved (the code is spent: request a new one).
+
+  /api/ynab/accounts:
+    get:
+      operationId: listYnabAccounts
+      tags: [YNAB]
+      summary: The budget's open accounts, for the transfer picker
+      description: >-
+        The budget's accounts that are neither closed nor deleted, read from the YNAB API with
+        the token from the credentials note. A row becomes a transfer to one of them when its
+        `transferPayeeId` is set to that account's `transferPayeeId`. Changes nothing.
+      responses:
+        '200':
+          description: The accounts.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/YnabAccount'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to fetch accounts`, also when the credentials are not loaded.'
+
+components:
+  parameters:
+    SessionId:
+      name: id
+      in: path
+      required: true
+      description: >-
+        A session id. Letters, digits, `_` and `-` only; anything else is a 400 that does not
+        repeat the id. The worker builds it from the sync time, the provider and the account.
+      schema:
+        type: string
+        pattern: '^[a-zA-Z0-9_-]+$'
+      example: 2026-02-07T14-30-07_visaCal_7103
+    RowId:
+      name: rowId
+      in: path
+      required: true
+      description: >-
+        A row id, local to its session (`new-1`, `upd-1`). Two sessions can both hold a
+        `new-1`.
+      schema:
+        type: string
+      example: new-1
+    JobId:
+      name: job
+      in: query
+      required: true
+      description: The job id `POST /api/sync` returned.
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Forbidden:
+      description: >-
+        Refused by the request guard: the `Host` header is not a loopback name, or the request
+        is not same-origin. Every route can answer this.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/GuardRejection'
+    BadRequest:
+      description: The request is malformed. The message says what is wrong, never what was sent.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    InvalidSessionId:
+      description: '`Invalid session id`. The id is not repeated.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    SessionNotFound:
+      description: '`Session not found`: no session file has this id.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    NotFound:
+      description: Nothing has this id.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    Conflict:
+      description: >-
+        The session or the row is finished and cannot change, or the session file is one this
+        version will not open (see `SessionSchemaRefused`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    SessionSchemaRefused:
+      description: >-
+        The session file was written by a newer version of Israeli Bank Sync for YNAB (`This session was written
+        by a newer version of Israeli Bank Sync for YNAB. Update the app to open it; the file was left as it
+        is.`), or its `schemaVersion` is not a version this app knows (`This session file has a
+        schema version this app does not know, so it was not opened. The file was left as it
+        is.`). Nothing reads, heals or writes the file.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    ServerError:
+      description: >-
+        An unexpected failure. The message is fixed per route; the cause is logged, redacted, to
+        the server's terminal and its log file, and never returned.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    OneZeroFailed:
+      description: >-
+        OneZero's identity service refused or failed. The message is fixed per kind of failure.
+        A refusal of the code request that looks like a block says to wait before trying again,
+        since every attempt places a phone call.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    CredentialsNotLoaded:
+      description: '`Credentials are not loaded — unlock 1Password from the gate and retry`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/OtpErrorBody'
+
+  schemas:
+    ErrorBody:
+      type: object
+      description: >-
+        Every error. `error` is the route's own message; some errors add fields, described
+        where they occur.
+      required: [error]
+      properties:
+        error:
+          type: string
+      additionalProperties: true
+
+    GuardRejection:
+      type: object
+      description: >-
+        The 403 body. `cross-origin request rejected` comes from the route guard or the proxy;
+        `request rejected: unexpected Host header` from the proxy.
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum:
+            - cross-origin request rejected
+            - 'request rejected: unexpected Host header'
+
+    ValidationErrorBody:
+      type: object
+      description: >-
+        A 400 from the row PATCH route. `problems` is present when a check names what failed:
+        field names (strings) from the body parser, or objects with a `kind` from the
+        category and split checks (`unknown_category`, `disallowed_category`, or a split
+        problem such as `unbalanced` with its `remainder`).
+      required: [error]
+      properties:
+        error:
+          type: string
+        problems:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: object
+                required: [kind]
+                properties:
+                  kind:
+                    type: string
+                    examples: [unknown_category, disallowed_category, unbalanced]
+                additionalProperties: true
+      additionalProperties: true
+
+    SyncAlreadyRunningError:
+      type: object
+      required: [error, jobId]
+      properties:
+        error:
+          type: string
+          const: A sync is already running
+        jobId:
+          type: string
+          format: uuid
+          description: The running job. Follow it with `GET /api/sync/status`.
+
+    ImportNotSavedError:
+      type: object
+      description: >-
+        YNAB accepted at least one write, or may have, then the session file could not be
+        saved. Do not import again; sync the account again to see what YNAB holds. The message
+        is `Imported to YNAB (created N, updated N) but the session could not be saved — do NOT
+        re-import. …` with `ynabWritten` alone, and `YNAB gave no answer to the create, so it
+        may have saved those rows (created N, updated N confirmed), and the session could not
+        be saved — do NOT re-import. Sync this account again to see what YNAB has, …` whenever
+        `ynabMayHaveWritten` is set. Each names the log file.
+      required: [error, created, updated]
+      properties:
+        error:
+          type: string
+        ynabWritten:
+          const: true
+          description: A create or an update in this import was accepted by YNAB.
+        ynabMayHaveWritten:
+          const: true
+          description: >-
+            The create call got no answer (a timeout, a network failure, a 5xx), so YNAB may
+            hold its rows. Present whenever that happened, beside `ynabWritten` when an update
+            also landed.
+        created:
+          type: integer
+        updated:
+          type: integer
+      anyOf:
+        - required: [ynabWritten]
+        - required: [ynabMayHaveWritten]
+
+    OtpErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        errorKind:
+          type: string
+          description: Present only on the cases a client branches on.
+          enum: [missingPhone, flowExpired, badCode]
+
+    CredentialStatus:
+      type: object
+      description: >-
+        The public projection of the credential state, and the only thing the credential
+        routes return (the status route adds `build`). It has no other fields: no note, no
+        field value.
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [unloaded, loading, ready, error]
+        errorMessage:
+          type: string
+          description: Why the last read failed, redacted.
+        errorKind:
+          type: string
+          enum: [read, parse, unknown]
+        dirty:
+          type: boolean
+          description: A change made in the app is in memory but not yet in the 1Password note.
+        pendingPersistError:
+          type: string
+          description: Why the last retried write failed, redacted, while `dirty`.
+        bankItemNames:
+          type: array
+          description: Once `ready`, the names of the bank items in the note. Names only.
+          items:
+            type: string
+        logFile:
+          $ref: '#/components/schemas/LogFile'
+        demo:
+          type: boolean
+          const: true
+          description: >-
+            Present only in demo mode (`npm run demo`): the bundle is the demo's invented one, and
+            every page shows the demo banner.
+        build:
+          $ref: '#/components/schemas/BuildStamp'
+      additionalProperties: false
+
+    BuildStamp:
+      description: >-
+        Returned by `GET /api/credentials/status` only. The build this server runs, made when
+        the server was compiled: a production build's commit and the time the build started,
+        or `kind: dev` for `next dev`, which compiles the checkout as it changes. `npm run app`
+        compares it with the checkout it runs from. A commit and a time only: no path, no
+        secret. An app built before this field existed omits it.
+      oneOf:
+        - type: object
+          required: [kind, commit, builtAt]
+          properties:
+            kind:
+              const: build
+            commit:
+              description: >-
+                The checkout's commit (a full git object name), or null when the checkout had
+                no git, such as an unpacked release archive.
+              oneOf:
+                - type: string
+                  pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$'
+                - type: 'null'
+            builtAt:
+              type: string
+              format: date-time
+              description: When the build started, in UTC.
+          additionalProperties: false
+        - type: object
+          required: [kind]
+          properties:
+            kind:
+              const: dev
+          additionalProperties: false
+
+    LogFile:
+      type: string
+      description: >-
+        The log file the server writes, relative to the project root. Present only while the
+        server really writes one (its last write did not fail), so a screen names it only when
+        it is there to read. No route returns the file itself.
+      examples: [data/logs/ynab-sync.log]
+
+    PersistResult:
+      type: object
+      required: [persisted]
+      properties:
+        persisted:
+          type: boolean
+        error:
+          type: string
+          description: Why the write failed, redacted.
+
+    Dashboard:
+      type: object
+      required: [accounts, plan, budgetName, configStatus, configFiles]
+      properties:
+        accounts:
+          type: array
+          description: >-
+            One entry per account in `config/accounts.json`, in file order. Every provider the
+            file's schema accepts has a tile, so no account is left out of a file that loads.
+          items:
+            $ref: '#/components/schemas/DashAccount'
+        plan:
+          type: array
+          description: The counts the sync screen starts from, per account, left out the same way.
+          items:
+            $ref: '#/components/schemas/SyncPlanItem'
+        budgetName:
+          type: string
+          description: '`budgetName` from `config/accounts.json`, or `YNAB` when it has none.'
+        configStatus:
+          $ref: '#/components/schemas/ConfigFileStatus'
+        configReason:
+          type: string
+          description: When `configStatus` is `invalid`, what is wrong and where.
+        configFiles:
+          type: array
+          description: Every live config file, `config/accounts.json` first.
+          items:
+            $ref: '#/components/schemas/ConfigFileReport'
+
+    ProviderKey:
+      type: string
+      description: The dashboard's provider tile, one per provider the app syncs.
+      enum: [hapoalim, onezero, max, cal, isracard, amex]
+
+    DashAccount:
+      type: object
+      required: [id, name, provider, kind, owner, lastSync, state, pending]
+      properties:
+        id:
+          type: string
+          description: The YNAB account id.
+        name:
+          type: string
+          description: The YNAB account name.
+        provider:
+          $ref: '#/components/schemas/ProviderKey'
+        kind:
+          type: string
+          enum: [bank, card]
+        owner:
+          type: string
+          description: '`Shared`, or an owner name from `config/accounts.json`.'
+          examples: [Shared, Alex]
+        lastSync:
+          type: string
+          description: The last sync as words.
+          examples: [just now, 3 hours ago, never]
+        state:
+          type: string
+          description: >-
+            `review` when the account's latest session still has rows to import, `stale` when
+            the last sync is older than two days or there was none, otherwise `fresh`.
+          enum: [review, stale, fresh]
+        pending:
+          type: integer
+          description: Rows still waiting in the account's latest session, if it is open.
+
+    SyncPlanItem:
+      type: object
+      required: [acct, name, provider, fetched, matched, neu, pending]
+      properties:
+        acct:
+          type: string
+          description: The YNAB account id.
+        name:
+          type: string
+        provider:
+          $ref: '#/components/schemas/ProviderKey'
+        fetched:
+          type: integer
+        matched:
+          type: integer
+        neu:
+          type: integer
+          description: New rows still waiting.
+        pending:
+          type: integer
+          description: Pending updates still waiting.
+
+    ConfigFileStatus:
+      type: string
+      enum: [ok, missing, invalid]
+
+    ConfigFileReport:
+      type: object
+      description: One config file's state. Text from the app's own words, never a value from the file.
+      required: [file, status]
+      properties:
+        file:
+          type: string
+          enum:
+            - config/accounts.json
+            - config/provider-rules.json
+            - config/category-rules.json
+            - config/payee-aliases.json
+        status:
+          $ref: '#/components/schemas/ConfigFileStatus'
+        reason:
+          type: string
+          description: When `invalid`, what is wrong and where.
+        advice:
+          type: string
+          description: When `missing`, what that means; when `invalid`, how to fix it.
+        warnings:
+          type: array
+          description: When `ok`, what the app passes over (unknown keys, unusable alias entries).
+          items:
+            type: string
+
+    SessionStatus:
+      type: string
+      description: '`imported` and `closed` are both finished; a finished session cannot change.'
+      enum: [pending_review, partially_imported, imported, closed]
+
+    SessionStats:
+      type: object
+      description: Counts as of the sync. They are not updated as rows are imported.
+      required: [totalFetched, matched, pendingMatches, new, skipped]
+      properties:
+        totalFetched:
+          type: integer
+        matched:
+          type: integer
+        pendingMatches:
+          type: integer
+        new:
+          type: integer
+        skipped:
+          type: integer
+        ignored:
+          type: integer
+          description: Rows held back in `ignoredRows`. Absent on older sessions.
+
+    SessionSummary:
+      type: object
+      required: [id, createdAt, provider, ynabAccountId, ynabAccountName, status, stats, waiting]
+      properties:
+        id:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        provider:
+          type: string
+          description: The provider key from `config/accounts.schema.json`.
+          examples: [visaCal, oneZero]
+        ynabAccountId:
+          type: string
+        ynabAccountName:
+          type: string
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        stats:
+          $ref: '#/components/schemas/SessionStats'
+        waiting:
+          type: object
+          description: Rows not yet imported, counted from the file now.
+          required: [new, pendingUpdates]
+          properties:
+            new:
+              type: integer
+            pendingUpdates:
+              type: integer
+
+    Session:
+      type: object
+      description: >-
+        One account's sync, as its file holds it. The fields a client needs are described; the
+        rest (the payee history and the split templates the suggestions came from) are
+        internal.
+      required:
+        - id
+        - createdAt
+        - provider
+        - ynabAccountId
+        - ynabAccountName
+        - fetchDateRange
+        - stats
+        - newTransactions
+        - pendingUpdates
+        - skippedTransactions
+        - categories
+        - payeeCategoryMap
+        - existingPayees
+        - status
+      properties:
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: >-
+            The session file's schema (`SESSION_SCHEMA_VERSION` in `src/sync/types.ts`, 1 today).
+            The server writes it on every save. A file without it is version 1. A file with a
+            higher version than this build reads, or a value that is not a version, is never
+            returned: the routes answer 409 instead.
+        id:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        provider:
+          type: string
+          description: The provider key from `config/accounts.schema.json`.
+        ynabAccountId:
+          type: string
+        ynabAccountName:
+          type: string
+        fetchDateRange:
+          type: object
+          required: [start, end]
+          properties:
+            start:
+              type: string
+              format: date
+            end:
+              type: string
+              format: date
+        stats:
+          $ref: '#/components/schemas/SessionStats'
+        newTransactions:
+          type: array
+          description: Rows with no YNAB transaction, to be created.
+          items:
+            $ref: '#/components/schemas/NewRow'
+        pendingUpdates:
+          type: array
+          description: Rows matched to a pending YNAB transaction, to be updated.
+          items:
+            $ref: '#/components/schemas/PendingRow'
+        skippedTransactions:
+          type: array
+          description: Bank rows set aside at sync time (a future date, a skip rule).
+          items:
+            type: object
+            required: [transaction, reason]
+            properties:
+              transaction:
+                $ref: '#/components/schemas/ProviderTransaction'
+              reason:
+                type: string
+        ignoredRows:
+          type: array
+          description: >-
+            Rows skipped in an earlier review, held out of both lists above. Absent on older
+            sessions.
+          items:
+            $ref: '#/components/schemas/IgnoredRow'
+        categories:
+          type: array
+          description: The budget's visible categories at sync time, by group.
+          items:
+            $ref: '#/components/schemas/CategoryGroup'
+        payeeCategoryMap:
+          type: array
+          description: The payee history the suggestions came from.
+          items:
+            type: object
+            additionalProperties: true
+        existingPayees:
+          type: array
+          description: The budget's payee names at sync time.
+          items:
+            type: string
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        finishedAt:
+          type: string
+          format: date-time
+          description: >-
+            When the review finished: set by the close route, and by the import route when the
+            session ends `imported`. Absent on an open session and on files finished before the
+            field existed. Session retention reads it (or the file's modification time without
+            it).
+        ledgerCaptured:
+          type: boolean
+          description: >-
+            Whether the session's reconciliations and ignores reached the ledger, set by the
+            close route and, after its captures, by the import route. A repeat close of a
+            finished session runs the capture again only when this is not `true`. Absent until
+            an import or a close has run the capture, and on files written before the field existed.
+        splitShapes:
+          type: array
+          description: Split templates learned from YNAB history. Absent on older sessions.
+          items:
+            type: object
+            additionalProperties: true
+      additionalProperties: true
+
+    ProviderTransaction:
+      type: object
+      description: The bank's row, normalised.
+      required: [date, amount, description, type]
+      properties:
+        date:
+          type: string
+          format: date
+        amount:
+          type: number
+          description: Currency units, not milliunits. Negative is money out.
+        description:
+          type: string
+        memo:
+          type: string
+        identifier:
+          type: string
+          description: The bank's reference. May be absent (often on a charge not yet posted).
+        type:
+          type: string
+          enum: [normal, installments]
+        providerCategory:
+          type: string
+      additionalProperties: true
+
+    YnabTransaction:
+      type: object
+      description: The existing YNAB transaction a pending row updates.
+      required: [id, date, amount, payee_name, memo, import_id]
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+          format: date
+        amount:
+          type: integer
+          description: Milliunits.
+        payee_name:
+          type: [string, 'null']
+        memo:
+          type: [string, 'null']
+        import_id:
+          type: [string, 'null']
+        category_id:
+          type: [string, 'null']
+        category_name:
+          type: [string, 'null']
+        cleared:
+          type: string
+          enum: [cleared, uncleared, reconciled]
+        subtransactions:
+          type: array
+          description: Present only when the transaction is a split.
+          items:
+            type: object
+            additionalProperties: true
+        transfer_account_id:
+          type: [string, 'null']
+        matched_transaction_id:
+          type: [string, 'null']
+      additionalProperties: true
+
+    ReviewStatus:
+      type: string
+      description: >-
+        `imported` is set only by the import route, after YNAB accepted the row; a client may
+        set the other three.
+      enum: [pending, approved, skipped, imported]
+
+    CategorySuggestion:
+      type: object
+      required: [categoryId, categoryName, source, confidence, reason]
+      properties:
+        categoryId:
+          type: string
+        categoryName:
+          type: string
+        source:
+          type: string
+          enum:
+            - payee_history
+            - provider_category
+            - business_name
+            - web_search
+            - fuzzy_match
+            - rule
+            - session_learned
+            - agent
+          description: >-
+            `agent`: proposed by an AI agent through the review MCP server (DECISIONS #131);
+            never with `high` confidence.
+        confidence:
+          type: string
+          enum: [high, medium, low]
+        reason:
+          type: string
+
+    SplitLine:
+      type: object
+      required: [lineId, amount, categoryId, categoryName, memo]
+      properties:
+        lineId:
+          type: string
+          maxLength: 64
+          description: Unique within the row, such as `sl-1`. Never sent to YNAB.
+        amount:
+          type: number
+          description: >-
+            Milliunits. The lines must sum exactly to the row's amount: the bank amount for a
+            new row, the YNAB transaction's amount for a pending one.
+        categoryId:
+          type: [string, 'null']
+          maxLength: 64
+        categoryName:
+          type: [string, 'null']
+          maxLength: 200
+        memo:
+          type: [string, 'null']
+          maxLength: 500
+
+    SplitSuggestion:
+      type: object
+      description: A pre-fill for the split editor, from the payee's split history. Never imported as it is.
+      required: [lines, source, confidence, reason, templateTotal]
+      properties:
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/SplitLine'
+        source:
+          const: payee_split_history
+        confidence:
+          type: string
+          enum: [high, medium, low]
+        reason:
+          type: string
+        templateTotal:
+          type: integer
+          description: The template's own total, milliunits.
+
+    ReviewRowFields:
+      type: object
+      description: The fields both kinds of row carry.
+      required:
+        - rowId
+        - provider
+        - payeeName
+        - categorySuggestion
+        - categoryId
+        - categoryName
+        - memo
+        - reviewStatus
+      properties:
+        rowId:
+          type: string
+        provider:
+          $ref: '#/components/schemas/ProviderTransaction'
+        payeeName:
+          type: string
+        payeeSource:
+          const: rule
+          description: Present when a provider rule set the payee. Such a payee is never learned as an alias.
+        agentPayee:
+          $ref: '#/components/schemas/AgentFieldProposal'
+          description: >-
+            The payee an AI agent proposed, and why. While `payeeName` equals its `value` the
+            review screen shows an Agent chip and the import never learns the payee as an alias.
+        agentMemo:
+          $ref: '#/components/schemas/AgentFieldProposal'
+          description: The memo an AI agent proposed, and why (same rule, display only).
+        agentRevision:
+          type: integer
+          minimum: 1
+          description: >-
+            How many AI agent proposals changed this row; absent when none did. An approval of
+            the row must name it (`RowUpdate.agentRevision`, `BulkUpdate.agentRevisions`).
+        transferPayeeId:
+          type: [string, 'null']
+          description: When set, the row imports as a transfer to that account, with no category.
+        transferAccountId:
+          type: [string, 'null']
+        transferAccountName:
+          type: [string, 'null']
+        categorySuggestion:
+          oneOf:
+            - $ref: '#/components/schemas/CategorySuggestion'
+            - type: 'null'
+        categoryId:
+          type: [string, 'null']
+        categoryName:
+          type: [string, 'null']
+        memo:
+          type: [string, 'null']
+        reviewStatus:
+          $ref: '#/components/schemas/ReviewStatus'
+        splitLines:
+          description: The person's split of the row. `null` or absent means no split.
+          oneOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/SplitLine'
+            - type: 'null'
+        splitSuggestion:
+          oneOf:
+            - $ref: '#/components/schemas/SplitSuggestion'
+            - type: 'null'
+
+    AgentFieldProposal:
+      type: object
+      required: [value, reason]
+      properties:
+        value:
+          type: string
+        reason:
+          type: string
+
+    NewRow:
+      description: A bank row with no YNAB transaction. Import creates one.
+      allOf:
+        - $ref: '#/components/schemas/ReviewRowFields'
+        - type: object
+          required: [payeeAutoResolved]
+          properties:
+            payeeAutoResolved:
+              type: boolean
+            duplicateImportId:
+              const: true
+              description: >-
+                Set when YNAB refused the create as a duplicate import id and the import marked
+                the row `skipped`. YNAB keeps the import id of a transaction deleted in YNAB, so
+                such a row is recorded as ignored with the reason `duplicate_import_id` and is
+                not offered by later syncs until it is un-ignored.
+            createOutcomeUnknown:
+              const: true
+              description: >-
+                Set by the import on every row of a create call that failed without a 4xx
+                answer: YNAB may already hold the row as first sent. Until the row is settled,
+                the row PATCH takes a `reviewStatus` change only, and a later import holds the
+                row back when it has no import id. Removed once the row is imported or skipped
+                as a duplicate. Never set by a client.
+      additionalProperties: true
+
+    PendingRow:
+      description: A bank row matched to a pending YNAB transaction. Import updates that transaction.
+      allOf:
+        - $ref: '#/components/schemas/ReviewRowFields'
+        - type: object
+          required: [ynabTransaction]
+          properties:
+            ynabTransaction:
+              $ref: '#/components/schemas/YnabTransaction'
+            bankMemo:
+              type: [string, 'null']
+              description: The bank's memo, offered in review as an alternative to `memo`.
+            categoryLocked:
+              type: boolean
+              description: >-
+                The YNAB transaction is itself a split, or carries a category the budget can no
+                longer accept: import leaves its categorisation alone.
+      additionalProperties: true
+
+    ReviewRow:
+      oneOf:
+        - $ref: '#/components/schemas/NewRow'
+        - $ref: '#/components/schemas/PendingRow'
+
+    IgnoredRow:
+      oneOf:
+        - type: object
+          required: [side, row]
+          properties:
+            side:
+              const: new
+            row:
+              $ref: '#/components/schemas/NewRow'
+            reason:
+              $ref: '#/components/schemas/IgnoreReason'
+        - type: object
+          required: [side, row]
+          properties:
+            side:
+              const: pending
+            row:
+              $ref: '#/components/schemas/PendingRow'
+            reason:
+              $ref: '#/components/schemas/IgnoreReason'
+
+    IgnoreReason:
+      const: duplicate_import_id
+      description: >-
+        Why the row was ignored when it was not the person's own Ignore. `duplicate_import_id`:
+        an import marked the row skipped because YNAB refused its import id as a duplicate,
+        which YNAB keeps after the transaction is deleted in YNAB. Absent for a person's Ignore.
+
+    CategoryGroup:
+      type: object
+      required: [groupName, groupId, categories]
+      properties:
+        groupName:
+          type: string
+        groupId:
+          type: string
+        categories:
+          type: array
+          items:
+            type: object
+            required: [id, name, fullName]
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              fullName:
+                type: string
+                description: >-
+                  `Group / Name`. The review screen's picker writes it to a row's
+                  `categoryName`.
+
+    RowUpdate:
+      type: object
+      description: >-
+        The fields a client may change on a row. A field left out is not touched. Each field is
+        checked against its type and size; a value over its limit is refused, never cut short.
+        Any other key is dropped, never stored. A row is one of a category, a transfer or a
+        split, and this route does not clear the other two: the review screen sends them as
+        `null` when it picks one, and a client should do the same. (Import reads a transfer
+        first, then a split, then a category.)
+      properties:
+        payeeName:
+          type: string
+          maxLength: 200
+        categoryId:
+          type: [string, 'null']
+          maxLength: 64
+          description: Must be a category the review screen could offer; never income-only on an expense.
+        categoryName:
+          type: [string, 'null']
+          maxLength: 200
+        memo:
+          type: [string, 'null']
+          maxLength: 500
+        transferPayeeId:
+          type: [string, 'null']
+          maxLength: 64
+          description: The target account's `transferPayeeId` from `GET /api/ynab/accounts`.
+        transferAccountId:
+          type: [string, 'null']
+          maxLength: 64
+        transferAccountName:
+          type: [string, 'null']
+          maxLength: 200
+        reviewStatus:
+          type: string
+          description: Never `imported`. `approved` approves the row for import.
+          enum: [pending, approved, skipped]
+        categorySuggestion:
+          description: >-
+            Where a category came from. An object that is not a valid suggestion is stored as
+            `null`; the category itself still lands.
+          oneOf:
+            - $ref: '#/components/schemas/CategorySuggestion'
+            - type: 'null'
+        splitLines:
+          description: >-
+            An array sets the split: 2 to 50 lines with distinct `lineId`s, each a whole
+            non-zero number of milliunits with a category, summing exactly to the row's amount
+            (see `SplitLine`). `null` clears it.
+          oneOf:
+            - type: array
+              maxItems: 50
+              items:
+                $ref: '#/components/schemas/SplitLine'
+            - type: 'null'
+        agentRevision:
+          type: integer
+          minimum: 0
+          description: >-
+            The row's `agentRevision` as the screen sending an approval rendered it. Required to
+            match when the row has one; read, never stored.
+        agentProposal:
+          type: object
+          description: >-
+            Marks the body as an AI agent's proposal (the review MCP server; see the operation's
+            rules). Only `payeeName`, `categoryId` and `memo` may travel with it.
+          required: [reason, confidence]
+          properties:
+            reason:
+              type: string
+              minLength: 1
+              maxLength: 500
+              description: Shown to the person as the Agent chip's tooltip.
+            confidence:
+              type: string
+              enum: [medium, low]
+              description: Never `high`.
+      additionalProperties: true
+
+    BulkUpdate:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum:
+            - approve-auto-categorized
+            - approve-categorized
+            - skip-uncategorized
+            - approve-selected
+            - skip-selected
+        rowIds:
+          type: array
+          description: Required for `approve-selected` and `skip-selected`; ignored otherwise.
+          maxItems: 5000
+          items:
+            type: string
+            maxLength: 64
+        agentRevisions:
+          type: object
+          description: >-
+            The `agentRevision` of every row the screen rendered with one, by row id. An
+            approving action needs it for each row with an `agentRevision` that it would approve.
+          maxProperties: 5000
+          additionalProperties:
+            type: integer
+            minimum: 0
+      allOf:
+        - if:
+            properties:
+              action:
+                enum: [approve-selected, skip-selected]
+          then:
+            required: [rowIds]
+
+    BulkUpdateResult:
+      type: object
+      required: [updated]
+      properties:
+        updated:
+          type: integer
+          description: Rows whose status changed.
+
+    ImportResult:
+      type: object
+      required: [created, updated, errors, duplicateImportIds, duplicateRowIds]
+      properties:
+        created:
+          type: integer
+          description: >-
+            Transactions created in this session's account (a transfer's mirror is not
+            counted), including a row an earlier create with no answer had created, once the
+            account read-back finds it live.
+        updated:
+          type: integer
+          description: Pending YNAB transactions updated.
+        errors:
+          type: array
+          description: >-
+            Rows that were not written, or not settled, and why. Empty when everything went
+            through. Besides the check failures above, two texts belong to rows marked
+            `createOutcomeUnknown`. A held-back row without an import id: `The last import got
+            no answer from YNAB, which may have saved this row anyway. The row has no import id,
+            so YNAB cannot recognise a second copy: it was held back so it is not created twice.
+            Sync this account again: the new sync offers the row only if YNAB does not have it.`
+            A row whose read-back failed: `YNAB answered that it already has this row's import
+            id, but reading the account back to check failed (<cause>), so the app could not
+            confirm the row is in YNAB. It stays approved. Import again, or sync this account
+            again.`
+          items:
+            type: object
+            required: [rowId, error]
+            properties:
+              rowId:
+                type: string
+                description: The row, or `batch-create` when the create call failed as a whole.
+              error:
+                type: string
+                description: Redacted.
+        duplicateImportIds:
+          type: array
+          description: >-
+            The import ids of the rows in `duplicateRowIds`: ids YNAB already held (it keeps them
+            after a deletion), so it created nothing. A row confirmed by the read-back, or one
+            whose read-back failed, is in neither list, so the two always agree.
+          items:
+            type: string
+        duplicateRowIds:
+          type: array
+          description: >-
+            The rows skipped as duplicates: now `skipped` and `duplicateImportId`, and recorded
+            as ignored with the reason `duplicate_import_id`.
+          items:
+            type: string
+        storeNotices:
+          type: array
+          description: >-
+            Present only when a capture after the import has something to say: it failed, or a
+            store file was kept aside first. The review screens show these until dismissed.
+          items:
+            $ref: '#/components/schemas/StoreNotice'
+
+    CloseResult:
+      type: object
+      required: [status, recorded, captureFailed]
+      properties:
+        status:
+          $ref: '#/components/schemas/SessionStatus'
+        recorded:
+          type: integer
+          description: Ledger entries written (reconciliations and ignores).
+        captureFailed:
+          type: boolean
+          description: A ledger write failed. The close still happened.
+        storeNotices:
+          type: array
+          description: As on `ImportResult`, for the ledger. Present only when there is something.
+          items:
+            $ref: '#/components/schemas/StoreNotice'
+        alreadyDone:
+          const: true
+          description: >-
+            The session was already finished. Nothing changed but the ledger retry, which runs
+            only when the session does not record that its capture went through.
+
+    StoreNotice:
+      type: object
+      description: >-
+        What an import or a close must tell the person about a store it records into: the
+        decisions ledger (`data/sync-decisions.json`) or the learned payee aliases
+        (`config/payee-aliases.json`). Never a file's content or an error's text.
+      required: [store, kind]
+      properties:
+        store:
+          type: string
+          enum: [ledger, aliases]
+        kind:
+          type: string
+          enum: [capture-failed, set-aside, before-drop]
+          description: >-
+            `capture-failed`: the file is there and could not be read or written, so nothing
+            was recorded in it, and it was not overwritten. `set-aside`: the file could not be
+            used; it was moved, unchanged, to `keptPath` and a new one was started.
+            `before-drop`: the file held a part this version cannot use; it was copied to
+            `keptPath` before the write that leaves that part out.
+        keptPath:
+          type: string
+          description: >-
+            The kept copy, relative to the project root (`data/backups/…` or
+            `config/backups/…`), never an absolute path. Absent on `capture-failed`.
+
+    RestoreResult:
+      type: object
+      required: [rowId, side, inReview]
+      properties:
+        rowId:
+          type: string
+        side:
+          type: string
+          description: '`new` belongs to `newTransactions`, `pending` to `pendingUpdates`.'
+          enum: [new, pending]
+        inReview:
+          type: boolean
+          description: >-
+            `true`: the row is back in this review as `pending`. `false`: the session is
+            finished, so only the ignore was released, and the next sync offers the row.
+
+    SyncStart:
+      type: object
+      required: [accountIds]
+      properties:
+        accountIds:
+          type: array
+          description: >-
+            YNAB account ids from `config/accounts.json`. Entries that are not strings are
+            dropped, and at least one must remain. An id the file does not hold fails in the
+            job, as a `config` error on that account.
+          minItems: 1
+          items:
+            type: string
+        months:
+          type: integer
+          description: How many months back to fetch. When absent, the server's `SYNC_DEFAULT_MONTHS`, or 1.
+          minimum: 1
+          maximum: 12
+
+    SyncStartResult:
+      type: object
+      required: [jobId]
+      properties:
+        jobId:
+          type: string
+          format: uuid
+
+    SyncErrorType:
+      type: string
+      description: >-
+        `config` comes only from the app's own checks (a config file, a mapping, the OneZero
+        certificate file), never from a bank's text. `tokenExpired` means OneZero needs a new
+        code. `blocked` means the bank refused automated access; wait. `requires2FA` is kept for
+        compatibility and is no longer produced.
+      enum: [requires2FA, auth, blocked, network, tokenExpired, config, unknown]
+
+    SyncError:
+      type: object
+      required: [type, message]
+      properties:
+        type:
+          $ref: '#/components/schemas/SyncErrorType'
+        message:
+          type: string
+          description: Redacted.
+
+    AccountProgress:
+      type: object
+      required: [accountId, phase, fetched]
+      properties:
+        accountId:
+          type: string
+          description: The YNAB account id.
+        name:
+          type: string
+          description: Absent for a requested account `config/accounts.json` does not hold.
+        provider:
+          type: string
+          description: The config provider key. Absent like `name`.
+        phase:
+          type: string
+          enum: [queued, waiting, connect, fetch, match, categorize, done, error]
+        fetched:
+          type: integer
+        matched:
+          type: integer
+        neu:
+          type: integer
+        pending:
+          type: integer
+        sessionId:
+          type: string
+          description: The session this account wrote; open it with `GET /api/sessions/{id}`.
+        error:
+          $ref: '#/components/schemas/SyncError'
+        durationMs:
+          type: integer
+        waitMs:
+          type: integer
+          description: While `waiting`, how long the bank's pause between sign-ins is.
+        waitUntil:
+          type: integer
+          description: While `waiting`, the server clock (ms since the epoch) when the pause ends.
+
+    JobState:
+      type: object
+      required: [jobId, status, accounts]
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          description: >-
+            `error` means the whole job failed. A failed account does not fail the job: each
+            account carries its own phase and error.
+          enum: [running, done, cancelled, error]
+        accounts:
+          type: array
+          description: Empty for a job that failed before any account was resolved.
+          items:
+            $ref: '#/components/schemas/AccountProgress'
+        error:
+          $ref: '#/components/schemas/SyncError'
+          description: Why the whole job failed before any account ran (a config file, the credentials).
+        startedAt:
+          type: integer
+          description: Server clock, ms since the epoch.
+        finishedAt:
+          type: integer
+          description: Server clock, ms since the epoch, once the job left `running`.
+        logFile:
+          $ref: '#/components/schemas/LogFile'
+
+    CancelResult:
+      type: object
+      required: [cancelled]
+      properties:
+        cancelled:
+          type: boolean
+
+    OtpRequest:
+      type: object
+      description: Read only when the credentials note holds no OneZero phone number.
+      properties:
+        phone:
+          type: string
+          description: E.164, saved only after a successful verify.
+          pattern: '^\+\d{8,15}$'
+
+    OtpRequestResult:
+      type: object
+      required: [flowId]
+      properties:
+        flowId:
+          type: string
+          format: uuid
+        phoneHint:
+          type: string
+          description: >-
+            The last four digits of the stored number the call goes to. Absent when the number
+            came from the body, or when the stored one is not an E.164 number.
+          pattern: '^\d{4}$'
+
+    OtpVerify:
+      type: object
+      required: [flowId, otpCode]
+      properties:
+        flowId:
+          type: string
+        otpCode:
+          type: string
+          description: 4 to 8 digits; surrounding spaces are trimmed.
+          pattern: '^\d{4,8}$'
+
+    OtpVerifyResult:
+      type: object
+      required: [ok, persisted, reusable]
+      properties:
+        ok:
+          const: true
+        persisted:
+          type: boolean
+          description: Whether the write to the 1Password note succeeded too.
+        reusable:
+          type: boolean
+          description: '`true` for the long-lived `idToken`, `false` for a token good for one sync.'
+
+    YnabAccount:
+      type: object
+      required: [id, name, transferPayeeId]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        transferPayeeId:
+          type: string
+          description: Set a row's `transferPayeeId` to this to make it a transfer to this account.

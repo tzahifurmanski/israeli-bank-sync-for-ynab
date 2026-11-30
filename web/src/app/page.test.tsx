@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { useJourneyStore } from '@/stores/journey-store';
+import Home from './page';
+
+const nav = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: nav.push }) }));
+// next/link needs the app-router context to render; stub it to a plain anchor.
+vi.mock('next/link', () => import('@/test-support/next-link-stub'));
+
+/**
+ * The fresh-checkout dashboard: with no `config/accounts.json` the page renders the
+ * honest empty state — and it must STILL be a page, with its `<h1>` and the one navigation
+ * link that keeps making sense (earlier sessions stay reviewable). The example-seed fallback
+ * used to hide this state from every CI run; the credentials-gate and sessions-empty e2e
+ * specs assume both elements exist on whatever dashboard state applies.
+ */
+describe('dashboard page — no accounts configured', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: () => Promise.resolve({ accounts: [], plan: [], budgetName: 'YNAB' }),
+      }))
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('renders the empty state as the page heading and keeps the Sync sessions link', async () => {
+    render(<Home />);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'No accounts configured yet' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sync sessions' })).toHaveAttribute(
+      'href',
+      '/sessions'
+    );
+  });
+});
+
+afterEach(() => cleanup());
+
+describe('dashboard page — a config/accounts.json that is missing or cannot be used (DECISIONS #122)', () => {
+  const stubDashboard = (body: Record<string, unknown>): void => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: () => Promise.resolve({ accounts: [], plan: [], budgetName: 'YNAB', ...body }),
+      }))
+    );
+  };
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('missing: names the file and the example to copy, and keeps the page', async () => {
+    stubDashboard({
+      configStatus: 'missing',
+      configFiles: [
+        {
+          file: 'config/accounts.json',
+          status: 'missing',
+          advice:
+            'No accounts are set up. Copy config/accounts.example.json to config/accounts.json and fill in your YNAB account ids.',
+        },
+      ],
+    });
+    render(<Home />);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'No accounts configured yet' })
+    ).toBeInTheDocument();
+    expect(document.body).toHaveTextContent(
+      'config/accounts.json is missing. No accounts are set up. Copy config/accounts.example.json to config/accounts.json'
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Sync sessions' })).toHaveAttribute(
+      'href',
+      '/sessions'
+    );
+  });
+
+  it('invalid: a heading of its own, the reason and the fix — never "No accounts configured yet"', async () => {
+    stubDashboard({
+      configStatus: 'invalid',
+      configReason: 'is not valid JSON at line 3, column 14: unexpected character',
+      configFiles: [
+        {
+          file: 'config/accounts.json',
+          status: 'invalid',
+          reason: 'is not valid JSON at line 3, column 14: unexpected character',
+          advice:
+            'Edit config/accounts.json to fix it; config/accounts.example.json shows the format.',
+        },
+      ],
+    });
+    render(<Home />);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'config/accounts.json cannot be used' })
+    ).toBeInTheDocument();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(
+      'config/accounts.json is not valid JSON at line 3, column 14: unexpected character.'
+    );
+    expect(alert).toHaveTextContent(
+      'Edit config/accounts.json to fix it; config/accounts.example.json shows the format. Then reload this page.'
+    );
+    expect(screen.queryByText('No accounts configured yet')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Sync sessions' })).toHaveAttribute(
+      'href',
+      '/sessions'
+    );
+  });
+});
+
+describe('dashboard page — per-account Sync', () => {
+  beforeEach(() => {
+    useJourneyStore.setState({ plan: [], syncScope: [] });
+    nav.push.mockClear();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            accounts: [
+              {
+                id: 'acct-1',
+                name: 'Max',
+                provider: 'max',
+                kind: 'card',
+                owner: 'Shared',
+                lastSync: 'never',
+                state: 'stale',
+                pending: 0,
+              },
+            ],
+            // The plan lacks the account: /sync used to be launched with [] and bounce home silently.
+            plan: [],
+            budgetName: 'YNAB',
+          }),
+      }))
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('launches a one-item plan derived from the account even when the dashboard plan lacks it', async () => {
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sync this account' }));
+
+    expect(useJourneyStore.getState().plan).toEqual([
+      { acct: 'acct-1', name: 'Max', provider: 'max', fetched: 0, matched: 0, neu: 0, pending: 0 },
+    ]);
+    expect(useJourneyStore.getState().syncScope).toEqual(['acct-1']);
+    expect(nav.push).toHaveBeenCalledWith('/sync');
+  });
+});
+
+describe('dashboard page — the review notices an import or a close left (DECISIONS #134)', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            accounts: [
+              {
+                id: 'acct-7102',
+                name: 'Visa - 7102',
+                provider: 'cal',
+                kind: 'card',
+                owner: 'Sam',
+                lastSync: 'never',
+                state: 'review',
+                pending: 1,
+              },
+            ],
+            plan: [],
+            budgetName: 'YNAB',
+          }),
+      }))
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useJourneyStore.setState({ reviewNotices: [] });
+  });
+
+  it('shows a review the import could not finish, where the person lands after it', async () => {
+    useJourneyStore.getState().addReviewNotices([
+      {
+        kind: 'close-failed',
+        sessionId: 'sB',
+        accountName: 'Visa - 7102',
+        message: 'Failed to close session',
+      },
+    ]);
+
+    render(<Home />);
+
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent('A review could not be finished');
+    expect(notice).toHaveTextContent('the review of Visa - 7102 could not be finished');
+  });
+});

@@ -1,0 +1,10 @@
+{
+  // Lint program for eslint.config.mjs's root scope AND the root `typecheck:root` script
+  // (DECISIONS #38): src/, scripts/ and every MCP server's src/ INCLUDING its
+  // tests (which their own build tsconfigs exclude). DECISIONS #27, #38.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "mcp-servers/*/src/**/*.ts"]
+}

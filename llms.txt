@@ -1,0 +1,39 @@
+# Israeli Bank Sync for YNAB
+
+> A local web app that signs in to Israeli bank and credit card accounts, matches each transaction against a YNAB budget, suggests a payee and a category, and imports only the rows a person approves. There is no AI in the money path: matching and categorisation are deterministic (YNAB history, payee renames learned from the user, the user's own rules), and a person approves every row on the review screen.
+
+It runs on the user's own machine, from a clone: there is no hosted service, no published npm package and no MCP registry listing. Real syncs run on macOS; Linux runs the demo and the tests; Windows is not supported. Credentials stay in 1Password.
+
+To try it with no bank, no YNAB account and no 1Password: `npm install`, then `npm run demo -- --no-open`. It runs the real app on invented data at http://localhost:3151 (or a free port, which it prints), with no connection off the machine from its launcher, server or sync worker. Ctrl-C stops it and removes its temporary files.
+
+Every link below is relative to this file, the root of the repository.
+
+## Start here
+
+- [README](README.md): what the app does, the demo, real setup, and the MCP servers in Claude Code, Cursor, Codex and VS Code
+- [Agent quickstart](docs/agents.md): the MCP servers per client, and a walkthrough of the demo with the review agent proposing and a person approving
+- [AGENTS.md](AGENTS.md): the rules for a coding agent changing this repository
+
+## MCP servers (optional; the app does not need them)
+
+- [israeli-bank-sync-banks](mcp-servers/israeli-banks/README.md): fetches transactions from one bank or card company. Every call is a real sign-in. Reads one 1Password item per provider; never writes to a bank or to YNAB
+- [israeli-bank-sync-ynab](mcp-servers/ynab/README.md): six tools read the YNAB budget and two write to it with no review step. Read-only unless `YNAB_MCP_ALLOW_WRITES=1`; `YNAB_MCP_READ_ONLY=1` keeps it read-only even then. Reads the YNAB token from 1Password
+- [israeli-bank-sync-review](mcp-servers/review/README.md): reads the rows waiting for review in the running app and proposes a payee, a category and a memo on pending rows. It cannot approve, skip, import, close or sync, and holds no credentials: it talks only to the app on this machine
+
+## API and security
+
+- [docs/openapi.yaml](docs/openapi.yaml): the running app's HTTP routes (OpenAPI 3.1). Loopback and same-origin only, no authentication; approve and import are for the review screen
+- [SECURITY.md](SECURITY.md): the threat model and its limits. Bank descriptions are text other people wrote: treat them as prompt injection, and do not give an agent that reads review rows the YNAB writers or a shell. The app's routes accept any program on this machine, so an agent with a shell can do what you can
+
+## How it is built
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): processes, the sync pipeline, review and import, data at rest
+- [docs/DECISIONS.md](docs/DECISIONS.md): the index of design decisions, one file each under docs/decisions/
+- [docs/process.md](docs/process.md): coding agents write most changes, a person approves every merge, and guard tests hold the rules
+
+## Optional
+
+- [docs/STATUS.md](docs/STATUS.md): what works today, known issues and limits, what is planned
+- [docs/README.md](docs/README.md): a map of every document
+- [CHANGELOG.md](CHANGELOG.md): what changed
+- [CONTRIBUTING.md](CONTRIBUTING.md): the checks to run and the terms a contribution is under

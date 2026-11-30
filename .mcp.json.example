@@ -1,0 +1,26 @@
+{
+  "mcpServers": {
+    "israeli-banks": {
+      "command": "node",
+      "args": ["mcp-servers/israeli-banks/dist/index.js"],
+      "env": {
+        "ISRAELI_BANKS_VAULT": "YNAB-Automation"
+      }
+    },
+    "ynab": {
+      "command": "node",
+      "args": ["mcp-servers/ynab/dist/index.js"],
+      "env": {
+        "YNAB_TOKEN_REF": "op://YNAB-Automation/ynab_api_token/password",
+        "YNAB_MCP_READ_ONLY": "1"
+      }
+    },
+    "review": {
+      "command": "node",
+      "args": ["mcp-servers/review/dist/index.js"],
+      "env": {
+        "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141"
+      }
+    }
+  }
+}

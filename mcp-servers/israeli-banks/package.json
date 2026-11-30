@@ -1,0 +1,37 @@
+{
+  "name": "@israeli-bank-sync-for-ynab/mcp-israeli-banks",
+  "version": "1.0.0",
+  "description": "MCP server for Israeli bank scrapers",
+  "license": "AGPL-3.0-only",
+  "author": "Tzahi Furmanski",
+  "homepage": "https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/tree/main/mcp-servers/israeli-banks#readme",
+  "bugs": {
+    "url": "https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab.git",
+    "directory": "mcp-servers/israeli-banks"
+  },
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js",
+    "test:watch": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --watch",
+    "test:coverage": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --coverage",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "israeli-bank-scrapers": "6.13.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.15"
+  }
+}

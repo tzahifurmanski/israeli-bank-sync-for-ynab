@@ -1,0 +1,54 @@
+{
+  "name": "@israeli-bank-sync-for-ynab/web",
+  "version": "1.0.0",
+  "license": "AGPL-3.0-only",
+  "author": "Tzahi Furmanski",
+  "homepage": "https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab#readme",
+  "bugs": {
+    "url": "https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab.git",
+    "directory": "web"
+  },
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack -p 3141 -H 127.0.0.1",
+    "build": "next build --webpack",
+    "start": "next start -p 3141 -H 127.0.0.1",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit -p tsconfig.eslint.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "ajv": "8.20.0",
+    "class-variance-authority": "^0.7",
+    "clsx": "^2",
+    "cmdk": "^1.1.1",
+    "lucide-react": "^1.77",
+    "next": "^16.4.6",
+    "radix-ui": "^1.8.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sonner": "^2.0.7",
+    "tailwind-merge": "^3.7.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.2",
+    "@types/node": "^26",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@vitest/coverage-v8": "5.1.1",
+    "jsdom": "^31.0.1",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "vitest": "^5.0.0"
+  }
+}

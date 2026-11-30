@@ -72,9 +72,22 @@ interface Answer {
 
 let closeAnswer: Answer;
 const closes: string[] = [];
+/** Whether the import route has answered: from then on the server's row reads `imported`. */
+let importDone: boolean;
+/** How many times the imported session was read after the import. */
+let readsAfterImport: number;
+
+/** Alex's session as the server holds it once the import ran. */
+const AFTER_IMPORT: SyncSession = {
+  ...IMPORTED,
+  status: 'imported',
+  newTransactions: IMPORTED.newTransactions.map((row) => ({ ...row, reviewStatus: 'imported' })),
+};
 
 function stubServer(): void {
   closes.length = 0;
+  importDone = false;
+  readsAfterImport = 0;
   global.fetch = vi.fn(async (input: unknown, init?: { method?: string }) => {
     const url = String(input);
     const answer = (a: Answer) =>
@@ -88,9 +101,13 @@ function stubServer(): void {
         ],
       });
     }
-    if (url === '/api/sessions/sA') return answer({ status: 200, body: IMPORTED });
+    if (url === '/api/sessions/sA') {
+      if (importDone) readsAfterImport++;
+      return answer({ status: 200, body: importDone ? AFTER_IMPORT : IMPORTED });
+    }
     if (url === '/api/sessions/sB') return answer({ status: 200, body: LEFTOVER });
     if (url === '/api/sessions/sA/import' && init?.method === 'POST') {
+      importDone = true;
       return answer({
         status: 200,
         body: { created: 1, updated: 0, errors: [], duplicateImportIds: [], duplicateRowIds: [] },
@@ -132,6 +149,30 @@ describe('/review — the close after an import', () => {
 
     expect(closes).toEqual(['/api/sessions/sB/close']);
     expect(useJourneyStore.getState().reviewNotices).toEqual([]);
+  });
+
+  // Coming back to the window reloads the sessions (`useRefreshOnFocus`), and after an import
+  // the reloaded rows read `imported`, so no session has an approved row any more. The dialog
+  // must outlive that reload: it used to disappear, and nothing closed the loop.
+  it('still goes home when the window regains focus on the success step', async () => {
+    render(<ReviewPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 to YNAB' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Import 1 Transaction/ }));
+    await screen.findByText('All set!');
+
+    fireEvent.focus(window);
+    await waitFor(() => expect(readsAfterImport).toBeGreaterThan(0));
+    // The reload has reached the screen: the footer no longer offers an import.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Import 1 to YNAB' })).not.toBeInTheDocument()
+    );
+
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Back to dashboard' })
+    );
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/'));
+    expect(closes).toEqual(['/api/sessions/sB/close']);
   });
 
   it('still goes home when the close fails, and the dashboard shows which review was not finished and why', async () => {

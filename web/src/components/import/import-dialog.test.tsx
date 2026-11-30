@@ -187,6 +187,33 @@ describe('ImportDialog — set-mode (cross-account)', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  // /review passes "the sessions with an approved row". A reload after the import (the page's
+  // window-focus refresh) turns those rows `imported`, so that list becomes empty while the
+  // success step is still open. The dialog used to render nothing then, and the caller never
+  // heard that the import was done: the person stayed on a review of imported rows.
+  it('keeps the success step, and still reports the import, when a reload empties its sessions', async () => {
+    const onImported = vi.fn();
+    mocks.store.activeSessions = [sess('sA', 'Visa A', [approved('new-1')])];
+    stubImport({
+      sA: { status: 200, body: { created: 1, updated: 0, errors: [], duplicateImportIds: [] } },
+    });
+
+    const { rerender } = render(
+      <ImportDialog sessionIds={['sA']} open onOpenChange={vi.fn()} onImported={onImported} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Import 1 Transaction/ }));
+    await screen.findByText('All set!');
+
+    mocks.store.activeSessions = [
+      sess('sA', 'Visa A', [{ ...approved('new-1'), reviewStatus: 'imported' }]),
+    ];
+    rerender(<ImportDialog sessionIds={[]} open onOpenChange={vi.fn()} onImported={onImported} />);
+
+    expect(screen.getByText('All set!')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back to dashboard/ }));
+    expect(onImported).toHaveBeenCalledWith(['sA']);
+  });
+
   it('does NOT fire onImported when the CONFIRM step is dismissed with Escape (nothing ran)', () => {
     const onImported = vi.fn();
     const onOpenChange = vi.fn();

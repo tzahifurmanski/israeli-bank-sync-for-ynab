@@ -15,6 +15,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useSessionStore } from '@/stores/session-store';
 import { useJourneyStore } from '@/stores/journey-store';
 import { rowIsApprovable } from '@sync/matcher';
+import { isSessionDone } from '@sync/types';
 import { rowIsReadOnly } from '@sync/review-table-view';
 import { useKeyboardNav } from '@/hooks/use-keyboard-nav';
 import { useRefreshOnFocus } from '@/hooks/use-refresh-on-focus';
@@ -205,6 +206,9 @@ function ReviewScreen() {
     const withApproved: string[] = [];
     const withoutApproved: string[] = [];
     for (const s of activeSessions) {
+      // A reload under the open import dialog (window focus) shows a just-imported session as
+      // finished: it has nothing left to import or to close.
+      if (isSessionDone(s.status)) continue;
       const approved =
         s.newTransactions.some((t) => t.reviewStatus === 'approved') ||
         s.pendingUpdates.some((t) => t.reviewStatus === 'approved');

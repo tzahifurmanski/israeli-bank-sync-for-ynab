@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- After an import from the review screen, the "All set!" step no longer disappears when the
+  window regains focus, and leaving it returns to the dashboard as before.
+
 ## [1.0.0] - 2026-11-30
 
 The first release. It syncs Israeli bank and credit card transactions to YNAB, in a local web

@@ -4,7 +4,9 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0] - Unreleased
+## [Unreleased]
+
+## [1.0.0] - 2026-11-30
 
 The first release. It syncs Israeli bank and credit card transactions to YNAB, in a local web
 app that you run on your own machine, with a person approving every row.
@@ -164,3 +166,6 @@ app that you run on your own machine, with a person approving every row.
 Isracard and Amex block automation by IP address for days, OneZero keeps one phone sign-in per
 account, and Max and Amex have not been run against a real account.
 [docs/STATUS.md](docs/STATUS.md) lists every known limit.
+
+[Unreleased]: https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/releases/tag/v1.0.0

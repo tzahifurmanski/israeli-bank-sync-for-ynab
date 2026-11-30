@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import type net from 'node:net';
@@ -50,6 +50,45 @@ interface Run {
 
 const groups: number[] = [];
 
+/**
+ * The fixture's environment: node_modules/.bin for tsx, Node's own directory, and git (in
+ * /usr/bin on macOS and Linux). Nothing else of the caller's reaches it.
+ */
+const CHILD_ENV: NodeJS.ProcessEnv = {
+  PATH: [
+    path.join(ROOT, 'node_modules', '.bin'),
+    path.dirname(process.execPath),
+    '/usr/bin',
+    '/bin',
+  ].join(path.delimiter),
+  HOME: process.env.HOME ?? ROOT,
+};
+
+/** Far above any first call measured; a git that cannot answer in this long fails the suite. */
+const WARM_UP_MS = 60_000;
+
+/**
+ * Runs the fixture's git once before any case does. On macOS `/usr/bin/git` is a shim that looks
+ * up the real git, and its first call on a machine is slow: 1.09 s against 0.02 s for the next
+ * one, measured on an idle CI runner. The test process itself may use another git (Homebrew's on
+ * that runner), so nothing else pays that cost first. Under a full test run the first call passed
+ * the launcher's 5 s bound, the launcher then knew no commit, and the first case here got the
+ * notice for a checkout without git. The launcher's bound stays as it is: without a commit it
+ * falls back to comparing times, which is what it did.
+ */
+function warmUpGit(): void {
+  const result = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: ROOT,
+    env: CHILD_ENV,
+    timeout: WARM_UP_MS,
+    killSignal: 'SIGKILL',
+    stdio: 'ignore',
+  });
+  if (result.status !== 0) {
+    throw new Error("git, on the fixture's PATH, did not answer in this checkout");
+  }
+}
+
 afterEach(() => {
   for (const pid of groups.splice(0)) {
     try {
@@ -64,16 +103,7 @@ function runFixture(port: number): Promise<Run> {
   const [command = '', ...args] = fixtureCommand();
   const child = spawn(command, [...args, String(port)], {
     cwd: ROOT,
-    env: {
-      // node_modules/.bin for tsx, Node's own directory, and git (in /usr/bin on macOS and Linux).
-      PATH: [
-        path.join(ROOT, 'node_modules', '.bin'),
-        path.dirname(process.execPath),
-        '/usr/bin',
-        '/bin',
-      ].join(path.delimiter),
-      HOME: process.env.HOME ?? ROOT,
-    },
+    env: CHILD_ENV,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -97,6 +127,7 @@ let server: http.Server;
 let port: number;
 
 beforeAll(async () => {
+  warmUpGit();
   server = http.createServer((req, res) => {
     if (req.url !== '/api/credentials/status') {
       res.statusCode = 404;
@@ -109,7 +140,7 @@ beforeAll(async () => {
   port = await new Promise<number>((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve((server.address() as net.AddressInfo).port));
   });
-});
+}, WARM_UP_MS + 5_000);
 
 afterAll(async () => {
   server.closeAllConnections();

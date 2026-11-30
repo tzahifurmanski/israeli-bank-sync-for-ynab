@@ -104,17 +104,24 @@ export function ImportDialog({
   // An account's import reached YNAB (or may have) but its session was not saved, so
   // Import must not be offered again from here.
   const [unsavedWrite, setUnsavedWrite] = useState(false);
+  // The sessions an import started with, held from the press of Import until the dialog is
+  // left. The store can reload under an open dialog (the review screens refresh on window
+  // focus), and after an import its rows read `imported`: /review then passes no session ids
+  // at all. Without this the dialog rendered nothing and `onImported` was never called.
+  const [startedWith, setStartedWith] = useState<SyncSession[] | null>(null);
 
   const setMode = sessionIds !== undefined;
 
-  // The sessions this dialog operates on, resolved from the store by mode.
+  // The sessions this dialog operates on: the ones an import started with, else resolved from
+  // the store by mode.
   const sessions: SyncSession[] = useMemo(() => {
+    if (startedWith) return startedWith;
     if (setMode) {
       const ids = new Set(sessionIds);
       return activeSessions.filter((s) => ids.has(s.id));
     }
     return activeSession ? [activeSession] : [];
-  }, [setMode, sessionIds, activeSessions, activeSession]);
+  }, [startedWith, setMode, sessionIds, activeSessions, activeSession]);
 
   const sessionsById = useMemo(() => {
     const m = new Map<string, SyncSession>();
@@ -154,6 +161,7 @@ export function ImportDialog({
   const handleImport = async () => {
     setPhase('importing');
     setProgress(0);
+    setStartedWith(sessions);
     const ids = sessions.map((s) => s.id);
     const agg: ImportResult = {
       created: 0,
@@ -255,6 +263,7 @@ export function ImportDialog({
     setProgress(0);
     setResult(null);
     setErrorMessage('');
+    setStartedWith(null);
   };
 
   // Leaving the success step by ANY route — the button or Escape — is the set-mode close-the-loop

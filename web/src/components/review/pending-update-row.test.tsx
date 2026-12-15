@@ -95,6 +95,12 @@ describe('PendingUpdateRow', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Visa Cal - 7103');
   });
 
+  it('keeps the monogram tile decorative when no account name is known', () => {
+    renderRow(<PendingUpdateRow row={makePending()} {...PROPS} />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('CAL')).toHaveAttribute('aria-hidden', 'true');
+  });
+
   it('takes the account name from the active session when no prop is passed', () => {
     mocks.store.activeSession = { provider: 'visaCal', ynabAccountName: 'Visa Cal - 7104' };
     renderRow(<PendingUpdateRow row={makePending()} focused={false} sessionId="s1" />);

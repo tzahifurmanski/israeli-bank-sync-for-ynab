@@ -447,6 +447,33 @@ describe('propagateCategoryToSiblings — after a pick (row still pending)', () 
   });
 });
 
+// ── updateTransaction's saved flag ────────────────────────────────────────────
+
+describe('updateTransaction — saved flag', () => {
+  it('resolves true once the server saved the patch', async () => {
+    stubFetch();
+    useSessionStore.setState({
+      activeSession: sess({ newTransactions: [candidate({ rowId: 'new-1' })] }),
+    });
+    expect(await store().updateTransaction('s1', 'new-1', { memo: 'x' })).toBe(true);
+  });
+
+  it('resolves false when the server refused it, or the session is not loaded', async () => {
+    global.fetch = vi.fn(async () => {
+      return {
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'nope' }),
+      } as unknown as Response;
+    });
+    useSessionStore.setState({
+      activeSession: sess({ newTransactions: [candidate({ rowId: 'new-1' })] }),
+    });
+    expect(await store().updateTransaction('s1', 'new-1', { memo: 'x' })).toBe(false);
+    expect(await store().updateTransaction('nope', 'new-1', { memo: 'x' })).toBe(false);
+  });
+});
+
 // ── Bulk "Set category" ───────────────────────────────────────────────────────
 
 describe('bulkSetCategorySelectedReview', () => {

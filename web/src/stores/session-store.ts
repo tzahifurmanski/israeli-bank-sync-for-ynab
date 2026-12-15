@@ -129,7 +129,14 @@ interface SessionState {
   refreshLoadedSessions: () => Promise<void>;
 
   // Transaction actions
-  updateTransaction: (sessionId: string, rowId: string, updates: RowUpdate) => Promise<void>;
+  /**
+   * Patch one row: optimistic, then PATCH. Never rejects. Resolves true once the server saved the
+   * patch; false when the session is not loaded or the server refused it (the row is then
+   * reverted and the notification says why). A caller that acts on what it just wrote — category
+   * propagation after a pick or an approval — goes on only on true: after a refusal the row
+   * holds what it had before, not what the person chose.
+   */
+  updateTransaction: (sessionId: string, rowId: string, updates: RowUpdate) => Promise<boolean>;
 
   /**
    * Spread the category of a just-approved row onto the other still-uncategorized rows for
@@ -531,7 +538,7 @@ async function writeCategoryWithUndo<P extends { sessionId: string; rowId: strin
     row: SyncSessionCandidate | SyncSessionPendingUpdate,
     session: SyncSession,
     pick: P
-  ) => (RowUpdate & { categoryId: string }) | null
+  ) => RowUpdate | null
 ): Promise<{
   applied: Array<{ sessionId: string; rowId: string }>;
   skipped: number;
@@ -554,8 +561,7 @@ async function writeCategoryWithUndo<P extends { sessionId: string; rowId: strin
       categoryName: live.row.categoryName,
       categorySuggestion: live.row.categorySuggestion,
     };
-    await get().updateTransaction(sessionId, rowId, patch);
-    if (liveRow(get(), sessionId, rowId)?.row.categoryId !== patch.categoryId) continue;
+    if (!(await get().updateTransaction(sessionId, rowId, patch))) continue;
     previous.push({ sessionId, rowId, update: before });
     applied.push({ sessionId, rowId });
   }
@@ -655,7 +661,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // (A session is only ever in one of the two — they back different screens.)
     const inActive = activeSession?.id === sessionId;
     const setIdx = activeSessions.findIndex((s) => s.id === sessionId);
-    if (!inActive && setIdx === -1) return; // session not loaded anywhere
+    if (!inActive && setIdx === -1) return false; // session not loaded anywhere
 
     // Run `composeRowUpdate` ONCE, up front — before either the optimistic copy or the wire
     // body is built — so the two can never diverge. This is a convenience mirror of the
@@ -730,7 +736,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       notify(set, `Couldn't save changes (${message}) — the row was reverted.`, FAILURE_NOTICE_MS);
       // The row changed since this screen loaded it: show what the agent wrote (DECISIONS #131).
       if (message === STALE_ROW_MESSAGE) await reloadLoaded(set, sessionId);
+      return false;
     }
+    return true;
   },
 
   propagateCategoryToSiblings: async (sessionId, rowId) => {

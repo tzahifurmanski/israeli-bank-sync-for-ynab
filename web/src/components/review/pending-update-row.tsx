@@ -325,11 +325,12 @@ export function PendingUpdateRow({
                   void updateTransaction(sessionId, row.rowId, { ...CLEAR_SPLIT })
                 }
                 // CategoryCell calls this only for a picked category: once it is saved, spread it
-                // to the other rows of the same expense (`@sync/category-propagation`).
+                // to the other rows of the same expense (`@sync/category-propagation`). Not after
+                // a refused save: the row is back on its old category, which must not spread.
                 onUpdate={(updates) =>
-                  void updateTransaction(sessionId, row.rowId, updates).then(() =>
-                    onCategoryPicked?.(sessionId, row.rowId)
-                  )
+                  void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
+                    if (saved) onCategoryPicked?.(sessionId, row.rowId);
+                  })
                 }
                 fallback={
                   <span className="text-sm break-words" dir="auto">

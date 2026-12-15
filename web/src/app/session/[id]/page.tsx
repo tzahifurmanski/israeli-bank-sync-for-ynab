@@ -73,9 +73,9 @@ export default function SessionPage() {
         // rows for the same expense. Sequenced after the approve so the PATCH order is
         // deterministic; un-approving deliberately does not un-spread (Undo does).
         const sessionId = activeSession.id;
-        void updateTransaction(sessionId, rowId, { reviewStatus: 'approved' }).then(() =>
-          propagateCategory(sessionId, rowId)
-        );
+        void updateTransaction(sessionId, rowId, { reviewStatus: 'approved' }).then((saved) => {
+          if (saved) void propagateCategory(sessionId, rowId);
+        });
       }
     },
     [activeSession, updateTransaction, propagateCategory]

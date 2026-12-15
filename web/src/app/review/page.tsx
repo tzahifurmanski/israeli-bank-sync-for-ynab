@@ -126,9 +126,9 @@ function ReviewScreen() {
       } else if (rowIsApprovable(row, { categories: session?.categories })) {
         // Spread the category to the other rows for the same expense — across every loaded
         // account, not just the visible one. See `@sync/category-propagation`.
-        void updateTransaction(sessionId, rowId, { reviewStatus: 'approved' }).then(() =>
-          propagateCategory(sessionId, rowId)
-        );
+        void updateTransaction(sessionId, rowId, { reviewStatus: 'approved' }).then((saved) => {
+          if (saved) void propagateCategory(sessionId, rowId);
+        });
       }
     },
     [findRow, updateTransaction, propagateCategory]

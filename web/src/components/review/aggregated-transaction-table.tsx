@@ -165,6 +165,7 @@ export function AggregatedTransactionTable({
                         focused={focusedGid === g}
                         sessionId={row.__sessionId}
                         provider={session?.provider}
+                        accountName={session?.ynabAccountName}
                         categories={session?.categories}
                         existingPayees={session?.existingPayees}
                         payeeCategoryMap={session?.payeeCategoryMap}
@@ -202,6 +203,7 @@ export function AggregatedTransactionTable({
                         focused={focusedGid === g}
                         sessionId={row.__sessionId}
                         provider={session?.provider}
+                        accountName={session?.ynabAccountName}
                         categories={session?.categories}
                         existingPayees={session?.existingPayees}
                         payeeCategoryMap={session?.payeeCategoryMap}

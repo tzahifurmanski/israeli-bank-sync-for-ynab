@@ -159,6 +159,7 @@ export function TransactionTable({
                       focused={focusedRowId === row.rowId}
                       sessionId={activeSession.id}
                       provider={activeSession.provider}
+                      accountName={activeSession.ynabAccountName}
                       categories={categories}
                       existingPayees={existingPayees}
                       payeeCategoryMap={payeeCategoryMap}
@@ -191,6 +192,7 @@ export function TransactionTable({
                       focused={focusedRowId === row.rowId}
                       sessionId={activeSession.id}
                       provider={activeSession.provider}
+                      accountName={activeSession.ynabAccountName}
                       categories={categories}
                       existingPayees={existingPayees}
                       payeeCategoryMap={payeeCategoryMap}

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- On the review screen, hovering a row's bank or card badge shows the full name of the account
+  the row came from, so rows from two cards of one provider can be told apart.
+
 ### Fixed
 
 - After an import from the review screen, the "All set!" step no longer disappears when the

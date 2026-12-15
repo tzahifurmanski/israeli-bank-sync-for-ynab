@@ -15,7 +15,11 @@ amount.
 
 **Decision.** Priority 5 keeps its place and its other conditions (a pending YNAB row, the same
 payee by `payeeNamesMatch`, ±3 days) and widens the amount tolerance to
-`FUZZY_PAYEE_AMOUNT_TOLERANCE`, 400 ILS (`match-criteria.ts`). Because a wide tolerance makes two
+`FUZZY_PAYEE_AMOUNT_TOLERANCE`, 400 ILS (`match-criteria.ts`), in the same direction only: the bank
+row and the YNAB row must share a sign, except a ₪0 YNAB row, an estimate either sign may claim
+(`transferPlaceholderTier`'s rule). At 5 ILS a refund could reach the charge it reverses only for
+amounts under 5 ILS; at 400 ILS it could for ordinary ones, and the claim would turn the charge
+into an inflow and import the real charge as new later. Because a wide tolerance makes two
 candidates likely, the tier now claims only when exactly one free pending YNAB row is in this bank
 row's reach and no other pass-2 bank row reaches that YNAB row; otherwise every row involved falls
 through and is offered as new. This is the rule `scheduleMergedTier` and the restatement tier

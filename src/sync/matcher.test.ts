@@ -3318,6 +3318,39 @@ describe('matchTransactions with pending', () => {
       expect(result.newTransactions).toEqual([off]);
     });
 
+    it('never pairs a refund with a charge: the sign must agree', () => {
+      const refund = createProviderTx({ date: '2026-12-10', amount: 150, description: 'Shop A' });
+      const charge = createYnabTx({
+        id: 'y-charge',
+        date: '2026-12-09',
+        amount: -200000,
+        payee_name: 'Shop A',
+        cleared: 'uncleared',
+        import_id: null,
+      });
+
+      const result = matchTransactions([refund], [charge], OPTS);
+
+      expect(result.pendingMatches).toEqual([]);
+      expect(result.newTransactions).toEqual([refund]);
+    });
+
+    it('still pairs a row with a ₪0 estimate of either sign', () => {
+      const refund = createProviderTx({ date: '2026-12-10', amount: 150, description: 'Shop A' });
+      const estimate = createYnabTx({
+        id: 'y-estimate',
+        date: '2026-12-10',
+        amount: 0,
+        payee_name: 'Shop A',
+        cleared: 'uncleared',
+        import_id: null,
+      });
+
+      const result = matchTransactions([refund], [estimate], OPTS);
+
+      expect(result.pendingMatches.map((m) => m.ynab.id)).toEqual(['y-estimate']);
+    });
+
     it('pairs the same rows for every permutation of the provider rows', () => {
       const exact = charge({ identifier: 'id-exact', date: '2026-12-13', amount: -4550 });
       const off = charge();

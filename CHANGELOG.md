@@ -10,7 +10,8 @@ All notable changes to this project are recorded here. The format follows
 
 - A bank row now updates a pending YNAB row with the same payee up to 3 days and 400 ILS
   apart (it was 5 ILS), so a scheduled monthly payment whose amount has changed is offered as
-  an update instead of a new row. When two rows could pair either way, both go to review as new.
+  an update instead of a new row. A refund never pairs with a charge, and when two rows could
+  pair either way, both go to review as new.
 
 ### Fixed
 

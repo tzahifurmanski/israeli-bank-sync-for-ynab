@@ -142,13 +142,17 @@ export const FUZZY_PAYEE_AMOUNT_TOLERANCE = 400_000;
 /**
  * Check if a provider transaction fuzzy-matches a pending YNAB transaction.
  * Uses ±MATCH_LOOKBACK_DAYS (3) day date tolerance, ±FUZZY_PAYEE_AMOUNT_TOLERANCE (400 ILS)
- * amount tolerance, and requires payee name match.
+ * amount tolerance in the same direction (a ₪0 YNAB row matches either), and requires payee
+ * name match.
  */
 export function fuzzyPendingMatch(provider: ProviderTransaction, ynab: YnabTransaction): boolean {
   // Payee name must match
   if (!payeeNamesMatch(provider.description, ynab.payee_name)) return false;
 
   const providerMilliunits = toMilliunits(provider.amount);
+  // Same direction: at 400 ILS a refund would otherwise reach the charge it reverses. A ₪0 row
+  // is an estimate with no direction, so either sign may claim it (`transferPlaceholderTier`'s rule).
+  if (ynab.amount !== 0 && Math.sign(providerMilliunits) !== Math.sign(ynab.amount)) return false;
   if (Math.abs(providerMilliunits - ynab.amount) > FUZZY_PAYEE_AMOUNT_TOLERANCE) return false;
 
   // Date within ±MATCH_LOOKBACK_DAYS (3) days

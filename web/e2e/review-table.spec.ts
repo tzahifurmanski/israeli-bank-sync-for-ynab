@@ -212,6 +212,10 @@ test('restyled review table renders the column system, signed amounts, chips and
   await expect(accountTile).toHaveAccessibleName('חשבון עו"ש');
   await accountTile.hover();
   await expect(page.getByRole('tooltip')).toHaveText('חשבון עו"ש');
+  // Close it first: while the pointer is on its way out of an open tooltip, Radix ignores the
+  // next trigger, and a hover is one jump of the mouse.
+  await page.mouse.move(0, 0);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
 
   // source-chip tooltip carries the suggestion reason
   await page

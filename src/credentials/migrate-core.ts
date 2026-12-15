@@ -13,6 +13,7 @@ import {
   resolveCredentialItemName,
   type ProviderType,
 } from '../../mcp-servers/israeli-banks/src/types.js';
+import { isOneZeroIdToken, oneZeroIdTokenIssuedAt } from '../sync/onezero-otp.js';
 import { isRecord } from './op-exec.js';
 import type { BankCredentialEntry, CredentialBundle } from './types.js';
 
@@ -356,6 +357,27 @@ export function verifyRoundTrip(
   return { ok: mismatches.length === 0, mismatches };
 }
 
+/** The OneZero field holding the saved token (the web app's `ONEZERO_TOKEN_FIELD`). */
+const ONEZERO_TOKEN_FIELD = 'otpLongTermToken';
+
+/**
+ * Whether the OneZero token in the note being replaced beats the one read from the per-item
+ * entry. The in-app Refresh token saves its long-lived `idToken` to the note only, so the
+ * per-item entry usually still holds an older, spent token, and taking it would cost a phone
+ * call on the next sync. The note's token is kept when it is an `idToken` and the per-item one
+ * is not an `idToken` issued later (as `scripts/onezero-get-token.ts` saves there). Anything
+ * else goes to the per-item reading, as for every other field.
+ */
+function keepsPreviousOneZeroToken(freshToken: string | undefined, previousToken: string): boolean {
+  if (freshToken === previousToken || !isOneZeroIdToken(previousToken)) return false;
+  if (!isOneZeroIdToken(freshToken)) return true;
+  const previousIssued = oneZeroIdTokenIssuedAt(previousToken);
+  const freshIssued = oneZeroIdTokenIssuedAt(freshToken);
+  return (
+    previousIssued !== undefined && (freshIssued === undefined || previousIssued > freshIssued)
+  );
+}
+
 /** One field {@link carryOverPreviousFields} kept: names only, never the value. */
 export interface CarriedField {
   itemName: string;
@@ -372,9 +394,10 @@ export interface CarriedField {
  * fields, and the dialog asked for the phone again (DECISIONS #89). Every field is kept, not a
  * list of known ones, so the next field the app writes cannot reintroduce that.
  *
- * Only an item present in both, under the same provider, gets anything; a fresh reading always
- * wins; a blank previous value is skipped. Pure: neither input is mutated, and `carried` names
- * keys only, so it is safe to print.
+ * Only an item present in both, under the same provider, gets anything; a fresh reading wins,
+ * except over the OneZero token the app saved (see {@link keepsPreviousOneZeroToken}); a blank
+ * previous value is skipped. Pure: neither input is mutated, and `carried` names keys only, so
+ * it is safe to print.
  */
 export function carryOverPreviousFields(
   fresh: CredentialBundle,
@@ -391,7 +414,12 @@ export function carryOverPreviousFields(
     }
     const fields = { ...entry.fields };
     for (const [field, value] of Object.entries(before.fields)) {
-      if (!Object.hasOwn(fields, field) && value.trim() !== '') {
+      const keep = Object.hasOwn(fields, field)
+        ? entry.provider === 'oneZero' &&
+          field === ONEZERO_TOKEN_FIELD &&
+          keepsPreviousOneZeroToken(fields[field], value)
+        : value.trim() !== '';
+      if (keep) {
         fields[field] = value;
         carried.push({ itemName, field });
       }

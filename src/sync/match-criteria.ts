@@ -135,7 +135,7 @@ export function pendingTransactionsMatch(
  * be from the bank's: 400 ILS. Wide enough for a monthly payment the user scheduled at an amount
  * the bank has since changed (a mortgage instalment after a rate or index change). The width is
  * safe only because `pendingFuzzyPayeeTier` never guesses: it claims a row only when exactly one
- * YNAB row and exactly one bank row are within reach (DECISIONS #151).
+ * YNAB row and exactly one bank row are within reach (DECISIONS #153).
  */
 export const FUZZY_PAYEE_AMOUNT_TOLERANCE = 400_000;
 

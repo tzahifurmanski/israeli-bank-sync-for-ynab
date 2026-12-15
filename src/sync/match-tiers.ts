@@ -411,7 +411,7 @@ export function pendingPayeeTier(row: MatchRow, state: MatchState): Claim | unde
  * ±MATCH_LOOKBACK_DAYS (3) days — a monthly payment the user scheduled at an amount the bank has
  * since changed.
  *
- * Never a guess (DECISIONS #151), the schedule-merged tier's rule: it claims only when exactly one
+ * Never a guess (DECISIONS #153), the schedule-merged tier's rule: it claims only when exactly one
  * YNAB row is within reach of this bank row, and no other pass-2 bank row reaches that YNAB row.
  * At 400 ILS two charges from one merchant within three days are common, and the claim rewrites
  * the YNAB row to the bank's date and amount; claimed in fetch order, one charge could take the

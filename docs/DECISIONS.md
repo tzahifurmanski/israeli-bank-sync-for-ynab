@@ -96,7 +96,7 @@ describes.
 | [104](decisions/0104-a-pending-charge-s-reconciliation-releases-its-row-once-the-charge-posts.md) | A pending charge's reconciliation releases its row once the charge posts | 2026-11-15 | Active |
 | [126](decisions/0126-a-rule-s-target-account-name-matches-the-budget-after-whitespace-normalisation.md) | A rule's target account name matches the budget after whitespace normalisation | 2026-11-27 | Active |
 | [133](decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md) | Split matcher.ts by concern, one function per tier; it only re-exports | 2026-11-28 | Active |
-| [151](decisions/0151-the-same-payee-fuzzy-tier-reaches-400-ils-and-never-guesses.md) | The same-payee fuzzy tier reaches 400 ILS and never guesses | 2026-12-15 | Active |
+| [153](decisions/0153-the-same-payee-fuzzy-tier-reaches-400-ils-and-never-guesses.md) | The same-payee fuzzy tier reaches 400 ILS and never guesses | 2026-12-15 | Active |
 
 ### Import and YNAB
 
@@ -126,11 +126,12 @@ describes.
 | [63](decisions/0063-run-op-with-an-argument-list-only-and-never-print-a-secret.md) | Run `op` with an argument list only, and never print a secret | 2026-09-02 | Amended by [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [68](decisions/0068-bind-to-loopback-and-check-the-host-header-on-every-request.md) | Bind to loopback and check the Host header on every request | 2026-10-05 | Amended by [#74](decisions/0074-tighten-the-origin-fallback-do-not-cache-api-responses.md), [#117](decisions/0117-move-to-next-js-16-on-webpack-the-request-guard-becomes-a-proxy.md) |
 | [74](decisions/0074-tighten-the-origin-fallback-do-not-cache-api-responses.md) | Tighten the Origin fallback; do not cache API responses; record the guard's limits | 2026-10-06 | Active |
-| [89](decisions/0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md) | Keep the app-captured OneZero phone when the note is rebuilt | 2026-11-14 | Active |
+| [89](decisions/0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md) | Keep the app-captured OneZero phone when the note is rebuilt | 2026-11-14 | Amended by [#151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) |
 | [123](decisions/0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md) | Annotate every MCP tool and let the YNAB server run read-only | 2026-11-27 | Amended by [#148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md) |
 | [125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md) | Log to a redacted rotating file, prune finished sessions, version session files | 2026-11-27 | Amended by [#129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md) |
 | [130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) | Bound op, save the note crash-safely, allow-list worker variables, flag readable keys | 2026-11-28 | Active |
 | [148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md) | The YNAB MCP server is read-only by default; writes are opt-in | 2026-11-29 | Active |
+| [151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) | A rebuilt note keeps the OneZero idToken the app saved | 2026-12-15 | Active |
 
 ### Web app and review
 
@@ -145,7 +146,7 @@ describes.
 | [52](decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md) | Add a confirmed Cancel sync button; defer pre-start cancel only on request | 2026-10-03 | Active |
 | [53](decisions/0053-confirm-sync-all-only-when-the-lookback-exceeds-one-month.md) | Confirm Sync all only when the lookback exceeds one month | 2026-10-03 | Active |
 | [58](decisions/0058-a-closed-status-ends-a-review-finished-means-imported-or-closed.md) | A closed status ends a review; finished means imported or closed | 2026-07-25 | Amended by [#47](decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md) |
-| [59](decisions/0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md) | Propagate a category within the review only, with no persisted store | 2026-07-25 | Active |
+| [59](decisions/0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md) | Propagate a category within the review only, with no persisted store | 2026-07-25 | Amended by [#152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) |
 | [71](decisions/0071-a-finished-review-and-an-imported-row-cannot-be-edited.md) | A finished review and an imported row cannot be edited | 2026-10-06 | Amended by [#125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md), [#134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) |
 | [72](decisions/0072-one-rule-decides-which-session-is-waiting-for-an-account.md) | One rule decides which session is waiting for an account | 2026-10-06 | Amended by [#101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) |
 | [88](decisions/0088-self-host-the-web-fonts-never-fetch-them-from-google.md) | Self-host the web fonts; never fetch them from Google at build | 2026-11-14 | Amended by [#91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) |
@@ -154,6 +155,7 @@ describes.
 | [131](decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md) | An MCP server lets an agent propose on pending review rows | 2026-11-28 | Active |
 | [134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) | Review shows failed captures and closes; finished sessions open read-only | 2026-11-28 | Active |
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
+| [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 
 ### Worker and jobs
 

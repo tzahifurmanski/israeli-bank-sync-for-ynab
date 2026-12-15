@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Review: picking a category on a row now fills it into the other uncategorised rows of the same
+  payee, as approving did; changing the pick moves those fills with it, and a category you set
+  yourself is never replaced.
+- Review: "Set category" in the selection bar gives every selected row one category at once.
+  Transfers, splits and rows the category does not fit are skipped and counted; the rows stay
+  selected, so Approve Selected can follow.
+
 ### Changed
 
 - A bank row now updates a pending YNAB row with the same payee up to 3 days and 400 ILS
@@ -17,6 +26,9 @@ All notable changes to this project are recorded here. The format follows
 
 - After an import from the review screen, the "All set!" step no longer disappears when the
   window regains focus, and leaving it returns to the dashboard as before.
+- Rebuilding the credentials note (`npm run setup:credentials -- --force`) keeps the OneZero
+  token that Refresh token saved, instead of replacing it with the older one in the per-item
+  1Password entry. OneZero no longer needs a new code after a rebuild.
 
 ## [1.0.0] - 2026-11-30
 

@@ -644,6 +644,13 @@ session-scoped. Every bulk action goes through one `runBulk`:
   the selection) or from a single-row edit made with other rows checked.
 - The six bulk actions are `async` and resolve once every PATCH settled.
 
+**Set category.** The bulk bar's "Set category" (`bulk-category-button.tsx`) opens the row
+`CategoryPicker` (through its `trigger` prop) with the first selected row's session categories and
+the selection's most restrictive amount, so one outflow greys out income-only categories. It is
+not a `runBulk` action: `bulkSetCategorySelected` / `bulkSetCategorySelectedReview` write each row
+through `updateTransaction`, which reverts and reports a refused row on its own. The selection is
+kept, and a toast counts what was set and skipped, with Undo (DECISIONS #152).
+
 **Rendering.** The merged view is computed once in `/review` and passed to
 `AggregatedTransactionTable` as the `newTransactions`/`pendingUpdates` props. Each row subscribes
 to `selectedRows.has(key)`, so a checkbox toggle re-renders one row; `transaction-table.tsx`'s
@@ -696,8 +703,9 @@ search and selection.
 
 ### Category propagation
 
-`handleToggleApprove` on both review screens fills a just-approved row's category into the other
-uncategorised rows for the same expense; see
+`handleToggleApprove` on both review screens, and each row's `onCategoryPicked` (run once a pick
+from the row's category picker is saved), fill the row's category into the other rows for the
+same expense; see
 [Category propagation](sync-logic.md#category-propagation). The two screens differ only in how
 they address a row in the DOM (`rowId` or `gid`), which is the `keyOf` argument to
 `useCategoryPropagation`.

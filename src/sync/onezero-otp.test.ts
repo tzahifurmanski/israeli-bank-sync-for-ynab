@@ -10,6 +10,7 @@ import {
   describeOneZeroToken,
   getOneZeroIdToken,
   isOneZeroIdToken,
+  oneZeroIdTokenIssuedAt,
   ONEZERO_DEFAULT_FETCH,
   ONEZERO_IDENTITY_URL,
   OneZeroOtpError,
@@ -417,6 +418,19 @@ describe('isOneZeroIdToken (the same test patch hunk 4 makes in login())', () =>
     expect(isOneZeroIdToken(`h.${notObject}.s`)).toBe(false);
     const array = Buffer.from('[{"tokenType":"idToken"}]').toString('base64url');
     expect(isOneZeroIdToken(`h.${array}.s`)).toBe(false);
+  });
+});
+
+describe('oneZeroIdTokenIssuedAt', () => {
+  it("returns an idToken's iat", () => {
+    expect(oneZeroIdTokenIssuedAt(oneZeroJwt({ iat: 1_764_000_000 }))).toBe(1_764_000_000);
+  });
+
+  it('is undefined for any other token, and for an idToken without a numeric iat', () => {
+    expect(oneZeroIdTokenIssuedAt(oneZeroJwt({ tokenType: 'otpToken' }))).toBeUndefined();
+    expect(oneZeroIdTokenIssuedAt(oneZeroJwt({ iat: '1764000000' }))).toBeUndefined();
+    expect(oneZeroIdTokenIssuedAt('opaque-otp-token')).toBeUndefined();
+    expect(oneZeroIdTokenIssuedAt(undefined)).toBeUndefined();
   });
 });
 

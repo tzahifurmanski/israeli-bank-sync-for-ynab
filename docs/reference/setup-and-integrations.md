@@ -969,6 +969,12 @@ existing per-item credentials, and it is still how a first note is made.
   and provider only, and a fresh reading wins). An unreadable old note is warned about and still
   replaced. It logs `Kept "phone" on OneZero from the existing note`, never the value. To drop
   such a field, edit the note in 1Password.
+- **`--force` keeps the OneZero token Refresh token saved** (DECISIONS #151). Refresh token saves
+  its long-lived `idToken` to the note only, so the per-item `OneZero` entry usually holds an
+  older, spent token. The note's `otpLongTermToken` wins over the per-item one when it is an
+  `idToken` and the per-item token is not an `idToken` issued later (by its `iat`; a later one
+  comes from `scripts/onezero-get-token.ts`). Otherwise the per-item token wins. A rebuild never
+  costs a phone call while the saved token is good.
 
 ### Test mode
 

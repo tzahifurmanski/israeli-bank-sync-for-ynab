@@ -1,6 +1,7 @@
 import { parseMigrationArgs, runMigration, type MigrationDeps } from './migrate-cli.js';
 import type { NoteLocation } from './op-location.js';
 import type { CredentialBundle } from './types.js';
+import { oneZeroJwt } from '../sync/test-support/onezero-tokens.js';
 
 describe('parseMigrationArgs', () => {
   it('returns run with force:false for no flags', () => {
@@ -511,6 +512,25 @@ describe('runMigration', () => {
       ).toBe(true);
       expect(allOutput(rec)).not.toContain(PHONE);
       expect(allOutput(rec)).not.toContain('old-password');
+    });
+
+    it("keeps the idToken the app saved in the note over the per-item entry's spent token", () => {
+      const ID_TOKEN = oneZeroJwt();
+      const rec = makeRecorder();
+      const previous = JSON.parse(PREVIOUS_NOTE) as CredentialBundle;
+      previous.banks.OneZero!.fields.otpLongTermToken = ID_TOKEN;
+      const { deps, written } = noteStoreDeps(rec, JSON.stringify(previous));
+
+      expect(runMigration(true, LOC, deps)).toEqual({ ok: true });
+
+      expect(written[0]!.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+      expect(written[0]!.banks.OneZero!.fields.password).toBe('OneZero-password-value');
+      expect(
+        rec.logs.some((l) =>
+          l.includes('Kept "otpLongTermToken" on OneZero from the existing note')
+        )
+      ).toBe(true);
+      expect(allOutput(rec)).not.toContain(ID_TOKEN);
     });
 
     it('quotes a carried field name, so one from a hand-edited note cannot fake a log line', () => {

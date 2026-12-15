@@ -207,8 +207,17 @@ test('restyled review table renders the column system, signed amounts, chips and
   // Approved row exposes an active "Unapprove" affordance
   await expect(page.locator('tr[data-row-id="n5"] button[aria-label="Unapprove"]')).toBeVisible();
 
+  // the provider tile names the row's account, and shows it on hover
+  const accountTile = page.locator('tr[data-row-id="n1"] [role="img"]');
+  await expect(accountTile).toHaveAccessibleName('חשבון עו"ש');
+  await accountTile.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('חשבון עו"ש');
+
   // source-chip tooltip carries the suggestion reason
-  await page.locator('tr[data-row-id="n1"] [data-slot="tooltip-trigger"]').first().hover();
+  await page
+    .locator('tr[data-row-id="n1"] [data-slot="tooltip-trigger"]')
+    .filter({ hasText: 'AI' })
+    .hover();
   await expect(page.getByText('Matched business name')).toBeVisible();
 
   // full-table screenshot for visual sign-off

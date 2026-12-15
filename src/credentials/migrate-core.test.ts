@@ -575,6 +575,32 @@ describe('carryOverPreviousFields: the OneZero token the app saved in the note',
     expect(carried).toEqual([]);
   });
 
+  describe('two idTokens, one without an issue time (iat)', () => {
+    const NO_IAT_ID_TOKEN = oneZeroJwt({ iat: undefined });
+
+    it("keeps the note's dated idToken over an undated per-item one", () => {
+      const fresh = bundle({ OneZero: oneZero(NO_IAT_ID_TOKEN) });
+
+      const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+        OneZero: oneZero(ID_TOKEN),
+      });
+
+      expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+      expect(carried).toEqual([{ itemName: 'OneZero', field: 'otpLongTermToken' }]);
+    });
+
+    it("takes the per-item idToken when the note's has no issue time to compare", () => {
+      const fresh = bundle({ OneZero: oneZero(ID_TOKEN) });
+
+      const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+        OneZero: oneZero(NO_IAT_ID_TOKEN),
+      });
+
+      expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+      expect(carried).toEqual([]);
+    });
+  });
+
   it('takes the per-item token when the note holds no idToken', () => {
     const fresh = bundle({ OneZero: oneZero(ID_TOKEN) });
 

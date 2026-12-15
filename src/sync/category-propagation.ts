@@ -1,14 +1,19 @@
 /**
- * Propagate a just-approved category to the other rows for the same expense.
+ * Propagate a just-picked or just-approved category to the other rows for the same expense.
  *
  * The problem: reviewing several months at once, a merchant YNAB has no history for shows
  * up many times, and EVERY one of those rows lands with `categoryId: null`. Auto-categorization
  * (`buildPayeeCategoryMap` → `resolvePayeeAndCategory`) can't help — by definition there is no
  * history yet. So the user categorizes the same payee over and over.
  *
- * The fix: when a row is approved WITH a category, pre-fill that category onto the other
- * still-uncategorized rows for the same expense — exactly the way a history suggestion
- * pre-fills today. The rows stay `pending`: this suggests, it does not decide.
+ * The fix: when a person picks a category on a row, or approves a row WITH a category, pre-fill
+ * that category onto the other rows for the same expense that are still uncategorized or still
+ * hold an earlier fill from here — exactly the way a history suggestion pre-fills today. A fill
+ * follows the person's latest choice; a category they set on a row themselves is never touched.
+ * The rows stay `pending`: this suggests, it does not decide.
+ *
+ * The same module holds the rule for the review's bulk "Set category"
+ * (`bulkCategoryFor`): which selected rows can take one category at once.
  *
  * Scope is the CURRENT review only (nothing is persisted to config). Once these rows import,
  * the category is in YNAB and the existing payee-history + learned-alias machinery picks it up
@@ -116,12 +121,31 @@ function sameNonEmpty(a: string, b: string): boolean {
 }
 
 /**
- * Is `row` (in session `sessionId`) another instance of the source's expense, still waiting
- * for a category?
+ * Does `row` still carry the category an earlier propagation filled in, untouched since?
  *
- * Eligibility: not the source row itself, still `pending`, still uncategorized, not a
- * transfer. Only untouched rows are filled — a category the user already chose is never
- * overwritten.
+ * `propagationUpdate` writes the category and a `session_learned` suggestion naming the SAME
+ * category. A person who then picks another category on the row changes `categoryId` but not
+ * the suggestion, so the two disagree (the cell's chip reads "Manual") and the row is theirs.
+ */
+export function holdsPropagatedFill(row: PropagationRow): boolean {
+  const suggestion = row.categorySuggestion;
+  return (
+    row.categoryId !== null &&
+    suggestion !== null &&
+    suggestion.source === PROPAGATION_SOURCE &&
+    suggestion.categoryId === row.categoryId
+  );
+}
+
+/**
+ * Is `row` (in session `sessionId`) another instance of the source's expense, still waiting
+ * for a category — or still holding an earlier fill that should follow the source's?
+ *
+ * Eligibility: not the source row itself, still `pending`, not a transfer, and either
+ * uncategorized or holding an untouched propagated fill (`holdsPropagatedFill`). So a person who
+ * corrects their pick sees the earlier fills follow, while a category they chose on a row
+ * themselves is never overwritten. A fill that already holds the category is matched here but
+ * is no work: `isFillTarget` drops it, against the id resolved for its own session.
  *
  * Match: same normalized payee name OR same normalized bank description. The payee arm
  * catches rows the user has already renamed; the description arm catches the ones they
@@ -152,13 +176,28 @@ export function isSiblingRow(
   // rowIds are session-local (`new-1` exists in every session) — compare the pair.
   if (sessionId === source.sessionId && row.rowId === source.rowId) return false;
   if (row.reviewStatus !== 'pending') return false;
-  if (row.categoryId !== null) return false;
+  if (row.categoryId !== null && !holdsPropagatedFill(row)) return false;
   if (isTransferRow(row)) return false;
   if (!categoryAllowedForAmount(source.categoryName, row.provider.amount)) return false;
 
   if (sameNonEmpty(row.payeeName, source.payeeName)) return true;
   if (source.payeeSource === 'rule' || row.payeeSource === 'rule') return false;
   return sameNonEmpty(row.provider.description, source.description);
+}
+
+/**
+ * Should `row` be written with `categoryId` (the source's category as resolved for the row's own
+ * session)? A sibling (`isSiblingRow`) that does not already hold it. The one predicate behind
+ * `buildPropagationTargets` and the store's live re-check before each write, so the two cannot
+ * disagree.
+ */
+export function isFillTarget(
+  source: PropagationSource,
+  row: PropagationRow,
+  sessionId: string,
+  categoryId: string
+): boolean {
+  return row.categoryId !== categoryId && isSiblingRow(source, row, sessionId);
 }
 
 /**
@@ -169,7 +208,7 @@ export function isSiblingRow(
  * "knows nothing" — same no-op reasoning as `stripUnassignableCategories`.
  */
 function resolveCategoryForSession(
-  source: PropagationSource,
+  source: Pick<PropagationSource, 'categoryId' | 'categoryName'>,
   categories: SyncSessionCategory[]
 ): { categoryId: string; categoryName: string } | null {
   const ids = assignableCategoryIds(categories);
@@ -181,6 +220,40 @@ function resolveCategoryForSession(
     .flatMap((g) => g.categories)
     .find((c) => c.fullName === source.categoryName);
   return byName ? { categoryId: byName.id, categoryName: byName.fullName } : null;
+}
+
+/**
+ * The review's bulk "Set category": the category one selected row takes, resolved against its
+ * own session's snapshot, or null when the row cannot take it and is skipped.
+ *
+ * A row takes it only while it is `pending` and plainly categorizable: never a transfer, a split
+ * (a decided one, or a YNAB split this row only updates, `categoryLocked`), or a row whose create
+ * may already have reached YNAB (`createOutcomeUnknown`, whose fields the row PATCH refuses). The
+ * category must be one this row may carry: its name is resolved from the id first (the picker's
+ * label is not the authority, as in `buildPropagationSource`), and an income-only category never
+ * lands on an outflow. Rows that already carry a category are overwritten — the person chose
+ * these rows and this category.
+ */
+export function bulkCategoryFor(
+  row: PropagationRow,
+  category: { categoryId: string; categoryName: string },
+  categories: SyncSessionCategory[]
+): { categoryId: string; categoryName: string } | null {
+  if (row.reviewStatus !== 'pending') return null;
+  if (isTransferRow(row)) return null;
+  if (row.splitLines?.length) return null;
+  if ('categoryLocked' in row && row.categoryLocked) return null;
+  if ('createOutcomeUnknown' in row && row.createOutcomeUnknown) return null;
+
+  const categoryName =
+    findCategoryFullNameById(category.categoryId, categories) ?? category.categoryName;
+  const resolved = resolveCategoryForSession(
+    { categoryId: category.categoryId, categoryName },
+    categories
+  );
+  if (!resolved) return null;
+  if (!categoryAllowedForAmount(resolved.categoryName, row.provider.amount)) return null;
+  return resolved;
 }
 
 /**
@@ -199,7 +272,7 @@ export function buildPropagationTargets(
     if (!resolved) continue;
 
     for (const row of [...session.newTransactions, ...session.pendingUpdates]) {
-      if (isSiblingRow(source, row, session.id)) {
+      if (isFillTarget(source, row, session.id, resolved.categoryId)) {
         targets.push({ sessionId: session.id, rowId: row.rowId, ...resolved });
       }
     }

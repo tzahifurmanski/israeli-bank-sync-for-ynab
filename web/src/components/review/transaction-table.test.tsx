@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, it, expect } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { useSessionStore } from '@/stores/session-store';
 import { resetSessionStore } from '@/stores/test-support/session-store';
 import { candidateRow, session } from '@sync/test-support';
@@ -27,5 +27,37 @@ describe('TransactionTable — notification strip', () => {
 
     expect(screen.getByText(/Couldn't save changes/)).toBeInTheDocument();
     expect(screen.getByText('1 selected')).toBeInTheDocument(); // the toolbar is still there too
+  });
+});
+
+describe('TransactionTable — bulk Set category', () => {
+  it('runs the single-session bulk set for this session with the picked category', async () => {
+    const bulkSet = vi.fn().mockResolvedValue({
+      categoryName: 'Everyday / Groceries',
+      applied: [],
+      skipped: 0,
+      undo: () => {},
+    });
+    useSessionStore.setState({
+      activeSession: session({
+        id: 's1',
+        categories: [
+          {
+            groupId: 'g1',
+            groupName: 'Everyday',
+            categories: [{ id: 'c1', name: 'Groceries', fullName: 'Everyday / Groceries' }],
+          },
+        ],
+        newTransactions: [candidateRow({ rowId: 'new-1' })],
+      }),
+      selectedRows: new Set(['new-1']),
+      bulkSetCategorySelected: bulkSet,
+    });
+
+    render(<TransactionTable focusedRowId={null} />);
+    fireEvent.click(screen.getByRole('button', { name: /Set category/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+    expect(bulkSet).toHaveBeenCalledWith('s1', 'c1', 'Everyday / Groceries');
   });
 });

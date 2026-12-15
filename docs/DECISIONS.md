@@ -145,7 +145,7 @@ describes.
 | [52](decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md) | Add a confirmed Cancel sync button; defer pre-start cancel only on request | 2026-10-03 | Active |
 | [53](decisions/0053-confirm-sync-all-only-when-the-lookback-exceeds-one-month.md) | Confirm Sync all only when the lookback exceeds one month | 2026-10-03 | Active |
 | [58](decisions/0058-a-closed-status-ends-a-review-finished-means-imported-or-closed.md) | A closed status ends a review; finished means imported or closed | 2026-07-25 | Amended by [#47](decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md) |
-| [59](decisions/0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md) | Propagate a category within the review only, with no persisted store | 2026-07-25 | Active |
+| [59](decisions/0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md) | Propagate a category within the review only, with no persisted store | 2026-07-25 | Amended by [#152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) |
 | [71](decisions/0071-a-finished-review-and-an-imported-row-cannot-be-edited.md) | A finished review and an imported row cannot be edited | 2026-10-06 | Amended by [#125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md), [#134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) |
 | [72](decisions/0072-one-rule-decides-which-session-is-waiting-for-an-account.md) | One rule decides which session is waiting for an account | 2026-10-06 | Amended by [#101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) |
 | [88](decisions/0088-self-host-the-web-fonts-never-fetch-them-from-google.md) | Self-host the web fonts; never fetch them from Google at build | 2026-11-14 | Amended by [#91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) |
@@ -154,6 +154,7 @@ describes.
 | [131](decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md) | An MCP server lets an agent propose on pending review rows | 2026-11-28 | Active |
 | [134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) | Review shows failed captures and closes; finished sessions open read-only | 2026-11-28 | Active |
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
+| [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 
 ### Worker and jobs
 

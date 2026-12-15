@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Review: picking a category on a row now fills it into the other uncategorised rows of the same
+  payee, as approving did; changing the pick moves those fills with it, and a category you set
+  yourself is never replaced.
+- Review: "Set category" in the selection bar gives every selected row one category at once.
+  Transfers, splits and rows the category does not fit are skipped and counted; the rows stay
+  selected, so Approve Selected can follow.
+
 ### Fixed
 
 - After an import from the review screen, the "All set!" step no longer disappears when the

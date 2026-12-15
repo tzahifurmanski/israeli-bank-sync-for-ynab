@@ -207,17 +207,15 @@ test('restyled review table renders the column system, signed amounts, chips and
   // Approved row exposes an active "Unapprove" affordance
   await expect(page.locator('tr[data-row-id="n5"] button[aria-label="Unapprove"]')).toBeVisible();
 
-  // the provider tile names the row's account, and shows it on hover
-  const accountTile = page.locator('tr[data-row-id="n1"] [role="img"]');
-  await expect(accountTile).toHaveAccessibleName('חשבון עו"ש');
-  await accountTile.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('חשבון עו"ש');
-  // Close it first: while the pointer is on its way out of an open tooltip, Radix ignores the
-  // next trigger, and a hover is one jump of the mouse.
-  await page.mouse.move(0, 0);
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  // the provider tile is labelled with the row's account name (its hover tooltip is covered by
+  // the row components' Vitest tests: hovering two tooltips in a row here trips Radix's
+  // pointer-in-transit guard, since a Playwright hover is one jump of the mouse)
+  await expect(page.locator('tr[data-row-id="n1"] [role="img"]')).toHaveAccessibleName(
+    'חשבון עו"ש'
+  );
 
-  // source-chip tooltip carries the suggestion reason
+  // source-chip tooltip carries the suggestion reason (the provider tile is a tooltip trigger too,
+  // so pick the chip by its label)
   await page
     .locator('tr[data-row-id="n1"] [data-slot="tooltip-trigger"]')
     .filter({ hasText: 'AI' })

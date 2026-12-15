@@ -92,6 +92,9 @@ interface TransactionRowProps {
   onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
+  /** A category was picked on this row and saved: the screen spreads it to the other rows of
+   *  the same expense (`useCategoryPropagation`). Addressed by session + bare rowId. */
+  onCategoryPicked?: ((sessionId: string, rowId: string) => void) | undefined;
   /**
    * The row's review is finished (`isSessionDone`): nothing on the row can change. An
    * imported row is read-only without it. Either way the row offers no editor, no Approve or
@@ -115,6 +118,7 @@ export function TransactionRow({
   onEditorConsumed,
   onToggleApprove,
   onToggleSkip,
+  onCategoryPicked,
   readOnly = false,
 }: TransactionRowProps) {
   // Globally-unique key for selection / focus / DOM hooks; bare rowId on the
@@ -295,7 +299,14 @@ export function TransactionRow({
                 onRemoveSplit={() =>
                   void updateTransaction(sessionId, row.rowId, { ...CLEAR_SPLIT })
                 }
-                onUpdate={(updates) => updateTransaction(sessionId, row.rowId, updates)}
+                // CategoryCell calls this only for a picked category: once it is saved, spread it
+                // to the other rows of the same expense (`@sync/category-propagation`). Not after
+                // a refused save: the row is back on its old category, which must not spread.
+                onUpdate={(updates) =>
+                  void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
+                    if (saved) onCategoryPicked?.(sessionId, row.rowId);
+                  })
+                }
                 fallback={<span className="text-sm text-text-muted italic">No category</span>}
               />
             )}

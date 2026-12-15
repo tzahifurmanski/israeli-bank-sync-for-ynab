@@ -141,7 +141,8 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - `rowIsReadOnly` renders a finished session's rows, and an imported row anywhere, with no controls, and a new row control checks it.
 - `rowIsApprovable(row, { categories })` and `composeRowUpdate` are the one approval and patch rules; every caller passes `categories`.
 - A repeat close re-runs the capture only when `ledgerCaptured !== true`.
-- Propagation fills an approved row's category into same-payee or same-description uncategorised pending rows at `medium`, never persisted, never onto expenses for an income-only category.
+- Propagation fills a picked or approved row's category into same-payee or same-description pending rows that are uncategorised or still hold an untouched fill (`holdsPropagatedFill`), at `medium`, never persisted, never onto expenses for an income-only category (DECISIONS #59, #152).
+- The bulk "Set category" sets a category only on the selected rows `bulkCategoryFor` accepts, one row PATCH each, keeps them pending and selected, and never propagates (DECISIONS #152).
 - `waitingSession` is the one rule for which session waits per account, and every sync writes its own session (DECISIONS #72, #101).
 - `closeSessions` never throws; show each failure it returns (DECISIONS #134).
 

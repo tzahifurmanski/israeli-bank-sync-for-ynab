@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Check, Sparkles } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
@@ -25,6 +25,9 @@ interface CategoryPickerProps {
   amount: number;
   suggestion?: CategorySuggestion | null;
   onUpdate: (updates: { categoryId: string; categoryName: string }) => void;
+  /** Replaces the default trigger (the row's category text) — the review's bulk "Set category"
+   *  button opens this same picker. Must be one element that forwards its ref and props. */
+  trigger?: ReactElement | undefined;
 }
 
 /** Shown next to a category the current row's sign forbids. */
@@ -37,6 +40,7 @@ export function CategoryPicker({
   amount,
   suggestion,
   onUpdate,
+  trigger,
 }: CategoryPickerProps) {
   const [open, setOpen] = useState(false);
 
@@ -54,23 +58,25 @@ export function CategoryPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          // A name longer than the cell wraps (min-w-0 lets the flex row shrink to the cell)
-          // instead of being cut off or spilling into the next column.
-          className="text-sm max-w-full min-w-0 text-left hover:underline flex items-start gap-1"
-          dir="auto"
-        >
-          {valueName ? (
-            <>
-              {suggestion?.categoryId === value && (
-                <Sparkles className="h-3 w-3 mt-1 text-info shrink-0" />
-              )}
-              <span className="min-w-0 break-words">{valueName}</span>
-            </>
-          ) : (
-            <span className="text-text-muted italic">Select category...</span>
-          )}
-        </button>
+        {trigger ?? (
+          <button
+            // A name longer than the cell wraps (min-w-0 lets the flex row shrink to the cell)
+            // instead of being cut off or spilling into the next column.
+            className="text-sm max-w-full min-w-0 text-left hover:underline flex items-start gap-1"
+            dir="auto"
+          >
+            {valueName ? (
+              <>
+                {suggestion?.categoryId === value && (
+                  <Sparkles className="h-3 w-3 mt-1 text-info shrink-0" />
+                )}
+                <span className="min-w-0 break-words">{valueName}</span>
+              </>
+            ) : (
+              <span className="text-text-muted italic">Select category...</span>
+            )}
+          </button>
+        )}
       </PopoverTrigger>
       <PopoverContent className="w-80 p-0" align="start">
         <Command>

@@ -10,6 +10,7 @@ import {
   RTA_ID,
   RTA_NAME,
   policyCategories,
+  itemAt,
 } from '@sync/test-support';
 import type {
   SyncSessionPendingUpdate,
@@ -322,6 +323,42 @@ describe('PendingUpdateRow', () => {
       renderRow(<PendingUpdateRow row={makePending()} {...PROPS_DATA} />);
       fireEvent.click(screen.getByText('Clothing'));
       expect(await screen.findByPlaceholderText('Search categories...')).toBeInTheDocument();
+    });
+
+    it('spreads a picked category: onCategoryPicked runs once the pick is saved', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      const onCategoryPicked = vi.fn();
+      renderRow(
+        <PendingUpdateRow
+          row={makePending()}
+          {...PROPS_DATA}
+          gid="s1::p1"
+          onCategoryPicked={onCategoryPicked}
+        />
+      );
+      fireEvent.click(screen.getByText('Clothing'));
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+      await vi.waitFor(() => expect(onCategoryPicked).toHaveBeenCalledWith('s1', 'p1'));
+    });
+
+    it('does not spread a pick the server refused (the row is back on its old category)', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(false);
+      const onCategoryPicked = vi.fn();
+      renderRow(
+        <PendingUpdateRow
+          row={makePending()}
+          {...PROPS_DATA}
+          gid="s1::p1"
+          onCategoryPicked={onCategoryPicked}
+        />
+      );
+      fireEvent.click(screen.getByText('Clothing'));
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(onCategoryPicked).not.toHaveBeenCalled();
     });
 
     it('renders an inline PayeeAutocomplete — clicking the payee opens the payee search', async () => {

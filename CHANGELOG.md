@@ -10,6 +10,12 @@ All notable changes to this project are recorded here. The format follows
 
 - On the review screen, hovering a row's bank or card badge shows the full name of the account
   the row came from, so rows from two cards of one provider can be told apart.
+- Review: picking a category on a row now fills it into the other uncategorised rows of the same
+  payee, as approving did; changing the pick moves those fills with it, and a category you set
+  yourself is never replaced.
+- Review: "Set category" in the selection bar gives every selected row one category at once.
+  Transfers, splits and rows the category does not fit are skipped and counted; the rows stay
+  selected, so Approve Selected can follow.
 
 ### Fixed
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, it, expect } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useSessionStore } from '@/stores/session-store';
 import { resetSessionStore } from '@/stores/test-support/session-store';
@@ -98,5 +98,63 @@ describe('AggregatedTransactionTable', () => {
 
     expect(screen.getByRole('img', { name: 'Isracard - 7105 (A)' })).toHaveTextContent('IC');
     expect(screen.getByRole('img', { name: 'Isracard - 7106 (S)' })).toHaveTextContent('IC');
+  });
+
+  // The bulk bar's "Set category" opens the row picker and sets the pick on the selection,
+  // keeping it selected (so Approve Selected follows).
+  it('offers Set category with a selection, and runs the bulk set with the picked category', async () => {
+    const categories = [
+      {
+        groupId: 'g1',
+        groupName: 'Everyday',
+        categories: [{ id: 'c1', name: 'Groceries', fullName: 'Everyday / Groceries' }],
+      },
+    ];
+    const s1 = session({
+      id: 's1',
+      categories,
+      newTransactions: [candidateRow({ rowId: 'new-1' }), candidateRow({ rowId: 'new-2' })],
+    });
+    const bulkSet = vi.fn().mockResolvedValue({
+      categoryName: 'Everyday / Groceries',
+      applied: [],
+      skipped: 0,
+      undo: () => {},
+    });
+    useSessionStore.setState({
+      activeSessions: [s1],
+      selectedRows: new Set(['s1::new-1', 's1::new-2']),
+      bulkSetCategorySelectedReview: bulkSet,
+    });
+
+    render(
+      <TooltipProvider>
+        <AggregatedTransactionTable
+          newTransactions={mergeTransactions([s1]).newTransactions}
+          pendingUpdates={[]}
+          focusedGid={null}
+        />
+      </TooltipProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Set category/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+    expect(bulkSet).toHaveBeenCalledWith('c1', 'Everyday / Groceries');
+  });
+
+  it('shows no Set category without a selection', () => {
+    const s1 = session({ id: 's1', newTransactions: [candidateRow({ rowId: 'new-1' })] });
+    useSessionStore.setState({ activeSessions: [s1] });
+    render(
+      <TooltipProvider>
+        <AggregatedTransactionTable
+          newTransactions={mergeTransactions([s1]).newTransactions}
+          pendingUpdates={[]}
+          focusedGid={null}
+        />
+      </TooltipProvider>
+    );
+    expect(screen.queryByRole('button', { name: /Set category/ })).toBeNull();
   });
 });

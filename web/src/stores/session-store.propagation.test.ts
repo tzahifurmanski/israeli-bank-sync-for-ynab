@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { useSessionStore } from './session-store';
 import { resetSessionStore, stubFetch } from './test-support/session-store';
 import { candidateRow, pendingRow, session } from '@sync/test-support';
+import { gid } from '@sync/review-merge';
 import type {
   CategorySuggestion,
   SyncSession,
@@ -241,6 +242,27 @@ describe('propagateCategoryToSiblings — single session', () => {
     ).toBe('cat-fuel');
   });
 
+  it('leaves a fill the server refused out of the toast count and the undo', async () => {
+    global.fetch = vi.fn(async (input: unknown) => {
+      const refused = String(input).endsWith('/new-1');
+      return {
+        ok: !refused,
+        status: refused ? 409 : 200,
+        json: async () => (refused ? { error: 'nope' } : {}),
+      } as unknown as Response;
+    });
+    useSessionStore.setState({
+      activeSession: sess({
+        newTransactions: [candidate({ rowId: 'new-1' }), approved(), candidate({ rowId: 'new-2' })],
+      }),
+    });
+
+    const outcome = await store().propagateCategoryToSiblings('s1', 'new-3');
+
+    expect(outcome?.targets).toEqual([{ sessionId: 's1', rowId: 'new-2' }]);
+    expect(store().activeSession!.newTransactions[0]?.categoryId).toBeNull();
+  });
+
   it('returns null for an unknown session or row', async () => {
     stubFetch();
     useSessionStore.setState({ activeSession: sess({ newTransactions: [approved()] }) });
@@ -340,5 +362,282 @@ describe('propagateCategoryToSiblings — multi-account review', () => {
       { sessionId: 's1', rowId: 'new-1' },
       { sessionId: 's2', rowId: 'new-2' },
     ]);
+  });
+});
+
+// ── Spread on pick, and re-spread ─────────────────────────────────────────────
+
+describe('propagateCategoryToSiblings — after a pick (row still pending)', () => {
+  /** The row a person just picked a category on — not approved. */
+  const picked = (categoryId: string, categoryName: string) =>
+    candidate({ rowId: 'new-3', categoryId, categoryName });
+
+  it('spreads from a row that is only picked, not approved', async () => {
+    stubFetch();
+    useSessionStore.setState({
+      activeSession: sess({
+        newTransactions: [picked('cat-groceries', '🍎 Groceries'), candidate({ rowId: 'new-1' })],
+      }),
+    });
+
+    const outcome = await store().propagateCategoryToSiblings('s1', 'new-3');
+
+    expect(outcome?.targets).toEqual([{ sessionId: 's1', rowId: 'new-1' }]);
+    expect(store().activeSession!.newTransactions[1]?.categoryId).toBe('cat-groceries');
+  });
+
+  it('a changed pick moves the earlier fills with it, and undo puts them back', async () => {
+    stubFetch();
+    useSessionStore.setState({
+      activeSession: sess({
+        newTransactions: [picked('cat-groceries', '🍎 Groceries'), candidate({ rowId: 'new-1' })],
+      }),
+    });
+    await store().propagateCategoryToSiblings('s1', 'new-3');
+    const firstFill = store().activeSession!.newTransactions[1]?.categorySuggestion;
+
+    // The person corrects their pick on the source row.
+    await store().updateTransaction('s1', 'new-3', {
+      categoryId: 'cat-fuel',
+      categoryName: '🚗 Fuel',
+    });
+    const outcome = await store().propagateCategoryToSiblings('s1', 'new-3');
+
+    expect(outcome?.targets).toEqual([{ sessionId: 's1', rowId: 'new-1' }]);
+    const sibling = store().activeSession!.newTransactions[1];
+    expect(sibling?.categoryId).toBe('cat-fuel');
+    expect(sibling?.categorySuggestion?.source).toBe('session_learned');
+
+    outcome!.undo();
+    const restored = store().activeSession!.newTransactions[1];
+    expect(restored?.categoryId).toBe('cat-groceries');
+    expect(restored?.categorySuggestion).toEqual(firstFill);
+  });
+
+  it('never moves a row the person re-picked themselves after a fill', async () => {
+    stubFetch();
+    useSessionStore.setState({
+      activeSession: sess({
+        newTransactions: [picked('cat-groceries', '🍎 Groceries'), candidate({ rowId: 'new-1' })],
+      }),
+    });
+    await store().propagateCategoryToSiblings('s1', 'new-3');
+    // The person picks Fuel on the filled sibling — it is theirs now.
+    await store().updateTransaction('s1', 'new-1', {
+      categoryId: 'cat-fuel',
+      categoryName: '🚗 Fuel',
+    });
+
+    // Re-approving/re-picking Groceries on the source spreads nothing.
+    expect(await store().propagateCategoryToSiblings('s1', 'new-3')).toBeNull();
+    expect(store().activeSession!.newTransactions[1]?.categoryId).toBe('cat-fuel');
+  });
+
+  it('approving after a pick spreads nothing more (no second toast)', async () => {
+    stubFetch();
+    useSessionStore.setState({
+      activeSession: sess({
+        newTransactions: [picked('cat-groceries', '🍎 Groceries'), candidate({ rowId: 'new-1' })],
+      }),
+    });
+    await store().propagateCategoryToSiblings('s1', 'new-3');
+    await store().updateTransaction('s1', 'new-3', { reviewStatus: 'approved' });
+
+    expect(await store().propagateCategoryToSiblings('s1', 'new-3')).toBeNull();
+  });
+});
+
+// ── updateTransaction's saved flag ────────────────────────────────────────────
+
+describe('updateTransaction — saved flag', () => {
+  it('resolves true once the server saved the patch', async () => {
+    stubFetch();
+    useSessionStore.setState({
+      activeSession: sess({ newTransactions: [candidate({ rowId: 'new-1' })] }),
+    });
+    expect(await store().updateTransaction('s1', 'new-1', { memo: 'x' })).toBe(true);
+  });
+
+  it('resolves false when the server refused it, or the session is not loaded', async () => {
+    global.fetch = vi.fn(async () => {
+      return {
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'nope' }),
+      } as unknown as Response;
+    });
+    useSessionStore.setState({
+      activeSession: sess({ newTransactions: [candidate({ rowId: 'new-1' })] }),
+    });
+    expect(await store().updateTransaction('s1', 'new-1', { memo: 'x' })).toBe(false);
+    expect(await store().updateTransaction('nope', 'new-1', { memo: 'x' })).toBe(false);
+  });
+});
+
+// ── Bulk "Set category" ───────────────────────────────────────────────────────
+
+describe('bulkSetCategorySelectedReview', () => {
+  it('sets the category on every selected row that can take it, across sessions', async () => {
+    const patches = stubFetch();
+    useSessionStore.setState({
+      activeSessions: [
+        sess({
+          newTransactions: [
+            candidate({ rowId: 'new-1' }),
+            candidate({ rowId: 'new-2', transferPayeeId: 'xfer-1' }),
+            candidate({ rowId: 'new-4', reviewStatus: 'approved' }),
+            candidate({ rowId: 'new-5' }), // not selected
+          ],
+        }),
+        sess({
+          id: 's2',
+          ynabAccountId: 'acct-B',
+          newTransactions: [
+            candidate({ rowId: 'new-1', categoryId: 'cat-fuel', categoryName: '🚗 Fuel' }),
+          ],
+        }),
+      ],
+      selectedRows: new Set([
+        gid('s1', 'new-1'),
+        gid('s1', 'new-2'),
+        gid('s1', 'new-4'),
+        gid('s2', 'new-1'),
+      ]),
+    });
+
+    const outcome = await store().bulkSetCategorySelectedReview('cat-groceries', '🍎 Groceries');
+
+    expect(outcome.applied).toEqual([
+      { sessionId: 's1', rowId: 'new-1' },
+      { sessionId: 's2', rowId: 'new-1' },
+    ]);
+    expect(outcome.skipped).toBe(2);
+    expect(patches.map((p) => p.url)).toEqual([
+      '/api/sessions/s1/transaction/new-1',
+      '/api/sessions/s2/transaction/new-1',
+    ]);
+    const [a, b] = store().activeSessions;
+    expect(a?.newTransactions.map((r) => r.categoryId)).toEqual([
+      'cat-groceries',
+      null,
+      null,
+      null,
+    ]);
+    expect(b?.newTransactions[0]?.categoryId).toBe('cat-groceries');
+    // Rows stay pending and stay selected, so Approve Selected is the next click.
+    expect(a?.newTransactions[0]?.reviewStatus).toBe('pending');
+    expect(store().selectedRows.size).toBe(4);
+  });
+
+  it('never puts an income-only category on an outflow row', async () => {
+    const patches = stubFetch();
+    const withRta: SyncSessionCategory[] = [
+      ...CATEGORIES,
+      {
+        groupName: 'Internal Master Category',
+        groupId: 'grp-int',
+        categories: [
+          {
+            id: 'cat-rta',
+            name: 'Inflow: Ready to Assign',
+            fullName: 'Internal Master Category / Inflow: Ready to Assign',
+          },
+        ],
+      },
+    ];
+    const inflow = candidate({
+      rowId: 'new-2',
+      provider: { date: '2026-02-01', amount: 40, description: 'Refund', type: 'normal' },
+    });
+    useSessionStore.setState({
+      activeSessions: [
+        sess({ categories: withRta, newTransactions: [candidate({ rowId: 'new-1' }), inflow] }),
+      ],
+      selectedRows: new Set([gid('s1', 'new-1'), gid('s1', 'new-2')]),
+    });
+
+    const outcome = await store().bulkSetCategorySelectedReview(
+      'cat-rta',
+      'Inflow: Ready to Assign'
+    );
+
+    expect(outcome.applied).toEqual([{ sessionId: 's1', rowId: 'new-2' }]);
+    expect(outcome.skipped).toBe(1);
+    expect(patches).toHaveLength(1);
+  });
+
+  it('undo restores each row to what it had', async () => {
+    stubFetch();
+    useSessionStore.setState({
+      activeSessions: [
+        sess({
+          newTransactions: [
+            candidate({ rowId: 'new-1' }),
+            candidate({ rowId: 'new-2', categoryId: 'cat-fuel', categoryName: '🚗 Fuel' }),
+          ],
+        }),
+      ],
+      selectedRows: new Set([gid('s1', 'new-1'), gid('s1', 'new-2')]),
+    });
+
+    const outcome = await store().bulkSetCategorySelectedReview('cat-groceries', '🍎 Groceries');
+    outcome.undo();
+
+    expect(store().activeSessions[0]?.newTransactions.map((r) => r.categoryId)).toEqual([
+      null,
+      'cat-fuel',
+    ]);
+  });
+
+  it('leaves a refused row out of what it reports, and keeps going', async () => {
+    global.fetch = vi.fn(async (input: unknown) => {
+      const refused = String(input).endsWith('/new-1');
+      return {
+        ok: !refused,
+        status: refused ? 409 : 200,
+        json: async () => (refused ? { error: 'nope' } : {}),
+      } as unknown as Response;
+    });
+    useSessionStore.setState({
+      activeSessions: [
+        sess({ newTransactions: [candidate({ rowId: 'new-1' }), candidate({ rowId: 'new-2' })] }),
+      ],
+      selectedRows: new Set([gid('s1', 'new-1'), gid('s1', 'new-2')]),
+    });
+
+    const outcome = await store().bulkSetCategorySelectedReview('cat-groceries', '🍎 Groceries');
+
+    expect(outcome.applied).toEqual([{ sessionId: 's1', rowId: 'new-2' }]);
+    expect(store().activeSessions[0]?.newTransactions.map((r) => r.categoryId)).toEqual([
+      null,
+      'cat-groceries',
+    ]);
+  });
+});
+
+describe('bulkSetCategorySelected — single session', () => {
+  it('sets the category on the selected rows of that session and keeps the selection', async () => {
+    const patches = stubFetch();
+    useSessionStore.setState({
+      activeSession: sess({
+        newTransactions: [candidate({ rowId: 'new-1' }), candidate({ rowId: 'new-2' })],
+        pendingUpdates: [pending()],
+      }),
+      selectedRows: new Set(['new-1', 'upd-1']),
+    });
+
+    const outcome = await store().bulkSetCategorySelected('s1', 'cat-fuel', '🚗 Fuel');
+
+    expect(outcome.applied).toEqual([
+      { sessionId: 's1', rowId: 'new-1' },
+      { sessionId: 's1', rowId: 'upd-1' },
+    ]);
+    expect(patches).toHaveLength(2);
+    expect(rowsOf(store().activeSession!).map((r) => r.categoryId)).toEqual([
+      'cat-fuel',
+      null,
+      'cat-fuel',
+    ]);
+    expect(store().selectedRows).toEqual(new Set(['new-1', 'upd-1']));
   });
 });

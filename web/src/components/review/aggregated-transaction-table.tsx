@@ -8,6 +8,7 @@ import { useSessionStore } from '@/stores/session-store';
 import { TransactionRow } from './transaction-row';
 import { PendingUpdateRow } from './pending-update-row';
 import { SectionHeader } from './section-header';
+import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
 import { gid as toGid } from '@sync/review-merge';
 import type { TaggedCandidate, TaggedPendingUpdate } from '@sync/review-merge';
@@ -36,6 +37,8 @@ interface AggregatedTransactionTableProps {
   onEditPayee?: ((gid: string) => void) | undefined;
   onToggleApprove?: ((gid: string) => void) | undefined;
   onToggleSkip?: ((gid: string) => void) | undefined;
+  /** See `TransactionRow`'s `onCategoryPicked`. */
+  onCategoryPicked?: ((sessionId: string, rowId: string) => void) | undefined;
 }
 
 export function AggregatedTransactionTable({
@@ -48,12 +51,14 @@ export function AggregatedTransactionTable({
   onEditPayee,
   onToggleApprove,
   onToggleSkip,
+  onCategoryPicked,
 }: AggregatedTransactionTableProps) {
   const activeSessions = useSessionStore((s) => s.activeSessions);
   const selectedRows = useSessionStore((s) => s.selectedRows);
   const selectAllVisibleReview = useSessionStore((s) => s.selectAllVisibleReview);
   const bulkApproveSelectedReview = useSessionStore((s) => s.bulkApproveSelectedReview);
   const bulkSkipSelectedReview = useSessionStore((s) => s.bulkSkipSelectedReview);
+  const bulkSetCategorySelectedReview = useSessionStore((s) => s.bulkSetCategorySelectedReview);
   const clearSelection = useSessionStore((s) => s.clearSelection);
   const notification = useSessionStore((s) => s.notification);
 
@@ -63,6 +68,22 @@ export function AggregatedTransactionTable({
     for (const s of activeSessions) m.set(s.id, s);
     return m;
   }, [activeSessions]);
+
+  // For the bulk "Set category" picker: the first selected row's session supplies the category
+  // list, and one selected outflow greys out income-only categories.
+  const bulkPicker = useMemo(() => {
+    if (selectedRows.size === 0) return { categories: undefined, amount: -1 };
+    let categories: SyncSession['categories'] | undefined;
+    let anyOutflow = false;
+    for (const s of activeSessions) {
+      for (const r of [...s.newTransactions, ...s.pendingUpdates]) {
+        if (!selectedRows.has(toGid(s.id, r.rowId))) continue;
+        categories ??= s.categories;
+        if (r.provider.amount < 0) anyOutflow = true;
+      }
+    }
+    return { categories, amount: anyOutflow ? -1 : 1 };
+  }, [activeSessions, selectedRows]);
 
   const hasNew = newTransactions.length > 0;
   const hasPending = pendingUpdates.length > 0;
@@ -122,6 +143,11 @@ export function AggregatedTransactionTable({
               <Check className="h-3.5 w-3.5" />
               Approve Selected
             </button>
+            <BulkCategoryButton
+              categories={bulkPicker.categories}
+              amount={bulkPicker.amount}
+              onPick={bulkSetCategorySelectedReview}
+            />
             <button
               onClick={() => bulkSkipSelectedReview()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium border border-error/40 text-error hover:bg-error/10 transition-colors"
@@ -176,6 +202,7 @@ export function AggregatedTransactionTable({
                         onEditPayee={onEditPayee}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
+                        onCategoryPicked={onCategoryPicked}
                       />
                     );
                   })}
@@ -214,6 +241,7 @@ export function AggregatedTransactionTable({
                         onEditPayee={onEditPayee}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
+                        onCategoryPicked={onCategoryPicked}
                       />
                     );
                   })}

@@ -15,6 +15,13 @@ All notable changes to this project are recorded here. The format follows
   Transfers, splits and rows the category does not fit are skipped and counted; the rows stay
   selected, so Approve Selected can follow.
 
+### Changed
+
+- A bank row now updates a pending YNAB row with the same payee up to 3 days and 400 ILS
+  apart (it was 5 ILS), so a scheduled monthly payment whose amount has changed is offered as
+  an update instead of a new row. A refund never pairs with a charge, and when two rows could
+  pair either way, both go to review as new.
+
 ### Fixed
 
 - After an import from the review screen, the "All set!" step no longer disappears when the

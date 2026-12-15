@@ -66,9 +66,14 @@ YNAB row.
 | 3.3 | `legacyIdDateOnlyTier` | 2 | A legacy import id on date alone | ±3 days | any |
 | 3.5 | `transferPlaceholderTier` | 2 | A rule transfer's pending placeholder in the target account | ±3 days | none; same sign, ₪0 either |
 | 4 | `pendingPayeeTier` | 2 | A pending row with the same payee | ±3 days | exact |
-| 5 | `pendingFuzzyPayeeTier` | 2 | A pending row with the same payee | ±3 days | ±5 ILS |
+| 5 | `pendingFuzzyPayeeTier` | 2 | The one pending row with the same payee in reach, when no other bank row reaches it | ±3 days | ±`FUZZY_PAYEE_AMOUNT_TOLERANCE` (400 ILS), same sign; ₪0 either |
 | 5.5 | `scheduleMergedTier` | 2 | The row YNAB merged our import into | ±`SCHEDULE_MATCH_DRIFT_DAYS` (10) days | exact |
 | — | none | — | New | — | — |
+
+Tier 5 is wide enough for a monthly payment scheduled in YNAB at an amount the bank has since
+changed, so it never guesses (DECISIONS #153): with two YNAB rows in its reach, or two bank rows
+that reach the same YNAB row, every row involved goes to review as new. A claim rewrites the YNAB
+row to the bank's date and amount, and the review shows the old values.
 
 Every pending tier applies the ledger's `isSettledWithOther` guard. YNAB history for matching is
 fetched from the window start minus `HISTORY_LOOKBACK_DAYS` (10, the widest tier's reach), so no

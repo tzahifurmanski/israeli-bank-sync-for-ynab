@@ -207,8 +207,19 @@ test('restyled review table renders the column system, signed amounts, chips and
   // Approved row exposes an active "Unapprove" affordance
   await expect(page.locator('tr[data-row-id="n5"] button[aria-label="Unapprove"]')).toBeVisible();
 
-  // source-chip tooltip carries the suggestion reason
-  await page.locator('tr[data-row-id="n1"] [data-slot="tooltip-trigger"]').first().hover();
+  // the provider tile is labelled with the row's account name (its hover tooltip is covered by
+  // the row components' Vitest tests: hovering two tooltips in a row here trips Radix's
+  // pointer-in-transit guard, since a Playwright hover is one jump of the mouse)
+  await expect(page.locator('tr[data-row-id="n1"] [role="img"]')).toHaveAccessibleName(
+    'חשבון עו"ש'
+  );
+
+  // source-chip tooltip carries the suggestion reason (the provider tile is a tooltip trigger too,
+  // so pick the chip by its label)
+  await page
+    .locator('tr[data-row-id="n1"] [data-slot="tooltip-trigger"]')
+    .filter({ hasText: 'AI' })
+    .hover();
   await expect(page.getByText('Matched business name')).toBeVisible();
 
   // full-table screenshot for visual sign-off

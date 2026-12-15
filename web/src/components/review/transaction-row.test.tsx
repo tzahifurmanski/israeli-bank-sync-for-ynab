@@ -190,6 +190,20 @@ describe('TransactionRow', () => {
     expect(screen.getByText('OZ')).toHaveClass('mono-tile', 'pv-onezero');
   });
 
+  it('names the account on the monogram tile and shows it when hovered', async () => {
+    renderRow(<TransactionRow row={makeRow()} {...PROPS} accountName="Isracard - 7105 (A)" />);
+    const tile = screen.getByRole('img', { name: 'Isracard - 7105 (A)' });
+    expect(tile).toHaveTextContent('OZ');
+    fireEvent.pointerMove(tile);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Isracard - 7105 (A)');
+  });
+
+  it('keeps the monogram tile decorative when no account name is known', () => {
+    renderRow(<TransactionRow row={makeRow()} {...PROPS} />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('OZ')).toHaveAttribute('aria-hidden', 'true');
+  });
+
   it('shows the source chip inside the category cell', () => {
     renderRow(<TransactionRow row={makeRow()} {...PROPS} />);
     expect(screen.getByText('AI')).toBeInTheDocument();
@@ -236,6 +250,7 @@ describe('TransactionRow', () => {
   it('falls back to activeSession for data when props are absent', () => {
     mocks.store.activeSession = {
       provider: 'max',
+      ynabAccountName: 'Max - 7102',
       categories,
       existingPayees,
       payeeCategoryMap,
@@ -247,6 +262,8 @@ describe('TransactionRow', () => {
     expect(screen.getByText('סופרפארם')).toBeInTheDocument();
     // provider tile resolves from the session ("max" → MX).
     expect(screen.getByText('MX')).toHaveClass('mono-tile', 'pv-max');
+    // …and so does the account name it is labelled with.
+    expect(screen.getByRole('img', { name: 'Max - 7102' })).toHaveTextContent('MX');
   });
 
   describe('gid seam', () => {

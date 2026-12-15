@@ -22,7 +22,8 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   store: {
-    activeSession: null,
+    // Tests assign partial sessions (only the fields the row reads).
+    activeSession: null as Record<string, unknown> | null,
     selectedRows: new Set<string>(),
     toggleRowSelection: vi.fn(),
     updateTransaction: vi.fn(),
@@ -71,6 +72,7 @@ const payeeCategoryMap: PayeeCategoryMapping[] = [];
 const PROPS_DATA = { ...PROPS, categories, existingPayees, payeeCategoryMap };
 
 beforeEach(() => {
+  mocks.store.activeSession = null;
   mocks.store.selectedRows = new Set<string>();
   mocks.store.toggleRowSelection.mockClear();
   mocks.store.updateTransaction.mockClear();
@@ -83,6 +85,26 @@ describe('PendingUpdateRow', () => {
     const { container } = renderRow(<PendingUpdateRow row={makePending()} {...PROPS} />);
     const firstRow = container.querySelector('tbody > tr');
     expect(firstRow?.querySelectorAll('td')).toHaveLength(9);
+  });
+
+  it('names the account on the monogram tile and shows it when hovered', async () => {
+    renderRow(<PendingUpdateRow row={makePending()} {...PROPS} accountName="Visa Cal - 7103" />);
+    const tile = screen.getByRole('img', { name: 'Visa Cal - 7103' });
+    expect(tile).toHaveTextContent('CAL');
+    fireEvent.pointerMove(tile);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Visa Cal - 7103');
+  });
+
+  it('keeps the monogram tile decorative when no account name is known', () => {
+    renderRow(<PendingUpdateRow row={makePending()} {...PROPS} />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('CAL')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('takes the account name from the active session when no prop is passed', () => {
+    mocks.store.activeSession = { provider: 'visaCal', ynabAccountName: 'Visa Cal - 7104' };
+    renderRow(<PendingUpdateRow row={makePending()} focused={false} sessionId="s1" />);
+    expect(screen.getByRole('img', { name: 'Visa Cal - 7104' })).toHaveTextContent('CAL');
   });
 
   it('formats the date as MM-DD and the amount with a signed ₪', () => {

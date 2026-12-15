@@ -217,6 +217,17 @@ export function isOneZeroIdToken(token: string | undefined): boolean {
   return jwtClaims(token)?.['tokenType'] === 'idToken';
 }
 
+/**
+ * When an `idToken` was issued (its `iat`, in seconds), or undefined for any other token or an
+ * `idToken` without a numeric `iat`. Tells which of two saved `idToken`s is the newer one.
+ */
+export function oneZeroIdTokenIssuedAt(token: string | undefined): number | undefined {
+  const claims = jwtClaims(token);
+  if (claims?.['tokenType'] !== 'idToken') return undefined;
+  const iat = claims['iat'];
+  return typeof iat === 'number' ? iat : undefined;
+}
+
 /** Value-free shape of a stored OneZero token, for `scripts/probe-onezero-login.ts`. */
 export interface OneZeroTokenShape {
   jwt: boolean;

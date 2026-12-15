@@ -1,9 +1,9 @@
 # 59. Propagate a category within the review only, with no persisted store
 
-- **Status:** Amended by [#151](0151-a-picked-category-spreads-too-and-a-selection-takes-one-category.md)
+- **Status:** Amended by [#152](0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md)
 - **Date:** 2026-07-25
 - **Area:** Web app and review
-- **Since then:** Picking a category spreads it too, not only approving; a row still holding an untouched fill follows a corrected pick; and the selection bar sets one category on many rows ([#151](0151-a-picked-category-spreads-too-and-a-selection-takes-one-category.md)).
+- **Since then:** Picking a category spreads it too, not only approving; a row still holding an untouched fill follows a corrected pick; and the selection bar sets one category on many rows ([#152](0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md)).
 - **Recorded:** Retrospectively, on 2026-10-05. The decision was made in pull request 37 and not written down at the time. This record is assembled from the sources listed at the end.
 
 **Context.** A merchant with no history in YNAB can appear many times in one sync, and every occurrence arrives uncategorised. The owner was assigning the same category by hand, over and over.

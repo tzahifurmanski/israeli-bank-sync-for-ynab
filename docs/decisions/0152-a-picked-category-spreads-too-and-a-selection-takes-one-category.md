@@ -1,4 +1,4 @@
-# 151. A picked category spreads too, and a selection takes one category
+# 152. A picked category spreads too, and a selection takes one category
 
 - **Status:** Active
 - **Date:** 2026-12-15

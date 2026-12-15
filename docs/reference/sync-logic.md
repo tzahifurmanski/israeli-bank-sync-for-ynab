@@ -847,7 +847,7 @@ occurrence lands with `categoryId: null`. Propagation lets the user categorise s
   update, not `createOutcomeUnknown`, the category allowed for the amount and known to the row's
   session, its name resolved from the id first). Each row is written through its own row PATCH
   (`bulkSetCategorySelected` / `bulkSetCategorySelectedReview`), the rows stay pending and
-  selected, and nothing propagates from it (DECISIONS #151).
+  selected, and nothing propagates from it (DECISIONS #152).
 - **Plumbing.** `RowUpdate` carries `categorySuggestion`, so a category written by the UI can say
   where it came from. It is validated on the way to disk by `sanitizeCategorySuggestion`
   (`web/src/lib/row-patch.ts`) against `CATEGORY_SUGGESTION_SOURCES` and

@@ -649,7 +649,7 @@ session-scoped. Every bulk action goes through one `runBulk`:
 the selection's most restrictive amount, so one outflow greys out income-only categories. It is
 not a `runBulk` action: `bulkSetCategorySelected` / `bulkSetCategorySelectedReview` write each row
 through `updateTransaction`, which reverts and reports a refused row on its own. The selection is
-kept, and a toast counts what was set and skipped, with Undo (DECISIONS #151).
+kept, and a toast counts what was set and skipped, with Undo (DECISIONS #152).
 
 **Rendering.** The merged view is computed once in `/review` and passed to
 `AggregatedTransactionTable` as the `newTransactions`/`pendingUpdates` props. Each row subscribes

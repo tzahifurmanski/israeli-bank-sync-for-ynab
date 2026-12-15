@@ -79,7 +79,7 @@ const PASS_2: readonly Tier<Pass2State>[] = [
   legacyIdDateOnlyTier, // 3.3: a legacy id on date alone
   transferPlaceholderTier, // 3.5: a rule's transfer → its pending placeholder, ±3 days
   pendingPayeeTier, // 4: a pending row, same payee, exact amount, ±3 days
-  pendingFuzzyPayeeTier, // 5: a pending row, same payee, ±5 ILS, ±3 days
+  pendingFuzzyPayeeTier, // 5: a pending row, same payee, ±400 ILS, ±3 days, never a guess
   scheduleMergedTier, // 5.5: the row YNAB merged our import into, ±10 days
 ];
 

@@ -96,6 +96,7 @@ describes.
 | [104](decisions/0104-a-pending-charge-s-reconciliation-releases-its-row-once-the-charge-posts.md) | A pending charge's reconciliation releases its row once the charge posts | 2026-11-15 | Active |
 | [126](decisions/0126-a-rule-s-target-account-name-matches-the-budget-after-whitespace-normalisation.md) | A rule's target account name matches the budget after whitespace normalisation | 2026-11-27 | Active |
 | [133](decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md) | Split matcher.ts by concern, one function per tier; it only re-exports | 2026-11-28 | Active |
+| [151](decisions/0151-the-same-payee-fuzzy-tier-reaches-400-ils-and-never-guesses.md) | The same-payee fuzzy tier reaches 400 ILS and never guesses | 2026-12-15 | Active |
 
 ### Import and YNAB
 

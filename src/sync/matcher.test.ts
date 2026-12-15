@@ -43,6 +43,7 @@ import { PENDING_SPLIT_CONVERSION_SUPPORTED, CLEAR_SPLIT, CLEAR_TRANSFER } from 
 import {
   providerTx as createProviderTx,
   ynabTx as createYnabTx,
+  itemAt,
   subTx,
   splitLine,
   syncDecision,
@@ -783,7 +784,7 @@ describe('matchTransactions', () => {
       );
 
       it('still bridges a single claimant whose reconciled YNAB row kept a different amount', () => {
-        // A fuzzy-tier (±5 ILS) or split reconciliation: the YNAB row never reads bank truth.
+        // A fuzzy-tier (±400 ILS) or split reconciliation: the YNAB row never reads bank truth.
         const result = matchTransactions(
           [garage(-2800)],
           [reconciledRow({ amount: -2877000, cleared: 'uncleared' })],
@@ -881,7 +882,7 @@ describe('matchTransactions', () => {
 
       it("never lets a same-key sibling fuzzy-claim the owner's off-amount reconciled row", () => {
         // /code-review finding 4: −103 was reconciled (fuzzy) onto a pending −102 row. The −100
-        // sibling is within ₪5 and shares the key, so on the key alone it was not "other".
+        // sibling is within the fuzzy tolerance and shares the key, so on the key alone it was not "other".
         const pending102 = reconciledRow({ amount: -102000, cleared: 'uncleared' });
         const result = matchTransactions([garage(-100), garage(-103)], [pending102], {
           ...OPTS,
@@ -3195,7 +3196,7 @@ describe('matchTransactions with pending', () => {
     expect(result.stats.pending).toBe(1);
   });
 
-  it('matches pending YNAB tx with fuzzy amount (±5 ILS) when payee matches', () => {
+  it('matches pending YNAB tx with fuzzy amount (±400 ILS) when payee matches', () => {
     const provider = [
       createProviderTx({ date: '2025-03-10', amount: -75, description: 'Test Store' }),
     ];
@@ -3216,7 +3217,7 @@ describe('matchTransactions with pending', () => {
     expect(result.stats.pending).toBe(1);
   });
 
-  it('does not fuzzy match when amount difference exceeds 5 ILS', () => {
+  it('does not fuzzy match when amount difference exceeds 400 ILS', () => {
     const provider = [
       createProviderTx({ date: '2025-03-10', amount: -75, description: 'Test Store' }),
     ];
@@ -3224,7 +3225,7 @@ describe('matchTransactions with pending', () => {
       createYnabTx({
         id: 'pending-1',
         date: '2025-03-12',
-        amount: -82000, // 7 ILS difference - too much
+        amount: -475010, // 400.01 ILS difference - too much
         payee_name: 'Test Store',
         cleared: 'uncleared',
         import_id: null,
@@ -3235,6 +3236,117 @@ describe('matchTransactions with pending', () => {
 
     expect(result.pendingMatches).toHaveLength(0);
     expect(result.stats.new).toBe(1);
+  });
+
+  it('fuzzy matches at exactly 400 ILS difference', () => {
+    const provider = [
+      createProviderTx({ date: '2025-03-10', amount: -75, description: 'Test Store' }),
+    ];
+    const ynab = [
+      createYnabTx({
+        id: 'pending-1',
+        date: '2025-03-12',
+        amount: -475000, // exactly 400 ILS difference
+        payee_name: 'Test Store',
+        cleared: 'uncleared',
+        import_id: null,
+      }),
+    ];
+
+    const result = matchTransactions(provider, ynab, OPTS);
+
+    expect(result.pendingMatches.map((m) => m.ynab.id)).toEqual(['pending-1']);
+  });
+
+  describe('the ±400 ILS same-payee tier never guesses', () => {
+    // A monthly payment the user scheduled in YNAB at last year's amount: the bank charged
+    // 350 ILS less. Same payee, same day, so it is the same payment, updated to the bank's amount.
+    const scheduled = () =>
+      createYnabTx({
+        id: 'y-scheduled',
+        date: '2026-12-10',
+        amount: -4550000,
+        payee_name: 'Mortgage Bank',
+        cleared: 'uncleared',
+        import_id: null,
+      });
+    const charge = (overrides: Partial<ProviderTransaction> = {}) =>
+      createProviderTx({
+        identifier: 'id-charge',
+        date: '2026-12-10',
+        amount: -4200,
+        description: 'Mortgage Bank',
+        ...overrides,
+      });
+
+    it('claims a scheduled row whose amount is off by up to 400 ILS', () => {
+      const bank = charge();
+      const result = matchTransactions([bank], [scheduled()], OPTS);
+
+      expect(result.pendingMatches).toEqual([{ provider: bank, ynab: scheduled() }]);
+      expect(result.newTransactions).toEqual([]);
+    });
+
+    it('sends both rows to review when two bank rows could each claim the one YNAB row', () => {
+      const first = charge();
+      const second = charge({ identifier: 'id-second', date: '2026-12-11', amount: -4400 });
+
+      const result = matchTransactions([first, second], [scheduled()], OPTS);
+
+      expect(result.pendingMatches).toEqual([]);
+      expect(result.newTransactions).toEqual([first, second]);
+    });
+
+    it('sends the row to review when two YNAB rows are within reach', () => {
+      const other = createYnabTx({ ...scheduled(), id: 'y-other', amount: -4300000 });
+
+      const result = matchTransactions([charge()], [scheduled(), other], OPTS);
+
+      expect(result.pendingMatches).toEqual([]);
+      expect(result.stats.new).toBe(1);
+    });
+
+    it('lets an exact-amount sibling keep its row: the off-amount row goes to review', () => {
+      const exact = charge({ identifier: 'id-exact', date: '2026-12-13', amount: -4550 });
+      const off = charge();
+
+      const result = matchTransactions([off, exact], [scheduled()], OPTS);
+
+      expect(result.pendingMatches.map((m) => [m.provider.identifier, m.ynab.id])).toEqual([
+        ['id-exact', 'y-scheduled'],
+      ]);
+      expect(result.newTransactions).toEqual([off]);
+    });
+
+    it('pairs the same rows for every permutation of the provider rows', () => {
+      const exact = charge({ identifier: 'id-exact', date: '2026-12-13', amount: -4550 });
+      const off = charge();
+      const unrelated = charge({ identifier: 'id-unrelated', amount: -90, description: 'Cafe' });
+      const rows = [off, exact, unrelated];
+      const permutations = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+      ];
+
+      for (const order of permutations) {
+        const result = matchTransactions(
+          order.map((i) => itemAt(rows, i)),
+          [scheduled()],
+          OPTS
+        );
+        expect({
+          pending: result.pendingMatches.map((m) => [m.provider.identifier, m.ynab.id]),
+          fresh: result.newTransactions.map((t) => t.identifier).sort(),
+        }).toEqual({
+          pending: [['id-exact', 'y-scheduled']],
+          fresh: ['id-charge', 'id-unrelated'],
+        });
+      }
+    });
   });
 
   it('does not match cleared transactions with wider pending criteria', () => {

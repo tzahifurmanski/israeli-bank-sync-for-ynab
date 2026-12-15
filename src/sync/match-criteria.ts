@@ -131,17 +131,25 @@ export function pendingTransactionsMatch(
 }
 
 /**
+ * How far, in milliunits, the same-payee fuzzy tier (priority 5) lets a pending YNAB row's amount
+ * be from the bank's: 400 ILS. Wide enough for a monthly payment the user scheduled at an amount
+ * the bank has since changed (a mortgage instalment after a rate or index change). The width is
+ * safe only because `pendingFuzzyPayeeTier` never guesses: it claims a row only when exactly one
+ * YNAB row and exactly one bank row are within reach (DECISIONS #151).
+ */
+export const FUZZY_PAYEE_AMOUNT_TOLERANCE = 400_000;
+
+/**
  * Check if a provider transaction fuzzy-matches a pending YNAB transaction.
- * Uses ±MATCH_LOOKBACK_DAYS (3) day date tolerance, ±5 ILS (±5000 milliunits) amount
- * tolerance, and requires payee name match.
+ * Uses ±MATCH_LOOKBACK_DAYS (3) day date tolerance, ±FUZZY_PAYEE_AMOUNT_TOLERANCE (400 ILS)
+ * amount tolerance, and requires payee name match.
  */
 export function fuzzyPendingMatch(provider: ProviderTransaction, ynab: YnabTransaction): boolean {
   // Payee name must match
   if (!payeeNamesMatch(provider.description, ynab.payee_name)) return false;
 
-  // Amount within ±5000 milliunits (±5 ILS)
   const providerMilliunits = toMilliunits(provider.amount);
-  if (Math.abs(providerMilliunits - ynab.amount) > 5000) return false;
+  if (Math.abs(providerMilliunits - ynab.amount) > FUZZY_PAYEE_AMOUNT_TOLERANCE) return false;
 
   // Date within ±MATCH_LOOKBACK_DAYS (3) days
   const validDates = getWideDateRange(provider.date, MATCH_LOOKBACK_DAYS);

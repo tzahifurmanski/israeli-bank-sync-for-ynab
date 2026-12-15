@@ -406,16 +406,30 @@ export function pendingPayeeTier(row: MatchRow, state: MatchState): Claim | unde
   );
 }
 
-/** Priority 5 (Tier 2): Payee match + amount ±5 ILS + date ±MATCH_LOOKBACK_DAYS (3) days. */
-export function pendingFuzzyPayeeTier(row: MatchRow, state: MatchState): Claim | undefined {
-  return asPending(
-    state.ynabTransactions.find(
-      (ynabTx) =>
-        isFreeFor(ynabTx, row, state) &&
-        isPendingTransaction(ynabTx) &&
-        fuzzyPendingMatch(row.tx, ynabTx)
-    )
+/**
+ * Priority 5 (Tier 2): Payee match + amount ±FUZZY_PAYEE_AMOUNT_TOLERANCE (400 ILS) + date
+ * ±MATCH_LOOKBACK_DAYS (3) days — a monthly payment the user scheduled at an amount the bank has
+ * since changed.
+ *
+ * Never a guess (DECISIONS #151), the schedule-merged tier's rule: it claims only when exactly one
+ * YNAB row is within reach of this bank row, and no other pass-2 bank row reaches that YNAB row.
+ * At 400 ILS two charges from one merchant within three days are common, and the claim rewrites
+ * the YNAB row to the bank's date and amount; claimed in fetch order, one charge could take the
+ * other's row, or the row an exact-amount sibling would claim at priority 4 a turn later.
+ */
+export function pendingFuzzyPayeeTier(row: MatchRow, state: Pass2State): Claim | undefined {
+  const candidates = state.ynabTransactions.filter(
+    (ynabTx) =>
+      isFreeFor(ynabTx, row, state) &&
+      isPendingTransaction(ynabTx) &&
+      fuzzyPendingMatch(row.tx, ynabTx)
   );
+  if (candidates.length !== 1) return undefined;
+  const [only] = candidates as [YnabTransaction];
+  // Conservative on purpose, as in `scheduleMergedTier`: counts every pass-2 row, including ones
+  // an earlier tier has already placed. A spurious decline only costs a row in review.
+  const claimants = state.pass2Rows.filter((other) => fuzzyPendingMatch(other, only));
+  return claimants.length === 1 ? asPending(only) : undefined;
 }
 
 /** Could this YNAB row be the one YNAB merged `providerTx`'s import into? (Priority 5.5.) */

@@ -19,6 +19,9 @@ All notable changes to this project are recorded here. The format follows
 
 - After an import from the review screen, the "All set!" step no longer disappears when the
   window regains focus, and leaving it returns to the dashboard as before.
+- Rebuilding the credentials note (`npm run setup:credentials -- --force`) keeps the OneZero
+  token that Refresh token saved, instead of replacing it with the older one in the per-item
+  1Password entry. OneZero no longer needs a new code after a rebuild.
 
 ## [1.0.0] - 2026-11-30
 

@@ -24,7 +24,8 @@ import { STALE_ROW_MESSAGE } from '@sync/agent-proposal';
 import {
   buildPropagationSource,
   buildPropagationTargets,
-  isSiblingRow,
+  bulkCategoryFor,
+  isFillTarget,
   propagationUpdate,
 } from '@sync/category-propagation';
 import { waitingSession, type WaitingCounts } from '@sync/waiting-session';
@@ -69,6 +70,18 @@ export interface PropagationOutcome {
   /** The rows that were filled, in apply order. */
   targets: Array<{ sessionId: string; rowId: string }>;
   /** Restore every filled row to the category + suggestion it had before. */
+  undo: () => void;
+}
+
+/** What a bulk "Set category" did, for the caller's toast + undo. */
+export interface BulkCategoryOutcome {
+  /** The category that was set, as the picker named it. */
+  categoryName: string;
+  /** The rows that now carry it, in apply order. */
+  applied: Array<{ sessionId: string; rowId: string }>;
+  /** Selected rows that cannot take a category this way (`bulkCategoryFor`). */
+  skipped: number;
+  /** Restore every set row to the category + suggestion it had before. */
   undo: () => void;
 }
 
@@ -132,6 +145,18 @@ interface SessionState {
   ) => Promise<PropagationOutcome | null>;
 
   // Bulk actions
+  /**
+   * Set one category on every selected row of the single session that can take it
+   * (`bulkCategoryFor`: pending, not a transfer or split, the category allowed for its amount).
+   * Each row is written through its own PATCH, so every row rule still applies on the server.
+   * Rows stay pending and the selection is KEPT, so Approve Selected can follow. Nothing is
+   * propagated: the person chose these rows.
+   */
+  bulkSetCategorySelected: (
+    sessionId: string,
+    categoryId: string,
+    categoryName: string
+  ) => Promise<BulkCategoryOutcome>;
   bulkApproveCategorized: (sessionId: string) => Promise<void>;
   bulkApproveSelected: (sessionId: string) => Promise<void>;
   bulkSkipSelected: (sessionId: string) => Promise<void>;
@@ -182,6 +207,11 @@ interface SessionState {
   selectAllVisibleReview: () => void;
   bulkApproveSelectedReview: () => Promise<void>;
   bulkSkipSelectedReview: () => Promise<void>;
+  /** `bulkSetCategorySelected` over the review's gid-keyed selection, across its sessions. */
+  bulkSetCategorySelectedReview: (
+    categoryId: string,
+    categoryName: string
+  ) => Promise<BulkCategoryOutcome>;
   approveHighConfidenceReview: () => Promise<void>;
 
   // Computed
@@ -468,6 +498,89 @@ async function getJson<T>(url: string, what: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** A loaded row, wherever it is on screen: the review's sessions first, then the single one. */
+function liveRow(
+  state: Pick<SessionState, 'activeSession' | 'activeSessions'>,
+  sessionId: string,
+  rowId: string
+): { session: SyncSession; row: SyncSessionCandidate | SyncSessionPendingUpdate } | null {
+  const session =
+    state.activeSessions.find((s) => s.id === sessionId) ??
+    (state.activeSession?.id === sessionId ? state.activeSession : undefined);
+  if (!session) return null;
+  const row = [...session.newTransactions, ...session.pendingUpdates].find(
+    (r) => r.rowId === rowId
+  );
+  return row ? { session, row } : null;
+}
+
+/**
+ * Write a category patch onto each picked row in turn — the loop behind both category
+ * propagation and the bulk "Set category". Each pick is decided against LIVE state just before
+ * its write (`decide` returns the patch, or null to leave the row alone): every write awaits a
+ * PATCH and the person keeps working meanwhile, so a row they set in the meantime must not be
+ * overwritten. A write the server refused is reverted and reported by `updateTransaction` itself
+ * and left out of `applied`, so the toast never claims it. `undo` restores each written row's
+ * category and suggestion as they were before (which may have been a suggestion, not just an
+ * empty cell).
+ */
+async function writeCategoryWithUndo<P extends { sessionId: string; rowId: string }>(
+  get: StoreApi<SessionState>['getState'],
+  picks: P[],
+  decide: (
+    row: SyncSessionCandidate | SyncSessionPendingUpdate,
+    session: SyncSession,
+    pick: P
+  ) => (RowUpdate & { categoryId: string }) | null
+): Promise<{
+  applied: Array<{ sessionId: string; rowId: string }>;
+  skipped: number;
+  undo: () => void;
+}> {
+  const applied: Array<{ sessionId: string; rowId: string }> = [];
+  const previous: Array<{ sessionId: string; rowId: string; update: RowUpdate }> = [];
+  let skipped = 0;
+
+  for (const pick of picks) {
+    const { sessionId, rowId } = pick;
+    const live = liveRow(get(), sessionId, rowId);
+    const patch = live ? decide(live.row, live.session, pick) : null;
+    if (!live || !patch) {
+      skipped += 1;
+      continue;
+    }
+    const before: RowUpdate = {
+      categoryId: live.row.categoryId,
+      categoryName: live.row.categoryName,
+      categorySuggestion: live.row.categorySuggestion,
+    };
+    await get().updateTransaction(sessionId, rowId, patch);
+    if (liveRow(get(), sessionId, rowId)?.row.categoryId !== patch.categoryId) continue;
+    previous.push({ sessionId, rowId, update: before });
+    applied.push({ sessionId, rowId });
+  }
+
+  return {
+    applied,
+    skipped,
+    undo: () => {
+      for (const p of previous) void get().updateTransaction(p.sessionId, p.rowId, p.update);
+    },
+  };
+}
+
+/** The bulk "Set category" over the picked rows: those `bulkCategoryFor` accepts take it. */
+async function setCategoryOnRows(
+  get: StoreApi<SessionState>['getState'],
+  picks: Array<{ sessionId: string; rowId: string }>,
+  category: { categoryId: string; categoryName: string }
+): Promise<BulkCategoryOutcome> {
+  const outcome = await writeCategoryWithUndo(get, picks, (row, session) =>
+    bulkCategoryFor(row, category, session.categories)
+  );
+  return { categoryName: category.categoryName, ...outcome };
+}
+
 export const useSessionStore = create<SessionState>((set, get) => ({
   // Initial state
   sessions: [],
@@ -621,25 +734,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   propagateCategoryToSiblings: async (sessionId, rowId) => {
-    const { updateTransaction } = get();
-
     // Which sessions are on screen? `activeSessions` is populated only by /review, and
     // `fetchSession` clears it — so "the review holds this session" is a reliable test.
     // Deliberately NOT narrowed by `accountFilter`: a hidden account must not be left with
-    // rows the visible ones already got, and the count we report stays truthful.
-    //
-    // Re-read from the store on every call rather than closing over one snapshot: the fill
-    // below awaits a PATCH per row, and the user keeps working during those round-trips.
-    const liveSessions = (): SyncSession[] => {
-      const { activeSession, activeSessions } = get();
-      return activeSessions.some((s) => s.id === sessionId)
-        ? activeSessions
-        : activeSession
-          ? [activeSession]
-          : [];
-    };
-
-    const sessions = liveSessions();
+    // rows the visible ones already got, and the count we report stays truthful. Only the
+    // targets come from this snapshot; each write re-reads its row from the live store.
+    const { activeSession, activeSessions } = get();
+    const sessions = activeSessions.some((s) => s.id === sessionId)
+      ? activeSessions
+      : activeSession
+        ? [activeSession]
+        : [];
     const owner = sessions.find((s) => s.id === sessionId);
     if (!owner) return null;
 
@@ -652,52 +757,29 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const targets = buildPropagationTargets(source, sessions);
     if (targets.length === 0) return null;
 
-    // Each fill is an awaited PATCH, so a long run gives the user time to categorize one of
-    // the remaining targets themselves. Re-check eligibility against LIVE state immediately
-    // before every write — the pre-loop `isSiblingRow` pass only vouches for the first one,
-    // and overwriting a category the user chose would send the wrong one to YNAB.
-    const applied: { sessionId: string; rowId: string }[] = [];
-    // Snapshot each row as it is written, so undo restores its real prior state (which may
-    // have been a low-confidence suggestion, not just an empty cell).
-    const previous: { sessionId: string; rowId: string; update: RowUpdate }[] = [];
-
-    for (const target of targets) {
-      const owning = liveSessions().find((s) => s.id === target.sessionId);
-      const before = owning
-        ? [...owning.newTransactions, ...owning.pendingUpdates].find(
-            (r) => r.rowId === target.rowId
-          )
-        : undefined;
-      if (!before || !isSiblingRow(source, before, target.sessionId)) continue;
-
-      previous.push({
-        sessionId: target.sessionId,
-        rowId: target.rowId,
-        update: {
-          categoryId: before.categoryId,
-          categoryName: before.categoryName,
-          categorySuggestion: before.categorySuggestion,
-        } satisfies RowUpdate,
-      });
-      applied.push({ sessionId: target.sessionId, rowId: target.rowId });
-
-      await updateTransaction(target.sessionId, target.rowId, propagationUpdate(source, target));
-    }
-
-    // Defensive: nothing can claim the FIRST target (no await between building `targets` and
-    // its re-check), so this is unreachable today — it keeps the "no toast for work that
-    // didn't happen" invariant true if an await ever appears above.
+    // Each fill is re-decided against live state right before its write (`isFillTarget`, the
+    // same predicate that built `targets`): the pre-loop pass only vouches for the first one,
+    // and overwriting a category the user chose meanwhile would send the wrong one to YNAB.
+    const { applied, undo } = await writeCategoryWithUndo(get, targets, (live, _session, target) =>
+      isFillTarget(source, live, target.sessionId, target.categoryId)
+        ? propagationUpdate(source, target)
+        : null
+    );
+    // No toast for work that didn't happen (every target claimed meanwhile, or refused).
     if (applied.length === 0) return null;
 
-    return {
-      categoryName: source.categoryName,
-      targets: applied,
-      undo: () => {
-        for (const p of previous) {
-          void get().updateTransaction(p.sessionId, p.rowId, p.update);
-        }
-      },
-    };
+    return { categoryName: source.categoryName, targets: applied, undo };
+  },
+
+  bulkSetCategorySelected: async (sessionId, categoryId, categoryName) => {
+    const { activeSession, selectedRows } = get();
+    const picks =
+      activeSession?.id === sessionId
+        ? [...activeSession.newTransactions, ...activeSession.pendingUpdates]
+            .filter((r) => selectedRows.has(r.rowId))
+            .map((r) => ({ sessionId, rowId: r.rowId }))
+        : [];
+    return setCategoryOnRows(get, picks, { categoryId, categoryName });
   },
 
   bulkApproveCategorized: async (sessionId) => {
@@ -979,6 +1061,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     });
     set({ activeSessions: next, selectedRows: new Set() });
     await runBulk(set, calls);
+  },
+
+  bulkSetCategorySelectedReview: async (categoryId, categoryName) => {
+    const { activeSessions, selectedRows } = get();
+    // Session order, then row order — the same order the table shows them in.
+    const picks = activeSessions.flatMap((s) =>
+      [...s.newTransactions, ...s.pendingUpdates]
+        .filter((r) => selectedRows.has(toGid(s.id, r.rowId)))
+        .map((r) => ({ sessionId: s.id, rowId: r.rowId }))
+    );
+    return setCategoryOnRows(get, picks, { categoryId, categoryName });
   },
 
   approveHighConfidenceReview: async () => {

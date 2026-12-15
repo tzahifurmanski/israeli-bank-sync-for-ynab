@@ -98,6 +98,40 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('TransactionRow', () => {
+  // A picked category spreads to the other rows of the same expense — but only once it is
+  // saved (the screen's propagation reads the store), and addressed by session + bare rowId.
+  describe('spread on pick', () => {
+    it('calls onCategoryPicked with the session and bare rowId after the pick is saved', async () => {
+      let save!: () => void;
+      mocks.store.updateTransaction.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          save = resolve;
+        })
+      );
+      const onCategoryPicked = vi.fn();
+      renderRow(
+        <TransactionRow
+          row={makeRow({ categoryId: null, categoryName: null, categorySuggestion: null })}
+          {...PROPS}
+          gid="s1::r1"
+          onCategoryPicked={onCategoryPicked}
+        />
+      );
+
+      fireEvent.click(screen.getByText('Select category...'));
+      fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+      expect(mocks.store.updateTransaction).toHaveBeenCalledWith(
+        's1',
+        'r1',
+        expect.objectContaining({ categoryId: 'c1' })
+      );
+      expect(onCategoryPicked).not.toHaveBeenCalled(); // not before the save lands
+      save();
+      await vi.waitFor(() => expect(onCategoryPicked).toHaveBeenCalledWith('s1', 'r1'));
+    });
+  });
+
   it('renders outflow in neutral ink with a U+2212 minus and a ₪ sign', () => {
     renderRow(<TransactionRow row={makeRow()} {...PROPS} />);
     const amt = screen.getByText('−₪42.50');

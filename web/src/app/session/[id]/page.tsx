@@ -163,6 +163,7 @@ export default function SessionPage() {
           onEditPayee={setPayeeEditRowId}
           onToggleApprove={handleToggleApprove}
           onToggleSkip={handleToggleSkip}
+          onCategoryPicked={propagateCategory}
         />
         <IgnoredRowsSection
           items={(activeSession.ignoredRows ?? []).map((entry) => ({

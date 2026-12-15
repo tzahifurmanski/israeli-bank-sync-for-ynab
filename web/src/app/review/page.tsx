@@ -279,6 +279,7 @@ function ReviewScreen() {
         onEditPayee={setPayeeEditGid}
         onToggleApprove={handleToggleApprove}
         onToggleSkip={handleToggleSkip}
+        onCategoryPicked={propagateCategory}
       />
       <div className="mx-auto max-w-7xl">
         <IgnoredRowsSection

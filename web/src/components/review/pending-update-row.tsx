@@ -83,6 +83,9 @@ interface PendingUpdateRowProps {
   onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
+  /** A category was picked on this row and saved: the screen spreads it to the other rows of
+   *  the same expense (`useCategoryPropagation`). Addressed by session + bare rowId. */
+  onCategoryPicked?: ((sessionId: string, rowId: string) => void) | undefined;
   /** As on `TransactionRow`: the review is finished, so nothing on the row can change
    * . An imported row is read-only without it. */
   readOnly?: boolean | undefined;
@@ -103,6 +106,7 @@ export function PendingUpdateRow({
   allowSplitConversion,
   onToggleApprove,
   onToggleSkip,
+  onCategoryPicked,
   readOnly = false,
 }: PendingUpdateRowProps) {
   // Widened from a plain boolean so only ONE sub-row (the "Updating existing…" detail row, or
@@ -320,7 +324,13 @@ export function PendingUpdateRow({
                 onRemoveSplit={() =>
                   void updateTransaction(sessionId, row.rowId, { ...CLEAR_SPLIT })
                 }
-                onUpdate={(updates) => updateTransaction(sessionId, row.rowId, updates)}
+                // CategoryCell calls this only for a picked category: once it is saved, spread it
+                // to the other rows of the same expense (`@sync/category-propagation`).
+                onUpdate={(updates) =>
+                  void updateTransaction(sessionId, row.rowId, updates).then(() =>
+                    onCategoryPicked?.(sessionId, row.rowId)
+                  )
+                }
                 fallback={
                   <span className="text-sm break-words" dir="auto">
                     {row.categoryName ?? (

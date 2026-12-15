@@ -30,7 +30,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `build-stamp.ts` | The web build's identity (DECISIONS #140): the stamp (a commit and a time, or a dev server), `makeBuildStamp`, `parseBuildStamp` (narrowed, safe to print), `isCommitId`, and the `DefinePlugin` definition of the `__YNAB_SYNC_BUILD_STAMP__` global. Imports nothing: `web/next.config.ts` loads it | none | no |
 | `calendar.ts` | Calendar-day arithmetic and Israel wall-clock conversion: `israelYmd`, `israelDayStartMs`, `israelDayEndMs` | none | yes |
 | `category-policy.ts` | The income-only and never-assignable category rule, and the read-time session sanitiser | none | yes |
-| `category-propagation.ts` | Filling an approved row's category into its uncategorised sibling rows, in the review only | none | yes |
+| `category-propagation.ts` | Filling a picked or approved row's category into its sibling rows, and which selected rows a bulk "Set category" can set, in the review only | none | yes |
 | `category-rules.ts` | Ordered category-convention rules and `findCategoryByName` | none | no |
 | `category-rules-io.ts` | Reads the category rules from the live file (the example is never read): the schema check, then every rule compiled. The worker loads them through it, and the dashboard reads the file's state | files | no |
 | `config-files.ts` | The one config validator (DECISIONS #122): reads a live `config/<kind>.json`, checks it against its committed schema (ajv, compiled once), and words what is wrong by file, path and fix, never by value. A missing file is a state; an unknown key is a warning; anything else is a `ConfigFileError`. Also the dashboard's per-file report | files | no |

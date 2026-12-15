@@ -789,9 +789,9 @@ whose category was the unassignable Split id) can be triaged.
 Reviewing several months at once, a merchant YNAB has no history for appears many times, and every
 occurrence lands with `categoryId: null`. Propagation lets the user categorise such a merchant once.
 
-- **Behaviour.** Approving a row that has a category fills that category into the other
-  still-uncategorised, still-pending rows for the same expense, in every session the review has
-  loaded. The filled rows stay `pending` with a `session_learned` suggestion (a neutral "Same
+- **Behaviour.** Picking a category on a row (once the pick is saved), or approving a row that
+  has one, fills that category into the other still-pending rows for the same expense that are
+  uncategorised or still hold an untouched fill, in every session the review has loaded. The filled rows stay `pending` with a `session_learned` suggestion (a neutral "Same
   payee" chip, `confidence: 'medium'`): it suggests, it does not decide. The filled rows pulse, and
   a toast offers Undo.
 - **Why `medium`, not `high`.** A row needs review unless its suggestion is trusted
@@ -801,9 +801,11 @@ occurrence lands with `categoryId: null`. Propagation lets the user categorise s
   `rowIsApprovable` row, propagated ones included; only `approve-auto-categorized` excludes them (it
   wants `high` and `payee_history`).
 - **Written under a live re-check.** The fill awaits one PATCH per row while the user keeps working,
-  so `propagateCategoryToSiblings` re-runs `isSiblingRow` against live store state just before each
-  write. Otherwise a row the user categorised meanwhile would be overwritten, and if they had
-  approved it, the category they did not choose would be imported.
+  so `propagateCategoryToSiblings` re-runs `isFillTarget` (the predicate that built the targets)
+  against live store state just before each write, through the store's `writeCategoryWithUndo`
+  loop that the bulk "Set category" shares. Otherwise a row the user categorised meanwhile would be
+  overwritten, and if they had approved it, the category they did not choose would be imported. A
+  write the server refused is left out of the toast's count and of Undo.
 - **Matching.** The same normalised payee name **or** the same normalised bank description
   (`normalizePayeeName` on both). The payee arm catches rows the user already renamed and the
   description arm the ones not yet renamed, so renaming the row you approve does not strand the
@@ -818,8 +820,13 @@ occurrence lands with `categoryId: null`. Propagation lets the user categorise s
   provider rule rewrites a generic description (every Hapoalim `לטובת:` transfer shares one) into a
   specific payee, so matching those by description would fuse unrelated transactions. The same
   reasoning is behind the `payeeSource !== 'rule'` filter on alias capture.
-- **Never overwrites.** A row that already has a category (including one the user just chose) is
-  left alone, and so are transfers, skipped, approved and imported rows, and the source row itself.
+- **Never overwrites a person's choice.** A row that holds an untouched fill
+  (`holdsPropagatedFill`: its category equals its `session_learned` suggestion) follows a later
+  spread of another category, so a corrected pick moves the earlier fills with it. Any other row
+  that already has a category is left alone: picking a category changes the category but not the
+  suggestion, so a row the person picked on no longer counts as a fill. A fill that already holds
+  the source's category is not written again (approving after a pick spreads nothing more).
+  Transfers, skipped, approved and imported rows and the source row itself are never filled.
   Un-approving does not un-fill; Undo does.
 - **Nothing is persisted.** The scope is the current review. Once the rows are imported the category
   is in YNAB, and `buildPayeeCategoryMap` and the learned-alias store pick it up on the next sync. A
@@ -830,10 +837,17 @@ occurrence lands with `categoryId: null`. Propagation lets the user categorise s
   `assignableCategoryIds` is kept, else an exact `fullName` match is used, else that session gets
   nothing rather than an id it does not know.
 - **Code.** Pure `src/sync/category-propagation.ts` (`buildPropagationSource`, `isSiblingRow`,
-  `buildPropagationTargets`, `propagationUpdate`; it has the `.js→.ts` alias in `web/next.config.ts`
+  `isFillTarget`, `buildPropagationTargets`, `propagationUpdate`; it has the `.js→.ts` alias in `web/next.config.ts`
   because the store imports it) → the store action `propagateCategoryToSiblings` →
   `web/src/hooks/use-category-propagation.ts` (toast, pulse, Undo) → called from
-  `handleToggleApprove` on both `/session/[id]` and `/review`.
+  `handleToggleApprove` and from each row's `onCategoryPicked` on both `/session/[id]` and
+  `/review`.
+- **Bulk "Set category".** The selection bar sets one category on the selected rows that can take
+  it (`bulkCategoryFor` in the same module: pending, not a transfer, split or `categoryLocked`
+  update, not `createOutcomeUnknown`, the category allowed for the amount and known to the row's
+  session, its name resolved from the id first). Each row is written through its own row PATCH
+  (`bulkSetCategorySelected` / `bulkSetCategorySelectedReview`), the rows stay pending and
+  selected, and nothing propagates from it (DECISIONS #151).
 - **Plumbing.** `RowUpdate` carries `categorySuggestion`, so a category written by the UI can say
   where it came from. It is validated on the way to disk by `sanitizeCategorySuggestion`
   (`web/src/lib/row-patch.ts`) against `CATEGORY_SUGGESTION_SOURCES` and

@@ -326,6 +326,13 @@ and "Back to dashboard" (`onComplete([])`), never "Sync complete / Review N" ove
 never ran. A 409 carrying a `jobId` is not a failure: the runner attaches to that running job
 (see [One job at a time](#one-job-at-a-time)).
 
+**Retry a failed account** (DECISIONS #154). Once the job is over (`onDone`, no `onError`, no
+`jobError`), each failed row whose error type `offersManualRetry` accepts shows a "Retry" button,
+and with two or more, "Retry failed (N)" sits beside the main button. A retry runs through the same
+path as the OneZero "Sync again" (`rerunRows`): a new job for those accounts alone, whose snapshots
+fold back into their rows while the others keep their last result. `blocked`, `config` and
+`tokenExpired` get no Retry; nothing retries on its own.
+
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce
 home silently. `Dashboard` has no `busy` prop: wiring one needs a `GET /api/sync/current`, which

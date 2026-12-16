@@ -43,6 +43,22 @@ export type SyncErrorType =
   | 'config'
   | 'unknown';
 
+/**
+ * The failures with no Retry button on the sync screen (DECISIONS #154): a block, whose only fix
+ * is waiting and whose every new sign-in feeds the bank's bot score; a configuration error, which
+ * fails the same way until the file is fixed; and an expired OneZero token, which has its own
+ * Refresh token → Sync again flow.
+ */
+const NO_MANUAL_RETRY: ReadonlySet<SyncErrorType> = new Set(['blocked', 'config', 'tokenExpired']);
+
+/**
+ * Whether the sync screen offers a person a Retry for an account that failed this way. A person
+ * starts it, one sign-in per click; it is never an automatic retry (see `shouldRetrySignIn`).
+ */
+export function offersManualRetry(type: SyncErrorType | undefined): boolean {
+  return type === undefined || !NO_MANUAL_RETRY.has(type);
+}
+
 /** One NDJSON line emitted by the CLI on stdout (and the unit of progress). */
 export interface SyncEvent {
   v: 1;

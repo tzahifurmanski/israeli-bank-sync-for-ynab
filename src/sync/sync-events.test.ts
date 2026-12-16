@@ -12,6 +12,7 @@ import {
   isWorkerChildReport,
   jobErrorEvent,
   nonJsonResponseMessage,
+  offersManualRetry,
   RETRY_SIGN_IN_PROVIDERS,
   retryableSignInFailure,
   shouldRetrySignIn,
@@ -941,6 +942,22 @@ describe('shouldRetrySignIn', () => {
   it('is Visa Cal only, even when handed a repeatable failure', () => {
     for (const provider of ['isracard', 'amex', 'hapoalim', 'max', 'oneZero']) {
       expect(shouldRetrySignIn({ provider, failure: 'rejected', lastOutcome: 'ok' })).toBe(false);
+    }
+  });
+});
+
+// DECISIONS #154: the sync screen's Retry button. A person starts it, one sign-in per click; a
+// failure that fails the same way again, or whose only fix is waiting, gets none.
+describe('offersManualRetry', () => {
+  it('offers a retry for a sign-in, network or unknown failure, and one with no type', () => {
+    for (const type of ['auth', 'network', 'unknown', 'requires2FA', undefined] as const) {
+      expect(offersManualRetry(type)).toBe(true);
+    }
+  });
+
+  it('never for a block (waiting is the fix), a configuration error or an expired OneZero token', () => {
+    for (const type of ['blocked', 'config', 'tokenExpired'] as const) {
+      expect(offersManualRetry(type)).toBe(false);
     }
   });
 });

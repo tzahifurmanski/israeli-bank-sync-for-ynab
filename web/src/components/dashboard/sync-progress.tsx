@@ -11,7 +11,7 @@
    ============================================================ */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { RefreshCw, Check, ArrowRight, X, Monitor, FileWarning } from 'lucide-react';
+import { RefreshCw, RotateCw, Check, ArrowRight, X, Monitor, FileWarning } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PROVIDERS } from '@/components/shared/provider-tile';
 import { TokenRefreshDialog } from '@/components/onezero/token-refresh-dialog';
@@ -34,7 +34,7 @@ import {
   type SyncSnapshot,
 } from '@/lib/sync-runner';
 import type { SyncPlanItem } from '@sync/sync-plan';
-import { INTERACTIVE_PROVIDERS, type SyncErrorType } from '@sync/sync-events';
+import { INTERACTIVE_PROVIDERS, offersManualRetry, type SyncErrorType } from '@sync/sync-events';
 import { formatElapsed } from '@sync/sync-timings';
 import { useNow } from '@/hooks/use-now';
 import { useDemoMode } from '@/lib/demo-context';
@@ -160,8 +160,8 @@ export function SyncProgress({
   // "Refresh token" button opens it (only the real runner ever produces that
   // errorType; the simulated runner has no errors at all).
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
-  // Plan indices re-run after a token refresh ("Sync again") — null = the first,
-  // whole-plan run. A re-run starts a job for ONLY these accounts (re-syncing the
+  // Plan indices re-run after a token refresh ("Sync again") or a Retry (DECISIONS #154) — null =
+  // the first, whole-plan run. A re-run starts a job for ONLY these accounts (re-syncing the
   // rest would mean another bank login each) and folds its snapshots back into
   // their rows, so the other accounts' results stay on screen and in the Review CTA.
   // Each entry keeps its plan item beside its index, so the re-run starts exactly the rows it
@@ -207,21 +207,33 @@ export function SyncProgress({
     onCancel();
   };
 
-  const syncExpiredAgain = () => {
-    const expired = plan.flatMap((item, index) => {
+  /** The failed rows a predicate picks, each with its plan item. */
+  const failedRows = (pick: (s: AccountStatus) => boolean) =>
+    plan.flatMap((item, index) => {
       const s = snapshot.statuses[index];
-      return s?.phase === 'error' && s.errorType === 'tokenExpired' ? [{ index, item }] : [];
+      return s?.phase === 'error' && pick(s) ? [{ index, item }] : [];
     });
-    if (expired.length === 0) return;
+
+  /** Start a job for these rows alone; the other rows keep what their last run showed. */
+  const rerunRows = (rows: { index: number; item: SyncPlanItem }[]) => {
+    if (rows.length === 0) return;
     setAllDone(false);
     setFailure(null);
-    // The first run's start and elapsed time go: the re-run reports its own.
+    // The last run's start and elapsed time go: the re-run reports its own.
     setSnapshot((prev) => ({
-      statuses: prev.statuses.map((s, i) => (expired.some((e) => e.index === i) ? QUEUED : s)),
+      statuses: prev.statuses.map((s, i) => (rows.some((r) => r.index === i) ? QUEUED : s)),
       overall: prev.overall,
     }));
-    setRerun(expired);
+    setRerun(rows);
   };
+
+  const syncExpiredAgain = () => rerunRows(failedRows((s) => s.errorType === 'tokenExpired'));
+
+  // Retry (DECISIONS #154): only once the job is over, since a new job's start cancels the one in
+  // flight and the server runs one at a time, and never after a job-level failure, which a
+  // per-account retry cannot fix. A person starts each one; nothing retries on its own.
+  const retryOpen = allDone && !failure && !snapshot.jobError;
+  const retryable = retryOpen ? failedRows((s) => offersManualRetry(s.errorType)) : [];
 
   const statuses = snapshot.statuses;
   const overall = snapshot.overall;
@@ -554,6 +566,15 @@ export function SyncProgress({
                 )}
                 {s.phase === 'error' && (
                   <div className="flex items-center gap-2">
+                    {retryable.some((r) => r.index === i) && (
+                      <button
+                        onClick={() => rerunRows([{ index: i, item: p }])}
+                        aria-label={`Retry ${p.name}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                      >
+                        <RotateCw className="size-3" strokeWidth={2.6} /> Retry
+                      </button>
+                    )}
                     {s.errorType === 'tokenExpired' && (
                       <button
                         onClick={() => setTokenDialogOpen(true)}
@@ -614,8 +635,16 @@ export function SyncProgress({
         </p>
       )}
 
-      {/* CTA */}
-      <div className="mt-6 flex justify-center">
+      {/* CTA, with "Retry failed (N)" beside it when more than one row can be retried */}
+      <div className="mt-6 flex flex-wrap justify-center gap-3">
+        {retryable.length > 1 && (
+          <button
+            onClick={() => rerunRows(retryable)}
+            className="inline-flex h-12 items-center gap-2 rounded-xl border border-border bg-surface px-6 text-[15px] font-semibold text-primary shadow-[var(--sh-1)] transition hover:bg-surface-raised"
+          >
+            <RotateCw className="size-[18px]" strokeWidth={2.4} /> Retry failed ({retryable.length})
+          </button>
+        )}
         {mode === 'failed' ? (
           <button
             onClick={() => onComplete([])}

@@ -188,6 +188,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Hapoalim sends an SMS on a new device's first sign-in, handled in a visible browser (`INTERACTIVE_PROVIDERS`).
 - Visa Cal: a ~30 s sign-in ending "wrong username or password" is Cal rejecting it; "… in session storage" is Cal accepting it with a dashboard that never loaded. Each gets one retry, after the pause, only when that login's last attempt succeeded (`shouldRetrySignIn`).
 - Never widen that retry to Isracard, Amex, Hapoalim or other Cal timeouts; `login-check.ts` records only yes or no (DECISIONS #96, #106).
+- The sync screen's Retry is a person's click, only once the job is over, and never for `blocked`, `config` or `tokenExpired`; `offersManualRetry` is the one rule (DECISIONS #154).
 - OneZero keeps its long-lived `idToken` in `otpLongTermToken`; never store the single-use OTP token there or send an `idToken` to `/getIdToken` (DECISIONS #94).
 - OneZero allows one phone sign-in per account, so a refresh signs the phone app out; never refresh automatically, each one is a phone call (DECISIONS #100).
 - A refused OneZero request can mean a rotated certificate: check upstream and send one anonymous `/devices/token` before waiting (DECISIONS #87).

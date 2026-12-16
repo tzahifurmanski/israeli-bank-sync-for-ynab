@@ -8,6 +8,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Sync: an account that failed can be synced again from the sync screen once the sync is over.
+  Its row has a Retry button, and "Retry failed (N)" retries several at once. Only those
+  accounts sign in again; the others keep their results. A blocked bank, a configuration error
+  and an expired OneZero code get no Retry: waiting, fixing the file or refreshing the code is
+  the fix.
 - On the review screen, hovering a row's bank or card badge shows the full name of the account
   the row came from, so rows from two cards of one provider can be told apart.
 - Review: picking a category on a row now fills it into the other uncategorised rows of the same

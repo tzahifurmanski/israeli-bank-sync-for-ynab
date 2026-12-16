@@ -1149,3 +1149,182 @@ describe('SyncProgress — configuration errors (DECISIONS #122)', () => {
     expect(screen.getByText('Sync could not start')).toBeInTheDocument();
   });
 });
+
+// DECISIONS #154: a failed account can be synced again from this screen, once the job is over.
+describe('SyncProgress — Retry a failed account', () => {
+  const SIGN_IN_FAILED: AccountStatus = {
+    ...statusFor('error'),
+    error: 'Sign-in failed — check the saved password.',
+    errorType: 'auth',
+  };
+
+  /** Finish the first job with these rows. */
+  function finishFirst(starts: Array<{ handlers: SyncRunnerHandlers }>, statuses: AccountStatus[]) {
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({ statuses, overall: 100 });
+      itemAt(starts, 0).handlers.onDone();
+    });
+  }
+
+  it('re-runs ONLY the failed account, keeps the others, and counts its work in the Review CTA', () => {
+    const { runner, starts } = recordingRunner();
+    const onComplete = vi.fn();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'b', name: 'Acct B' }),
+          item({ acct: 'h', name: 'Checking - Bank', provider: 'hapoalim' }),
+        ]}
+        onComplete={onComplete}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    finishFirst(starts, [{ ...statusFor('done'), neu: 2, pending: 0 }, SIGN_IN_FAILED]);
+    expect(screen.getByText('Sync complete')).toBeInTheDocument();
+    // One failed row: its own button, and no "Retry failed (N)" beside the CTA.
+    expect(screen.queryByRole('button', { name: /retry failed/i })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Checking - Bank' }));
+
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.plan.map((p) => p.acct)).toEqual(['h']);
+    expect(screen.queryByText('Sync complete')).toBeNull();
+    expect(screen.queryByText(SIGN_IN_FAILED.error ?? '')).toBeNull();
+    // Acct B's first-run result stays on screen while the retry runs.
+    expect(screen.getByText('2 new')).toBeInTheDocument();
+
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress({
+        statuses: [{ ...statusFor('done'), neu: 1, pending: 3 }],
+        overall: 100,
+      });
+      itemAt(starts, 1).handlers.onDone();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /review 6 transactions/i }));
+    expect(onComplete).toHaveBeenCalledWith(['b', 'h']);
+  });
+
+  it('offers no retry while another account is still syncing', () => {
+    const { runner, emit } = makeManualRunner();
+    render(
+      <SyncProgress
+        plan={[item({ acct: 'h', name: 'Checking - Bank' }), item({ acct: 'b', name: 'Acct B' })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    emit([SIGN_IN_FAILED, statusFor('fetch')]);
+
+    expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
+  });
+
+  it('offers no retry for a block, a configuration error or an expired OneZero token', () => {
+    const { runner, emit, done } = makeManualRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'i', name: 'Isracard - 7109', provider: 'isracard' }),
+          item({ acct: 'm', name: 'Max - 7101' }),
+          item({ acct: 'oz', name: 'One Zero Checking', provider: 'onezero' }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    emit(
+      [
+        { ...statusFor('error'), error: 'HTTP 429', errorType: 'blocked' },
+        { ...statusFor('error'), error: 'a rule targets a closed card', errorType: 'config' },
+        { ...statusFor('error'), error: 'login failed', errorType: 'tokenExpired' },
+      ],
+      100
+    );
+    done();
+
+    expect(screen.getByText('No account synced')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
+    // The OneZero row keeps its own way back.
+    expect(screen.getByRole('button', { name: /refresh token/i })).toBeInTheDocument();
+  });
+
+  it('with two failed accounts, "Retry failed (2)" re-runs both and leaves the blocked one alone', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'h', name: 'Checking - Bank', provider: 'hapoalim' }),
+          item({ acct: 'i', name: 'Isracard - 7109', provider: 'isracard' }),
+          item({ acct: 'c', name: 'Visa - 7103', provider: 'cal' }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    finishFirst(starts, [
+      SIGN_IN_FAILED,
+      { ...statusFor('error'), error: 'HTTP 429', errorType: 'blocked' },
+      { ...statusFor('error'), error: 'socket hang up', errorType: 'network' },
+    ]);
+    // Every account failed: the retry sits beside "Back to dashboard".
+    expect(screen.getByText('No account synced')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to dashboard' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry failed (2)' }));
+
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.plan.map((p) => p.acct)).toEqual(['h', 'c']);
+    expect(screen.queryByText('No account synced')).toBeNull();
+    // The blocked row keeps its first-run chip.
+    expect(screen.getByText('Blocked or rate-limited')).toBeInTheDocument();
+  });
+
+  it('a retry that fails again offers its Retry once more', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item({ acct: 'b', name: 'Acct B' }), item({ acct: 'h', name: 'Checking - Bank' })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    finishFirst(starts, [statusFor('done'), SIGN_IN_FAILED]);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Checking - Bank' }));
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress({ statuses: [SIGN_IN_FAILED], overall: 100 });
+      itemAt(starts, 1).handlers.onDone();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Checking - Bank' }));
+    expect(starts).toHaveLength(3);
+    expect(starts[2]?.plan.map((p) => p.acct)).toEqual(['h']);
+  });
+
+  it('offers no per-account retry after the job itself failed or could not start', () => {
+    const { runner, snap, done, fail, emit } = makeManualRunner();
+    render(
+      <SyncProgress
+        plan={[item({ acct: 'h', name: 'Checking - Bank' })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const message = 'credentials not loaded — unlock 1Password and retry';
+    snap({
+      statuses: [{ ...statusFor('error'), error: message, errorType: 'auth' }],
+      overall: 100,
+      jobError: { type: 'auth', message },
+    });
+    done();
+    expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
+
+    emit([SIGN_IN_FAILED], 100);
+    fail('The sync server stopped responding.');
+    expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
+  });
+});

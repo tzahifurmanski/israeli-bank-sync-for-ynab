@@ -7,6 +7,8 @@ import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
 import { ReviewNotices } from '@/components/review/review-notices';
 import type { DashAccount } from '@sync/dashboard-view';
+import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import { loadReconcile } from '@/lib/reconcile-client';
 import type { ConfigFileReport, ConfigFileStatus } from '@sync/config-files';
 import { planItemFor, type SyncPlanItem } from '@sync/sync-plan';
 import { useJourneyStore } from '@/stores/journey-store';
@@ -20,6 +22,13 @@ interface DashboardData {
   configReason?: string;
   /** Every live config file's report, accounts first. */
   configFiles?: ConfigFileReport[];
+}
+
+/** What the dashboard keeps of `GET /api/reconcile`: the chip data, or why there is none. */
+interface ReconcileData {
+  chips: ReconcileChipData[];
+  /** A configuration message (the route's 409), shown instead of chips. */
+  error?: string;
 }
 
 /** The fallback when the server sent no accounts report (never, from this build's route). */
@@ -67,6 +76,7 @@ export default function Home() {
   const syncMonths = useJourneyStore((s) => s.syncMonths);
   const setSyncMonths = useJourneyStore((s) => s.setSyncMonths);
   const [data, setData] = useState<DashboardData | null>(null);
+  const [reconcile, setReconcile] = useState<ReconcileData>({ chips: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,6 +99,20 @@ export default function Home() {
     };
   }, []);
 
+  // The balance chips load on their own and never hold the dashboard: a 409 (a broken
+  // accounts file) shows its message; any other failure just leaves the chips out.
+  useEffect(() => {
+    let cancelled = false;
+    void loadReconcile().then((result) => {
+      if (cancelled) return;
+      if (result.ok) setReconcile({ chips: result.accounts });
+      else if (result.message !== null) setReconcile({ chips: [], error: result.message });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const reviewScope = useCallback(
     (ids: string[]) => router.push(`/review?accounts=${ids.map(encodeURIComponent).join(',')}`),
     [router]
@@ -103,6 +127,22 @@ export default function Home() {
     },
     [router, setSyncPlan]
   );
+
+  // A balance check goes through the same /sync screen as a sync, as `?kind=check`: the plan
+  // names the accounts, and the worker reads each one's balance instead of importing rows.
+  const startCheck = (ids: string[]) => {
+    if (!data) return;
+    const items = ids.flatMap((id) => {
+      const item = planItemFor(data.plan, data.accounts, id);
+      return item ? [item] : [];
+    });
+    if (items.length === 0) return;
+    setSyncPlan(
+      items,
+      items.map((i) => i.acct)
+    );
+    router.push('/sync?kind=check');
+  };
 
   if (loading) {
     return (
@@ -145,6 +185,9 @@ export default function Home() {
           // silently on an empty plan.
           if (item) startSync([item], [id]);
         }}
+        onCheck={startCheck}
+        reconcile={reconcile.chips}
+        {...(reconcile.error !== undefined ? { reconcileError: reconcile.error } : {})}
         onReview={(id) => reviewScope([id])}
         onReviewAll={(ids) => reviewScope(ids)}
         footer={data.configFiles && <ConfigFilesDisclosure files={data.configFiles} />}

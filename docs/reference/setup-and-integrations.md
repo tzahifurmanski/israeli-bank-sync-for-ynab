@@ -36,7 +36,7 @@ There is no AI in the money path. Matching and categorisation are deterministic 
 learned aliases and config-driven rules), and a person approves every row.
 
 Three MCP (Model Context Protocol) servers are an optional integration for interactive use: an
-AI agent can read bank data, read or write YNAB, or propose on review rows through them, but only
+AI agent can read bank data, read or write YNAB, or propose on review rows and read balance checks through them, but only
 when the user runs them.
 
 See also [ARCHITECTURE.md](../ARCHITECTURE.md) for the system design and data flow,
@@ -431,7 +431,7 @@ and `destructiveHint` and `idempotentHint` on the writers; the field names are t
   is a real bank sign-in, which can send an SMS, lock an account or get the address blocked, and
   it changes nothing at the bank (DECISIONS #148).
 - A tool is a writer unless it is annotated `readOnlyHint: true` (`isWritingTool`).
-- The review server's two readers are read-only and not open-world; `review_propose` is not
+- The review server's three readers (`review_list_sessions`, `review_get_rows`, `review_reconcile_status`) are read-only and not open-world; `review_propose` is not
   destructive, idempotent and not open-world (DECISIONS #131).
 
 ### Review server
@@ -443,7 +443,9 @@ imports, closes or syncs, and has no tool that could.
 - **What it calls.** Only the running app, over HTTP on loopback: `GET /api/sessions?waiting=1`
   (each account's waiting session, `waitingSessions`; the answer is an object, so an older app
   that answers the plain list is refused), `GET /api/sessions/<id>`, and the row PATCH carrying
-  `agentProposal: { reason, confidence }`. No file access, no credentials, no YNAB, no bank.
+  `agentProposal: { reason, confidence }`, and `GET /api/reconcile` for `review_reconcile_status`
+  (each account's balance-check state, difference and balances, never a row; DECISIONS #155).
+  No file access, no credentials, no YNAB, no bank.
   `mcp-servers/review/src/guards.test.ts` holds that by reading the source.
 - **Where the app is.** `YNAB_SYNC_APP_URL` (default `http://127.0.0.1:3141`) names it.
   `resolveAppUrl` (`app-url.ts`) accepts only `http://127.0.0.1:<port>` or

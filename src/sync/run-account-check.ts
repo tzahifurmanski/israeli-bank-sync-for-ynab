@@ -1,0 +1,270 @@
+/**
+ * The body of a `kind: 'check'` job: for each account, read the provider's balance and a short
+ * window of rows, compare them with the same account in YNAB, and store one `ReconcileCheck`.
+ * It writes nothing to YNAB and no session, and loads no budget history, categories, payees or
+ * aliases.
+ *
+ * It runs through the same lanes, pauses and shared sign-ins as a sync: `sync-cli-core.ts` routes
+ * the job here and hands over the lane loop (`CheckHost`), so the two job kinds share one set of
+ * lane rules (the sign-in pause, one sign-in per login and window). Every port is injected, so
+ * this module is tested with fakes.
+ */
+import { addDaysYmd, israelYmd } from './calendar.js';
+import { splitDateRange, formatWindowLog } from './sync-windows.js';
+import { HISTORY_LOOKBACK_DAYS } from './match-criteria.js';
+import { buildReconcileCheck } from './reconcile-check.js';
+import { checkWindowStart, clampToOneWindow } from './reconcile-check-io.js';
+import { providerBalance } from './provider-balance.js';
+import { isSyncProvider } from './sync-providers.js';
+import { classifyError, dedupeAcrossWindows, type AccountSyncInput } from './run-account-sync.js';
+import { isConfigFileError } from './config-files.js';
+import { buildSetupFailureEvents, jobErrorEvent } from './sync-events.js';
+import type { JobSpec, SyncEvent, SyncErrorType } from './sync-events.js';
+import { indexAccounts } from './account-names.js';
+import { mapYnabTransactions } from './ynab-map.js';
+import { redact } from './redact.js';
+import { timed, type SpanHandle, type SpanOutcome } from './sync-timings.js';
+import type { DecisionLookup } from './sync-decisions.js';
+import type { ProviderRules } from './provider-rules.js';
+import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
+import type { LaneContext, ScrapedWindow, SyncJobDeps, YnabAccountRaw } from './sync-cli-core.js';
+import type { TargetIndex } from './account-names.js';
+
+/** What the orchestrator lends a check job: the lane loop and the rules it shares with a sync. */
+export interface CheckHost {
+  runInLanes(
+    spec: JobSpec,
+    deps: SyncJobDeps,
+    emit: (e: SyncEvent) => void,
+    job: SpanHandle,
+    perAccount: (acct: AccountSyncInput, ctx: LaneContext) => Promise<void>,
+    opts: { loginOutcomes: Map<string, SpanOutcome> }
+  ): Promise<void>;
+  loginKeyOf(provider: string, itemName: string | undefined): string | undefined;
+  rowClassifier(
+    deps: Pick<SyncJobDeps, 'logDiag'>,
+    rules: ProviderRules,
+    targets: TargetIndex
+  ): (provider: string, rows: ProviderTransaction[]) => ResolvedRowDirective[];
+}
+
+/** A failure the worker classifies by its attached type, as `classifyError` reads it. */
+const classified = (type: SyncErrorType, message: string): Error =>
+  Object.assign(new Error(message), { syncErrorType: type });
+
+/** One account's YNAB side as read in setup: its rows, or why they could not be read. */
+type YnabSide = { rows: YnabTransaction[] } | { failure: unknown };
+
+export async function runCheckBody(
+  spec: JobSpec,
+  deps: SyncJobDeps,
+  emit: (e: SyncEvent) => void,
+  job: SpanHandle,
+  host: CheckHost
+): Promise<void> {
+  const { checksDir } = spec;
+  if (deps.writeCheck === undefined || checksDir === undefined) {
+    // The app's own wiring is broken: say so once, before any sign-in.
+    emit(jobErrorEvent('config', 'This check job has nowhere to store its results.'));
+    return;
+  }
+  const writeCheck = (
+    check: Parameters<NonNullable<SyncJobDeps['writeCheck']>>[0]
+  ): Promise<void> => deps.writeCheck?.(check, checksDir) ?? Promise.resolve();
+
+  const setup = job.child('setup');
+  let providerRules: ProviderRules;
+  try {
+    providerRules = await timed(setup, 'setup.rules', () => deps.loadProviderRules());
+  } catch (err) {
+    setup.end({ outcome: 'error' });
+    if (!isConfigFileError(err)) throw err;
+    emit(jobErrorEvent('config', redact(err.message)));
+    return;
+  }
+  const loginOutcomes = new Map(
+    await timed(setup, 'setup.loginHistory', () =>
+      deps.loadLoginOutcomes().catch(() => new Map<string, SpanOutcome>())
+    )
+  );
+
+  // The YNAB side is read BEFORE any sign-in, rows first and the accounts right after, so the
+  // rows and the cleared balance they are compared with come from one moment. Each account's
+  // window start depends on both, and accounts on one login must share a window (below).
+  let decisions: DecisionLookup;
+  let budgetAccounts: YnabAccountRaw[];
+  const ynabSide = new Map<string, YnabSide>();
+  try {
+    decisions = await timed(setup, 'setup.decisions', () => deps.loadDecisionLookup());
+    await Promise.all(
+      spec.accounts.map(async (acct) => {
+        try {
+          const resp = await timed(setup, 'setup.ynab.history', () =>
+            deps.ynab.getTransactions(spec.budgetId, {
+              accountId: acct.ynabAccountId,
+              sinceDate: addDaysYmd(acct.startDate, -HISTORY_LOOKBACK_DAYS),
+            })
+          );
+          ynabSide.set(acct.ynabAccountId, { rows: mapYnabTransactions(resp.transactions) });
+        } catch (failure) {
+          // One account's read failing fails that account only, at its turn.
+          ynabSide.set(acct.ynabAccountId, { failure });
+        }
+      })
+    );
+    budgetAccounts = (
+      await timed(setup, 'setup.ynab.accounts', () => deps.ynab.getAccounts(spec.budgetId))
+    ).accounts;
+  } catch (err) {
+    setup.end({ outcome: 'error' });
+    const message = redact(err instanceof Error ? err.message : String(err));
+    for (const event of buildSetupFailureEvents(
+      spec.accounts.map((acct) => acct.ynabAccountId),
+      message
+    )) {
+      emit(event);
+    }
+    return;
+  }
+  setup.end({ outcome: 'ok' });
+
+  const now = deps.now(); // one clock for the whole run
+  const classifyRows = host.rowClassifier(deps, providerRules, indexAccounts(budgetAccounts));
+  const ynabAccountOf = (id: string): YnabAccountRaw | undefined =>
+    budgetAccounts.find((a) => a.id === id);
+
+  // One window start per LOGIN: a login's sign-ins are shared by key (login, start, end), so two
+  // cards reconciled on different days would otherwise sign in twice, which a bank that blocks
+  // automation by IP punishes. Every account on a login takes the earliest start among them; a
+  // longer window only checks more rows. Each start is clamped to one fetch window first, and a
+  // login's accounts share one provider, so one cap: the shared start is still one window.
+  const ownStart = new Map<string, string>();
+  for (const acct of spec.accounts) {
+    const side = ynabSide.get(acct.ynabAccountId);
+    if (side === undefined || !('rows' in side)) continue;
+    ownStart.set(
+      acct.ynabAccountId,
+      // Clamped to one fetch window, so a login signs in once whatever its reconcile dates.
+      clampToOneWindow(
+        checkWindowStart({
+          jobStart: acct.startDate,
+          today: israelYmd(now),
+          lastReconciledAt: ynabAccountOf(acct.ynabAccountId)?.last_reconciled_at ?? null,
+          newestReconciledDate: side.rows
+            .filter((t) => t.cleared === 'reconciled')
+            .reduce<string | null>((max, t) => (max === null || t.date > max ? t.date : max), null),
+        }),
+        acct.maxMonths ?? 4,
+        now
+      )
+    );
+  }
+  const loginStart = new Map<string, string>();
+  for (const acct of spec.accounts) {
+    const own = ownStart.get(acct.ynabAccountId);
+    const login = host.loginKeyOf(acct.provider, acct.itemName);
+    if (own === undefined || login === undefined) continue;
+    const seen = loginStart.get(login);
+    if (seen === undefined || own < seen) loginStart.set(login, own);
+  }
+  const startOf = (acct: AccountSyncInput): string | undefined => {
+    const login = host.loginKeyOf(acct.provider, acct.itemName);
+    return (
+      (login !== undefined ? loginStart.get(login) : undefined) ?? ownStart.get(acct.ynabAccountId)
+    );
+  };
+
+  /** One account's check; returns how many rows the provider gave, once the result is stored. */
+  const checkAccount = async (
+    acct: AccountSyncInput,
+    ctx: LaneContext,
+    say: (e: Omit<SyncEvent, 'v' | 'accountId'>) => void
+  ): Promise<number> => {
+    const side = ynabSide.get(acct.ynabAccountId);
+    if (side !== undefined && 'failure' in side) throw side.failure;
+    const ynabAccount = ynabAccountOf(acct.ynabAccountId);
+    if (side === undefined || ynabAccount === undefined) {
+      throw classified(
+        'config',
+        "This account was not found among the budget's YNAB accounts. Edit config/accounts.json: " +
+          'set ynabAccountId to an account that exists in the budget.'
+      );
+    }
+    if (typeof ynabAccount.cleared_balance !== 'number') {
+      throw classified('unknown', "YNAB did not report this account's cleared balance.");
+    }
+    const start = startOf(acct);
+    if (start === undefined) throw classified('unknown', 'No check window for this account.');
+    const maxMonths = acct.maxMonths ?? 4;
+    const windows = splitDateRange(start, undefined, maxMonths, now);
+    deps.logDiag(formatWindowLog(acct.provider, windows, maxMonths));
+    const firstWindow = windows[0];
+    const lastWindow = windows[windows.length - 1];
+    // Nothing in range (a start in the future): nothing to compare, so nothing is stored.
+    if (!firstWindow || !lastWindow) return 0;
+
+    say({ type: 'phase', phase: 'fetch' });
+    const fetchedRows: ProviderTransaction[] = [];
+    let last: ScrapedWindow = { rows: [] };
+    for (const [i, w] of windows.entries()) {
+      if (i > 0) await ctx.betweenWindows?.();
+      last = await ctx.fetchWindow(acct, w.start, w.end);
+      fetchedRows.push(...last.rows);
+      say({ type: 'counts', fetched: fetchedRows.length });
+    }
+    // `last` is the LAST window's: it ends today, so its balance is the balance as of now.
+    const { rows: providerRows, dropped } = dedupeAcrossWindows(fetchedRows);
+    if (dropped > 0) {
+      deps.logDiag(
+        redact(
+          `[check] ${acct.provider}/${acct.ynabAccountId}: dropped ${dropped} duplicate row(s) repeated across fetch windows`
+        )
+      );
+    }
+    const resolved = classifyRows(acct.provider, providerRows);
+    const directives = new Map<ProviderTransaction, ResolvedRowDirective>(
+      providerRows.map((tx, i) => [tx, resolved[i] ?? { kind: 'regular' }])
+    );
+
+    say({ type: 'phase', phase: 'match' });
+    if (!isSyncProvider(acct.provider)) {
+      // Unreachable: `fetchWindow` has already refused a provider the app cannot sign in to.
+      throw classified('config', `The app cannot check provider "${acct.provider}" yet.`);
+    }
+    await writeCheck(
+      buildReconcileCheck({
+        ynabAccountId: acct.ynabAccountId,
+        provider: acct.provider,
+        now,
+        window: { start: firstWindow.start, end: lastWindow.end },
+        balance: providerBalance(acct.provider, last),
+        ynabClearedMilli: ynabAccount.cleared_balance,
+        providerRows,
+        ynabRows: side.rows,
+        decisions,
+        directives,
+      })
+    );
+    return providerRows.length;
+  };
+
+  await host.runInLanes(
+    spec,
+    deps,
+    emit,
+    job,
+    async (acct, ctx) => {
+      const say = (e: Omit<SyncEvent, 'v' | 'accountId'>): void =>
+        ctx.accountEmit({ v: 1, accountId: acct.ynabAccountId, ...e });
+      say({ type: 'phase', phase: 'connect' });
+      try {
+        say({ type: 'account-done', fetched: await checkAccount(acct, ctx, say) });
+      } catch (err) {
+        const error = classifyError(err);
+        say({ type: 'account-error', errorType: error.type, message: error.message });
+      }
+    },
+    { loginOutcomes }
+  );
+  emit({ v: 1, accountId: '', type: 'all-done' });
+}

@@ -39,6 +39,8 @@ export interface Account {
   uncleared_balance: number;
   transfer_payee_id: string;
   deleted: boolean;
+  /** When the account was last reconciled in YNAB (ISO instant); null before the first. */
+  last_reconciled_at?: string | null;
 }
 
 /** Account types supported by YNAB */

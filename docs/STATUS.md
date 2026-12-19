@@ -43,6 +43,17 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - `Inflow: Ready to Assign` is never suggested or imported on an expense. Hidden and deleted
   categories are never offered.
 
+### Balance check
+
+- "Check balances" on the dashboard signs in to the chosen accounts like a sync, reads each
+  provider's balance and a short window of rows, and compares them with the same account in
+  YNAB. An account is `matches` only when the provider's balance equals YNAB's cleared balance
+  to the milliunit; otherwise it shows the difference, "No balance from provider", "Not checked"
+  or a result older than an hour. A page per account lists the row differences.
+- A check writes nothing to YNAB and creates no session. It does not mark rows reconciled:
+  reconciling stays a manual step in YNAB. Isracard and Amex give no balance, and a card's
+  balance may rarely match because of pending authorisations and instalments.
+
 ### Review and import
 
 - One review screen covers one account or many. On each row you can pick a category, rename the
@@ -86,7 +97,7 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   YNAB by hand. The app does not need them. They read per-provider 1Password items. Every MCP
   tool carries annotations, and the YNAB server is read-only unless `YNAB_MCP_ALLOW_WRITES=1`.
 - The review MCP server lets an agent propose payees, categories and memos on rows still
-  pending review, through the running app's own routes. Proposals show with an "Agent" chip and
+  pending review, and read each account's balance-check state, through the running app's own routes. Proposals show with an "Agent" chip and
   wait for a person's approval; it cannot approve, import or close anything.
 
 ### Tests and CI
@@ -184,8 +195,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ## Planned
 
-- **A balance check after a sync:** compare each account's balance at the bank with its balance
-  in YNAB, so a missed or doubled row shows up at once.
+- **Reconciling from the app:** after a matching balance check, mark the matching cleared rows
+  reconciled on a person's click, with no adjustment row; read the card balance Isracard and Amex
+  hide today; and a YNAB MCP writer for it behind the existing write switch.
 - **A shorter Isracard pause:** measure whether the pause between Isracard sign-ins can be
   shortened without raising the bank's automation block.
 - **A browser profile kept per provider:** reuse one provider's cookies across syncs, so a bank

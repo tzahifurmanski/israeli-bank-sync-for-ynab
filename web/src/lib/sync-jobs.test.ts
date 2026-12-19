@@ -7,10 +7,10 @@ import path from 'path';
 import { CredentialsNotLoadedError } from '@credentials/types';
 import type { SyncAccountMapping, SyncAccountsResult } from './accounts-config';
 import { jobErrorEvent, type SyncEvent, type WorkerChildReport } from '@sync/sync-events';
-import { splitDateRange, maxMonthsForProvider } from '@sync/sync-windows';
+import { splitDateRange, maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { workerCommand } from '@sync/worker-command';
 import { isWorkerEnvName } from '@sync/worker-env';
-import { oneZeroJwt, itemAt } from '@sync/test-support';
+import { oneZeroJwt, itemAt, sessionSummary } from '@sync/test-support';
 import { SYNC_MONTHS_MAX } from './sync-months';
 import { getProjectRoot } from './project-root';
 import { createDemoRoot } from '../../../src/demo/demo-root';
@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   redact: vi.fn((s: string) => s),
   registerSecretValues: vi.fn(),
   prepareOneZeroClientCert: vi.fn(),
+  listSessions: vi.fn(),
 }));
 
 vi.mock('child_process', () => ({ spawn: mocks.spawn, default: { spawn: mocks.spawn } }));
@@ -39,6 +40,7 @@ vi.mock('./accounts-config', () => ({ loadSyncAccounts: mocks.loadSyncAccounts }
 vi.mock('./onezero-client-cert', () => ({
   prepareOneZeroClientCert: mocks.prepareOneZeroClientCert,
 }));
+vi.mock('./session-store', () => ({ listSessions: mocks.listSessions }));
 vi.mock('./credentials', () => ({
   getYnabToken: mocks.getYnabToken,
   getBankCredentialsMap: mocks.getBankCredentialsMap,
@@ -69,6 +71,8 @@ import {
   NO_REQUESTED_ACCOUNTS_MESSAGE,
   notConfiguredMessage,
   STDOUT_LINE_CAP_CHARS,
+  WAITING_SESSION_REFUSAL,
+  NO_BALANCE_PROVIDER_REFUSAL,
 } from './sync-jobs';
 import {
   markOneZeroTokenFresh,
@@ -110,6 +114,12 @@ const MAPPING_ISRACARD: SyncAccountMapping = {
   ynabAccountName: 'Isracard-7107',
   provider: 'isracard',
   itemName: 'Isracard-Alex',
+};
+
+const MAPPING_MAX: SyncAccountMapping = {
+  ynabAccountId: 'acct-4',
+  ynabAccountName: 'Max-7104',
+  provider: 'max',
 };
 
 // Worker child reports; `pid: unknown` so a test can send what a broken worker might.
@@ -181,6 +191,8 @@ beforeEach(() => {
   mocks.redact.mockImplementation((s: string) => s);
   mocks.registerSecretValues.mockReset();
   mocks.prepareOneZeroClientCert.mockReset();
+  mocks.listSessions.mockReset();
+  mocks.listSessions.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -2884,4 +2896,209 @@ describe("startSyncJob — the worker's environment is an allow-list (DECISIONS 
       }
     }
   );
+});
+
+describe('startSyncJob — a balance check (kind "check")', () => {
+  interface SpecShape {
+    kind?: string;
+    checksDir?: string;
+    accounts: { ynabAccountId: string; startDate: string }[];
+  }
+  const specOf = (child: FakeChild): SpecShape =>
+    JSON.parse(itemAt(child.stdin.end.mock.calls, 0)[0] as string) as SpecShape;
+
+  const waitingSummary = (
+    ynabAccountId: string,
+    waiting: { new: number; pendingUpdates: number }
+  ) => sessionSummary({ ynabAccountId, status: 'pending_review', waiting });
+
+  function seed(mappings: SyncAccountMapping[]) {
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings });
+    mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
+    mocks.getBankCredentialsMap.mockReturnValue({
+      Hapoalim: { userCode: 'U', password: 'P' },
+      'Isracard-Alex': { id: 'I', card6Digits: 'C', password: 'P' },
+      Max: { username: 'U', password: 'P' },
+    });
+  }
+
+  it('a check job carries its kind into state and spec, with the 12-month start and the checks directory', async () => {
+    seed([MAPPING_HAPOALIM]);
+    const child = makeFakeChild();
+    mocks.spawn.mockReturnValue(child);
+
+    const { jobId } = await startSyncJob(['acct-1'], { kind: 'check' });
+
+    expect(getJob(jobId)?.kind).toBe('check');
+    const spec = specOf(child);
+    expect(spec.kind).toBe('check');
+    expect(spec.checksDir).toBe(path.join(getProjectRoot(), 'data', 'reconcile', 'checks'));
+    expect(itemAt(spec.accounts, 0).startDate).toBe(syncLookbackStart(SYNC_MONTHS_MAX));
+  });
+
+  it('a sync job writes no kind and no checksDir (its spec is unchanged)', async () => {
+    seed([MAPPING_HAPOALIM]);
+    const child = makeFakeChild();
+    mocks.spawn.mockReturnValue(child);
+
+    const { jobId } = await startSyncJob(['acct-1']);
+
+    expect(getJob(jobId)?.kind).toBeUndefined();
+    const spec = specOf(child);
+    expect(spec).not.toHaveProperty('kind');
+    expect(spec).not.toHaveProperty('checksDir');
+    expect(mocks.listSessions).not.toHaveBeenCalled();
+  });
+
+  it('a check refuses an account with a waiting session before any spawn', async () => {
+    seed([MAPPING_HAPOALIM]);
+    mocks.listSessions.mockResolvedValue([waitingSummary('acct-1', { new: 2, pendingUpdates: 0 })]);
+
+    const { jobId } = await startSyncJob(['acct-1'], { kind: 'check' });
+
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.getYnabToken).not.toHaveBeenCalled();
+    const job = getJob(jobId);
+    expect(job?.kind).toBe('check');
+    expect(job?.status).toBe('done');
+    expect(itemAt(job?.accounts ?? [], 0).error).toEqual({
+      type: 'config',
+      message:
+        "Finish reviewing this account's waiting sync first: the balance cannot match while its rows are not in YNAB.",
+    });
+  });
+
+  it('a check refuses only the waiting account and checks the rest', async () => {
+    seed([MAPPING_HAPOALIM, MAPPING_MAX]);
+    mocks.listSessions.mockResolvedValue([waitingSummary('acct-1', { new: 0, pendingUpdates: 1 })]);
+    const child = makeFakeChild();
+    mocks.spawn.mockReturnValue(child);
+
+    const { jobId } = await startSyncJob(['acct-1', 'acct-4'], { kind: 'check' });
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    expect(specOf(child).accounts.map((a) => a.ynabAccountId)).toEqual(['acct-4']);
+    const job = getJob(jobId);
+    expect(job?.status).toBe('running');
+    expect(job?.accounts.find((a) => a.accountId === 'acct-1')?.error?.message).toBe(
+      WAITING_SESSION_REFUSAL
+    );
+  });
+
+  it('a check of only an Isracard account spawns nothing, reads no credential, and says why', async () => {
+    seed([MAPPING_ISRACARD]);
+
+    const { jobId } = await startSyncJob(['acct-3'], { kind: 'check' });
+
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.getYnabToken).not.toHaveBeenCalled();
+    expect(mocks.getBankCredentialsMap).not.toHaveBeenCalled();
+    const job = getJob(jobId);
+    expect(job?.status).toBe('done');
+    expect(itemAt(job?.accounts ?? [], 0).error).toEqual({
+      type: 'config',
+      message: 'Isracard and Amex do not report a balance yet, so they are not checked.',
+    });
+    expect(NO_BALANCE_PROVIDER_REFUSAL).toBe(
+      'Isracard and Amex do not report a balance yet, so they are not checked.'
+    );
+  });
+
+  it('a check of an Amex account is refused the same way', async () => {
+    seed([{ ...MAPPING_ISRACARD, ynabAccountId: 'acct-5', provider: 'amex' }]);
+
+    const { jobId } = await startSyncJob(['acct-5'], { kind: 'check' });
+
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(itemAt(getJob(jobId)?.accounts ?? [], 0).error?.message).toBe(
+      NO_BALANCE_PROVIDER_REFUSAL
+    );
+  });
+
+  it('a check of Isracard and Max together spawns for Max only', async () => {
+    seed([MAPPING_ISRACARD, MAPPING_MAX]);
+    const child = makeFakeChild();
+    mocks.spawn.mockReturnValue(child);
+
+    const { jobId } = await startSyncJob(['acct-3', 'acct-4'], { kind: 'check' });
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    expect(specOf(child).accounts.map((a) => a.ynabAccountId)).toEqual(['acct-4']);
+    const job = getJob(jobId);
+    expect(job?.status).toBe('running');
+    expect(job?.accounts.find((a) => a.accountId === 'acct-3')?.error).toEqual({
+      type: 'config',
+      message: NO_BALANCE_PROVIDER_REFUSAL,
+    });
+  });
+
+  it('a sync of an Isracard account is not refused', async () => {
+    seed([MAPPING_ISRACARD]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+
+    await startSyncJob(['acct-3']);
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a waiting session with no pending rows does not refuse the check', async () => {
+    seed([MAPPING_HAPOALIM]);
+    mocks.listSessions.mockResolvedValue([waitingSummary('acct-1', { new: 0, pendingUpdates: 0 })]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+
+    await startSyncJob(['acct-1'], { kind: 'check' });
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a done session does not refuse the check', async () => {
+    seed([MAPPING_HAPOALIM]);
+    mocks.listSessions.mockResolvedValue([
+      sessionSummary({
+        ynabAccountId: 'acct-1',
+        status: 'imported',
+        waiting: { new: 3, pendingUpdates: 0 },
+      }),
+    ]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+
+    await startSyncJob(['acct-1'], { kind: 'check' });
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a running sync refuses a check with the sync kind; a running check refuses a sync with the check kind', async () => {
+    const { jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    const err = await startSyncJob(['acct-1'], { kind: 'check' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SyncAlreadyRunningError);
+    expect((err as SyncAlreadyRunningError).jobId).toBe(jobId);
+    expect((err as SyncAlreadyRunningError).kind).toBe('sync');
+
+    __resetJobsForTests();
+    seed([MAPPING_HAPOALIM]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+    const check = await startSyncJob(['acct-1'], { kind: 'check' });
+    const err2 = await startSyncJob(['acct-1']).catch((e: unknown) => e);
+    expect((err2 as SyncAlreadyRunningError).jobId).toBe(check.jobId);
+    expect((err2 as SyncAlreadyRunningError).kind).toBe('check');
+  });
+
+  it('a check job never has two live children: a second start is refused while it runs', async () => {
+    seed([MAPPING_HAPOALIM]);
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    __setLifecycleTimingsForTests({ previousWorkerWaitMs: 3000 });
+    const tracker = trackSpawns();
+    const first = await startSyncJob(['acct-1'], { kind: 'check' });
+    await expect(startSyncJob(['acct-1'], { kind: 'check' })).rejects.toBeInstanceOf(
+      SyncAlreadyRunningError
+    );
+    cancelJob(first.jobId);
+    const second = startSyncJob(['acct-1'], { kind: 'check' });
+    await realSleep(150);
+    expect(mocks.spawn).toHaveBeenCalledTimes(1); // the cancelled check's child is still alive
+    tracker.children[0]?.emit('close', null, 'SIGTERM');
+    await second;
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+    expect(tracker.maxLive()).toBe(1);
+  });
 });

@@ -152,6 +152,23 @@ describe('POST /api/sync', () => {
     const res = await POST(req({ accountIds: ['a'] }));
 
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: 'A sync is already running', jobId: 'j-running' });
+    expect(await res.json()).toEqual({
+      error: 'A sync is already running',
+      jobId: 'j-running',
+      kind: 'sync',
+    });
+  });
+
+  it('409s with the kind of the running job, so a check is attached as a check', async () => {
+    mocks.startSyncJob.mockRejectedValue(new SyncAlreadyRunningError('j-check', 'check'));
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'A balance check is already running',
+      jobId: 'j-check',
+      kind: 'check',
+    });
   });
 });

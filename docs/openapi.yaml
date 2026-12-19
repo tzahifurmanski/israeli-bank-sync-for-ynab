@@ -67,6 +67,8 @@ tags:
     description: Writing approved rows to YNAB, or finishing a review without importing.
   - name: Sync
     description: Starting, following and stopping a bank sync job.
+  - name: Reconcile
+    description: Checking each account's provider balance against YNAB's cleared balance. Read only.
   - name: OneZero
     description: Refreshing the OneZero sign-in token with a code read out by phone.
   - name: YNAB
@@ -553,6 +555,85 @@ paths:
           $ref: '#/components/responses/ServerError'
           description: '`Failed to restore the ignored row`.'
 
+  /api/reconcile:
+    get:
+      operationId: getReconcile
+      tags: [Reconcile]
+      summary: Each account's balance-check state
+      description: |
+        For every account in `config/accounts.json` that YNAB still lists, the state of its
+        stored balance check against YNAB's cleared balance read now: `notChecked`, `stale` (the
+        check is more than an hour old), `noBalance` (the provider gave no balance), `matches` or
+        `mismatch`, with the difference in milliunits and the full stored check for the account's
+        page. Changes nothing: it starts no check and writes no file. One YNAB read per call.
+      responses:
+        '200':
+          description: One entry per listed account, in the order of `config/accounts.json`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileView'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: The accounts file cannot be used; the message names the file and the fix.
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read reconciliation state`.'
+
+  /api/reconcile/check:
+    post:
+      operationId: startReconcileCheck
+      tags: [Reconcile]
+      summary: Start a balance check
+      description: |
+        Starts a check job over the given YNAB account ids: the server spawns the sync worker in
+        its check mode, which signs in to each account's provider, reads its balance and a window
+        of rows and stores the result. It writes nothing to YNAB and creates no session. It answers
+        at once with the job id; follow and stop the job with `GET /api/sync/status` and
+        `POST /api/sync/cancel`.
+
+        - One job runs at a time, a sync or a check. While one is running, a start is 409 with
+          that job's id and `kind`, and the caller attaches only to a job of its own kind.
+        - An account whose latest review session still has rows is not checked: its entry in the
+          job's state carries a `config` error that says to finish the review first. The other
+          accounts are checked.
+        - An account of a provider that gives no balance yet (Isracard, Amex) is not checked either:
+          its entry carries a `config` error saying so, and it never signs in.
+        - Every call signs in to real banks, with the same cautions as `POST /api/sync`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckStart'
+      responses:
+        '200':
+          description: The job was created. Its state may already be final.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStartResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, a body that is not an object, or no account id
+            (`accountIds (non-empty string[]) is required`).
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            `A sync is already running` (`A balance check is already running` when the running
+            job is a check). The body carries that job's id and kind.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncAlreadyRunningError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to start balance check`.'
+
   /api/sync:
     post:
       operationId: startSync
@@ -595,7 +676,9 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: "`A sync is already running`. The body carries that job's id."
+          description: >-
+            `A sync is already running` (`A balance check is already running` when the running
+            job is a check). The body carries that job's id and kind.
           content:
             application/json:
               schema:
@@ -962,15 +1045,19 @@ components:
 
     SyncAlreadyRunningError:
       type: object
-      required: [error, jobId]
+      required: [error, jobId, kind]
       properties:
         error:
           type: string
-          const: A sync is already running
+          enum: [A sync is already running, A balance check is already running]
+          description: The second text when the running job is a balance check.
         jobId:
           type: string
           format: uuid
           description: The running job. Follow it with `GET /api/sync/status`.
+        kind:
+          $ref: '#/components/schemas/JobKind'
+          description: What the running job is, so the caller follows it as that.
 
     ImportNotSavedError:
       type: object
@@ -1988,6 +2075,159 @@ components:
           minimum: 1
           maximum: 12
 
+    JobKind:
+      type: string
+      enum: [sync, check]
+
+    CheckStart:
+      type: object
+      required: [accountIds]
+      properties:
+        accountIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: YNAB account ids. Entries that are not strings are dropped.
+
+    ReconcileState:
+      type: string
+      description: >-
+        `notChecked`: no stored check. `stale`: the check is more than an hour old. `noBalance`:
+        the provider gave no balance. `matches` or `mismatch`: YNAB's cleared balance now against
+        the provider's.
+      enum: [notChecked, stale, noBalance, matches, mismatch]
+
+    ReconcileCheckRow:
+      type: object
+      required: [date, amountMilli, payee]
+      properties:
+        ynabId:
+          type: string
+        date:
+          type: string
+          format: date
+        amountMilli:
+          type: integer
+          description: Milliunits; negative is an outflow.
+        payee:
+          type: string
+        label:
+          type: string
+          enum: [ignored, skippedByRule]
+
+    ReconcileCheck:
+      type: object
+      description: One account's stored balance check.
+      required:
+        - schemaVersion
+        - ynabAccountId
+        - provider
+        - checkedAt
+        - window
+        - basis
+        - providerBalanceMilli
+        - balanceDate
+        - ynabClearedAtCheck
+        - atSourceNotInYnab
+        - clearedInYnabNotAtSource
+        - pendingAtSource
+        - completedAtSourceUnclearedInYnab
+        - transfersNotChecked
+      properties:
+        schemaVersion:
+          type: integer
+          const: 1
+        ynabAccountId:
+          type: string
+        provider:
+          type: string
+        checkedAt:
+          type: string
+          format: date-time
+        window:
+          type: object
+          required: [start, end]
+          properties:
+            start:
+              type: string
+              format: date
+            end:
+              type: string
+              format: date
+        basis:
+          type: string
+          description: How the provider's balance was turned into a cleared balance.
+        providerBalanceMilli:
+          type: [integer, 'null']
+          description: Null when the provider gave no balance.
+        balanceDate:
+          type: [string, 'null']
+        ynabClearedAtCheck:
+          type: integer
+          description: YNAB's cleared balance when the check ran, in milliunits.
+        atSourceNotInYnab:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconcileCheckRow'
+        clearedInYnabNotAtSource:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconcileCheckRow'
+        pendingAtSource:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconcileCheckRow'
+        completedAtSourceUnclearedInYnab:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconcileCheckRow'
+        transfersNotChecked:
+          type: integer
+
+    ReconcileAccountView:
+      type: object
+      required:
+        - ynabAccountId
+        - ynabAccountName
+        - provider
+        - state
+        - differenceMilli
+        - liveClearedMilli
+        - lastReconciledAt
+        - check
+      properties:
+        ynabAccountId:
+          type: string
+        ynabAccountName:
+          type: string
+        provider:
+          type: string
+        state:
+          $ref: '#/components/schemas/ReconcileState'
+        differenceMilli:
+          type: [integer, 'null']
+          description: YNAB's cleared balance now minus the provider's; null unless `matches` or `mismatch`.
+        liveClearedMilli:
+          type: integer
+          description: YNAB's cleared balance now, in milliunits.
+        lastReconciledAt:
+          type: [string, 'null']
+          description: YNAB's `last_reconciled_at` for the account.
+        check:
+          oneOf:
+            - $ref: '#/components/schemas/ReconcileCheck'
+            - type: 'null'
+
+    ReconcileView:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReconcileAccountView'
+
     SyncStartResult:
       type: object
       required: [jobId]
@@ -2060,6 +2300,9 @@ components:
         jobId:
           type: string
           format: uuid
+        kind:
+          $ref: '#/components/schemas/JobKind'
+          description: Absent on a sync job; `check` on a balance check.
         status:
           type: string
           description: >-

@@ -15,6 +15,7 @@ import {
   type SyncJobDeps,
 } from './sync-cli-core.js';
 import { redact, clearRegisteredSecretValues, registerSecretValues } from './redact.js';
+import { maxMonthsForProvider, splitDateRange, syncLookbackStart } from './sync-windows.js';
 import { buildSetupFailureEvents } from './sync-events.js';
 import { CONFIG_GUIDANCE, ConfigFileError } from './config-files.js';
 import type { SyncEvent } from './sync-events.js';
@@ -36,7 +37,12 @@ import {
   ynabPort as makeYnabPort,
   jobDeps as makeJobDeps,
   JOB_NOW,
+  scriptedScraper,
+  scrapedTxn,
+  itemAt,
 } from './test-support/index.js';
+import { toMilliunits } from './milliunits.js';
+import type { ReconcileCheck } from './reconcile-check.js';
 
 afterEach(() => {
   clearRegisteredSecretValues();
@@ -1820,5 +1826,397 @@ describe('prepareJobSpec ride-along: missing banks', () => {
       'invalid JobSpec: credentials.banks must be an object'
     );
     expect(redact('leaked hunter22 here')).toContain('hunter22');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A check job: the same worker, lanes and sign-ins, but it reads and compares, never writes a
+// session or anything to YNAB.
+// ---------------------------------------------------------------------------
+
+describe('runSyncJob: a check job', () => {
+  const CHECKS_DIR = '/tmp/checks';
+  const card = (
+    id: string,
+    number: string,
+    over: Partial<AccountSyncInput> = {}
+  ): AccountSyncInput =>
+    makeInput({
+      ynabAccountId: id,
+      ynabAccountName: id,
+      provider: 'isracard',
+      itemName: 'Isracard-A',
+      providerAccountNumber: number,
+      startDate: '2026-05-01',
+      ...over,
+    });
+  const ynabAccount = (id: string): YnabAccountRaw & { cleared_balance: number } => ({
+    id,
+    name: id,
+    transfer_payee_id: `tp-${id}`,
+    deleted: false,
+    closed: false,
+    cleared_balance: 5_000,
+  });
+  const okLogin = (
+    cards: Array<{ n: string; balance?: number; txns?: number }>
+  ): ScraperFetchResult => ({
+    success: true,
+    accounts: cards.map((c) => ({
+      accountNumber: c.n,
+      ...(c.balance !== undefined ? { balance: c.balance } : {}),
+      txns: Array.from({ length: c.txns ?? 0 }, (_, i) =>
+        scrapedTxn({ description: `Shop ${i}`, identifier: `id${i}`, chargedAmount: -(i + 1) })
+      ),
+    })),
+  });
+
+  async function runCheck(
+    accounts: AccountSyncInput[],
+    bank: ScraperPort,
+    over: Partial<SyncJobDeps> = {},
+    staggerMs = 0
+  ): Promise<{
+    events: SyncEvent[];
+    checks: ReconcileCheck[];
+    sessions: SyncSession[];
+    sleeps: number[];
+    diag: string[];
+    ynabCalls: { accountId?: string | undefined; sinceDate?: string | undefined }[];
+    reads: string[];
+  }> {
+    const events: SyncEvent[] = [];
+    const checks: ReconcileCheck[] = [];
+    const sessions: SyncSession[] = [];
+    const ynabCalls: { accountId?: string | undefined; sinceDate?: string | undefined }[] = [];
+    const reads: string[] = [];
+    const sleeps: number[] = [];
+    const diag: string[] = [];
+    await runSyncJob(
+      makeJobSpec({ kind: 'check', checksDir: CHECKS_DIR, accounts, staggerMs }),
+      makeJobDeps({
+        scraperFor: () => bank,
+        sleep: (ms) => {
+          sleeps.push(ms);
+          return Promise.resolve();
+        },
+        logDiag: (line) => diag.push(line),
+        ynab: makeYnabPort({
+          getAccounts: () =>
+            Promise.resolve({ accounts: accounts.map((a) => ynabAccount(a.ynabAccountId)) }),
+          getTransactions: (_b, o) => {
+            ynabCalls.push({ accountId: o?.accountId, sinceDate: o?.sinceDate });
+            return Promise.resolve({ transactions: [] });
+          },
+          getCategories: () => {
+            reads.push('categories');
+            return Promise.resolve({ category_groups: [] });
+          },
+          getPayees: () => {
+            reads.push('payees');
+            return Promise.resolve({ payees: [] });
+          },
+        }),
+        loadAliasStore: () => {
+          reads.push('aliases');
+          return Promise.resolve({ aliases: {} });
+        },
+        writeSession: (s) => {
+          sessions.push(s);
+          return Promise.resolve('/tmp/x.json');
+        },
+        writeCheck: (c, dir) => {
+          expect(dir).toBe(CHECKS_DIR);
+          checks.push(c);
+          return Promise.resolve();
+        },
+        ...over,
+      }),
+      (e) => events.push(e)
+    );
+    return { events, checks, sessions, sleeps, diag, ynabCalls, reads };
+  }
+
+  it('a check job writes one check per account and no session', async () => {
+    const bank = scriptedScraper([
+      okLogin([
+        { n: '7101', balance: -1234.5600000001, txns: 1 },
+        { n: '7102', balance: 10 },
+      ]),
+    ]);
+    const r = await runCheck([card('A1', '7101'), card('A2', '7102')], bank);
+
+    expect(r.sessions).toEqual([]);
+    expect(r.checks.map((c) => c.ynabAccountId)).toEqual(['A1', 'A2']);
+    expect(itemAt(r.checks, 0).providerBalanceMilli).toBe(toMilliunits(-1234.5600000001));
+    expect(itemAt(r.checks, 0).providerBalanceMilli).toBe(-1_234_560);
+    expect(itemAt(r.checks, 0).ynabClearedAtCheck).toBe(5_000);
+    expect(itemAt(r.checks, 1).providerBalanceMilli).toBe(10_000);
+    expect(r.events.at(-1)).toMatchObject({ type: 'all-done' });
+  });
+
+  it('a check job reads no budget history', async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: 1 }])]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    expect(r.ynabCalls.length).toBeGreaterThan(0);
+    expect(r.ynabCalls.every((c) => c.accountId === 'A1')).toBe(true);
+    expect(r.reads).toEqual([]);
+  });
+
+  it('a check job fetches one window even from an old start, and takes its balance', async () => {
+    const bank = scriptedScraper([
+      okLogin([{ n: '7101', balance: 111 }]),
+      okLogin([{ n: '7101', balance: 222 }]),
+    ]);
+    // 2026-01-01 .. 2026-05-31 would be two 3-month windows; the clamp keeps only the newest.
+    const r = await runCheck([card('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 })], bank);
+
+    expect(bank.logins).toHaveLength(1);
+    expect(itemAt(r.checks, 0).providerBalanceMilli).toBe(111_000);
+    expect(itemAt(r.checks, 0).window).toEqual({ start: '2026-03-01', end: '2026-05-31' });
+  });
+
+  describe.each([
+    ['hapoalim', 'Hapoalim'],
+    ['max', 'Max'],
+    ['visaCal', 'CAL'],
+    ['oneZero', 'OneZero'],
+  ] as const)('a never-reconciled %s check', (provider, itemName) => {
+    it('signs in once, over the provider cap', async () => {
+      const bank = scriptedScraper([
+        okLogin([{ n: '7101', balance: 1 }]),
+        okLogin([{ n: '7101', balance: 2 }]),
+        okLogin([{ n: '7101', balance: 3 }]),
+        okLogin([{ n: '7101', balance: 4 }]),
+      ]);
+      // The job's own start: twelve months back, as the app gives every job.
+      const r = await runCheck(
+        [
+          card('A1', '7101', {
+            provider,
+            itemName,
+            startDate: syncLookbackStart(12, NOW),
+            maxMonths: maxMonthsForProvider(provider),
+          }),
+        ],
+        bank
+      );
+
+      expect(bank.logins).toHaveLength(1);
+      const stored = itemAt(r.checks, 0);
+      expect(stored.window.start).toBe(syncLookbackStart(maxMonthsForProvider(provider), NOW));
+      expect(
+        splitDateRange(stored.window.start, undefined, maxMonthsForProvider(provider), NOW)
+      ).toHaveLength(1);
+    });
+  });
+
+  it('a check job writes a null balance when the provider gives none', async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101' }])]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    expect(itemAt(r.checks, 0).providerBalanceMilli).toBeNull();
+  });
+
+  it('a check account with no matching card gets an empty list and a null balance', async () => {
+    const bank = scriptedScraper([{ success: true, accounts: [] }]);
+    const r = await runCheck([card('A1', '', { providerAccountNumber: '' })], bank);
+
+    expect(itemAt(r.checks, 0).providerBalanceMilli).toBeNull();
+    expect(itemAt(r.checks, 0).atSourceNotInYnab).toEqual([]);
+  });
+
+  it('a check account-done carries no sessionId', async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: 1, txns: 2 }])]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    const done = r.events.find((e) => e.type === 'account-done');
+    expect(done).toMatchObject({ accountId: 'A1', fetched: 2 });
+    expect(done).not.toHaveProperty('sessionId');
+    expect(r.events.map((e) => e.type)).toEqual([
+      'phase',
+      'phase',
+      'counts',
+      'phase',
+      'account-done',
+      'all-done',
+    ]);
+  });
+
+  it("a check job shares one login's sign-in across its cards", async () => {
+    const bank = scriptedScraper([
+      okLogin([
+        { n: '7101', balance: 1 },
+        { n: '7102', balance: 2 },
+      ]),
+    ]);
+    const r = await runCheck([card('A1', '7101'), card('A2', '7102')], bank);
+
+    expect(bank.logins).toEqual(['isracard/Isracard-A']);
+    expect(r.checks.map((c) => c.providerBalanceMilli)).toEqual([1_000, 2_000]);
+  });
+
+  it("a check job starts its window after the account's last reconciliation", async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: 1 }])]);
+    const r = await runCheck([card('A1', '7101', { startDate: '2026-01-01' })], bank, {
+      ynab: makeYnabPort({
+        getAccounts: () =>
+          Promise.resolve({
+            accounts: [{ ...ynabAccount('A1'), last_reconciled_at: '2026-03-10T09:00:00.000Z' }],
+          }),
+      }),
+    });
+
+    // 2026-03-10 − 7 days, and not later than today (2026-05-31) − 30 days.
+    expect(itemAt(r.checks, 0).window).toEqual({ start: '2026-03-03', end: '2026-05-31' });
+  });
+
+  it('a check job fails an account that is not in the budget, with no sign-in', async () => {
+    const bank = scriptedScraper([]);
+    const r = await runCheck([card('A1', '7101')], bank, {
+      ynab: makeYnabPort({ getAccounts: () => Promise.resolve({ accounts: [] }) }),
+    });
+
+    expect(bank.logins).toEqual([]);
+    expect(r.checks).toEqual([]);
+    expect(r.events.find((e) => e.type === 'account-error')).toMatchObject({
+      accountId: 'A1',
+      errorType: 'config',
+    });
+  });
+
+  it('a check job without somewhere to store results ends with one job-error', async () => {
+    const events: SyncEvent[] = [];
+    await runSyncJob(
+      makeJobSpec({ kind: 'check', accounts: [card('A1', '7101')] }),
+      makeJobDeps(),
+      (e) => events.push(e)
+    );
+
+    expect(events.map((e) => e.type)).toEqual(['job-error']);
+  });
+
+  it('a check account whose sign-in is refused gets the classified error, once', async () => {
+    const bank = scriptedScraper([
+      { success: false, errorType: 'invalidPassword', errorMessage: 'bad credentials' },
+    ]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    expect(r.checks).toEqual([]);
+    expect(r.events.map((e) => e.type)).toEqual(['phase', 'phase', 'account-error', 'all-done']);
+    const failure = r.events.find((e) => e.type === 'account-error');
+    expect(failure?.errorType).toBe('auth');
+    expect(failure?.message).toContain('Sign-in failed');
+  });
+
+  it('a check account whose cleared balance YNAB did not report says so, with no sign-in', async () => {
+    const bank = scriptedScraper([]);
+    const r = await runCheck([card('A1', '7101')], bank, {
+      ynab: makeYnabPort({
+        getAccounts: () =>
+          Promise.resolve({
+            accounts: [
+              {
+                id: 'A1',
+                name: 'A1',
+                transfer_payee_id: 'tp',
+                deleted: false,
+                closed: false,
+              },
+            ],
+          }),
+      }),
+    });
+
+    expect(bank.logins).toEqual([]);
+    const failure = r.events.find((e) => e.type === 'account-error');
+    expect(failure?.message).toContain('cleared balance');
+    expect(failure?.message).not.toContain('not found');
+  });
+
+  describe('two cards on one login with different reconciliation dates', () => {
+    const accounts = (): AccountSyncInput[] => [
+      card('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 }),
+      card('A2', '7102', { startDate: '2026-01-01', maxMonths: 3 }),
+    ];
+    const login = (balance: number): ScraperFetchResult =>
+      okLogin([
+        { n: '7101', balance },
+        { n: '7102', balance: balance * 2 },
+      ]);
+    const reconciledOn = (id: string, at: string): YnabAccountRaw => ({
+      ...ynabAccount(id),
+      last_reconciled_at: at,
+    });
+
+    it('signs in once and gives both the earlier start', async () => {
+      const bank = scriptedScraper([login(1), login(2)]);
+      const r = await runCheck(accounts(), bank, {
+        ynab: makeYnabPort({
+          getAccounts: () =>
+            Promise.resolve({
+              accounts: [
+                reconciledOn('A1', '2026-04-10T09:00:00.000Z'),
+                reconciledOn('A2', '2026-05-20T09:00:00.000Z'),
+              ],
+            }),
+        }),
+      });
+
+      // A1 starts 2026-04-03, A2 2026-05-01 (today − 30); both use the earlier: one window.
+      expect(bank.logins).toHaveLength(1);
+      expect(r.checks.map((c) => c.window.start)).toEqual(['2026-04-03', '2026-04-03']);
+      expect(r.checks.map((c) => c.providerBalanceMilli)).toEqual([1_000, 2_000]);
+      expect(
+        r.diag.filter((l) => l.includes('reusing')).every((l) => l.startsWith('[check]'))
+      ).toBe(true);
+      expect(r.diag.some((l) => l.includes('reusing'))).toBe(true);
+    });
+
+    it('signs in once when one of them was reconciled long ago', async () => {
+      const bank = scriptedScraper([login(1), login(2)]);
+      const r = await runCheck(accounts(), bank, {
+        ynab: makeYnabPort({
+          getAccounts: () =>
+            Promise.resolve({
+              accounts: [
+                reconciledOn('A1', '2026-01-10T09:00:00.000Z'),
+                reconciledOn('A2', '2026-05-20T09:00:00.000Z'),
+              ],
+            }),
+        }),
+      });
+
+      // A1 alone would start 2026-01-03; the one-window clamp (3 months) moves both to 03-01.
+      expect(bank.logins).toHaveLength(1);
+      expect(r.checks.map((c) => c.window)).toEqual([
+        { start: '2026-03-01', end: '2026-05-31' },
+        { start: '2026-03-01', end: '2026-05-31' },
+      ]);
+    });
+  });
+
+  it('a check job pauses before a second login on one bank', async () => {
+    // Two logins on one bank (Isracard), one window each.
+    const bank = scriptedScraper([
+      okLogin([{ n: '7101', balance: 1 }]),
+      okLogin([{ n: '8101', balance: 3 }]),
+    ]);
+    const r = await runCheck(
+      [
+        card('A1', '7101', { startDate: '2026-05-01', maxMonths: 3 }),
+        card('B1', '8101', { itemName: 'Isracard-B', startDate: '2026-05-01' }),
+      ],
+      bank,
+      {},
+      45_000
+    );
+
+    expect(r.sleeps).toEqual([45_000]);
+    expect(r.events.filter((e) => e.type === 'waiting')).toEqual([
+      { v: 1, accountId: 'B1', type: 'waiting', waitMs: 45_000 },
+    ]);
+    expect(r.checks.map((c) => c.ynabAccountId)).toEqual(['A1', 'B1']);
   });
 });

@@ -548,6 +548,113 @@ describe('createRealSyncRunner', () => {
     expect(postBody()).toEqual({ accountIds: ['a'] }); // toEqual is exact — no months key
   });
 
+  describe('a balance check (kind: check)', () => {
+    /** The start POSTs a fetcher saw: the URL and the parsed JSON body. */
+    const startPosts = (calls: ReadonlyArray<ReadonlyArray<unknown>>) =>
+      calls.flatMap(([url, init]) => {
+        const req = init as RequestInit | undefined;
+        return req?.method === 'POST' && typeof req.body === 'string'
+          ? [{ url, body: JSON.parse(req.body) as unknown }]
+          : [];
+      });
+
+    it('a check runner starts at /api/reconcile/check with accountIds only', async () => {
+      const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {
+        if (u === '/api/reconcile/check' && init?.method === 'POST')
+          return jsonRes({ jobId: 'j1' });
+        if (u.startsWith('/api/sync/status')) return jsonRes(job({ status: 'done' }));
+        return jsonRes({}, false);
+      });
+      const runner = createRealSyncRunner({
+        fetcher,
+        schedule: () => () => {},
+        pollMs: 0,
+        kind: 'check',
+        months: 3,
+      });
+      runner.start([item({ acct: 'a' })], NOOP_HANDLERS);
+      await flush();
+      expect(startPosts(fetcher.mock.calls)).toEqual([
+        { url: '/api/reconcile/check', body: { accountIds: ['a'] } },
+      ]);
+    });
+
+    it('a check runner does not attach to a sync', async () => {
+      const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {
+        if (u === '/api/reconcile/check' && init?.method === 'POST')
+          return jsonRes(
+            { error: 'A sync is already running', jobId: 'j-sync', kind: 'sync' },
+            false,
+            409
+          );
+        return jsonRes({}, false);
+      });
+      const errors: string[] = [];
+      const runner = createRealSyncRunner({ fetcher, schedule: () => () => {}, kind: 'check' });
+      runner.start([item({ acct: 'a' })], { ...NOOP_HANDLERS, onError: (m) => errors.push(m) });
+      await flush();
+      expect(errors).toEqual(['A sync is already running']);
+      expect(fetcher.mock.calls.some(([u]) => String(u).startsWith('/api/sync/status'))).toBe(
+        false
+      );
+    });
+
+    it('a check runner attaches to a running check', async () => {
+      const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {
+        if (u === '/api/reconcile/check' && init?.method === 'POST')
+          return jsonRes({ error: 'x', jobId: 'j-check', kind: 'check' }, false, 409);
+        if (u.startsWith('/api/sync/status?job=j-check')) return jsonRes(job({ status: 'done' }));
+        return jsonRes({}, false);
+      });
+      const errors: string[] = [];
+      let done = 0;
+      const runner = createRealSyncRunner({ fetcher, schedule: () => () => {}, kind: 'check' });
+      runner.start([item({ acct: 'a' })], {
+        ...NOOP_HANDLERS,
+        onDone: () => (done += 1),
+        onError: (m) => errors.push(m),
+      });
+      await flush();
+      expect(errors).toEqual([]);
+      expect(done).toBe(1);
+    });
+
+    it('a sync runner does not attach to a running check', async () => {
+      const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {
+        if (u === '/api/sync' && init?.method === 'POST')
+          return jsonRes({ error: 'x', jobId: 'j-check', kind: 'check' }, false, 409);
+        return jsonRes({}, false);
+      });
+      const errors: string[] = [];
+      const runner = createRealSyncRunner({ fetcher, schedule: () => () => {} });
+      runner.start([item({ acct: 'a' })], { ...NOOP_HANDLERS, onError: (m) => errors.push(m) });
+      await flush();
+      expect(errors).toEqual(['A balance check is already running']);
+    });
+
+    it('retry reposts the same kind', async () => {
+      const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {
+        if (u === '/api/reconcile/check' && init?.method === 'POST')
+          return jsonRes({ jobId: 'j1' });
+        if (u.startsWith('/api/sync/status')) return jsonRes(job({ status: 'done' }));
+        return jsonRes({}, false);
+      });
+      const runner = createRealSyncRunner({
+        fetcher,
+        schedule: () => () => {},
+        kind: 'check',
+      });
+      runner.start([item({ acct: 'a' })], NOOP_HANDLERS);
+      await flush();
+      runner.start([item({ acct: 'b' })], NOOP_HANDLERS); // what the screen's Retry does
+      await flush();
+      expect(startPosts(fetcher.mock.calls)).toEqual([
+        { url: '/api/reconcile/check', body: { accountIds: ['a'] } },
+        { url: '/api/reconcile/check', body: { accountIds: ['b'] } },
+      ]);
+    });
+  });
+
   it('cancel() POSTs cancel and stops polling', async () => {
     const plan = [item({ acct: 'a' })];
     const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {

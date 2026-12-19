@@ -33,6 +33,7 @@ export function normalizeProviderTransaction(raw: {
   identifier?: string | number;
   type?: string;
   category?: string;
+  status?: string;
 }): ProviderTransaction {
   // Fix corrupted Hebrew gershayim: bank scrapers often return בע?מ instead of בע"מ
   const description = raw.description.replace(/בע\?מ/g, 'בע"מ');
@@ -50,6 +51,9 @@ export function normalizeProviderTransaction(raw: {
   }
   if (raw.category) {
     result.providerCategory = raw.category;
+  }
+  if (raw.status === 'pending') {
+    result.pending = true;
   }
   return result;
 }

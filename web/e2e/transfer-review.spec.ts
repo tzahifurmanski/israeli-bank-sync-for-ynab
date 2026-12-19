@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { SESSIONS_DIR, sessionFile } from './e2e-root';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 /**
  * Feature e2e: mark a review row as an inter-account TRANSFER via the grouped payee

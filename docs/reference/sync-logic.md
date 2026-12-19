@@ -789,6 +789,33 @@ whose category was the unassignable Split id) can be triaged.
   pseudo-category id (handled by `categoryLocked` / `isLockedSplit`), never a bare `null`, so the
   rule leaves a split alone without knowing that splits exist.
 
+## The balance check
+
+A check (DECISIONS #155) compares a provider's fresh balance and a window of its rows with one
+account in YNAB. It runs as a worker job of `kind: 'check'` (`src/sync/run-account-check.ts`) and
+writes `data/reconcile/checks/<ynabAccountId>.json`; it never creates a session and never writes
+YNAB.
+
+- **Balance.** `providerBalance` (`src/sync/provider-balance.ts`) gives milliunits through
+  `toMilliunits`, with a basis per provider: `bankBalance` (Hapoalim, OneZero), `nextCharge`
+  (Visa Cal), `creditUsed` (Max), `cardList` (Isracard, Amex: no balance while patch hunk 7
+  disables the card list). A provider with none is `noBalance`.
+- **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now:
+  `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
+  `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file.
+- **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
+  row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
+  Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
+- **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
+  `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
+  start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
+  `syncLookbackStart(maxMonths)` for the provider's cap, which wins over the today minus 30
+  ceiling), so a login signs in once. A login's accounts share the earliest start.
+- **Refused.** An account whose `BALANCE_BASIS` is `cardList` is refused as `config` before any
+  credential, token or spawn; the dashboard sends none.
+- **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both
+  folders.
+
 ## Category propagation
 
 Reviewing several months at once, a merchant YNAB has no history for appears many times, and every

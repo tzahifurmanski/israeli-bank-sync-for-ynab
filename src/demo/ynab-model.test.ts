@@ -29,6 +29,30 @@ describe('YnabModel', () => {
     expect((await m.getAccounts('b')).accounts[0]?.name).toBe('Checking (OZ)');
   });
 
+  it('cleared_balance sums the live cleared and reconciled rows', async () => {
+    const m = model();
+    const base = { account_id: checking, date: '2026-06-01' };
+    m.seed({ ...base, id: 'b1', amount: -1000, cleared: 'cleared' });
+    m.seed({ ...base, id: 'b2', amount: 5000, cleared: 'reconciled' });
+    m.seed({ ...base, id: 'b3', amount: -300, cleared: 'uncleared' });
+    m.seed({ ...base, id: 'b4', amount: -7000, cleared: 'cleared' });
+    await m.deleteTransaction('b', 'b4');
+    m.seed({
+      id: 'b5',
+      account_id: 'someone-else',
+      date: '2026-06-01',
+      amount: 9,
+      cleared: 'cleared',
+    });
+    const account = (await m.getAccounts('b')).accounts.find((a) => a.id === checking);
+    expect(account).toMatchObject({
+      cleared_balance: 4000,
+      uncleared_balance: -300,
+      balance: 3700,
+      last_reconciled_at: null,
+    });
+  });
+
   it('seeds with defaults and reserves the import id', async () => {
     const m = model();
     const seeded = m.seed({

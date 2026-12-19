@@ -12,7 +12,7 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { ReviewRow, ReviewSession, SessionSummary } from '../app-types.js';
+import type { ReconcileAccount, ReviewRow, ReviewSession, SessionSummary } from '../app-types.js';
 
 export interface RecordedRequest {
   method: string;
@@ -94,7 +94,7 @@ export async function startFakeApp(
 }
 
 /**
- * A handler that answers the three routes the review server uses the way the app does, over
+ * A handler that answers the four routes the review server uses the way the app does, over
  * in-memory sessions (a PATCH writes the fields it is given onto the row and returns it), and
  * 404s anything else. Deliberately simple: the app's real rules are exercised by the web
  * scenario suite, not here.
@@ -102,8 +102,12 @@ export async function startFakeApp(
 export function appLike(state: {
   waiting: SessionSummary[];
   sessions: Record<string, ReviewSession>;
+  reconcile?: ReconcileAccount[];
 }): FakeHandler {
   return (req) => {
+    if (req.method === 'GET' && req.path === '/api/reconcile') {
+      return { json: { accounts: state.reconcile ?? [] } };
+    }
     if (req.method === 'GET' && req.path === '/api/sessions?waiting=1') {
       return { json: { waiting: state.waiting } };
     }
@@ -147,6 +151,26 @@ export function summary(overrides: Partial<SessionSummary> = {}): SessionSummary
     status: 'pending_review',
     stats: { totalFetched: 3, matched: 0, pendingMatches: 1, new: 2, skipped: 0 },
     waiting: { new: 2, pendingUpdates: 1 },
+    ...overrides,
+  };
+}
+
+/** One account of `GET /api/reconcile`, as the app answers it (only what the tool reads, plus
+ *  a row list the tool must never pass on). */
+export function reconcileAccount(overrides: Partial<ReconcileAccount> = {}): ReconcileAccount {
+  return {
+    ynabAccountId: 'aa000001-0000-4000-8000-000000000001',
+    ynabAccountName: 'Max - 7101 (A)',
+    provider: 'max',
+    state: 'matches',
+    differenceMilli: 0,
+    liveClearedMilli: -250_000,
+    lastReconciledAt: null,
+    check: {
+      checkedAt: '2026-06-01T09:30:00.000Z',
+      providerBalanceMilli: -250_000,
+      clearedInYnabNotAtSource: [],
+    },
     ...overrides,
   };
 }

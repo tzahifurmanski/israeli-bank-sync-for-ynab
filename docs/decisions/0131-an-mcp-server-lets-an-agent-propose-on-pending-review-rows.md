@@ -1,8 +1,9 @@
 # 131. An MCP server lets an agent propose on pending review rows
 
-- **Status:** Active
+- **Status:** Amended by [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)
 - **Date:** 2026-11-28
 - **Area:** Web app and review
+- **Since then:** The server has a fourth tool, `review_reconcile_status`, which reads each account's balance check from the app and returns states and balances, never rows ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)). It still proposes only.
 
 **Context.** YNA-192. The repository is about to be published, and one of its selling points is that an AI agent can do the tedious part of a review (name the payees, pick the categories, write the memos) while a person approves every row. The two MCP servers could not do that: the bank server only fetches, and the YNAB server's writers go straight to the budget and skip the review screen ([#123](0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md)). Nothing let an agent work inside a review session, and nothing in the row model could say that a value came from an agent.
 

@@ -324,6 +324,26 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/write-json-atomic.ts'
       ),
+      // The balance check (reconcile-check is PURE; its -io module reads the result files, server
+      // only) and the provider-balance map it imports.
+      [path.resolve(__dirname, '../src/sync/reconcile-check.js')]: path.resolve(
+        __dirname,
+        '../src/sync/reconcile-check.ts'
+      ),
+      [path.resolve(__dirname, '../src/sync/reconcile-check-io.js')]: path.resolve(
+        __dirname,
+        '../src/sync/reconcile-check-io.ts'
+      ),
+      // dashboard-view reads BALANCE_BASIS and SYNC_PROVIDERS (the check's refusal, mirrored on
+      // the dashboard); sync-providers imports nothing relative.
+      [path.resolve(__dirname, '../src/sync/sync-providers.js')]: path.resolve(
+        __dirname,
+        '../src/sync/sync-providers.ts'
+      ),
+      [path.resolve(__dirname, '../src/sync/provider-balance.js')]: path.resolve(
+        __dirname,
+        '../src/sync/provider-balance.ts'
+      ),
       // Demo mode (DECISIONS #129): the switch module, which the credential store, the YNAB
       // client, the project root and the root layout ask, the base-URL check it reuses, and the
       // network guard the boot hook installs. All server-only.

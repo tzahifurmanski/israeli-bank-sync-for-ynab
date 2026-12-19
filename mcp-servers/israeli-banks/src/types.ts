@@ -109,6 +109,8 @@ export interface ScrapedTransaction {
 export interface ScrapedAccount {
   accountNumber: string;
   balance?: number;
+  /** The balance's own "as of" instant (ISO); the library returns it at runtime. */
+  balanceDate?: string;
   txns: ScrapedTransaction[];
 }
 

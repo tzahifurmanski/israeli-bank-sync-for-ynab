@@ -40,6 +40,13 @@ export function mainCheckoutOf(dir: string): string | undefined {
   return at === -1 ? undefined : dir.slice(0, at);
 }
 
+/**
+ * Where a check job's reports go, inside the timings folder. A check is a sign-in like a sync's,
+ * so the retry guard reads it, but it is not a sync run: the baseline, `list` and `compare` read
+ * only the folder itself (`listRunFiles` never descends), so they never see it.
+ */
+export const CHECK_TIMINGS_SUBDIR = 'checks';
+
 /** How many run files the folder keeps (a run file is ~10–40 KB). */
 export const TIMINGS_KEEP = 100;
 export const BASELINE_FILE = 'baseline.json';
@@ -89,11 +96,22 @@ export async function loadLoginOutcomes(
   dir: string | undefined
 ): Promise<Map<string, SpanOutcome>> {
   if (!dir) return new Map();
+  // The sync runs and the check runs, merged by when each finished: a failed check sign-in is as
+  // recent a "last attempt" as a failed sync's.
+  const reports = [
+    ...(await readReports(dir)),
+    ...(await readReports(path.join(dir, CHECK_TIMINGS_SUBDIR))),
+  ].sort((a, b) => a.finishedAt - b.finishedAt);
+  return lastLoginOutcomes(reports);
+}
+
+/** Every readable report among the run files in `dir`; none for a folder it cannot list. */
+async function readReports(dir: string): Promise<SyncTimingReport[]> {
   let files: string[];
   try {
     files = await listRunFiles(dir);
   } catch {
-    return new Map();
+    return [];
   }
   const reports: SyncTimingReport[] = [];
   for (const name of files) {
@@ -104,7 +122,7 @@ export async function loadLoginOutcomes(
       // An unreadable run file is no history; the others still count.
     }
   }
-  return lastLoginOutcomes(reports);
+  return reports;
 }
 
 /** A run report, summarized now (it stores only its spans), or a baseline (a summary itself). */
@@ -127,7 +145,7 @@ export async function saveBaseline(dir: string, summary: TimingSummary): Promise
  * No `timingsDir` → nothing. A failed write is one diagnostic line, never a failed sync.
  */
 export async function recordRunTimings(
-  spec: Pick<JobSpec, 'jobId' | 'requestedAt' | 'timingsDir' | 'accounts'>,
+  spec: Pick<JobSpec, 'jobId' | 'requestedAt' | 'timingsDir' | 'accounts' | 'kind'>,
   timer: TimingRecorder,
   logDiag: (line: string) => void,
   save: (dir: string, report: SyncTimingReport) => Promise<string> = saveTimingReport
@@ -142,7 +160,10 @@ export async function recordRunTimings(
     finishedAt: timer.now(),
   });
   try {
-    const file = await save(spec.timingsDir, report);
+    // A check's report goes to its own subfolder, so no sync baseline or comparison reads it.
+    const dir =
+      spec.kind === 'check' ? path.join(spec.timingsDir, CHECK_TIMINGS_SUBDIR) : spec.timingsDir;
+    const file = await save(dir, report);
     logDiag(`[sync] timings → ${file}\n${formatSummary(summarizeReport(report))}`);
   } catch (err) {
     logDiag(`[sync] could not write the timing report: ${describeError(err)}`);

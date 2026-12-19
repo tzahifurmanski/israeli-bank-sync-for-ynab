@@ -113,7 +113,6 @@ jobs:
       # src/ci/ci-gates.test.ts fails when a server under mcp-servers/ is missing here.
       - name: Smoke — built MCP servers boot
         run: |
-          printf '' | timeout 20 node mcp-servers/ynab/dist/index.js
           printf '' | timeout 20 node mcp-servers/israeli-banks/dist/index.js
           printf '' | timeout 20 node mcp-servers/review/dist/index.js
 
@@ -204,7 +203,6 @@ jobs:
       # macOS has no `timeout`; perl's alarm survives the exec and ends a hung server.
       - name: Smoke — built MCP servers boot
         run: |
-          printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/ynab/dist/index.js
           printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/israeli-banks/dist/index.js
           printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/review/dist/index.js
 

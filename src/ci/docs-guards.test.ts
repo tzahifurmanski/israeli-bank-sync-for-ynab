@@ -165,7 +165,6 @@ const MAPPED_DIRS = [
   'scripts',
   'mcp-servers/israeli-banks/src',
   'mcp-servers/review/src',
-  'mcp-servers/ynab/src',
 ];
 
 /**

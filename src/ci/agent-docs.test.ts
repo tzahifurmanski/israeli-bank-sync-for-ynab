@@ -436,10 +436,7 @@ describe('the walkthrough (docs/agents.md)', () => {
   }
 
   it('names only tools the servers have, and every review tool', () => {
-    const known = new Set([
-      ...REVIEW_TOOLS.map((tool) => tool.name),
-      ...bankToolNames(),
-    ]);
+    const known = new Set([...REVIEW_TOOLS.map((tool) => tool.name), ...bankToolNames()]);
     expect(bankToolNames()).toHaveLength(2);
     expect(toolMentions().filter((name) => !known.has(name))).toEqual([]);
     const walkthrough = section(read(AGENTS_DOC), 'Walkthrough: the demo and the review agent');

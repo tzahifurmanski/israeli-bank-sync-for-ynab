@@ -46,10 +46,7 @@ const SCRIPT_VAULT = fromSource(
   'scripts/fetch-hapoalim.ts',
   /process\.env\.ISRAELI_BANKS_VAULT \?\? '([^']+)'/
 );
-const TOKEN_REF = fromSource(
-  'src/ynab/ynab-client.ts',
-  /accessTokenRef \?\? '(op:\/\/[^']+)'/
-);
+const TOKEN_REF = fromSource('src/ynab/ynab-client.ts', /accessTokenRef \?\? '(op:\/\/[^']+)'/);
 const APP_URL = fromSource(
   'mcp-servers/review/src/app-url.ts',
   /export const DEFAULT_APP_URL = '([^']+)'/

@@ -316,12 +316,3 @@ Optional. See [the MCP section](../ARCHITECTURE.md#13-the-optional-mcp-servers).
 | `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row), `review_reconcile_status` (states and balances, no rows) |
 
 `mcp-servers/review/src/test-support/fake-app.ts` is a real loopback HTTP server that records every request, plus JSON builders; `guards.test.ts` reads the source for any other route or request.
-
-### `mcp-servers/ynab/src/`
-
-| Module | What it does |
-|---|---|
-| `index.ts` | Standard-input bootstrap for the server |
-| `tools.ts` | Tool schemas and dispatch, and the allow-list of fields an update may set |
-
-The server's client is `src/ynab/ynab-client.ts`.

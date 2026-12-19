@@ -1,7 +1,7 @@
 # Agent quickstart
 
-How an AI agent, and the person running it, can pick this project up: the three optional MCP
-servers, how to register them, and one walkthrough you can run in a few minutes on invented
+How an AI agent, and the person running it, can pick this project up: the two optional MCP
+servers, YNAB's own server for the budget, how to register them, and one walkthrough you can run in a few minutes on invented
 data, with an agent proposing and a person approving.
 
 What exists today, and what does not:
@@ -21,17 +21,27 @@ Copy-paste configuration for Claude Code, Cursor, Codex CLI and VS Code is
 in Claude Code and in Claude Desktop, is [below](#limit-the-review-agents-tools). [llms.txt](../llms.txt) is a short map of
 the project, and [AGENTS.md](../AGENTS.md) the rules for an agent changing the code.
 
-## The three servers
+## The two servers, and YNAB's own
 
 | Server | Reports itself as | Tools | Needs |
 |---|---|---|---|
 | [`israeli-banks`](../mcp-servers/israeli-banks/README.md) | `israeli-bank-sync-banks` | `israeli_banks_list_providers`, `israeli_banks_fetch_transactions` | The 1Password CLI (`op`) signed in, one item per provider in `ISRAELI_BANKS_VAULT`, and the Chrome Puppeteer pins. Every fetch is a real bank sign-in |
-| [`ynab`](../mcp-servers/ynab/README.md) | `israeli-bank-sync-ynab` | six readers, and `ynab_create_transactions` and `ynab_update_transaction`, which write to the real budget with no review step | `op` signed in, and a YNAB token at `YNAB_TOKEN_REF`. The two writers are off unless `YNAB_MCP_ALLOW_WRITES=1` |
 | [`review`](../mcp-servers/review/README.md) | `israeli-bank-sync-review` | `review_list_sessions`, `review_get_rows`, `review_propose`, `review_reconcile_status` | Only the running app, at `YNAB_SYNC_APP_URL`. No credentials, no files, no bank, no YNAB |
 
-The key you register a server under (`review`, `ynab`, `israeli-banks` in the examples) is your
+The key you register a server under (`review` and `israeli-banks` in the examples) is your
 own choice; the client lists the tools under it. The reported name is what the server says in
 its MCP handshake.
+
+**For the budget itself, use YNAB's own MCP server**, `https://api.ynab.com/mcp`. YNAB runs it
+and supports it in Claude (Claude Code included), ChatGPT (Codex included) and Gemini; this
+project has no YNAB server of its own
+([decision 156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md)). Connect it
+with [YNAB's setup guide](https://support.ynab.com/en_us/mcp-S1wvNaXAMe), which signs you in to
+YNAB in the browser, with no token to store. You choose read-only or read and write when you
+connect: choose **read-only** for any agent that also has the review server, because its
+writers skip the review screen. Its rows carry formatted amounts and names, not the
+`import_id` or the ids the app matches on, which is enough to look rows up, not to reproduce
+a sync.
 
 ### Notes per client
 
@@ -40,13 +50,6 @@ its MCP handshake.
   server in the repository root: Claude Code's `.mcp.json` and VS Code (whose `cwd` the
   example sets to `${workspaceFolder}`). Cursor's example uses `${workspaceFolder}`; Codex and
   any user-level file need absolute paths.
-- **Read-only by default.** The YNAB server lists and runs its two writers only with
-  `YNAB_MCP_ALLOW_WRITES=1`, and `YNAB_MCP_READ_ONLY=1` keeps them off even then. Every example
-  also sets `YNAB_MCP_READ_ONLY=1`, because each one gives the agent the review server too. Only
-  the exact value `1` counts for either variable; `true`, `yes` and `0` count as unset. Both are
-  read when the server starts, so restart it after a change. To let an agent that does not read
-  review rows write to your budget, remove `YNAB_MCP_READ_ONLY` from its entry and set
-  `YNAB_MCP_ALLOW_WRITES=1`.
 - **Rebuild, then restart.** After `git pull`, run `npm run build` and restart the client's MCP
   connection. The review server refuses an app older than itself before anything is written:
   rebuild the app too (`npm run app -- --build`).
@@ -59,18 +62,17 @@ its MCP handshake.
 
 ### Configuration per client
 
-Claude Code's `.mcp.json` is also in the README's [For AI agents](../README.md#for-ai-agents) section, and is the file [`.mcp.json.example`](../.mcp.json.example). The other forms are here. Every entry leaves the YNAB server's writes off and locked, as the notes above say.
+Claude Code's `.mcp.json` is also in the README's [For AI agents](../README.md#for-ai-agents) section, and is the file [`.mcp.json.example`](../.mcp.json.example). The other forms are here. YNAB's own server is added by [its setup guide](https://support.ynab.com/en_us/mcp-S1wvNaXAMe), not here.
 
 #### Claude Code, from the command line
 
-The same three servers as the `.mcp.json` in the README's
+The same two servers as the `.mcp.json` in the README's
 [For AI agents](../README.md#for-ai-agents) section (the file [`.mcp.json.example`](../.mcp.json.example)),
 added with the CLI from the repository root. `--scope project` writes that `.mcp.json`; leave it out to keep them to yourself in this directory, or use `--scope user`
 with absolute paths to have them in every directory.
 
 ```bash
 claude mcp add --scope project israeli-banks -e ISRAELI_BANKS_VAULT=YNAB-Automation -- node mcp-servers/israeli-banks/dist/index.js
-claude mcp add --scope project ynab -e YNAB_TOKEN_REF=op://YNAB-Automation/ynab_api_token/password -e YNAB_MCP_READ_ONLY=1 -- node mcp-servers/ynab/dist/index.js
 claude mcp add --scope project review -e YNAB_SYNC_APP_URL=http://127.0.0.1:3141 -- node mcp-servers/review/dist/index.js
 claude mcp list    # each server's state: connected, failed, or pending your approval
 ```
@@ -88,15 +90,6 @@ claude mcp list    # each server's state: connected, failed, or pending your app
       "command": "node",
       "args": ["${workspaceFolder}/mcp-servers/israeli-banks/dist/index.js"],
       "env": { "ISRAELI_BANKS_VAULT": "YNAB-Automation" }
-    },
-    "ynab": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["${workspaceFolder}/mcp-servers/ynab/dist/index.js"],
-      "env": {
-        "YNAB_TOKEN_REF": "op://YNAB-Automation/ynab_api_token/password",
-        "YNAB_MCP_READ_ONLY": "1"
-      }
     },
     "review": {
       "type": "stdio",
@@ -120,14 +113,6 @@ args = ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/israeli-banks/dist/inde
 
 [mcp_servers.israeli-banks.env]
 ISRAELI_BANKS_VAULT = "YNAB-Automation"
-
-[mcp_servers.ynab]
-command = "node"
-args = ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/ynab/dist/index.js"]
-
-[mcp_servers.ynab.env]
-YNAB_TOKEN_REF = "op://YNAB-Automation/ynab_api_token/password"
-YNAB_MCP_READ_ONLY = "1"
 
 [mcp_servers.review]
 command = "node"
@@ -153,16 +138,6 @@ YNAB_SYNC_APP_URL = "http://127.0.0.1:3141"
       "args": ["mcp-servers/israeli-banks/dist/index.js"],
       "cwd": "${workspaceFolder}",
       "env": { "ISRAELI_BANKS_VAULT": "YNAB-Automation" }
-    },
-    "ynab": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["mcp-servers/ynab/dist/index.js"],
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "YNAB_TOKEN_REF": "op://YNAB-Automation/ynab_api_token/password",
-        "YNAB_MCP_READ_ONLY": "1"
-      }
     },
     "review": {
       "type": "stdio",
@@ -249,7 +224,7 @@ Cursor's file):
 `YNAB_SYNC_APP_URL` takes only `http://127.0.0.1:<port>` or `http://localhost:<port>`, with an
 explicit port and no path; anything else stops the server at start. Use the port the demo
 printed. Point it back at `http://127.0.0.1:3141` (or remove the variable) for the real app.
-Give this agent no YNAB server with writes on and no shell: the next section shows a session
+Give this agent no YNAB connection with write access and no shell: the next section shows a session
 limited to the review tools.
 
 ### 4. Let the agent propose
@@ -377,7 +352,7 @@ their same-origin checks stop web pages, not local programs. So an agent that ha
 your account, or any tool that runs commands or writes files there, can do what you can: call
 the approve and import routes, read the session files, or run `op`. The review server's
 propose-only design protects you only when the agent's tools are limited to it (and, if you add
-it, the read-only YNAB server). Both setups below are meant to do that; check it with the steps
+it, a read-only connection to YNAB's server). Both setups below are meant to do that; check it with the steps
 given.
 
 ### Claude Code
@@ -419,8 +394,8 @@ claude --no-chrome --strict-mcp-config --mcp-config review-agent.mcp.json --tool
   also lists there), turn it off in that panel, or quit and start again without it, before you
   ask the agent anything.
 - Use the demo's address while you try it, and `http://127.0.0.1:3141` for the real app. To let
-  the agent read your budget's history too, add the `ynab` entry from the Claude Desktop example
-  below, `YNAB_MCP_READ_ONLY` included.
+  the agent read your budget's history too, connect YNAB's own server read-only (see
+  [above](#the-two-servers-and-ynabs-own)); `/mcp` then lists it beside `review`.
 
 The flags, tool names and server names are from Claude Code's
 [CLI reference](https://code.claude.com/docs/en/cli-reference),
@@ -434,8 +409,10 @@ version is older.
 Open Claude Desktop's settings from the Claude menu (**Settings…**, not the settings inside the
 chat window), go to **Developer** and choose **Edit Config**. That opens
 `claude_desktop_config.json` (on macOS in `~/Library/Application Support/Claude/`). Add the
-review server and the read-only YNAB server, with absolute paths, as Claude Desktop's setup guide
-asks.
+review server, with an absolute path, as Claude Desktop's setup guide asks. To let the agent read
+your budget too, connect YNAB's own server read-only with
+[YNAB's setup guide](https://support.ynab.com/en_us/mcp-S1wvNaXAMe); it is a connector, not an
+entry in this file.
 
 ```json
 {
@@ -444,33 +421,25 @@ asks.
       "command": "node",
       "args": ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/review/dist/index.js"],
       "env": { "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141" }
-    },
-    "ynab": {
-      "command": "node",
-      "args": ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/ynab/dist/index.js"],
-      "env": {
-        "YNAB_TOKEN_REF": "op://YNAB-Automation/ynab_api_token/password",
-        "YNAB_MCP_READ_ONLY": "1"
-      }
     }
   }
 }
 ```
 
-Quit Claude Desktop completely and start it again; it reads the file only at start. The servers
-then appear among the chat's connectors. If one does not connect, its log
-(`~/Library/Logs/Claude/mcp-server-review.log`, and `mcp-server-ynab.log`) says why. If it says
-`node` or `op` was not found, put the full path that `which node` prints in `command`, and give
-the YNAB entry's `env` a `PATH` that includes the folder `which op` prints.
+Quit Claude Desktop completely and start it again; it reads the file only at start. The server
+then appears among the chat's connectors. If it does not connect, its log
+(`~/Library/Logs/Claude/mcp-server-review.log`) says why. If it says `node` was not found, put
+the full path that `which node` prints in `command`.
 
 In the chat you use for review work, turn off computer use (in Claude Desktop's settings), the
 browser extension (Claude in Chrome) and every connector or extension that can reach the web or
-this machine, and add no filesystem or shell server beside these two. Any of them can open the
-app's own page and click Approve and Import, or send the rows somewhere else. Before you ask the
-agent anything, check the chat's connectors: these two servers must be the only ones on.
+this machine, and add no filesystem or shell server beside the review server. Any of them can
+open the app's own page and click Approve and Import, or send the rows somewhere else. Before
+you ask the agent anything, check the chat's connectors: the review server, and YNAB's if you
+connected it read-only, must be the only ones on.
 
 The app must be running (`npm run app`, or the demo with its own address in
-`YNAB_SYNC_APP_URL`), and the YNAB server asks 1Password for the token on its first call.
+`YNAB_SYNC_APP_URL`).
 
 The setup steps are from the MCP project's guide to
 [connecting local servers to Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers).
@@ -493,8 +462,8 @@ reasons in [decision 131](decisions/0131-an-mcp-server-lets-an-agent-propose-on-
 - Bank descriptions and memos are text other people wrote (merchants, anyone who sends you
   money), and `review_get_rows` passes them to the agent as they are. Treat them as prompt
   injection. The review server limits what such text can make the agent do there, not what the
-  same agent can do with its other tools: do not give it the YNAB server with writes on, or a
-  shell or file access on this machine.
+  same agent can do with its other tools: do not give it a YNAB connection with write access, or
+  a shell or file access on this machine.
 - The app's routes accept any program on this machine. An agent with a shell under your account
   can do what you can, approve and import included; limit its tools as shown
   [above](#limit-the-review-agents-tools).
@@ -502,11 +471,11 @@ reasons in [decision 131](decisions/0131-an-mcp-server-lets-an-agent-propose-on-
   account after wrong credentials, or raise a bank's automation score; Isracard blocks by IP
   address for days. Its fetch is annotated as not read-only for that reason. Do not let an
   agent call it in a loop.
-- The YNAB writers skip the review screen. They are off unless the server's entry sets
-  `YNAB_MCP_ALLOW_WRITES=1`; set it only when you mean the agent to write to your budget, and
-  never for an agent that reads review rows.
-- MCP annotations (`readOnlyHint` and the rest) are hints a client may ignore. The YNAB
-  server's write switch and the app's own checks are what hold.
+- YNAB's own server writes to the budget with no review step when it is connected with read
+  and write access. Connect it read-only for any agent that reads review rows; YNAB then gives
+  that connection only its read tools.
+- MCP annotations (`readOnlyHint` and the rest) are hints a client may ignore. The access you
+  chose when connecting YNAB's server, and the app's own checks, are what hold.
 
 [SECURITY.md](../SECURITY.md) has the threat model, and [openapi.yaml](openapi.yaml) the app's
 routes for a client that calls them directly.

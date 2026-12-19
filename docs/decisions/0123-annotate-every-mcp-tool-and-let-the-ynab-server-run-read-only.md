@@ -1,9 +1,9 @@
 # 123. Annotate every MCP tool and let the YNAB server run read-only
 
-- **Status:** Amended by [#148](0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md)
+- **Status:** Amended by [#148](0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md), [#156](0156-agents-use-ynabs-own-mcp-server-for-the-budget.md)
 - **Date:** 2026-11-27
 - **Area:** Credentials and security
-- **Since then:** The YNAB server is read-only by default: its writers run only with `YNAB_MCP_ALLOW_WRITES=1`, and `YNAB_MCP_READ_ONLY=1` keeps them off even then. `israeli_banks_fetch_transactions` is annotated not read-only, because each call is a real sign-in ([#148](0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md)).
+- **Since then:** The YNAB server is read-only by default: its writers run only with `YNAB_MCP_ALLOW_WRITES=1`, and `YNAB_MCP_READ_ONLY=1` keeps them off even then. `israeli_banks_fetch_transactions` is annotated not read-only, because each call is a real sign-in ([#148](0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md)). The YNAB server, and with it the read-only switch, was later removed; the annotations still hold for the bank and review servers ([#156](0156-agents-use-ynabs-own-mcp-server-for-the-budget.md)).
 
 **Context.** YNA-191. The repository is meant to be easy for AI coding agents and AI clients to work with. The two optional MCP servers listed their tools with a name, a description and a schema, and nothing else, so a client could not tell a getter from a tool that writes to the budget, or that the bank fetch signs in to a real bank. The YNAB server's two writing tools bypass the app's review screen, and the only way to keep an agent from calling them was not to register the server.
 

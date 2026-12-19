@@ -145,6 +145,7 @@ interface SessionState {
    *
    * Resolves null when there is nothing to do (row gone, transfer, uncategorized, no
    * matches), so the caller can stay silent instead of toasting "applied to 0 rows".
+   * Two calls for one row never run at once: the second waits for the first (`afterEarlierRun`).
    */
   propagateCategoryToSiblings: (
     sessionId: string,
@@ -575,6 +576,72 @@ async function writeCategoryWithUndo<P extends { sessionId: string; rowId: strin
   };
 }
 
+/**
+ * The propagation from each source row still running, by its `gid`. A pick spreads once its
+ * PATCH saves and an Approve clicked right after spreads again once ITS PATCH saves, so on a slow
+ * round-trip two runs from one row overlapped: each re-checked its targets against live state and
+ * they split the siblings between them, two toasts each undoing half. A run from a row now waits
+ * for the one before it, takes its targets only then, and finds nothing left to fill (a fill that
+ * already holds the category is no work, `isFillTarget`): one toast, one Undo for every fill.
+ */
+const propagationRuns = new Map<string, Promise<void>>();
+
+function afterEarlierRun<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const result = (propagationRuns.get(key) ?? Promise.resolve()).then(run);
+  const done = result.then(
+    () => undefined,
+    () => undefined
+  );
+  propagationRuns.set(key, done);
+  void done.then(() => {
+    if (propagationRuns.get(key) === done) propagationRuns.delete(key);
+  });
+  return result;
+}
+
+/** `propagateCategoryToSiblings`, one run: its targets, written one by one with an Undo. */
+async function propagateFromRow(
+  get: StoreApi<SessionState>['getState'],
+  sessionId: string,
+  rowId: string
+): Promise<PropagationOutcome | null> {
+  // Which sessions are on screen? `activeSessions` is populated only by /review, and
+  // `fetchSession` clears it — so "the review holds this session" is a reliable test.
+  // Deliberately NOT narrowed by `accountFilter`: a hidden account must not be left with
+  // rows the visible ones already got, and the count we report stays truthful. Only the
+  // targets come from this snapshot; each write re-reads its row from the live store.
+  const { activeSession, activeSessions } = get();
+  const sessions = activeSessions.some((s) => s.id === sessionId)
+    ? activeSessions
+    : activeSession
+      ? [activeSession]
+      : [];
+  const owner = sessions.find((s) => s.id === sessionId);
+  if (!owner) return null;
+
+  const row = [...owner.newTransactions, ...owner.pendingUpdates].find((r) => r.rowId === rowId);
+  if (!row) return null;
+
+  const source = buildPropagationSource(sessionId, row, owner.categories);
+  if (!source) return null;
+
+  const targets = buildPropagationTargets(source, sessions);
+  if (targets.length === 0) return null;
+
+  // Each fill is re-decided against live state right before its write (`isFillTarget`, the
+  // same predicate that built `targets`): the pre-loop pass only vouches for the first one,
+  // and overwriting a category the user chose meanwhile would send the wrong one to YNAB.
+  const { applied, undo } = await writeCategoryWithUndo(get, targets, (live, _session, target) =>
+    isFillTarget(source, live, target.sessionId, target.categoryId)
+      ? propagationUpdate(source, target)
+      : null
+  );
+  // No toast for work that didn't happen (every target claimed meanwhile, or refused).
+  if (applied.length === 0) return null;
+
+  return { categoryName: source.categoryName, targets: applied, undo };
+}
+
 /** The bulk "Set category" over the picked rows: those `bulkCategoryFor` accepts take it. */
 async function setCategoryOnRows(
   get: StoreApi<SessionState>['getState'],
@@ -741,43 +808,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     return true;
   },
 
-  propagateCategoryToSiblings: async (sessionId, rowId) => {
-    // Which sessions are on screen? `activeSessions` is populated only by /review, and
-    // `fetchSession` clears it — so "the review holds this session" is a reliable test.
-    // Deliberately NOT narrowed by `accountFilter`: a hidden account must not be left with
-    // rows the visible ones already got, and the count we report stays truthful. Only the
-    // targets come from this snapshot; each write re-reads its row from the live store.
-    const { activeSession, activeSessions } = get();
-    const sessions = activeSessions.some((s) => s.id === sessionId)
-      ? activeSessions
-      : activeSession
-        ? [activeSession]
-        : [];
-    const owner = sessions.find((s) => s.id === sessionId);
-    if (!owner) return null;
-
-    const row = [...owner.newTransactions, ...owner.pendingUpdates].find((r) => r.rowId === rowId);
-    if (!row) return null;
-
-    const source = buildPropagationSource(sessionId, row, owner.categories);
-    if (!source) return null;
-
-    const targets = buildPropagationTargets(source, sessions);
-    if (targets.length === 0) return null;
-
-    // Each fill is re-decided against live state right before its write (`isFillTarget`, the
-    // same predicate that built `targets`): the pre-loop pass only vouches for the first one,
-    // and overwriting a category the user chose meanwhile would send the wrong one to YNAB.
-    const { applied, undo } = await writeCategoryWithUndo(get, targets, (live, _session, target) =>
-      isFillTarget(source, live, target.sessionId, target.categoryId)
-        ? propagationUpdate(source, target)
-        : null
-    );
-    // No toast for work that didn't happen (every target claimed meanwhile, or refused).
-    if (applied.length === 0) return null;
-
-    return { categoryName: source.categoryName, targets: applied, undo };
-  },
+  propagateCategoryToSiblings: (sessionId, rowId) =>
+    afterEarlierRun(toGid(sessionId, rowId), () => propagateFromRow(get, sessionId, rowId)),
 
   bulkSetCategorySelected: async (sessionId, categoryId, categoryName) => {
     const { activeSession, selectedRows } = get();

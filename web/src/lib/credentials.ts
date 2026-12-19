@@ -3,7 +3,7 @@
  * ONE `op read` the app does at startup.
  *
  * SERVER-ONLY. This module (transitively) pulls in `node:child_process` via
- * `@credentials/credential-store` and `@credentials/op-note` — it must never be
+ * `@credentials/credential-store` and `@credentials/op-token-item` — it must never be
  * imported by a client component. `credentials-gate.tsx` talks to it only through
  * the `/api/credentials/*` routes; it does NOT import this module directly.
  *
@@ -18,10 +18,21 @@
  * vs `instrumentation.ts`), so a plain module-level variable would NOT be shared
  * across them — see the identical rationale + pattern in `web/src/lib/sync-jobs.ts`.
  * A globalThis singleton survives that.
+ *
+ * The app never writes the credentials note (DECISIONS #159): it reads it, and lays the token
+ * item (`<item>-tokens`, `@credentials/op-token-item`) over its OneZero logins. The one thing the
+ * app saves, a OneZero sign-in's token and phone, goes to that item alone.
  */
 
 import { loadCredentialBundle, collectSecretValues } from '@credentials/credential-store';
-import { writeNote } from '@credentials/op-note';
+import {
+  emptyTokenItem,
+  isTokenItemOneZeroField,
+  readTokenItem,
+  TOKEN_ITEM_ONEZERO_FIELDS,
+  writeTokenItem,
+  type TokenItemContent,
+} from '@credentials/op-token-item';
 import {
   CredentialBundleParseError,
   CredentialReadError,
@@ -39,11 +50,16 @@ export type CredentialErrorKind = 'read' | 'parse' | 'unknown';
 interface CredentialState {
   status: CredentialStatusValue;
   bundle?: CredentialBundle;
+  /**
+   * The token item's content as last read or saved (DECISIONS #159). Absent when the note has no
+   * OneZero login, or before the first save when the item does not exist yet.
+   */
+  tokens?: TokenItemContent;
   errorMessage?: string;
   errorKind?: CredentialErrorKind;
-  /** True when an in-memory edit (`updateBankField`) hasn't made it back to the 1Password note. */
+  /** True when an in-memory edit (`updateBankField`) hasn't made it back to the token item. */
   dirty?: boolean;
-  /** Redacted message from the most recent failed `writeNote` retry, while `dirty`. */
+  /** Redacted message from the most recent failed token-item write, while `dirty`. */
   pendingPersistError?: string;
 }
 
@@ -86,7 +102,7 @@ export function __resetCredentialStateForTests(): void {
 /**
  * TEST-ONLY escape hatch: when the env var `YNAB_SYNC_FAKE_CREDENTIALS` is set
  * to `'1'`, `loadCredentials()` (and the write paths below) short-circuit —
- * no `op` invocation, no `loadCredentialBundle`/`writeNote` call at all — so
+ * no `op` invocation, no `loadCredentialBundle`/`readTokenItem`/`writeTokenItem` call at all — so
  * the app boots to a `'ready'` state without 1Password installed or unlocked.
  * This exists so the Playwright e2e suite can run hermetically; it must never
  * change behavior when the var is unset. Demo mode (`isDemoMode()`, DECISIONS #129) takes
@@ -146,6 +162,35 @@ export function loadCredentials(): Promise<LoadResult> {
   return inFlight;
 }
 
+/** Whether a bundle entry is a OneZero login, the only kind the token item holds. */
+function isOneZero(entry: { provider: string }): boolean {
+  return entry.provider === 'oneZero';
+}
+
+/**
+ * The note, then the token item laid over its OneZero logins (DECISIONS #159). The token item is
+ * read only when the note has a OneZero login, so a setup without one runs one `op` call as
+ * before. A missing item is "nothing saved yet": the note's own `otpLongTermToken` and `phone`
+ * (an install from before the item existed) stay as they are. An entry for a login the note no
+ * longer has is kept in the item and ignored.
+ */
+function loadBundleWithTokens(): { bundle: CredentialBundle; tokens: TokenItemContent | null } {
+  const bundle = loadCredentialBundle();
+  if (!Object.values(bundle.banks).some(isOneZero)) return { bundle, tokens: null };
+  const tokens = readTokenItem();
+  if (tokens) {
+    for (const [itemName, saved] of Object.entries(tokens.oneZero)) {
+      const entry = bundle.banks[itemName];
+      if (!entry || !isOneZero(entry)) continue;
+      for (const field of TOKEN_ITEM_ONEZERO_FIELDS) {
+        const value = saved[field];
+        if (value !== undefined) entry.fields[field] = value;
+      }
+    }
+  }
+  return { bundle, tokens };
+}
+
 /**
  * Never throws — every failure is captured into the state's `status`/`errorKind`/
  * `errorMessage` and reflected in the returned object instead. Safe to call
@@ -154,11 +199,11 @@ export function loadCredentials(): Promise<LoadResult> {
  * reflects the note's actual current content, so any prior "in-memory edit not
  * yet persisted" is moot).
  *
- * DIRTY GUARD: if a previous in-memory edit is still `dirty` (its write-back to
- * the note failed), reloading would silently DISCARD that edit and restore the
- * note's OLD value — and that old value isn't just stale, it can be actively
+ * DIRTY GUARD: if a previous in-memory edit is still `dirty` (its write to the
+ * token item failed), reloading would silently DISCARD that edit and restore the
+ * OLD value from 1Password — and that old value isn't just stale, it can be actively
  * wrong: e.g. a rotated OneZero long-term OTP token may already have
- * invalidated the note's previous value server-side, so reloading it back in
+ * invalidated the previous value server-side, so reloading it back in
  * would restore a dead token. So a dirty call first retries
  * `persistPendingChanges()` — if that succeeds, there is nothing left to lose
  * and the reload proceeds normally below. If the retry ALSO fails, the reload
@@ -185,6 +230,7 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
   if (isFakeCredentialsMode()) {
     state.status = 'ready';
     state.bundle = makeFakeBundle();
+    delete state.tokens;
     delete state.errorMessage;
     delete state.errorKind;
     delete state.dirty;
@@ -212,8 +258,10 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
   delete state.pendingPersistError;
 
   try {
-    const bundle = await Promise.resolve().then(() => loadCredentialBundle());
+    const { bundle, tokens } = await Promise.resolve().then(loadBundleWithTokens);
     state.bundle = bundle;
+    if (tokens) state.tokens = tokens;
+    else delete state.tokens;
     state.status = 'ready';
     delete state.errorMessage;
     delete state.errorKind;
@@ -225,6 +273,7 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
   } catch (error) {
     state.status = 'error';
     delete state.bundle;
+    delete state.tokens;
     if (error instanceof CredentialReadError) {
       state.errorKind = 'read';
       state.errorMessage = redact(error.message);
@@ -301,21 +350,20 @@ export function getBankCredentialsMap(): Record<string, Record<string, string>> 
 }
 
 /**
- * Update one field of one bank credential item in the in-memory bundle, then try
- * to persist the whole bundle back to the 1Password note.
+ * Save one field of a OneZero login: its long-lived token (`otpLongTermToken`) or its phone, the
+ * only values the app obtains itself (DECISIONS #159). Updates the in-memory bundle, then writes
+ * the token item (`<item>-tokens`). It never writes the credentials note, so no save rewrites a
+ * bank password.
  *
- * Throws {@link CredentialsNotLoadedError} unless ready. Throws a plain `Error`
- * naming `itemName` if no such bank item exists in the bundle.
+ * Throws {@link CredentialsNotLoadedError} unless ready. Throws a plain `Error` for an unknown
+ * item, an item that is not a OneZero login, or any other field.
  *
- * The in-memory update (+ bumping `updatedAt`) happens unconditionally, BEFORE the
- * `writeNote` attempt, so it survives a persist failure — the caller sees the new
- * value on any subsequent `getBankCredentialsMap()` call regardless of whether the
- * write-back succeeded. On `writeNote` success, `dirty`/`pendingPersistError` are
- * cleared. On failure, `dirty` is set and `pendingPersistError` carries the
- * (redacted here as well as by `writeNote`'s own construction — `execFileSync`'s message
- * carries captured `op` stderr, which can echo a field value)
- * error message, and `{ persisted: false, error }` is returned so the caller can
- * surface it.
+ * The in-memory update happens before the write, so it survives a failed write: the caller sees
+ * the new value on any later `getBankCredentialsMap()` call. On success `dirty` and
+ * `pendingPersistError` are cleared. On failure `dirty` is set, `pendingPersistError` carries
+ * the redacted message (an `execFileSync` message carries `op`'s stderr), and
+ * `{ persisted: false, error }` is returned. Each write sends the whole token item, so the last
+ * write's result is what 1Password holds.
  */
 export function updateBankField(
   itemName: string,
@@ -329,23 +377,43 @@ export function updateBankField(
   if (!entry) {
     throw new Error(`updateBankField: unknown bank credential item "${itemName}"`);
   }
+  if (!isOneZero(entry) || !isTokenItemOneZeroField(field)) {
+    throw new Error(
+      `updateBankField: the app saves only a OneZero login's ${TOKEN_ITEM_ONEZERO_FIELDS.join(
+        ' or '
+      )}; "${itemName}" field "${field}" is not one`
+    );
+  }
 
   entry.fields[field] = value;
   // A rotated value (a refreshed OneZero token) must be scrubbed from logs from now on, not
   // only after the next full load or the next sync registers a job's subset.
   if (!isFakeCredentialsMode()) registerSecretValues([value]);
-  bundle.updatedAt = new Date().toISOString();
 
-  // TEST-ONLY: never call the real (op-backed) writeNote in fake-credentials
-  // mode — report success as if persisted, keeping this path fully hermetic.
+  const now = new Date();
+  const tokens = state.tokens ?? emptyTokenItem(now);
+  tokens.oneZero[itemName] = { ...tokens.oneZero[itemName], [field]: value };
+  tokens.updatedAt = now.toISOString();
+  state.tokens = tokens;
+
+  // TEST-ONLY: never call the real (op-backed) write in fake-credentials mode — report
+  // success as if persisted, keeping this path fully hermetic.
   if (isFakeCredentialsMode()) {
     delete state.dirty;
     delete state.pendingPersistError;
     return { persisted: true };
   }
 
+  return writeTokens(state, tokens);
+}
+
+/** One token-item write; records the outcome on `state`. Never throws. */
+function writeTokens(
+  state: CredentialState,
+  tokens: TokenItemContent
+): { persisted: boolean; error?: string } {
   try {
-    writeNote(bundle);
+    writeTokenItem(tokens);
     delete state.dirty;
     delete state.pendingPersistError;
     return { persisted: true };
@@ -358,11 +426,10 @@ export function updateBankField(
 }
 
 /**
- * Retry `writeNote` for the in-memory bundle when a previous write-back is
- * still pending (`dirty === true`). A no-op (`{ persisted: true }`) when there is
- * nothing pending. Never throws — if credentials aren't ready (shouldn't happen
- * given `dirty` is only ever set from `updateBankField`, which requires ready),
- * it reports `{ persisted: false, error }` instead of throwing.
+ * Retry the token-item write when a previous one is still pending (`dirty === true`). A no-op
+ * (`{ persisted: true }`) when there is nothing pending. Never throws — if credentials aren't
+ * ready (shouldn't happen given `dirty` is only ever set from `updateBankField`, which requires
+ * ready), it reports `{ persisted: false, error }` instead. Never writes the credentials note.
  */
 export function persistPendingChanges(): { persisted: boolean; error?: string } {
   const state = getState();
@@ -370,25 +437,14 @@ export function persistPendingChanges(): { persisted: boolean; error?: string } 
     return { persisted: true };
   }
   // TEST-ONLY: shouldn't happen (updateBankField never sets dirty under
-  // fake-credentials mode), but guard anyway so a retry can never reach the
-  // real (op-backed) writeNote.
+  // fake-credentials mode), but guard anyway so a retry can never reach the real `op`.
   if (isFakeCredentialsMode()) {
     delete state.dirty;
     delete state.pendingPersistError;
     return { persisted: true };
   }
-  if (state.status !== 'ready' || !state.bundle) {
+  if (state.status !== 'ready' || !state.bundle || !state.tokens) {
     return { persisted: false, error: 'credentials not loaded' };
   }
-
-  try {
-    writeNote(state.bundle);
-    delete state.dirty;
-    delete state.pendingPersistError;
-    return { persisted: true };
-  } catch (error) {
-    const message = describeError(error);
-    state.pendingPersistError = message;
-    return { persisted: false, error: message };
-  }
+  return writeTokens(state, state.tokens);
 }

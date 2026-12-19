@@ -1,11 +1,11 @@
 # 94. Store and reuse OneZero's long-lived idToken, not the single-use OTP token
 
-- **Status:** Amended by [#100](0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md)
+- **Status:** Amended by [#100](0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md), [#159](0159-keep-onezero-s-token-in-its-own-1password-item.md)
 - **Date:** 2026-11-14
 - **Area:** Providers and patches
 - **Supersedes:** [#66](0066-treat-a-onezero-token-as-single-use-one-window-and-a-freshness-gate.md)
 - **Amends:** [#87](0087-present-onezero-s-rotated-certificate-android-tls-fingerprint-and-user-agent.md)
-- **Since then:** The open question below was answered on 2026-11-15: a sign-in on the OneZero phone app revokes the `idToken` (`ErrorIdTokenRevoke`), because OneZero keeps one phone sign-in per account. [#100](0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md) accepts that and says so in the app.
+- **Since then:** The open question below was answered on 2026-11-15: a sign-in on the OneZero phone app revokes the `idToken` (`ErrorIdTokenRevoke`), because OneZero keeps one phone sign-in per account. [#100](0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md) accepts that and says so in the app. [#159](0159-keep-onezero-s-token-in-its-own-1password-item.md) stores the `idToken` in its own 1Password item, `<item>-tokens`, instead of rebuilding the credentials note.
 
 **Context.** Since 2026-10-01 every OneZero sync needed a phone call ([#66](0066-treat-a-onezero-token-as-single-use-one-window-and-a-freshness-gate.md)): Sync, Refresh token, Sync again. #66 measured the cause correctly. The token the refresh stored, the `otpToken` that `/otp/verify` returns, is spent by its first `/getIdToken`. But the same flow returns a second token. Upstream PRs #1177 and #1209 (head `5af6496`) report that `/getIdToken` answers with an `idToken` JWT whose payload says `tokenType: 'idToken'`, that it is valid for about ten years, and that the OneZero Android app keeps it and calls `/sessions/token` with it on every launch, never repeating the code. #87 left that half of #1209 for a separate change. We had been storing the wrong one of the two tokens.
 

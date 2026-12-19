@@ -3,13 +3,24 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   loadCredentialBundle: vi.fn(),
+  readTokenItem: vi.fn(),
+  writeTokenItem: vi.fn(),
   writeNote: vi.fn(),
 }));
 vi.mock('@credentials/credential-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/credential-store')>()),
   loadCredentialBundle: mocks.loadCredentialBundle,
 }));
-vi.mock('@credentials/op-note', () => ({ writeNote: mocks.writeNote }));
+vi.mock('@credentials/op-note', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@credentials/op-note')>()),
+  writeNote: mocks.writeNote,
+}));
+// The app's one write is the token item (DECISIONS #159); the note mock only proves it is unused.
+vi.mock('@credentials/op-token-item', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@credentials/op-token-item')>()),
+  readTokenItem: mocks.readTokenItem,
+  writeTokenItem: mocks.writeTokenItem,
+}));
 
 import {
   loadCredentials,
@@ -28,9 +39,9 @@ function loadBundleWithSentinel() {
     updatedAt: '2026-01-01T00:00:00.000Z',
     ynab: { accessToken: 'a' },
     banks: {
-      BankHapoalim: {
-        provider: 'hapoalim',
-        fields: { userCode: 'u', password: 'OLD_SENTINEL_PW' },
+      'OneZero-Alex': {
+        provider: 'oneZero',
+        fields: { email: 'e', password: 'p', otpLongTermToken: 'OLD_SENTINEL_TOKEN' },
       },
     },
   });
@@ -40,6 +51,8 @@ function loadBundleWithSentinel() {
 beforeEach(() => {
   __resetCredentialStateForTests();
   mocks.loadCredentialBundle.mockReset();
+  mocks.readTokenItem.mockReset().mockReturnValue(null);
+  mocks.writeTokenItem.mockReset();
   mocks.writeNote.mockReset();
 });
 
@@ -52,25 +65,27 @@ describe('POST /api/credentials/persist', () => {
 
   it('retries a failed write-back and reports success, never leaking the field value', async () => {
     await loadBundleWithSentinel();
-    mocks.writeNote.mockImplementationOnce(() => {
+    mocks.writeTokenItem.mockImplementationOnce(() => {
       throw new Error('op locked');
     });
-    updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PW');
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
 
-    mocks.writeNote.mockImplementationOnce(() => undefined);
+    mocks.writeTokenItem.mockImplementationOnce(() => undefined);
     const res = POST(req());
     const body = await res.json();
 
     expect(body).toEqual({ persisted: true });
     expect(JSON.stringify(body)).not.toContain('SENTINEL');
+    expect(mocks.writeTokenItem).toHaveBeenCalledTimes(2);
+    expect(mocks.writeNote).not.toHaveBeenCalled();
   });
 
   it('reports failure (message only, never the field value) when the retry still fails', async () => {
     await loadBundleWithSentinel();
-    mocks.writeNote.mockImplementation(() => {
+    mocks.writeTokenItem.mockImplementation(() => {
       throw new Error('still locked');
     });
-    updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PW_2');
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN_2');
 
     const res = POST(req());
     const body = await res.json();

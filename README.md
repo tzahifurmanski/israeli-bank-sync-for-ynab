@@ -436,6 +436,7 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 - The server listens on `127.0.0.1` only, checks every request's `Host` header, and refuses
   requests from other sites (a link that only opens a page is let through).
 - Credentials live in one 1Password note that the app reads once at start and keeps in memory.
+  The app never writes that note: the OneZero token it gets for itself goes to a separate item.
   No route returns one, the sync worker gets them on standard input, and logs are redacted.
 - Nothing the app sends reaches YNAB until you approve it on the review screen. If you connect
   YNAB's own MCP server to an agent with read and write access, its tools skip that screen:
@@ -458,7 +459,7 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 | A blocking credentials screen at start | The 1Password prompt was missed or 1Password is locked. Unlock it and click **Unlock 1Password & Retry**; no restart needed. |
 | "config/accounts.json cannot be used", a sync showing **Configuration error**, or a file listed as **Invalid** | A file in `config/` is not valid JSON, breaks its schema, or names no or the wrong `providerAccountNumber`. The message names the file, the line or path, and what to change, and never shows your values. A rules file listed as **Not present** only means no rules. |
 | OneZero fails with "OneZero client certificate is not set up: …" | The certificate file is missing or unusable; the message names the problem and the path it expected. Nothing was sent to OneZero. See [OneZero client certificate](docs/reference/setup-and-integrations.md#onezero-client-certificate). |
-| OneZero fails with a **Refresh token** button | OneZero no longer accepts the saved token. Click it: a phone call reads you a code, and the new token is saved to the 1Password note. It signs the OneZero phone app out. |
+| OneZero fails with a **Refresh token** button | OneZero no longer accepts the saved token. Click it: a phone call reads you a code, and the new token is saved to its own 1Password item, `YNAB-Sync-Credentials-tokens`. It signs the OneZero phone app out. |
 | Isracard fails with HTTP 429 "Block Automation" | Isracard's block is by IP address and lasts days; waiting is the only fix. Keep lookbacks short and syncs far apart. |
 | The app was restarted during a sync | A running sync's progress lives in memory. Sync again: matching makes it safe. |
 | A sync failed and you want to know why | Read `data/logs/ynab-sync.log`: each line has a time, `server` or `worker`, and the sync's job id. Older lines are in `ynab-sync.log.1` to `.4`. |

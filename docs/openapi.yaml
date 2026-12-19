@@ -133,15 +133,16 @@ paths:
     post:
       operationId: persistCredentials
       tags: [Credentials]
-      summary: Retry a failed write to the credentials note
+      summary: Retry a failed save of the OneZero token
       description: >-
-        Writes the in-memory credentials back to the 1Password note after an earlier write
-        failed (`dirty: true` in the status). With nothing pending it does nothing and answers
+        Writes the in-memory OneZero token and phone to their own 1Password item
+        (`<item>-tokens`) after an earlier write failed (`dirty: true` in the status). It never
+        writes the credentials note. With nothing pending it does nothing and answers
         `persisted: true`. Takes no body. A failed write is not an HTTP error: it is
         `persisted: false` with a redacted `error`.
       responses:
         '200':
-          description: Whether the note now holds the in-memory credentials.
+          description: Whether the token item now holds the in-memory OneZero token and phone.
           content:
             application/json:
               schema:
@@ -1043,7 +1044,8 @@ paths:
       tags: [OneZero]
       summary: Check the code and save the new token
       description: |
-        Checks the code against the pending request, then saves a new OneZero token in the
+        Checks the code against the pending request, then saves a new OneZero token (and a
+        phone typed into the dialog) to their own 1Password item, `<item>-tokens`, never to the
         credentials note. The token is never in the response.
 
         - When the note holds the OneZero email and password, the single-use token the code

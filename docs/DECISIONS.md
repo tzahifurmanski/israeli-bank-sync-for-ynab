@@ -70,6 +70,7 @@ describes.
 | [140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) | The launcher says when the running app or install lags the checkout | 2026-11-29 | Active |
 | [141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) | Packages, MCP servers and schema ids carry the product name | 2026-11-29 | Active |
 | [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Active |
+| [158](decisions/0158-show-ynab-s-third-party-notice-once-before-any-ynab-call.md) | Show YNAB's third-party notice once, before any YNAB call | 2026-12-19 | Active |
 
 ### Sync and matching
 
@@ -126,14 +127,14 @@ describes.
 | [63](decisions/0063-run-op-with-an-argument-list-only-and-never-print-a-secret.md) | Run `op` with an argument list only, and never print a secret | 2026-09-02 | Amended by [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [68](decisions/0068-bind-to-loopback-and-check-the-host-header-on-every-request.md) | Bind to loopback and check the Host header on every request | 2026-10-05 | Amended by [#74](decisions/0074-tighten-the-origin-fallback-do-not-cache-api-responses.md), [#117](decisions/0117-move-to-next-js-16-on-webpack-the-request-guard-becomes-a-proxy.md) |
 | [74](decisions/0074-tighten-the-origin-fallback-do-not-cache-api-responses.md) | Tighten the Origin fallback; do not cache API responses; record the guard's limits | 2026-10-06 | Active |
-| [89](decisions/0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md) | Keep the app-captured OneZero phone when the note is rebuilt | 2026-11-14 | Amended by [#151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md), [#158](decisions/0158-keep-onezero-s-token-in-its-own-1password-item.md) |
+| [89](decisions/0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md) | Keep the app-captured OneZero phone when the note is rebuilt | 2026-11-14 | Amended by [#151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md), [#159](decisions/0159-keep-onezero-s-token-in-its-own-1password-item.md) |
 | [123](decisions/0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md) | Annotate every MCP tool and let the YNAB server run read-only | 2026-11-27 | Amended by [#148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md), [#156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) |
 | [125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md) | Log to a redacted rotating file, prune finished sessions, version session files | 2026-11-27 | Amended by [#129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md) |
-| [130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) | Bound op, save the note crash-safely, allow-list worker variables, flag readable keys | 2026-11-28 | Amended by [#158](decisions/0158-keep-onezero-s-token-in-its-own-1password-item.md) |
+| [130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) | Bound op, save the note crash-safely, allow-list worker variables, flag readable keys | 2026-11-28 | Amended by [#159](decisions/0159-keep-onezero-s-token-in-its-own-1password-item.md) |
 | [148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md) | The YNAB MCP server is read-only by default; writes are opt-in | 2026-11-29 | Superseded by [#156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) |
 | [151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) | A rebuilt note keeps the OneZero idToken the app saved | 2026-12-15 | Active |
 | [156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) | Agents use YNAB's own MCP server for the budget | 2026-12-19 | Active |
-| [158](decisions/0158-keep-onezero-s-token-in-its-own-1password-item.md) | Keep OneZero's token in its own 1Password item | 2026-12-19 | Active |
+| [159](decisions/0159-keep-onezero-s-token-in-its-own-1password-item.md) | Keep OneZero's token in its own 1Password item | 2026-12-19 | Active |
 
 ### Web app and review
 
@@ -202,7 +203,7 @@ describes.
 | [79](decisions/0079-wait-out-a-cloudflare-challenge-and-run-isracard-in-a-visible-browser.md) | Wait out a Cloudflare challenge, and run Isracard in a visible browser | 2026-10-16 | Active |
 | [87](decisions/0087-present-onezero-s-rotated-certificate-android-tls-fingerprint-and-user-agent.md) | Present OneZero's rotated certificate, Android TLS fingerprint and User-Agent | 2026-11-14 | Amended by [#94](decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md), [#119](decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md) |
 | [93](decisions/0093-a-changed-patch-invalidates-the-web-build-cache.md) | A changed patch invalidates the web build cache | 2026-11-14 | Amended by [#140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) |
-| [94](decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md) | Store and reuse OneZero's long-lived idToken, not the single-use OTP token | 2026-11-14 | Amended by [#100](decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md), [#158](decisions/0158-keep-onezero-s-token-in-its-own-1password-item.md) |
+| [94](decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md) | Store and reuse OneZero's long-lived idToken, not the single-use OTP token | 2026-11-14 | Amended by [#100](decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md), [#159](decisions/0159-keep-onezero-s-token-in-its-own-1password-item.md) |
 | [96](decisions/0096-retry-a-rejected-cal-sign-in-once-when-its-last-sign-in-succeeded.md) | Retry a rejected Cal sign-in once when its last sign-in succeeded | 2026-11-15 | Amended by [#106](decisions/0106-retry-a-cal-dashboard-that-never-loaded-and-say-so.md) |
 | [97](decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md) | Move the scraper to 6.13.0 and skip Isracard/Amex card balances | 2026-11-15 | Active |
 | [100](decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md) | Accept OneZero's one phone sign-in per account, and say so | 2026-11-15 | Active |

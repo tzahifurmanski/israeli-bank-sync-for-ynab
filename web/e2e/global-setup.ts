@@ -2,6 +2,7 @@ import type { FullConfig } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { clearAccounts, createE2eRoot, seedAccounts } from './e2e-root';
 import { assertDemoServer, assertFakeCredentials, assertReadsE2eRoot } from './own-server-guard';
+import { acknowledgeYnabNotice } from './ynab-acknowledgement';
 
 /** The project whose server is the demo (`npm run demo`), checked as one (DECISIONS #129). */
 export const DEMO_PROJECT = 'chromium-demo';
@@ -14,6 +15,9 @@ export const DEMO_PROJECT = 'chromium-demo';
  *      (web/e2e/own-server-guard.ts) — read-only GETs only.
  *   3. Refuse to go on if the demo project's base URL is not a demo server: it runs on a root of
  *      its own that the demo launcher made, so it is checked as a demo, not against the e2e root.
+ *   4. Acknowledge YNAB's third-party notice through the app's own route (DECISIONS #158), as a
+ *      person does once on a real machine, so the specs meet the app and not the notice. The
+ *      demo needs none: it never shows the notice.
  *
  * `reuseExistingServer: !CI` means a live app on :3141 would otherwise be driven by the specs.
  */
@@ -49,4 +53,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   } finally {
     await clearAccounts();
   }
+
+  // Only now: every base URL has proved it is this suite's own server on this suite's root.
+  for (const baseURL of baseURLs) await acknowledgeYnabNotice(baseURL);
 }

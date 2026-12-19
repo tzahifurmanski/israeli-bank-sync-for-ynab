@@ -680,6 +680,8 @@ has both. [68][d68]
 | GET | `/api/credentials/status` | Credential status and item names, never a value; the build it runs | nothing |
 | POST | `/api/credentials/reload` | Reads the credentials note again | memory |
 | POST | `/api/credentials/persist` | Retries a failed write to the note | 1Password |
+| GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
+| POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |
@@ -806,7 +808,7 @@ they stop:
 **Credentials**
 - One 1Password note holds everything. The server reads it once at boot. [55][d55] [2][d2]
 - The app never writes that note. Its one write is the OneZero token and phone, to a second
-  item, `<item>-tokens`, laid over the note at boot. [158][d158]
+  item, `<item>-tokens`, laid over the note at boot. [159][d159]
 - No route returns a credential value. The status route returns names only.
 - The worker receives the credentials it needs on standard input, never as arguments or
   environment, and never calls `op`. Its environment is an allow-list (`src/sync/worker-env.ts`),
@@ -1084,7 +1086,7 @@ account.
 [d131]: decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md
 [d155]: decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md
 [d157]: decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md
-[d158]: decisions/0158-keep-onezero-s-token-in-its-own-1password-item.md
+[d159]: decisions/0159-keep-onezero-s-token-in-its-own-1password-item.md
 [d132]: decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md
 [d133]: decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md
 [d134]: decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md

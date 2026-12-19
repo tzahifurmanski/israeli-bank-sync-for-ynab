@@ -39,6 +39,8 @@ export const DATA_DIR = path.join(E2E_ROOT, 'data');
 export const SESSIONS_DIR = path.join(DATA_DIR, 'sessions');
 export const ACCOUNTS_FILE = path.join(CONFIG_DIR, 'accounts.json');
 export const DECISIONS_FILE = path.join(DATA_DIR, 'sync-decisions.json');
+/** YNAB's third-party notice, acknowledged (DECISIONS #158; `web/src/lib/ynab-acknowledgement.ts`). */
+export const ACKNOWLEDGEMENT_FILE = path.join(DATA_DIR, 'ynab-acknowledgement.json');
 
 /**
  * Where the demo project's launcher (`scripts/demo.ts --root-parent`, DECISIONS #129) creates
@@ -80,6 +82,21 @@ export function ensureE2eRoot(): void {
 export async function createE2eRoot(): Promise<void> {
   await rm(E2E_ROOT, { recursive: true, force: true });
   ensureE2eRoot();
+}
+
+/** Remove the record of YNAB's notice being acknowledged, so the app asks again. */
+export async function clearYnabAcknowledgement(): Promise<void> {
+  await rm(ACKNOWLEDGEMENT_FILE, { force: true });
+}
+
+/** Whether the record of YNAB's notice being acknowledged exists under the e2e root. */
+export async function ynabAcknowledgementExists(): Promise<boolean> {
+  try {
+    await readFile(ACKNOWLEDGEMENT_FILE, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Write `config/accounts.json` under the e2e root. */

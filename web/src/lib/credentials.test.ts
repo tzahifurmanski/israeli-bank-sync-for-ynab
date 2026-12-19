@@ -10,7 +10,7 @@ import {
 } from '@credentials/types';
 
 // Mock the I/O boundaries `lib/credentials.ts` talks to — `loadCredentialBundle` (the note's
-// `op read`), `readTokenItem` and `writeTokenItem` (the token item, DECISIONS #158) — so these
+// `op read`), `readTokenItem` and `writeTokenItem` (the token item, DECISIONS #159) — so these
 // tests exercise the REAL in-memory state machine (globalThis-backed) without touching
 // 1Password. `writeNote` is mocked too, only so a test can prove the app never calls it.
 const mocks = vi.hoisted(() => ({
@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   readTokenItem: vi.fn(),
   writeTokenItem: vi.fn(),
   writeNote: vi.fn(),
+  requireYnabAcknowledged: vi.fn(),
 }));
 
 vi.mock('@credentials/credential-store', async (importOriginal) => ({
@@ -33,8 +34,14 @@ vi.mock('@credentials/op-token-item', async (importOriginal) => ({
   readTokenItem: mocks.readTokenItem,
   writeTokenItem: mocks.writeTokenItem,
 }));
+// YNAB's third-party notice (DECISIONS #158) reads a file under the project root; its own test
+// covers that. Here it is acknowledged unless a test says otherwise.
+vi.mock('./ynab-acknowledgement', () => ({
+  requireYnabAcknowledged: mocks.requireYnabAcknowledged,
+}));
 
 import { redact, clearRegisteredSecretValues } from '@sync/redact';
+import { ApiError } from './api-errors';
 import {
   loadCredentials,
   getCredentialStatus,
@@ -80,6 +87,7 @@ beforeEach(() => {
   mocks.readTokenItem.mockReset().mockReturnValue(null);
   mocks.writeTokenItem.mockReset();
   mocks.writeNote.mockReset();
+  mocks.requireYnabAcknowledged.mockReset();
 });
 
 afterEach(() => {
@@ -401,6 +409,29 @@ describe('demo mode (YNAB_SYNC_DEMO, DECISIONS #129)', () => {
   });
 });
 
+describe("getYnabToken and YNAB's third-party notice (DECISIONS #158)", () => {
+  it('refuses with the 428 until the notice is acknowledged, after the credentials check', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    await loadCredentials();
+    mocks.requireYnabAcknowledged.mockImplementation(() => {
+      throw new ApiError(428, "Acknowledge the notice about YNAB's terms first");
+    });
+
+    expect(() => getYnabToken()).toThrow(ApiError);
+    expect(mocks.requireYnabAcknowledged).toHaveBeenCalledTimes(1);
+    // The other accessors do not reach YNAB and are not held by it.
+    expect(() => getBankCredentialsMap()).not.toThrow();
+  });
+
+  it('reports credentials not loaded first: the notice is never asked before 1Password', () => {
+    mocks.requireYnabAcknowledged.mockImplementation(() => {
+      throw new ApiError(428, 'not acknowledged');
+    });
+    expect(() => getYnabToken()).toThrow(CredentialsNotLoadedError);
+    expect(mocks.requireYnabAcknowledged).not.toHaveBeenCalled();
+  });
+});
+
 describe('accessors before load', () => {
   it('getYnabToken throws CredentialsNotLoadedError', () => {
     expect(() => getYnabToken()).toThrow(CredentialsNotLoadedError);
@@ -443,7 +474,7 @@ describe('updateBankField', () => {
     expect(getCredentialStatus().dirty).toBeFalsy();
   });
 
-  // DECISIONS #158: the app never writes the note that holds the bank passwords.
+  // DECISIONS #159: the app never writes the note that holds the bank passwords.
   it('a OneZero save writes the token item alone, with only the OneZero fields, and never the note', async () => {
     mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
@@ -536,7 +567,7 @@ describe('updateBankField', () => {
   });
 });
 
-describe('loading the token item (DECISIONS #158)', () => {
+describe('loading the token item (DECISIONS #159)', () => {
   it('lays the saved token and phone over the note, for OneZero logins only', async () => {
     mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     mocks.readTokenItem.mockReturnValue({

@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * POST /api/credentials/persist
- * Retries writing the in-memory OneZero token and phone to the token item (DECISIONS #158,
+ * Retries writing the in-memory OneZero token and phone to the token item (DECISIONS #159,
  * never the credentials note) when a prior `updateBankField` write failed and is still `dirty`. Called by
  * the gate's non-blocking "Retry save" banner button.
  */

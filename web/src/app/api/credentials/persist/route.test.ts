@@ -15,7 +15,7 @@ vi.mock('@credentials/op-note', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/op-note')>()),
   writeNote: mocks.writeNote,
 }));
-// The app's one write is the token item (DECISIONS #158); the note mock only proves it is unused.
+// The app's one write is the token item (DECISIONS #159); the note mock only proves it is unused.
 vi.mock('@credentials/op-token-item', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/op-token-item')>()),
   readTokenItem: mocks.readTokenItem,

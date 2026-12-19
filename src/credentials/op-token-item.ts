@@ -1,5 +1,5 @@
 /**
- * The token item: the one 1Password item the app writes (DECISIONS #158).
+ * The token item: the one 1Password item the app writes (DECISIONS #159).
  *
  * The credentials note (`op-note.ts`) holds every bank login, and the app only reads it; the
  * migration script alone writes it. What the app obtains for itself, OneZero's long-lived

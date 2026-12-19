@@ -170,7 +170,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ## Credentials, secrets and logs
 
 - One 1Password secure note (default `YNAB-Sync-Credentials` in vault `YNAB-Automation`) holds the `CredentialBundle`. `bootServer()` reads it once and registers every value with `redact()`; no route returns a value. `updateBankField` writes through stdin, never argv.
-- The app never writes the credentials note: its one write is the `<item>-tokens` item (`op-token-item.ts`), and `updateBankField` accepts only a OneZero login's `otpLongTermToken` and `phone` (DECISIONS #158).
+- The app never writes the credentials note: its one write is the `<item>-tokens` item (`op-token-item.ts`), and `updateBankField` accepts only a OneZero login's `otpLongTermToken` and `phone` (DECISIONS #159).
 - `writeNote` is the migration script's alone: it sets the old note aside as `<item>-previous`, creates the new one, then deletes the old by id; after any failed step it lists the vault and acts on what is there. Never delete a note before its replacement exists, or a `<item>-new` unread (DECISIONS #130).
 - Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in the bank MCP server and `src/ynab/ynab-client.ts`) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
 - The israeli-banks server runs `op` by argv `execFileSync` and validates `itemName` against `OP_NAME_PATTERN`.
@@ -204,7 +204,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Visa Cal: a ~30 s sign-in ending "wrong username or password" is Cal rejecting it; "… in session storage" is Cal accepting it with a dashboard that never loaded. Each gets one retry, after the pause, only when that login's last attempt succeeded (`shouldRetrySignIn`).
 - Never widen that retry to Isracard, Amex, Hapoalim or other Cal timeouts; `login-check.ts` records only yes or no (DECISIONS #96, #106).
 - The sync screen's Retry is a person's click, only once the job is over, and never for `blocked`, `config` or `tokenExpired`; `offersManualRetry` is the one rule (DECISIONS #154).
-- OneZero keeps its long-lived `idToken` in `otpLongTermToken`, saved to the token item; never store the single-use OTP token there or send an `idToken` to `/getIdToken` (DECISIONS #94, #158).
+- OneZero keeps its long-lived `idToken` in `otpLongTermToken`, saved to the token item; never store the single-use OTP token there or send an `idToken` to `/getIdToken` (DECISIONS #94, #159).
 - OneZero allows one phone sign-in per account, so a refresh signs the phone app out; never refresh automatically, each one is a phone call (DECISIONS #100).
 - A refused OneZero request can mean a rotated certificate: check upstream and send one anonymous `/devices/token` before waiting (DECISIONS #87).
 - `config` (`SyncErrorType`) comes only from the app's own producers, never a bank's text, and a job that fails as a whole is one `job-error` (DECISIONS #122).
@@ -237,6 +237,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Error screens show fixed text and Next's `digest`, never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
+- `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).
 - `getBudgetId()` is the one reader of `YNAB_BUDGET_ID`; never write the literal `'last-used'` elsewhere in `web/src` (`budget-id-coverage.test.ts`).
 - Fonts are committed `.woff2` files; never `next/font/google` (`self-hosted-fonts.test.ts`, DECISIONS #88). Each Arial fallback face carries its family's `unicode-range`, so Heebo draws Hebrew (DECISIONS #91).
 

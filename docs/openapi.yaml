@@ -59,6 +59,10 @@ security: []
 tags:
   - name: Credentials
     description: The one 1Password note the server reads at boot. Status only, never a value.
+  - name: Notice
+    description: >-
+      YNAB's third-party notice, which YNAB's terms ask a program using its API to show once and
+      have acknowledged before it works. Not shown in demo mode.
   - name: Dashboard
     description: The accounts, their sync plan and the state of the config files.
   - name: Sessions
@@ -145,6 +149,76 @@ paths:
                 $ref: '#/components/schemas/PersistResult'
         '403':
           $ref: '#/components/responses/Forbidden'
+
+  /api/acknowledgement:
+    get:
+      operationId: getYnabAcknowledgement
+      tags: [Notice]
+      summary: Whether YNAB's notice is acknowledged
+      description: >-
+        Whether the person has acknowledged YNAB's third-party notice for the text the server
+        holds now, and that text's SHA-256, which the screen sends back to acknowledge it. Always
+        acknowledged in demo mode. Changes nothing.
+      responses:
+        '200':
+          description: The acknowledgement state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/YnabAcknowledgementStatus'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read the acknowledgement`.'
+    post:
+      operationId: acknowledgeYnabNotice
+      tags: [Notice]
+      summary: Acknowledge YNAB's notice
+      description: >-
+        Records, in `data/ynab-acknowledgement.json`, that the person acknowledged the notice
+        whose hash the body carries. Until then, every route that reaches YNAB answers 428.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [textSha256]
+              properties:
+                textSha256:
+                  type: string
+                  description: The `textSha256` from `GET /api/acknowledgement`.
+      responses:
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [acknowledged]
+                properties:
+                  acknowledged:
+                    type: boolean
+                    const: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, a body that is not an object, or no string `textSha256`
+            (`textSha256 (string) is required`).
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            `The notice has changed; read it again`: the hash is not the notice the server holds
+            now. Nothing is recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to record the acknowledgement`.'
 
   /api/dashboard:
     get:
@@ -467,6 +541,8 @@ paths:
           $ref: '#/components/responses/InvalidSessionId'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '404':
           $ref: '#/components/responses/SessionNotFound'
         '409':
@@ -583,6 +659,8 @@ paths:
                 $ref: '#/components/schemas/ReconcileView'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '409':
           $ref: '#/components/responses/Conflict'
           description: The accounts file cannot be used; the message names the file and the fix.
@@ -630,6 +708,8 @@ paths:
             (`accountIds (non-empty string[]) is required`).
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '409':
           description: >-
             `A sync is already running` (`A balance check is already running` when the running
@@ -692,6 +772,8 @@ paths:
             an integer, or a `checkedAt` that is not text.
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '404':
           description: '`Unknown account`: the id is not one in `config/accounts.json`.'
           content:
@@ -760,6 +842,8 @@ paths:
             text.
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '404':
           description: '`Unknown account`: the id is not one in `config/accounts.json`.'
           content:
@@ -825,6 +909,8 @@ paths:
             (`accountIds (non-empty string[]) is required`), or `months` outside 1 to 12.
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '409':
           description: >-
             `A sync is already running` (`A balance check is already running` when the running
@@ -1032,6 +1118,8 @@ paths:
                   $ref: '#/components/schemas/YnabAccount'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '500':
           $ref: '#/components/responses/ServerError'
           description: '`Failed to fetch accounts`, also when the credentials are not loaded.'
@@ -1147,6 +1235,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorBody'
+    AcknowledgementRequired:
+      description: >-
+        `Acknowledge the notice about YNAB's terms first`: YNAB's third-party notice has not
+        been acknowledged (`POST /api/acknowledgement`), so nothing reaches YNAB. Never in demo
+        mode.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
     CredentialsNotLoaded:
       description: '`Credentials are not loaded — unlock 1Password from the gate and retry`.'
       content:
@@ -1155,6 +1252,16 @@ components:
             $ref: '#/components/schemas/OtpErrorBody'
 
   schemas:
+    YnabAcknowledgementStatus:
+      type: object
+      required: [acknowledged, textSha256]
+      properties:
+        acknowledged:
+          type: boolean
+          description: Whether the notice the server holds now has been acknowledged.
+        textSha256:
+          type: string
+          description: SHA-256 (hex) of the notice the server holds now.
     ErrorBody:
       type: object
       description: >-

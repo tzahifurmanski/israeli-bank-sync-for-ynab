@@ -8,6 +8,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- YNAB's notice, once. YNAB's terms ask every program that uses its API to show that it is not
+  officially supported by YNAB, and to have you acknowledge that before it works. The app now
+  shows that notice the first time it starts, after 1Password, and works once you click
+  "I understand"; until then nothing reaches YNAB. It asks again only if YNAB changes the text.
+  The demo does not show it. The README's Disclaimer and SECURITY.md now also say what YNAB's API
+  terms say about bank credentials, and what the app does with yours.
 - Reconcile a matching account; mark a listed row uncleared or cleared. When an account's fresh
   check matches YNAB's cleared balance to the milliunit, a Reconcile button (and "Reconcile all
   matching" on the dashboard) marks its `cleared` YNAB rows `reconciled` after a confirm

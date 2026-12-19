@@ -107,9 +107,9 @@ Test fixtures shared by every suite live in `src/sync/test-support/`.
 | `op-exec.ts` | The `op` runner: argv array, optional stdin, message-only errors, every call bounded at 120 s and SIGKILLed at the bound (`OpTimeoutError`, DECISIONS #130), refused before any spawn in demo mode (DECISIONS #129); test seams for the bound and the process runner | `op` |
 | `op-item-field.ts` | Sets one field on an existing item, with the value sent on stdin | `op` |
 | `op-location.ts` | Resolves vault, item and reference from options, environment and defaults; the titles an interrupted save can leave (`<item>-previous`, `<item>-new`) | environment |
-| `op-note.ts` | Reads, checks and writes the credentials note (the migration script's write; the app never calls it, DECISIONS #158); a write sets the old note aside, creates the new one under its name, then deletes the old one, re-listing the vault after any failed step; it refuses two notes with one title and a legacy `<item>-new` (DECISIONS #130) | `op` |
+| `op-note.ts` | Reads, checks and writes the credentials note (the migration script's write; the app never calls it, DECISIONS #159); a write sets the old note aside, creates the new one under its name, then deletes the old one, re-listing the vault after any failed step; it refuses two notes with one title and a legacy `<item>-new` (DECISIONS #130) | `op` |
 | `op-read.ts` | Reads one field by reference, after validating the names | `op` |
-| `op-token-item.ts` | Reads and writes the token item (`<item>-tokens`): the OneZero token and phone the app saves, the one 1Password item it writes; creates it or edits its one field in place, values on stdin (DECISIONS #158) | `op` |
+| `op-token-item.ts` | Reads and writes the token item (`<item>-tokens`): the OneZero token and phone the app saves, the one 1Password item it writes; creates it or edits its one field in place, values on stdin (DECISIONS #159) | `op` |
 | `types.ts` | `CredentialBundle`, `BankCredentialEntry` and the error classes | none |
 
 ### `src/launcher/`
@@ -240,6 +240,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `waiting-rows.ts` | `hasWaitingRows` / `accountHasWaitingRows`: whether an account's waiting review session still holds rows, the one rule the balance check and a reconcile commit both refuse on | server |
 | `write-lock.ts` | A promise-chain lock for a store that is one file, kept once per store name for the whole process | server |
 | `ynab.ts` | Builds the YNAB client from the loaded token; in demo mode, aimed at the stand-in | server |
+| `ynab-acknowledgement.ts` | YNAB's third-party notice, acknowledged once: `isYnabAcknowledged` (the file under `data/`, matched to the notice's hash; always true in demo mode), `recordYnabAcknowledgement`, and `requireYnabAcknowledged`, the 428 `getYnabToken` and `startSyncJob` throw before it (DECISIONS #158) | server |
 
 ### `web/src/lib/import/`
 
@@ -281,6 +282,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/session/`, `shared/`, `empty-states/` | Session card, provider tile, empty state |
 | `web/src/components/ui/` | shadcn primitives, vendored |
 | `web/src/components/credentials-gate.tsx` | The overlay that blocks the app until credentials are loaded |
+| `web/src/components/ynab-acknowledgement-gate.tsx` | YNAB's third-party notice over every page until it is acknowledged, once; none in demo mode (DECISIONS #158) |
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and Next's reference (`errorReference`), never an error's message |
 | `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |

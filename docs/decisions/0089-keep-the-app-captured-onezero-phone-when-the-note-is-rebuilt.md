@@ -1,10 +1,10 @@
 # 89. Keep the app-captured OneZero phone when the note is rebuilt
 
-- **Status:** Amended by [#151](0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md), [#158](0158-keep-onezero-s-token-in-its-own-1password-item.md)
+- **Status:** Amended by [#151](0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md), [#159](0159-keep-onezero-s-token-in-its-own-1password-item.md)
 - **Date:** 2026-11-14
 - **Area:** Credentials and security
 - **Amends:** [#22](0022-refresh-an-expired-onezero-token-inside-the-app.md)
-- **Since then:** A fresh reading no longer always wins. Once [#94](0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md) made the saved OneZero token a reusable `idToken`, a rebuild that took the stale per-item token cost a phone call. [#151](0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) keeps the note's `idToken` unless the per-item entry holds a later one. Since [#158](0158-keep-onezero-s-token-in-its-own-1password-item.md) the app saves the captured phone to its own `<item>-tokens` item, never to the note, so a rebuilt note no longer loses it.
+- **Since then:** A fresh reading no longer always wins. Once [#94](0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md) made the saved OneZero token a reusable `idToken`, a rebuild that took the stale per-item token cost a phone call. [#151](0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) keeps the note's `idToken` unless the per-item entry holds a later one. Since [#159](0159-keep-onezero-s-token-in-its-own-1password-item.md) the app saves the captured phone to its own `<item>-tokens` item, never to the note, so a rebuilt note no longer loses it.
 
 **Context.** On 2026-11-14 the "Refresh OneZero token" dialog asked the owner for the phone
 number again, which looked like a missing feature. It was already built. Since #22, a number

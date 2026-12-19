@@ -606,8 +606,8 @@ paths:
         - An account whose latest review session still has rows is not checked: its entry in the
           job's state carries a `config` error that says to finish the review first. The other
           accounts are checked.
-        - An account of a provider that gives no balance yet (Isracard, Amex) is not checked either:
-          its entry carries a `config` error saying so, and it never signs in.
+        - Isracard and Amex accounts are checked too: their balance is the card-list page's figure
+          for the card, read in the same sign-in, and a card missing from that page has none.
         - Every call signs in to real banks, with the same cautions as `POST /api/sync`.
       requestBody:
         required: true

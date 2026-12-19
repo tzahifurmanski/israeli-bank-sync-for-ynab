@@ -207,6 +207,10 @@ export async function runCheckBody(
     say({ type: 'phase', phase: 'fetch' });
     const fetched: ScrapedWindow = await ctx.fetchWindow(acct, win.start, win.end);
     say({ type: 'counts', fetched: fetched.rows.length });
+    // A code only (DECISIONS #125): without it a blocked card-list page and a parse miss look alike.
+    if (fetched.cardBalancesOutcome !== undefined) {
+      deps.logDiag(`[check] ${acct.provider}: cardBalances=${fetched.cardBalancesOutcome}`);
+    }
     // One window ends today, so its balance is the balance as of now.
     const providerRows = fetched.rows;
     const resolved = classifyRows(acct.provider, providerRows);

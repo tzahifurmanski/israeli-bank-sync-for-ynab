@@ -28,6 +28,7 @@
 
 import {
   resolveCredentialItemName,
+  type CardBalancesOutcome,
   type LoginCheckResult,
   type ProviderType,
   type ScrapedAccount,
@@ -100,6 +101,8 @@ export interface ScraperFetchSuccess {
   success: true;
   accounts: ScrapedAccount[];
   loginCheck?: LoginCheckResult;
+  /** How the card-list visit ended; absent when it did not run (only a check asks for it). */
+  cardBalancesOutcome?: CardBalancesOutcome;
 }
 export interface ScraperFetchFailure {
   success: false;
@@ -391,6 +394,16 @@ export interface ScraperFactoryConfig {
   timeout?: number;
   /** Always `WORKER_BROWSER_ARGS`: required, so no worker scraper can launch without it. */
   args: readonly string[];
+  /** True only for a balance check: the scraper may read the Isracard/Amex card-list balance. */
+  fetchCardBalances?: boolean;
+}
+
+/**
+ * The scraper options a job earns: only a balance check may read the Isracard/Amex card-list
+ * balance (DECISIONS #158); a sync, and a job with no kind, never does.
+ */
+export function scraperOptionsFor(spec: Pick<JobSpec, 'kind'>): { fetchCardBalances: boolean } {
+  return { fetchCardBalances: spec.kind === 'check' };
 }
 
 /**
@@ -413,9 +426,17 @@ export interface ScraperFactoryConfig {
 export function makeScraperSelector(
   makeScraper: (cfg: ScraperFactoryConfig) => ScraperPort,
   banks: Record<string, Record<string, string>>,
-  showBrowser: boolean
+  showBrowser: boolean,
+  opts?: { fetchCardBalances?: boolean }
 ): (provider: string) => ScraperPort {
-  const scraper = makeScraper({ credentials: banks, showBrowser, args: WORKER_BROWSER_ARGS });
+  // Only a balance check asks for the card-list balance; a sync never does.
+  const fetchCardBalances = opts?.fetchCardBalances === true;
+  const scraper = makeScraper({
+    credentials: banks,
+    showBrowser,
+    args: WORKER_BROWSER_ARGS,
+    fetchCardBalances,
+  });
   let interactiveScraper: ScraperPort | null = null;
   return (provider: string): ScraperPort => {
     if (!INTERACTIVE_PROVIDERS.has(provider)) return scraper;
@@ -424,6 +445,7 @@ export function makeScraperSelector(
       showBrowser: true,
       timeout: INTERACTIVE_TIMEOUT_MS,
       args: WORKER_BROWSER_ARGS,
+      fetchCardBalances,
     });
     return interactiveScraper;
   };
@@ -608,6 +630,8 @@ export interface ScrapedWindow {
   rows: ProviderTransaction[];
   balance?: number;
   balanceDate?: string;
+  /** How the card-list visit ended (a code, never a figure); absent when it did not run. */
+  cardBalancesOutcome?: CardBalancesOutcome;
 }
 
 /** A scrape's result as the account's window; a failure throws, classified. */
@@ -630,7 +654,9 @@ function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): Scr
   // Never guessed (DECISIONS #33): the mapping in config/accounts.json needs a fix.
   if ('error' in picked) throw makeSyncError('config', picked.error);
   const account = picked.account;
-  if (!account) return { rows: [] };
+  const outcome = result.cardBalancesOutcome;
+  const outcomePart = outcome !== undefined ? { cardBalancesOutcome: outcome } : {};
+  if (!account) return { rows: [], ...outcomePart };
   // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
   // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
   // (unlike the script, which nothing type-checks under this setting) rejects an explicit
@@ -651,6 +677,7 @@ function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): Scr
     rows,
     ...(account.balance !== undefined ? { balance: account.balance } : {}),
     ...(account.balanceDate !== undefined ? { balanceDate: account.balanceDate } : {}),
+    ...outcomePart,
   };
 }
 

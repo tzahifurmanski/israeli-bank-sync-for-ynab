@@ -130,7 +130,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A check is a worker job kind (`kind: 'check'`): it never creates a session and never writes YNAB, and an account with a waiting session that still has pending rows is refused before any sign-in (DECISIONS #155).
 - The balance gate is exact: milliunits through `toMilliunits`, no tolerance, and no adjustment row ever created to close a gap; a missing balance is `noBalance`, never a match (DECISIONS #155).
 - A check's window runs from the last reconcile (minus 7 days), clamped to one fetch window per login, so a login signs in once and DECISIONS #99 holds (DECISIONS #155).
-- A check refuses every account whose `BALANCE_BASIS` is `cardList` (Isracard, Amex) before any credential or spawn, and the dashboard never sends one (DECISIONS #155).
+- A check reads Isracard and Amex balances from the card-list page, opened only when the job is a check (`fetchCardBalances`), through `navigateTo` and bounded at 60 s; a sync never opens it, and a failed visit is `noBalance` (DECISIONS #158).
 - A check's timing reports go under `<timingsDir>/checks`, never beside a sync's, and `loadLoginOutcomes` reads both so the Cal retry guard sees a check's sign-ins (DECISIONS #155).
 - A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #157).
 - Never change a `reconciled` row in any route, and never add an un-reconcile: a person does that in YNAB (DECISIONS #157).

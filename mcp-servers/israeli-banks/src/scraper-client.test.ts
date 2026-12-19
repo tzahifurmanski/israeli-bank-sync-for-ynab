@@ -7,6 +7,7 @@ import { EventEmitter } from 'events';
 import type { ScraperOptions } from 'israeli-bank-scrapers';
 import {
   resolveCredentialItemName,
+  type CardBalancesOutcome,
   type ProviderType,
   type ProviderCredentials,
   type ScraperResult,
@@ -748,6 +749,54 @@ describe('ScraperClient', () => {
       expect(mockCreateScraper).toHaveBeenCalledWith(
         expect.not.objectContaining({ args: expect.anything() })
       );
+    });
+  });
+
+  describe('fetchCardBalances', () => {
+    it('passes fetchCardBalances to the library only when configured', async () => {
+      mockScrape.mockResolvedValue({ success: true, accounts: [] });
+      const creds = { Isracard: { id: 'u', card6Digits: '1', password: 'p' } };
+
+      client = new ScraperClient({ credentials: creds, fetchCardBalances: true });
+      await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(mockCreateScraper).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fetchCardBalances: true })
+      );
+
+      mockCreateScraper.mockClear();
+      client = new ScraperClient({ credentials: creds });
+      await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(mockCreateScraper).toHaveBeenCalledTimes(1);
+      expect(mockCreateScraper).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ fetchCardBalances: true })
+      );
+    });
+  });
+
+  describe('cardBalancesOutcome', () => {
+    const creds = { Isracard: { id: 'u', card6Digits: '1', password: 'p' } };
+
+    it('passes the library outcome through on success', async () => {
+      mockScrape.mockResolvedValue({ success: true, accounts: [], cardBalancesOutcome: 'timeout' });
+      client = new ScraperClient({ credentials: creds, fetchCardBalances: true });
+      const result = await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(result).toMatchObject({ success: true, cardBalancesOutcome: 'timeout' });
+    });
+
+    it('drops a value that is not one of the known codes', async () => {
+      // A value outside the codes, which the type forbids: that is what is under test.
+      const bad = '1234.5' as unknown as CardBalancesOutcome;
+      mockScrape.mockResolvedValue({ success: true, accounts: [], cardBalancesOutcome: bad });
+      client = new ScraperClient({ credentials: creds, fetchCardBalances: true });
+      const result = await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(result).not.toHaveProperty('cardBalancesOutcome');
+    });
+
+    it('has no outcome when the visit did not run', async () => {
+      mockScrape.mockResolvedValue({ success: true, accounts: [] });
+      client = new ScraperClient({ credentials: creds });
+      const result = await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(result).not.toHaveProperty('cardBalancesOutcome');
     });
   });
 

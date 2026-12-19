@@ -5,6 +5,7 @@ import {
   pickAccount,
   toDate,
   makeScraperSelector,
+  scraperOptionsFor,
   fetchWindowVia,
   runSyncJob,
   INTERACTIVE_TIMEOUT_MS,
@@ -26,7 +27,10 @@ import {
 } from './run-account-sync.js';
 import { normalizePayeeName } from './matcher.js';
 import type { SyncSession, ProviderTransaction } from './types.js';
-import type { ScrapedAccount } from '../../mcp-servers/israeli-banks/src/types.js';
+import type {
+  CardBalancesOutcome,
+  ScrapedAccount,
+} from '../../mcp-servers/israeli-banks/src/types.js';
 import type { ProviderRules } from './provider-rules.js';
 import type { CategoryRules } from './category-rules.js';
 import type { RawYnabTxn } from './ynab-map.js';
@@ -67,6 +71,14 @@ function makeFullSession(over: Partial<SyncSession> = {}): SyncSession {
     ...over,
   };
 }
+
+describe('scraperOptionsFor', () => {
+  it('asks for card-list balances only for a check job', () => {
+    expect(scraperOptionsFor({ kind: 'check' })).toEqual({ fetchCardBalances: true });
+    expect(scraperOptionsFor({ kind: 'sync' })).toEqual({ fetchCardBalances: false });
+    expect(scraperOptionsFor({})).toEqual({ fetchCardBalances: false });
+  });
+});
 
 describe('parseJobSpec', () => {
   it('malformed JSON syntax throws exactly the generic message', () => {
@@ -376,6 +388,28 @@ function makeFactory(): {
 }
 
 describe('makeScraperSelector', () => {
+  it('a check sets fetchCardBalances on the headless and the interactive scraper', () => {
+    const { factory, calls } = makeFactory();
+    const selector = makeScraperSelector(factory, {}, false, { fetchCardBalances: true });
+
+    selector('max');
+    selector('isracard');
+
+    expect(calls).toHaveLength(2);
+    expect(calls.map((c) => c.fetchCardBalances)).toEqual([true, true]);
+  });
+
+  it('a sync never sets fetchCardBalances', () => {
+    for (const opts of [undefined, { fetchCardBalances: false }]) {
+      const { factory, calls } = makeFactory();
+      const selector = makeScraperSelector(factory, {}, false, opts);
+      selector('max');
+      selector('isracard');
+      expect(calls).toHaveLength(2);
+      expect(calls.some((c) => c.fetchCardBalances === true)).toBe(false);
+    }
+  });
+
   it('a headless provider returns the default scraper, factory called once total', () => {
     const { factory, calls, scrapers } = makeFactory();
     const selector = makeScraperSelector(factory, {}, false);
@@ -400,6 +434,7 @@ describe('makeScraperSelector', () => {
       showBrowser: true,
       timeout: 600000,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
   });
 
@@ -415,6 +450,7 @@ describe('makeScraperSelector', () => {
       showBrowser: true,
       timeout: 600000,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
     expect(selector('hapoalim')).toBe(result); // one visible-browser client for every interactive provider
     expect(calls).toHaveLength(2);
@@ -452,6 +488,7 @@ describe('makeScraperSelector', () => {
       credentials: {},
       showBrowser: true,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
   });
 
@@ -464,6 +501,7 @@ describe('makeScraperSelector', () => {
       credentials: {},
       showBrowser: false,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
   });
   // Puppeteer starts Chromium in a process group of its own. Over a pipe (fds 3/4) Chromium
@@ -1859,9 +1897,11 @@ describe('runSyncJob: a check job', () => {
     cleared_balance: 5_000,
   });
   const okLogin = (
-    cards: Array<{ n: string; balance?: number; txns?: number }>
+    cards: Array<{ n: string; balance?: number; txns?: number }>,
+    cardBalancesOutcome?: CardBalancesOutcome
   ): ScraperFetchResult => ({
     success: true,
+    ...(cardBalancesOutcome !== undefined ? { cardBalancesOutcome } : {}),
     accounts: cards.map((c) => ({
       accountNumber: c.n,
       ...(c.balance !== undefined ? { balance: c.balance } : {}),
@@ -1953,6 +1993,39 @@ describe('runSyncJob: a check job', () => {
     expect(itemAt(r.checks, 0).ynabClearedAtCheck).toBe(5_000);
     expect(itemAt(r.checks, 1).providerBalanceMilli).toBe(10_000);
     expect(r.events.at(-1)).toMatchObject({ type: 'all-done' });
+  });
+
+  it('the card-list outcome reaches the scraped window', async () => {
+    // Two cards on one login share one sign-in; the outcome rides the reuse path too.
+    const bank = scriptedScraper([
+      okLogin(
+        [
+          { n: '7101', balance: -1234.5 },
+          { n: '7102', balance: -99.25 },
+        ],
+        'loaded'
+      ),
+    ]);
+    const r = await runCheck([card('A1', '7101'), card('A2', '7102')], bank);
+
+    expect(bank.logins).toHaveLength(1);
+    expect(r.diag.filter((l) => l.includes('cardBalances=loaded'))).toHaveLength(2);
+  });
+
+  it('a check logs nothing about the card list when the visit did not run', async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: 1 }])]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    expect(r.diag.some((l) => l.includes('cardBalances'))).toBe(false);
+  });
+
+  it('a check logs the card-list outcome as a code, never a figure', async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: -1234.5 }], 'loaded')]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    const line = r.diag.find((l) => l.includes('cardBalances='));
+    expect(line).toBe('[check] isracard: cardBalances=loaded');
+    expect(line).not.toMatch(/1234|7101/);
   });
 
   it('a check job reads no budget history', async () => {

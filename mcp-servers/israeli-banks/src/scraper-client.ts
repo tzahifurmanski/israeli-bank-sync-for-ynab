@@ -14,10 +14,12 @@ import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'child_
 import { createScraper, CompanyTypes } from 'israeli-bank-scrapers';
 import {
   CREDENTIAL_FIELDS,
+  toCardBalancesOutcome,
   resolveCredentialItemName,
   type ProviderType,
   type ProviderCredentials,
   type ScraperResult,
+  type ScraperSuccessResult,
   type ScraperErrorType,
 } from './types.js';
 import { assertSafeOpName } from './op-name.js';
@@ -60,6 +62,8 @@ export interface ScraperClientConfig {
   credentials?: Record<string, Record<string, string>>;
   /** Extra Chromium flags for `puppeteer.launch` (the library's `args`). Unset = the default launch. */
   args?: readonly string[];
+  /** Ask the library to read the Isracard/Amex card-list balance (a balance check only; default false). */
+  fetchCardBalances?: boolean;
 }
 
 /** Map provider type string to CompanyTypes enum */
@@ -99,6 +103,7 @@ export class ScraperClient {
       timeout: config.timeout ?? 120000,
       ...(config.credentials !== undefined && { credentials: config.credentials }),
       ...(config.args !== undefined && { args: config.args }),
+      fetchCardBalances: config.fetchCardBalances === true,
     };
     this.vault = config.vault ?? 'Finance';
   }
@@ -219,7 +224,10 @@ export class ScraperClient {
     // Create scraper options. endDate isn't in the published ScraperOptions yet
     // (added via patches/israeli-bank-scrapers+6.13.0.patch), so extend the real
     // options type rather than fall back to `any`.
-    type ScraperOptionsWithEndDate = Parameters<typeof createScraper>[0] & { endDate?: Date };
+    type ScraperOptionsWithEndDate = Parameters<typeof createScraper>[0] & {
+      endDate?: Date;
+      fetchCardBalances?: boolean;
+    };
     const scraperOptions: ScraperOptionsWithEndDate = {
       companyId: companyType,
       startDate,
@@ -229,6 +237,10 @@ export class ScraperClient {
     // Pass endDate to scraper (requires patch, see patches/israeli-bank-scrapers+6.13.0.patch)
     if (endDate) {
       scraperOptions.endDate = endDate;
+    }
+
+    if (this.config.fetchCardBalances === true) {
+      scraperOptions.fetchCardBalances = true;
     }
 
     if (this.config.showBrowser !== undefined) {
@@ -306,7 +318,15 @@ async function scrapeOnce(
         errorMessage: result.errorMessage ?? '',
       };
     }
-    return result as ScraperResult;
+    // The library's typings do not declare the patched field: narrow it from `unknown`, and
+    // drop anything that is not one of the known codes.
+    const success = result as ScraperSuccessResult & { cardBalancesOutcome?: unknown };
+    const outcome = toCardBalancesOutcome(success.cardBalancesOutcome);
+    return {
+      success: true,
+      accounts: success.accounts,
+      ...(outcome !== undefined ? { cardBalancesOutcome: outcome } : {}),
+    };
   } catch (error) {
     return {
       success: false,

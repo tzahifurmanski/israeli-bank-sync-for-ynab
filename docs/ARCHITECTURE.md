@@ -959,9 +959,9 @@ still read them.
 `israeli-bank-scrapers` is pinned to one exact version (6.13.0) and changed by one patch file
 under `patches/`, applied on every install. The patch adds an end date for fetches, a longer
 wait for Hapoalim's login redirect, a client certificate and Android TLS profile for OneZero,
-detection of a wrong Visa Cal password, a wait for a Cloudflare challenge page, and a skip of
-the Isracard/Amex card-balance page, which the app never reads. A second patch, for a loading
-crash in a browser helper, was retired with 6.13.0. [61][d61] [46][d46] [97][d97]
+detection of a wrong Visa Cal password, a wait for a Cloudflare challenge page, and a bounded visit
+to the Isracard/Amex card-list page for a balance check only (a sync never opens it). A second
+patch, for a loading crash in a browser helper, was retired with 6.13.0. [61][d61] [46][d46] [97][d97] [158][d158]
 
 The patch carries no key material. OneZero's client certificate and key are read at run time
 from a local, gitignored file the user supplies, `config/onezero-client.pem`, and every process
@@ -1064,6 +1064,7 @@ account.
 [d92]: decisions/0092-config-examples-are-templates-only-the-live-files-are-read.md
 [d94]: decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md
 [d97]: decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md
+[d158]: decisions/0158-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md
 [d99]: decisions/0099-accounts-on-one-bank-login-share-its-sign-in.md
 [d100]: decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md
 [d101]: decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md

@@ -123,7 +123,7 @@ finds no Chrome stops with a `config` error naming the install command.
 | 4 | OneZero fetch and login | mTLS client certificate, Android TLS fingerprint, User-Agent, `idToken` login |
 | 5 | `lib/scrapers/visa-cal.js` | Detect a wrong password |
 | 6 | `lib/scrapers/base-scraper-with-browser.js` | Wait out a Cloudflare bot challenge |
-| 7 | `lib/scrapers/base-isracard-amex.js` | Skip the Isracard/Amex card-balance page |
+| 7 | `lib/scrapers/base-isracard-amex.js` | Open the Isracard/Amex card-list page for a balance check only |
 
 **Hunks 1–2: `endDate`.** Without them the library always fetches from `startDate` through
 **today + 1 month**, which wastes calls and raises the 429 risk.
@@ -189,12 +189,18 @@ check runs on the last response. A challenge that never clears throws the origin
 `(Cloudflare challenge not completed within Nms)`. Isracard's login page needs it (upstream
 #1181). The behavioural tests in `patches.test.ts` drive a fake page.
 
-**Hunk 7: no card-balance page.** Upstream `fetchAllTransactions` (since 6.10.0, upstream #1154)
-opens `/personalarea/cardlist/?WebPage=true` after every fetch, with a bare `page.goto` (outside
-hunk 6's wait) and a `waitForFunction` that can wait 30 s. The hunk replaces that call with an
-empty `Map`, so Isracard and Amex accounts carry no `balance`. The app never reads card balances,
-and each request feeds the bot score (DECISIONS #97). `patches.test.ts` runs the real `fetchData`
-on a fake page to prove it never navigates there.
+**Hunk 7: the card-list page, for a check only.** Upstream `fetchAllTransactions` (since 6.10.0,
+upstream #1154) opens `/personalarea/cardlist/?WebPage=true` after every fetch, with a bare
+`page.goto` (outside hunk 6's wait) and a `waitForFunction` that can wait 30 s. The hunk gives
+`fetchAllTransactions` an empty `Map` unless `options.fetchCardBalances === true`, which only a
+balance check sets, so a sync never opens the page and its accounts carry no `balance` (each
+request feeds the bot score, DECISIONS #97). With the flag it runs one visit: `navigateTo(url,
+'domcontentloaded', 0)` (hunk 6's wait applies, no retries), the ready-marker wait and upstream's
+`parseCardListBalances`, all raced against `cardBalancesTimeout ?? 60000` ms (the scraper's
+`timeout` does not apply). Any failure gives an empty `Map`, so the check reads `noBalance`, and
+the result carries `cardBalancesOutcome` (`loaded`, `refused`, `timeout`, `noMarkers`, `error`),
+which the worker logs as a code (DECISIONS #158). `patches.test.ts` runs the real `fetchData` on a
+fake page for both cases.
 
 **The library's own block message.** 6.13.0's in-page fetch throws
 `Automation detected and blocked by server. Status: N, …` on a 429 or a "block automation" body.

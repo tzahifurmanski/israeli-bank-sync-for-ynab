@@ -50,8 +50,10 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   YNAB. An account is `matches` only when the provider's balance equals YNAB's cleared balance
   to the milliunit; otherwise it shows the difference, "No balance from provider", "Not checked"
   or a result older than an hour. A page per account lists the row differences.
-- A check writes nothing to YNAB and creates no session. Isracard and Amex give no balance, and a
-  card's balance may rarely match because of pending authorisations and instalments.
+- A check writes nothing to YNAB and creates no session. Isracard and Amex balances come from
+  the card-list page, opened for a check only (60 s limit; a failed read is "No balance from
+  provider"), and a card's balance may rarely match because of pending authorisations and
+  instalments.
 - On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
   dashboard) and the app marks the account's `cleared` YNAB rows `reconciled`, with no adjustment
   row. On a mismatch a listed row can be marked uncleared, or a done row cleared. The app never
@@ -205,13 +207,12 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ## Planned
 
-- **Reconciling further:** read the card balance Isracard and Amex hide today.
 - **A shorter Isracard pause:** measure whether the pause between Isracard sign-ins can be
   shortened without raising the bank's automation block.
 - **A browser profile kept per provider:** reuse one provider's cookies across syncs, so a bank
   sees a returning device instead of a new one each time.
 - **Upstreaming the patch:** offer upstream the changes it has no equivalent for, such as the
-  Cloudflare wait and the card-balance skip, so fewer hunks need carrying
+  Cloudflare wait and the card-list visit, so fewer hunks need carrying
   ([patches/UPSTREAM.md](patches/UPSTREAM.md)).
 - **A review on every push:** have the automated review read each new push of a pull request,
   not only the first.

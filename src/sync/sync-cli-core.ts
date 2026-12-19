@@ -28,6 +28,7 @@
 
 import {
   resolveCredentialItemName,
+  type CardBalancesOutcome,
   type LoginCheckResult,
   type ProviderType,
   type ScrapedAccount,
@@ -100,6 +101,8 @@ export interface ScraperFetchSuccess {
   success: true;
   accounts: ScrapedAccount[];
   loginCheck?: LoginCheckResult;
+  /** How the card-list visit ended; absent when it did not run (only a check asks for it). */
+  cardBalancesOutcome?: CardBalancesOutcome;
 }
 export interface ScraperFetchFailure {
   success: false;
@@ -619,6 +622,8 @@ export interface ScrapedWindow {
   rows: ProviderTransaction[];
   balance?: number;
   balanceDate?: string;
+  /** How the card-list visit ended (a code, never a figure); absent when it did not run. */
+  cardBalancesOutcome?: CardBalancesOutcome;
 }
 
 /** A scrape's result as the account's window; a failure throws, classified. */
@@ -641,7 +646,9 @@ function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): Scr
   // Never guessed (DECISIONS #33): the mapping in config/accounts.json needs a fix.
   if ('error' in picked) throw makeSyncError('config', picked.error);
   const account = picked.account;
-  if (!account) return { rows: [] };
+  const outcome = result.cardBalancesOutcome;
+  const outcomePart = outcome !== undefined ? { cardBalancesOutcome: outcome } : {};
+  if (!account) return { rows: [], ...outcomePart };
   // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
   // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
   // (unlike the script, which nothing type-checks under this setting) rejects an explicit
@@ -662,6 +669,7 @@ function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): Scr
     rows,
     ...(account.balance !== undefined ? { balance: account.balance } : {}),
     ...(account.balanceDate !== undefined ? { balanceDate: account.balanceDate } : {}),
+    ...outcomePart,
   };
 }
 

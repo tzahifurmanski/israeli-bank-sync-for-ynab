@@ -772,6 +772,31 @@ describe('ScraperClient', () => {
     });
   });
 
+  describe('cardBalancesOutcome', () => {
+    const creds = { Isracard: { id: 'u', card6Digits: '1', password: 'p' } };
+
+    it('passes the library outcome through on success', async () => {
+      mockScrape.mockResolvedValue({ success: true, accounts: [], cardBalancesOutcome: 'timeout' });
+      client = new ScraperClient({ credentials: creds, fetchCardBalances: true });
+      const result = await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(result).toMatchObject({ success: true, cardBalancesOutcome: 'timeout' });
+    });
+
+    it('drops a value that is not one of the known codes', async () => {
+      mockScrape.mockResolvedValue({ success: true, accounts: [], cardBalancesOutcome: '1234.5' });
+      client = new ScraperClient({ credentials: creds, fetchCardBalances: true });
+      const result = await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(result).not.toHaveProperty('cardBalancesOutcome');
+    });
+
+    it('has no outcome when the visit did not run', async () => {
+      mockScrape.mockResolvedValue({ success: true, accounts: [] });
+      client = new ScraperClient({ credentials: creds });
+      const result = await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(result).not.toHaveProperty('cardBalancesOutcome');
+    });
+  });
+
   describe('resolveCredentialItemName', () => {
     it('returns the custom item name when provided', () => {
       expect(resolveCredentialItemName('hapoalim', 'MyCustomItem')).toBe('MyCustomItem');

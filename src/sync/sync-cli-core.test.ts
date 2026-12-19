@@ -26,7 +26,10 @@ import {
 } from './run-account-sync.js';
 import { normalizePayeeName } from './matcher.js';
 import type { SyncSession, ProviderTransaction } from './types.js';
-import type { ScrapedAccount } from '../../mcp-servers/israeli-banks/src/types.js';
+import type {
+  CardBalancesOutcome,
+  ScrapedAccount,
+} from '../../mcp-servers/israeli-banks/src/types.js';
 import type { ProviderRules } from './provider-rules.js';
 import type { CategoryRules } from './category-rules.js';
 import type { RawYnabTxn } from './ynab-map.js';
@@ -1885,9 +1888,11 @@ describe('runSyncJob: a check job', () => {
     cleared_balance: 5_000,
   });
   const okLogin = (
-    cards: Array<{ n: string; balance?: number; txns?: number }>
+    cards: Array<{ n: string; balance?: number; txns?: number }>,
+    cardBalancesOutcome?: CardBalancesOutcome
   ): ScraperFetchResult => ({
     success: true,
+    ...(cardBalancesOutcome !== undefined ? { cardBalancesOutcome } : {}),
     accounts: cards.map((c) => ({
       accountNumber: c.n,
       ...(c.balance !== undefined ? { balance: c.balance } : {}),
@@ -1979,6 +1984,39 @@ describe('runSyncJob: a check job', () => {
     expect(itemAt(r.checks, 0).ynabClearedAtCheck).toBe(5_000);
     expect(itemAt(r.checks, 1).providerBalanceMilli).toBe(10_000);
     expect(r.events.at(-1)).toMatchObject({ type: 'all-done' });
+  });
+
+  it('the card-list outcome reaches the scraped window', async () => {
+    // Two cards on one login share one sign-in; the outcome rides the reuse path too.
+    const bank = scriptedScraper([
+      okLogin(
+        [
+          { n: '7101', balance: -1234.5 },
+          { n: '7102', balance: -99.25 },
+        ],
+        'timeout'
+      ),
+    ]);
+    const r = await runCheck([card('A1', '7101'), card('A2', '7102')], bank);
+
+    expect(bank.logins).toHaveLength(1);
+    expect(r.diag.filter((l) => l.includes('cardBalances=timeout'))).toHaveLength(2);
+  });
+
+  it('a check logs nothing about the card list when the visit did not run', async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: 1 }])]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    expect(r.diag.some((l) => l.includes('cardBalances'))).toBe(false);
+  });
+
+  it('a check logs the card-list outcome as a code, never a figure', async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: -1234.5 }], 'timeout')]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    const line = r.diag.find((l) => l.includes('cardBalances='));
+    expect(line).toBe('[check] isracard: cardBalances=timeout');
+    expect(line).not.toMatch(/1234|7101/);
   });
 
   it('a check job reads no budget history', async () => {

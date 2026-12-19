@@ -127,11 +127,31 @@ export interface LoginCheckResult {
   status?: number;
 }
 
+/**
+ * How the Isracard/Amex card-list visit ended (patch hunk 7; a balance check only). A code and
+ * nothing else: no figure, card or page text ever rides on it.
+ */
+export const CARD_BALANCES_OUTCOMES = [
+  'loaded',
+  'refused',
+  'timeout',
+  'noMarkers',
+  'error',
+] as const;
+export type CardBalancesOutcome = (typeof CARD_BALANCES_OUTCOMES)[number];
+
+/** `value` as an outcome code, or undefined for anything else (the library's typings omit it). */
+export function toCardBalancesOutcome(value: unknown): CardBalancesOutcome | undefined {
+  return CARD_BALANCES_OUTCOMES.find((code) => code === value);
+}
+
 /** Scraper result on success */
 export interface ScraperSuccessResult {
   success: true;
   accounts: ScrapedAccount[];
   loginCheck?: LoginCheckResult;
+  /** Set only when the card-list visit ran (a check on Isracard or Amex). */
+  cardBalancesOutcome?: CardBalancesOutcome;
 }
 
 /**

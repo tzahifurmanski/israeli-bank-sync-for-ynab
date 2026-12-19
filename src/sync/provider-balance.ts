@@ -35,7 +35,8 @@ export function providerBalance(
 ): ProviderBalance {
   const { balance, balanceDate } = raw;
   let date: string | null = null;
-  if (balanceDate !== undefined) {
+  // Isracard's date is the next billing date, not an "as of": the card list gives none.
+  if (balanceDate !== undefined && BALANCE_BASIS[provider] !== 'cardList') {
     try {
       date = parseProviderDate(balanceDate);
     } catch {

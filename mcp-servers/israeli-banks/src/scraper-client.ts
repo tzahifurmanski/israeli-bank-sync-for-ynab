@@ -14,6 +14,7 @@ import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'child_
 import { createScraper, CompanyTypes } from 'israeli-bank-scrapers';
 import {
   CREDENTIAL_FIELDS,
+  toCardBalancesOutcome,
   resolveCredentialItemName,
   type ProviderType,
   type ProviderCredentials,
@@ -316,7 +317,13 @@ async function scrapeOnce(
         errorMessage: result.errorMessage ?? '',
       };
     }
-    return result as ScraperResult;
+    // The library's typings do not declare the patched field: narrow it from `unknown`, and
+    // drop anything that is not one of the known codes.
+    const { cardBalancesOutcome: raw, ...rest } = result as ScraperResult & {
+      cardBalancesOutcome?: unknown;
+    };
+    const outcome = toCardBalancesOutcome(raw);
+    return outcome !== undefined ? { ...rest, cardBalancesOutcome: outcome } : rest;
   } catch (error) {
     return {
       success: false,

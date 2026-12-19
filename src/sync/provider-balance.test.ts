@@ -39,4 +39,18 @@ describe('providerBalance', () => {
     expect(providerBalance('hapoalim', { balance: 1 }).balanceDate).toBeNull();
     expect(providerBalance('hapoalim', { balance: 1, balanceDate: 'soon' }).balanceDate).toBeNull();
   });
+
+  it('a cardList balance has no balanceDate', () => {
+    // Isracard's date is the next billing date, not an "as of".
+    expect(
+      providerBalance('isracard', { balance: 1, balanceDate: '2026-12-10T00:00:00.000Z' })
+    ).toMatchObject({ basis: 'cardList', balanceDate: null });
+    expect(
+      providerBalance('amex', { balance: 1, balanceDate: '2026-12-10T00:00:00.000Z' }).balanceDate
+    ).toBeNull();
+  });
+
+  it('an Isracard card-list balance of -1234.5 expects -1234500', () => {
+    expect(providerBalance('isracard', { balance: -1234.5 }).expectedClearedMilli).toBe(-1_234_500);
+  });
 });

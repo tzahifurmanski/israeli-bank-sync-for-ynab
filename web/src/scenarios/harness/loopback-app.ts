@@ -6,7 +6,7 @@
  * `Request` carrying the headers exactly as the client sent them (`Host` included), runs it through
  * the real `proxy` (`web/src/proxy.ts`), and, when the proxy lets it pass, through the real route
  * handler, whose first statement is `requireSameOrigin`. So a request that arrives here is judged
- * by both guards on the headers the client really sends. Only the three routes the review server
+ * by both guards on the headers the client really sends. Only the routes the review server
  * uses are mounted; anything else is a 404, recorded like every other request.
  */
 import http from 'node:http';

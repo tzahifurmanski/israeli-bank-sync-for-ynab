@@ -297,13 +297,13 @@ Optional. See [the MCP section](../ARCHITECTURE.md#13-the-optional-mcp-servers).
 
 | Module | What it does |
 |---|---|
-| `app-client.ts` | `ReviewAppClient`: the server's only way to the app, three requests on loopback (the waiting list, one session, one row PATCH marked `agentProposal`), redirects refused, ids checked first, the app's refusals surfaced as text, and "the app is not running" said plainly (DECISIONS #131) |
+| `app-client.ts` | `ReviewAppClient`: the server's only way to the app, four requests on loopback (the waiting list, one session, one row PATCH marked `agentProposal`, the balance-check status read), redirects refused, ids checked first, the app's refusals surfaced as text, and "the app is not running" said plainly (DECISIONS #131) |
 | `app-types.ts` | The subset of the app's session JSON this server reads (it cannot import `src/sync`) |
 | `app-url.ts` | `resolveAppUrl`: `YNAB_SYNC_APP_URL`, default `http://127.0.0.1:3141`, held to a loopback `http` URL; mirrors `src/sync/ynab-base-url.ts` |
 | `index.ts` | Standard-input bootstrap for the server |
 | `product.ts` | The server's copy of the product's display name, held equal to `src/sync/product.ts` by `src/ci/product-name.test.ts` |
 | `review-view.ts` | What the tools show: the session list, a page of rows with what may be proposed on each, the category list |
-| `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose`, `review_reconcile_status` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row) |
+| `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row), `review_reconcile_status` (states and balances, no rows) |
 
 `mcp-servers/review/src/test-support/fake-app.ts` is a real loopback HTTP server that records every request, plus JSON builders; `guards.test.ts` reads the source for any other route or request.
 

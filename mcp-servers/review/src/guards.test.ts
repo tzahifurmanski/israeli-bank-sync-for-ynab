@@ -4,9 +4,9 @@
  * 1. By reading its source (the TypeScript AST of every non-test module, like the repo's other
  *    guard tests): exactly four tools; `fetch` is called in `app-client.ts` only; every request
  *    goes through `ReviewAppClient.request` with GET or PATCH, and the one body it sends is
- *    `proposalBody(...)`; the only API paths anywhere are `/api/sessions?waiting=1`, `/api/reconcile` and the
- *    `/api/sessions/<id>[/transaction/<rowId>]` templates and `/api/reconcile` (the status read); no text names the import, close, sync, reconcile check or commit,
- *    credentials, bulk, un-ignore, OneZero, YNAB or dashboard routes; and nothing imports a Node
+ *    `proposalBody(...)`; the only API paths anywhere are `/api/sessions?waiting=1`, the
+ *    `/api/sessions/<id>[/transaction/<rowId>]` templates and `/api/reconcile` (the status
+ *    read); no text names the import, close, sync, reconcile check or commit, credentials, bulk, un-ignore, OneZero, YNAB or dashboard routes; and nothing imports a Node
  *    module (no file, process or socket access of its own).
  * 2. By running every tool against a fake app over real HTTP, valid calls and hostile ones alike,
  *    and checking every request that arrived: only the four allowed requests, and no PATCH body

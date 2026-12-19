@@ -251,13 +251,17 @@ export interface DemoYnabTransaction {
   payee: string;
   /** A category id from `DEMO_CATEGORY_GROUPS`; omitted on a split. */
   categoryId?: string;
-  cleared: 'cleared' | 'uncleared';
+  cleared: 'cleared' | 'uncleared' | 'reconciled';
   memo?: string;
   /** A split's lines (amounts sum to `amount`). */
   splits?: Array<{ amount: number; categoryId: string }>;
 }
 
-/** Categorised history, 35+ days back so no tier ever matches it against a bank row. */
+/**
+ * Categorised history, 35+ days back so no tier ever matches it against a bank row. It is
+ * `reconciled`, as locked history is in a real budget: a balance check never lists it and starts
+ * its window after it.
+ */
 const history = (
   id: string,
   account: DemoAccountKey,
@@ -265,7 +269,15 @@ const history = (
   amount: number,
   payee: string,
   categoryId: string
-): DemoYnabTransaction => ({ id, account, daysAgo, amount, payee, categoryId, cleared: 'cleared' });
+): DemoYnabTransaction => ({
+  id,
+  account,
+  daysAgo,
+  amount,
+  payee,
+  categoryId,
+  cleared: 'reconciled',
+});
 
 export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
   history('h-grocery-1', 'cal7101', 45, -312.4, 'סופר השכונה', 'cat-groceries'),
@@ -295,7 +307,7 @@ export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
     daysAgo: 52,
     amount: -480,
     payee: 'מגה בית',
-    cleared: 'cleared',
+    cleared: 'reconciled',
     splits: [
       { amount: -300, categoryId: 'cat-household' },
       { amount: -180, categoryId: 'cat-groceries' },
@@ -307,7 +319,7 @@ export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
     daysAgo: 82,
     amount: -350,
     payee: 'מגה בית',
-    cleared: 'cleared',
+    cleared: 'reconciled',
     splits: [
       { amount: -200, categoryId: 'cat-household' },
       { amount: -150, categoryId: 'cat-groceries' },
@@ -346,8 +358,8 @@ export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
 ];
 
 /**
- * The one card whose YNAB cleared balance the check shows as off The stand-in holds one cleared row on it that its bank never lists,
- * so "Cleared in YNAB, not at the bank" has something to show.
+ * The one card whose YNAB cleared balance the check shows as off. The stand-in holds one cleared row on it that its bank never
+ * lists, so "Cleared in YNAB, not at the bank" has something to show.
  */
 export const DEMO_RECONCILE_OFF_ACCOUNT: DemoAccountKey = 'amex7105';
 
@@ -572,14 +584,14 @@ export const DEMO_BANK_ROWS: Readonly<Record<string, readonly DemoBankRow[]>> = 
 };
 
 /**
- * The balance a demo account's bank reports, in shekels: the cleared rows YNAB starts with
+ * The balance a demo account's bank reports, in shekels: the cleared and reconciled rows YNAB starts with
  * (without the extra one the bank never lists) plus every bank row YNAB did not already hold,
  * so it equals YNAB's cleared balance once every demo row is imported. A pending row is not
  * cleared until the bank row updates it, and that row is then counted at the bank's amount.
  */
 export function demoAccountBalance(key: DemoAccountKey): number {
   const milli = (amount: number): number => Math.round(amount * 1000);
-  const held = DEMO_YNAB_TRANSACTIONS.filter((t) => t.account === key && t.cleared === 'cleared');
+  const held = DEMO_YNAB_TRANSACTIONS.filter((t) => t.account === key && t.cleared !== 'uncleared');
   const imported = (DEMO_BANK_ROWS[key] ?? []).filter((r) => r.shows !== 'already-in-ynab');
   const total =
     held.reduce((sum, t) => sum + milli(t.amount), 0) +

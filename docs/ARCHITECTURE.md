@@ -960,8 +960,8 @@ still read them.
 under `patches/`, applied on every install. The patch adds an end date for fetches, a longer
 wait for Hapoalim's login redirect, a client certificate and Android TLS profile for OneZero,
 detection of a wrong Visa Cal password, a wait for a Cloudflare challenge page, and a bounded visit
-to the Isracard/Amex card-list page for a balance check only (a sync never opens it). A second patch, for a loading
-crash in a browser helper, was retired with 6.13.0. [61][d61] [46][d46] [97][d97] [158][d158]
+to the Isracard/Amex card-list page for a balance check only (a sync never opens it). A second
+patch, for a loading crash in a browser helper, was retired with 6.13.0. [61][d61] [46][d46] [97][d97] [158][d158]
 
 The patch carries no key material. OneZero's client certificate and key are read at run time
 from a local, gitignored file the user supplies, `config/onezero-client.pem`, and every process

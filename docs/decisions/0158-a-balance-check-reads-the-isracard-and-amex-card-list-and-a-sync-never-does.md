@@ -18,14 +18,16 @@
 - **The maintainer runs a real Isracard and Amex check before merging** (canary C): this is a patch change on a site that IP-blocks automation.
 
 **Alternatives considered.**
-- Keep the page off, so Isracard and Amex stay `noBalance` and are refused. Rejected: the cards the user pays with most could never be reconciled from the app.
+- Keep the page off, so Isracard and Amex stay `noBalance` and are refused. Rejected: those cards could never be reconciled from the app.
 - Reopen the page on every sync, as upstream does. Rejected: it adds bot score and up to 30 s to every sync for a figure only a check uses.
 - A flag on the israeli-banks MCP server. Rejected, as in [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md): an agent never starts a bank sign-in for a check.
 
 **Consequences.**
-- One more bot-scored request per Isracard or Amex check, never per sync.
+- Before this change a check never signed in to Isracard or Amex at all. Now each "Check balances" that includes them is a full visible-window sign-in, plus the month fetches, plus the card-list page, on the site whose block lasts days. A `refused` outcome shows only in the worker log, and nothing stops a repeated click. The maintainer chose this: a fresh balance, with the card list read only during a check, never per sync.
 - The card-list figure is total credit used (Isracard: frame minus remaining), which can include pending authorisations and unbilled instalments. A mismatch is therefore possible, and it is shown as a mismatch, never closed.
-- Upstream's lazy pattern can give a cancelled card, which has no "מסגרת:", the next card's figures. A login with several cards matches each account by its own four digits, and a card missing from the page gets none.
+- Upstream's global pattern `(\d{4})[\s\S]*?מסגרת:…נותר לניצול:` fails in two ways. (1) A card block with no "מסגרת:" (a cancelled card) takes the next card's figures, and that next card then gets no balance. (2) Any stray four-digit run before a card's digits becomes the key, so the real card reads `noBalance` while the outcome is `loaded`. The realistic result is a false mismatch or `noBalance`, never a write: a false match needs YNAB's cleared balance to equal another card's figure to the agora. `loaded` with "No balance from provider" therefore means a parse miss, and canary C compares each card's figure with the site by eye. A login with several cards matches each account by its own four digits, and a card missing from the page gets none.
+- A `page.goto` navigation timeout (Puppeteer's own 30 s) in the navigate stage is classified `error`, not `timeout`.
+- A Cloudflare challenge that never clears reads `timeout`, the same as a slow page: the log cannot show "challenged".
 - A Cloudflare challenge that clears near the deadline can read as `noMarkers`, because the markers then have too little time.
 - `refused` is keyed on the library's message text, so it would also cover hunk 6's own challenge give-up message. That is unreachable today: the scraper timeout (600 s, and 120 s by default) is longer than the 60 s bound, so the bound always wins first.
 - The billing date is not stored as an "as of".

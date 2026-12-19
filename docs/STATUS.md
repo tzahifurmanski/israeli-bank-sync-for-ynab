@@ -50,9 +50,10 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   YNAB. An account is `matches` only when the provider's balance equals YNAB's cleared balance
   to the milliunit; otherwise it shows the difference, "No balance from provider", "Not checked"
   or a result older than an hour. A page per account lists the row differences.
-- A check writes nothing to YNAB and creates no session. Isracard and Amex balances come from the card-list page, opened for a check only (60 s limit; a failed
-  read is "No balance from provider"), and a card's balance may rarely match because of pending
-  authorisations and instalments.
+- A check writes nothing to YNAB and creates no session. Isracard and Amex balances come from
+  the card-list page, opened for a check only (60 s limit; a failed read is "No balance from
+  provider"), and a card's balance may rarely match because of pending authorisations and
+  instalments.
 - On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
   dashboard) and the app marks the account's `cleared` YNAB rows `reconciled`, with no adjustment
   row. On a mismatch a listed row can be marked uncleared, or a done row cleared. The app never

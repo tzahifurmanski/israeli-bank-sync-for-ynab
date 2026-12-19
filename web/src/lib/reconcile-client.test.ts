@@ -1,6 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { reconcileCheck } from '@sync/test-support';
-import { parseReconcileViews } from './reconcile-client';
+import {
+  differingRows,
+  parseReconcileViews,
+  postClearedChange,
+  postReconcile,
+} from './reconcile-client';
 
 const view = (over: Record<string, unknown> = {}) => ({
   ynabAccountId: 'acct-1',
@@ -10,13 +15,13 @@ const view = (over: Record<string, unknown> = {}) => ({
   differenceMilli: 0,
   liveClearedMilli: -5_000,
   lastReconciledAt: null,
+  reconciledAt: null,
   check: reconcileCheck(),
   ...over,
 });
 
 describe('parseReconcileViews', () => {
-  it('keeps a view whose state is reconciled, with or without reconciledAt', () => {
-    expect(parseReconcileViews({ accounts: [view()] })).toHaveLength(1);
+  it('keeps a view whose state is reconciled, with a string or null reconciledAt', () => {
     expect(
       parseReconcileViews({ accounts: [view({ reconciledAt: '2026-12-12T10:00:00.000Z' })] })
     ).toHaveLength(1);
@@ -26,5 +31,91 @@ describe('parseReconcileViews', () => {
   it('drops a view with a mistyped reconciledAt or an unknown state', () => {
     expect(parseReconcileViews({ accounts: [view({ reconciledAt: 5 })] })).toEqual([]);
     expect(parseReconcileViews({ accounts: [view({ state: 'done' })] })).toEqual([]);
+  });
+});
+
+describe('parseReconcileViews, reconciledAt is required', () => {
+  it('drops a view with no reconciledAt, because the server always sends one', () => {
+    const { reconciledAt: _omit, ...without } = view();
+    expect(parseReconcileViews({ accounts: [without] })).toEqual([]);
+  });
+});
+
+const row = (ynabId: string | undefined, amountMilli = -1_000) => ({
+  ...(ynabId ? { ynabId } : {}),
+  date: '2026-05-10',
+  amountMilli,
+  payee: 'Cafe Alex',
+});
+
+describe('differingRows', () => {
+  it('counts the bank-only, YNAB-only and pending lists, not the done-at-bank list', () => {
+    const check = reconcileCheck({
+      atSourceNotInYnab: [row(undefined)],
+      clearedInYnabNotAtSource: [row('a')],
+      pendingAtSource: [row('b')],
+      completedAtSourceUnclearedInYnab: [row('c')],
+    });
+    expect(differingRows(check, new Set())).toBe(3);
+  });
+
+  it('counts a pendingAtSource row, and leaves out an id changed during the visit', () => {
+    const check = reconcileCheck({
+      pendingAtSource: [row('b')],
+      clearedInYnabNotAtSource: [row('a')],
+    });
+    expect(differingRows(check, new Set(['b']))).toBe(1);
+    expect(differingRows(check, new Set(['a', 'b']))).toBe(0);
+  });
+});
+
+describe('postReconcile and postClearedChange', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const stub = (status: number, body: unknown) => {
+    const fn = vi.fn(async () => ({ ok: status < 300, status, json: async () => body }));
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  };
+
+  it('posts the balance and checkedAt to the encoded account path', async () => {
+    const fn = stub(200, { reconciled: 4, reconciledAt: 'x', clearedBalance: 1 });
+    expect(await postReconcile('a/b', -5_000, 'T')).toEqual({ ok: true, reconciled: 4 });
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/reconcile/a%2Fb');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({
+      expectedClearedBalance: -5_000,
+      checkedAt: 'T',
+    });
+  });
+
+  it('posts the ids and the target to /cleared', async () => {
+    const fn = stub(200, { changed: 1 });
+    expect(await postClearedChange('acct-1', ['t1'], 'uncleared', 'T')).toEqual({
+      ok: true,
+      changed: 1,
+    });
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/reconcile/acct-1/cleared');
+    expect(JSON.parse(init.body as string)).toEqual({
+      transactionIds: ['t1'],
+      cleared: 'uncleared',
+      checkedAt: 'T',
+    });
+  });
+
+  it("returns the route's error text, or 'Could not reach the app.'", async () => {
+    stub(409, { error: 'This check is old.' });
+    expect(await postReconcile('a', 1, 'T')).toEqual({ ok: false, error: 'This check is old.' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('down');
+      })
+    );
+    expect(await postClearedChange('a', ['x'], 'cleared', 'T')).toEqual({
+      ok: false,
+      error: 'Could not reach the app.',
+    });
   });
 });

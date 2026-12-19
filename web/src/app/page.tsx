@@ -7,7 +7,7 @@ import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
 import { ReviewNotices } from '@/components/review/review-notices';
 import type { DashAccount } from '@sync/dashboard-view';
-import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import type { ReconcileAllView } from '@/components/dashboard/reconcile-all';
 import { loadReconcile } from '@/lib/reconcile-client';
 import type { ConfigFileReport, ConfigFileStatus } from '@sync/config-files';
 import { planItemFor, type SyncPlanItem } from '@sync/sync-plan';
@@ -26,7 +26,7 @@ interface DashboardData {
 
 /** What the dashboard keeps of `GET /api/reconcile`: the chip data, or why there is none. */
 interface ReconcileData {
-  chips: ReconcileChipData[];
+  chips: ReconcileAllView[];
   /** A configuration message (the route's 409), shown instead of chips. */
   error?: string;
 }
@@ -101,17 +101,20 @@ export default function Home() {
 
   // The balance chips load on their own and never hold the dashboard: a 409 (a broken
   // accounts file) shows its message; any other failure just leaves the chips out.
+  const refreshReconcile = useCallback(async (isCancelled: () => boolean = () => false) => {
+    const result = await loadReconcile();
+    if (isCancelled()) return;
+    if (result.ok) setReconcile({ chips: result.accounts });
+    else if (result.message !== null) setReconcile({ chips: [], error: result.message });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    void loadReconcile().then((result) => {
-      if (cancelled) return;
-      if (result.ok) setReconcile({ chips: result.accounts });
-      else if (result.message !== null) setReconcile({ chips: [], error: result.message });
-    });
+    void refreshReconcile(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshReconcile]);
 
   const reviewScope = useCallback(
     (ids: string[]) => router.push(`/review?accounts=${ids.map(encodeURIComponent).join(',')}`),
@@ -187,6 +190,7 @@ export default function Home() {
         }}
         onCheck={startCheck}
         reconcile={reconcile.chips}
+        onReconciled={() => void refreshReconcile()}
         {...(reconcile.error !== undefined ? { reconcileError: reconcile.error } : {})}
         onReview={(id) => reviewScope([id])}
         onReviewAll={(ids) => reviewScope(ids)}

@@ -237,6 +237,7 @@ describe('dashboard page — balance checks', () => {
     differenceMilli: 0,
     liveClearedMilli: 0,
     lastReconciledAt: null,
+    reconciledAt: null,
     check: null,
     ...over,
   });

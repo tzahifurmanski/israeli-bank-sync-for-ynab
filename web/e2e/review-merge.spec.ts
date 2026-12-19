@@ -2,6 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { SESSIONS_DIR, sessionFile } from './e2e-root';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 // The dev server (cwd = web/) reads sessions from <projectRoot>/data/sessions.
 const ID_A = 'e2e-merge-a';

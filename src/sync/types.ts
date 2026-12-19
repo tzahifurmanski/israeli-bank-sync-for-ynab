@@ -16,6 +16,8 @@ export interface ProviderTransaction {
   type: 'normal' | 'installments';
   /** Category from provider (Hebrew) - used as hint for YNAB category matching */
   providerCategory?: string;
+  /** Set only when the provider's `status` is `'pending'`; absent for a posted row. */
+  pending?: true;
 }
 
 /**

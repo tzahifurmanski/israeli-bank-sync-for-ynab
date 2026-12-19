@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useMemo } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { SyncProgress } from '@/components/dashboard/sync-progress';
 import { createRealSyncRunner } from '@/lib/sync-runner';
@@ -15,6 +15,10 @@ import { useJourneyStore } from '@/stores/journey-store';
  *   • "Cancel sync" → confirm → the job is cancelled → back to the dashboard. Accounts
  *     that finished before the cancel keep their sessions there.
  *
+ * `?kind=check` makes it a balance check ("Checking balances"): the same screen and job
+ * registry, started at `/api/reconcile/check`. It reviews and imports nothing, so a finished
+ * check goes back to the dashboard and each row links to its reconcile page.
+ *
  * Runner selection (the only place the real vs simulated choice is made):
  *   NEXT_PUBLIC_REAL_SYNC=1 → the real-events runner (live bank fetch).
  *   otherwise (default)     → the simulated timer, so CI + the Playwright journey
@@ -22,8 +26,9 @@ import { useJourneyStore } from '@/stores/journey-store';
  *
  * A direct visit or refresh has no plan (the store is in-memory) → return home.
  */
-export default function SyncPage() {
+function SyncScreen() {
   const router = useRouter();
+  const kind = useSearchParams().get('kind') === 'check' ? 'check' : 'sync';
   const plan = useJourneyStore((s) => s.plan);
   // The lookback snapshotted by setSyncPlan at launch time — stable for the life
   // of this screen (only the dashboard's launch gesture writes it), so a dropdown
@@ -34,9 +39,9 @@ export default function SyncPage() {
   const realRunner = useMemo(
     () =>
       process.env.NEXT_PUBLIC_REAL_SYNC === '1'
-        ? createRealSyncRunner({ months: launchMonths })
+        ? createRealSyncRunner({ months: launchMonths, kind })
         : undefined,
-    [launchMonths]
+    [launchMonths, kind]
   );
 
   // Mount-only guard. Reading via getState() (not the `plan` dep) means clearing
@@ -52,7 +57,7 @@ export default function SyncPage() {
   // accounts that actually produced reviewable transactions.
   const handleComplete = (accountsWithWork: string[]) => {
     const { clearSync } = useJourneyStore.getState();
-    if (accountsWithWork.length === 0) {
+    if (kind === 'check' || accountsWithWork.length === 0) {
       router.replace('/'); // nothing to triage — calm dashboard
     } else {
       router.replace(`/review?accounts=${accountsWithWork.map(encodeURIComponent).join(',')}`);
@@ -64,6 +69,13 @@ export default function SyncPage() {
   const handleCancel = () => {
     router.replace('/');
     useJourneyStore.getState().clearSync();
+    if (kind === 'check') {
+      toast('Check cancelled', {
+        description:
+          'Accounts that finished before the cancel keep their results on the dashboard.',
+      });
+      return;
+    }
     toast('Sync cancelled', {
       description: 'Accounts that finished before the cancel are ready to review on the dashboard.',
     });
@@ -75,6 +87,16 @@ export default function SyncPage() {
       onComplete={handleComplete}
       onCancel={handleCancel}
       runner={realRunner}
+      kind={kind}
     />
+  );
+}
+
+export default function SyncPage() {
+  // useSearchParams() must sit under a Suspense boundary in the app router.
+  return (
+    <Suspense fallback={null}>
+      <SyncScreen />
+    </Suspense>
   );
 }

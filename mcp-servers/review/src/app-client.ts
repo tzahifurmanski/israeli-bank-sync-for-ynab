@@ -1,12 +1,13 @@
 /**
- * app-client.ts — the review server's ONLY way to the app: three HTTP requests to the running
+ * app-client.ts — the review server's ONLY way to the app: four HTTP requests to the running
  * app's own routes on loopback (DECISIONS #131).
  *
  *   GET   /api/sessions?waiting=1                      the waiting sessions (the app's own rule)
  *   GET   /api/sessions/<id>                           one session
+ *   GET   /api/reconcile                               each account's balance check (read only)
  *   PATCH /api/sessions/<id>/transaction/<rowId>       one proposal, marked `agentProposal`
  *
- * Nothing else: no import, close, sync, credentials, bulk or un-ignore route, and no file access.
+ * Nothing else: no import, close, sync, check, credentials, bulk or un-ignore route, and no file access.
  * `src/guards.test.ts` holds that by reading this workspace's source. Because the writes go
  * through the app's row PATCH, every rule it enforces applies: the same-origin guard,
  * `mutateSession`'s lock, `applyRowPatch` and its agent branch (pending rows only, payee,
@@ -21,7 +22,7 @@
  * Redirects are refused, so a request never leaves the validated address.
  */
 
-import type { ReviewRow, ReviewSession, SessionSummary } from './app-types.js';
+import type { ReconcileAccount, ReviewRow, ReviewSession, SessionSummary } from './app-types.js';
 import { PRODUCT_NAME } from './product.js';
 
 /** Session and row ids as the app writes them (`VALID_SESSION_ID` in web/src/lib/session-store.ts
@@ -131,6 +132,15 @@ export class ReviewAppClient {
       throw new AppRequestError(502, unexpectedAnswer(this.baseUrl));
     }
     return body.waiting as SessionSummary[];
+  }
+
+  /** Each account's balance check against YNAB, as the app's status route answers it. */
+  async getReconcileStatus(): Promise<ReconcileAccount[]> {
+    const body = await this.request('GET', '/api/reconcile');
+    if (!isRecord(body) || !Array.isArray(body.accounts)) {
+      throw new AppRequestError(502, unexpectedAnswer(this.baseUrl));
+    }
+    return body.accounts as ReconcileAccount[];
   }
 
   async getSession(sessionId: string): Promise<ReviewSession> {

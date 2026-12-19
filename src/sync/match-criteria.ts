@@ -6,7 +6,7 @@
  * (`ynab-payloads.ts`). Pure; reaches client bundles (alias in `web/next.config.ts`).
  */
 import { ymdWindow } from './calendar.js';
-import { isUniquelyKeyed } from './sync-decisions.js';
+import { isIgnored, isUniquelyKeyed, type DecisionLookup } from './sync-decisions.js';
 import { toMilliunits } from './milliunits.js';
 import { normalizePayeeName, payeeNamesMatch } from './payee-names.js';
 import type { ProviderTransaction, YnabTransaction } from './types.js';
@@ -158,4 +158,21 @@ export function fuzzyPendingMatch(provider: ProviderTransaction, ynab: YnabTrans
   // Date within ±MATCH_LOOKBACK_DAYS (3) days
   const validDates = getWideDateRange(provider.date, MATCH_LOOKBACK_DAYS);
   return validDates.includes(ynab.date);
+}
+
+/**
+ * Did the user ignore this bank row (Skip in an earlier finished review)? Pass the YNAB row's id
+ * for a PENDING match. The ONE predicate `createSyncSession`'s partition and `run-account-sync`'s
+ * progress counts share, so the "Review N" the sync screen shows is what review will list.
+ */
+export function isIgnoredBankRow(
+  ignores: DecisionLookup | undefined,
+  ynabAccountId: string,
+  tx: ProviderTransaction,
+  ynabTransactionId?: string
+): boolean {
+  return (
+    ignores !== undefined &&
+    isIgnored(ignores, ynabAccountId, providerKey(tx), toMilliunits(tx.amount), ynabTransactionId)
+  );
 }

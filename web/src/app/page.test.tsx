@@ -210,3 +210,112 @@ describe('dashboard page — the review notices an import or a close left (DECIS
     expect(notice).toHaveTextContent('the review of Visa - 7102 could not be finished');
   });
 });
+
+describe('dashboard page — balance checks', () => {
+  const dash = {
+    accounts: [
+      {
+        id: 'acct-1',
+        name: 'Max',
+        provider: 'max',
+        kind: 'card',
+        owner: 'Shared',
+        lastSync: 'never',
+        state: 'stale',
+        pending: 0,
+      },
+    ],
+    plan: [],
+    budgetName: 'YNAB',
+  };
+
+  const view = (over: Record<string, unknown> = {}) => ({
+    ynabAccountId: 'acct-1',
+    ynabAccountName: 'Max',
+    provider: 'max',
+    state: 'matches',
+    differenceMilli: 0,
+    liveClearedMilli: 0,
+    lastReconciledAt: null,
+    check: null,
+    ...over,
+  });
+
+  /** One fetch stub that answers each URL: the dashboard and the reconcile route. */
+  const stubRoutes = (reconcile: { status: number; body: unknown }) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/reconcile'
+          ? {
+              ok: reconcile.status < 300,
+              status: reconcile.status,
+              json: () => Promise.resolve(reconcile.body),
+            }
+          : { ok: true, status: 200, json: () => Promise.resolve(dash) }
+      )
+    );
+
+  beforeEach(() => {
+    useJourneyStore.setState({ plan: [], syncScope: [] });
+    nav.push.mockClear();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows each account its chip from GET /api/reconcile', async () => {
+    stubRoutes({
+      status: 200,
+      body: {
+        accounts: [view({ state: 'mismatch', differenceMilli: 412_360 })],
+      },
+    });
+    render(<Home />);
+    expect(await screen.findByText('Off by ₪412.36')).toBeInTheDocument();
+  });
+
+  it('"Check balances" launches a check plan and opens /sync?kind=check', async () => {
+    stubRoutes({ status: 200, body: { accounts: [] } });
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check balances' }));
+    expect(useJourneyStore.getState().syncScope).toEqual(['acct-1']);
+    expect(nav.push).toHaveBeenCalledWith('/sync?kind=check');
+  });
+
+  it('a 409 shows its message and no chips, and the dashboard still loads', async () => {
+    // The body carries a chip too: a refusal's accounts are never shown.
+    stubRoutes({
+      status: 409,
+      body: {
+        error: 'config/accounts.json cannot be used: fix it',
+        accounts: [view({ state: 'mismatch', differenceMilli: 5_000 })],
+      },
+    });
+    render(<Home />);
+    expect(
+      await screen.findByText(/config\/accounts\.json cannot be used: fix it/)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check balances' })).toBeInTheDocument();
+    expect(screen.queryByText(/^Off by/)).toBeNull();
+  });
+
+  it('any other failure of the reconcile route leaves the dashboard without chips and without noise', async () => {
+    stubRoutes({
+      status: 500,
+      body: { error: 'boom', accounts: [view({ state: 'mismatch', differenceMilli: 5_000 })] },
+    });
+    render(<Home />);
+    expect(await screen.findByRole('button', { name: 'Check balances' })).toBeInTheDocument();
+    expect(screen.queryByText('boom')).toBeNull();
+    expect(screen.queryByText(/^Off by/)).toBeNull();
+  });
+
+  it('drops a view of the wrong shape instead of showing a chip for it', async () => {
+    stubRoutes({
+      status: 200,
+      body: { accounts: [view({ state: 'bogus' }), view({ ynabAccountId: 7 })] },
+    });
+    render(<Home />);
+    expect(await screen.findByRole('button', { name: 'Check balances' })).toBeInTheDocument();
+    expect(screen.queryByText('Matches')).toBeNull();
+  });
+});

@@ -111,7 +111,7 @@ describes.
 | [32](decisions/0032-hold-the-session-lock-across-the-whole-import-capture.md) | Hold the session lock across the whole import; capture after the write | 2026-09-02 | Active |
 | [44](decisions/0044-pending-updates-write-the-banks-date-and-amount-memo.md) | Pending updates write the bank's date and amount; memo starts from YNAB | 2026-09-27 | Active |
 | [60](decisions/0060-enforce-the-income-only-category-rule-in-one-module-by-name.md) | Enforce the income-only category rule in one module, by name | 2026-07-25 | Active |
-| [62](decisions/0062-create-new-rows-cleared-and-unapproved.md) | Create new rows cleared and unapproved | 2026-06-06 | Active |
+| [62](decisions/0062-create-new-rows-cleared-and-unapproved.md) | Create new rows cleared and unapproved | 2026-06-06 | Amended by [#155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) |
 | [128](decisions/0128-hold-back-unanswered-creates-without-an-import-id-ignore-duplicate-ids.md) | Hold back unanswered creates without an import id; ignore duplicate ids | 2026-11-27 | Active |
 | [135](decisions/0135-split-the-import-route-into-stage-modules-the-route-is-the-sequence.md) | Split the import route into stage modules; the route is the sequence | 2026-11-28 | Active |
 
@@ -152,7 +152,7 @@ describes.
 | [88](decisions/0088-self-host-the-web-fonts-never-fetch-them-from-google.md) | Self-host the web fonts; never fetch them from Google at build | 2026-11-14 | Amended by [#91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) |
 | [91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) | Each fallback font face claims only its own family's characters | 2026-11-14 | Active |
 | [117](decisions/0117-move-to-next-js-16-on-webpack-the-request-guard-becomes-a-proxy.md) | Move to Next.js 16 on webpack; the request guard becomes a proxy | 2026-11-27 | Amended by [#136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) |
-| [131](decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md) | An MCP server lets an agent propose on pending review rows | 2026-11-28 | Active |
+| [131](decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md) | An MCP server lets an agent propose on pending review rows | 2026-11-28 | Amended by [#155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) |
 | [134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) | Review shows failed captures and closes; finished sessions open read-only | 2026-11-28 | Active |
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
 | [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
@@ -184,6 +184,7 @@ describes.
 | [122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md) | Config errors name the file, the place and the fix | 2026-11-27 | Amended by [#147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) |
 | [124](decisions/0124-read-israel-s-today-for-both-the-fetch-end-and-the-lookback-start.md) | Read Israel's today for both the fetch end and the lookback start | 2026-11-27 | Active |
 | [132](decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md) | The sync worker ends itself once its output has flushed | 2026-11-28 | Active |
+| [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Active |
 
 ### Providers and patches
 

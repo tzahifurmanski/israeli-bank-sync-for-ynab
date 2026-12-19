@@ -88,3 +88,22 @@ export interface ReviewSession {
    *  are dropped when the sync writes it). */
   categories: CategoryGroup[];
 }
+
+/**
+ * One account of `GET /api/reconcile` (`ReconcileAccountView`, `web/src/lib/reconcile-status.ts`),
+ * cut to what the status tool shows. `check` carries row lists too; the tool never reads them.
+ */
+export interface ReconcileAccount {
+  ynabAccountId: string;
+  ynabAccountName: string;
+  provider: string;
+  state: string;
+  differenceMilli: number | null;
+  liveClearedMilli: number;
+  lastReconciledAt: string | null;
+  check: {
+    checkedAt: string;
+    providerBalanceMilli: number | null;
+    clearedInYnabNotAtSource?: unknown[];
+  } | null;
+}

@@ -300,7 +300,29 @@ export class YnabModel {
 
   getAccounts(budgetId: string): Promise<AccountsResponse> {
     this.calls.push({ method: 'getAccounts', args: [budgetId] });
-    return Promise.resolve({ accounts: this.accounts.map((a) => ({ ...a })) });
+    return Promise.resolve({ accounts: this.accounts.map((a) => this.withBalances(a)) });
+  }
+
+  /**
+   * An account with its balances read off the live rows, as YNAB reports them: `cleared_balance`
+   * is the cleared and reconciled rows, `uncleared_balance` the rest, and `last_reconciled_at`
+   * stays null (the model has no reconcile).
+   */
+  private withBalances(account: Account): Account {
+    let cleared = 0;
+    let uncleared = 0;
+    for (const t of this.transactions.values()) {
+      if (t.deleted || t.account_id !== account.id) continue;
+      if (t.cleared === 'uncleared') uncleared += t.amount;
+      else cleared += t.amount;
+    }
+    return {
+      ...account,
+      cleared_balance: cleared,
+      uncleared_balance: uncleared,
+      balance: cleared + uncleared,
+      last_reconciled_at: null,
+    };
   }
 
   getCategories(budgetId: string): Promise<CategoriesResponse> {

@@ -201,7 +201,7 @@ function checkedLine(check: ReconcileCheck): string {
 /**
  * One account's balance check: the provider's balance against YNAB's cleared balance, then the
  * rows that explain the difference. A matching account has Reconcile; a listed row has a
- * cleared-status button (DECISIONS #156). The stored check is never rewritten here, so the rows
+ * cleared-status button (DECISIONS #157). The stored check is never rewritten here, so the rows
  * changed during this visit are kept in state and shown as changed until the next check.
  * `onChanged` refetches the view; this component stays mounted across it.
  */

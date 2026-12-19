@@ -1,5 +1,5 @@
 /**
- * The two writes a person can start from a balance check (DECISIONS #156): Reconcile, which marks
+ * The two writes a person can start from a balance check (DECISIONS #157): Reconcile, which marks
  * an account's `cleared` YNAB rows `reconciled`, and a change of one listed row to `uncleared` or
  * `cleared`. Each runs under one lock per account: the refusals, one read of YNAB, the PATCH
  * and, when an answer is not verified, a read-back. The rules (the gate, the ids) are pure and
@@ -204,7 +204,7 @@ async function sendVerified(
 
 /**
  * Marks the account's `cleared` rows `reconciled`, when the stored check is fresh and the exact
- * four-way gate holds now (DECISIONS #156). Every refusal is a 409 with a `reason`, checked in the
+ * four-way gate holds now (DECISIONS #157). Every refusal is a 409 with a `reason`, checked in the
  * documented order and before any YNAB write. On success it writes the reconcile record, even
  * when no row needed changing (a second click).
  */

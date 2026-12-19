@@ -804,7 +804,7 @@ YNAB.
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
   `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file, and `reconciled` while the app's
   reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
-  and still equals the live balance (DECISIONS #156).
+  and still equals the live balance (DECISIONS #157).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
   Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
@@ -815,7 +815,7 @@ YNAB.
   ceiling), so a login signs in once. A login's accounts share the earliest start.
 - **Refused.** An account whose `BALANCE_BASIS` is `cardList` is refused as `config` before any
   credential, token or spawn; the dashboard sends none.
-- **Reconcile commit** (DECISIONS #156, `web/src/lib/reconcile-commit.ts`). One lock per account
+- **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
   (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
   `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or
   `sumMismatch`), each a 409 before any write. The gate is the check's balance, the request's

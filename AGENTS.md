@@ -132,12 +132,12 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A check's window runs from the last reconcile (minus 7 days), clamped to one fetch window per login, so a login signs in once and DECISIONS #99 holds (DECISIONS #155).
 - A check refuses every account whose `BALANCE_BASIS` is `cardList` (Isracard, Amex) before any credential or spawn, and the dashboard never sends one (DECISIONS #155).
 - A check's timing reports go under `<timingsDir>/checks`, never beside a sync's, and `loadLoginOutcomes` reads both so the Cal retry guard sees a check's sign-ins (DECISIONS #155).
-- A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #156).
-- Never change a `reconciled` row in any route, and never add an un-reconcile: a person does that in YNAB (DECISIONS #156).
-- The cleared route changes only ids listed in the stored check and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #156).
-- The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs; only the commit also refuses while the account has a waiting review session (DECISIONS #156).
-- A PATCH answer is verified per id, never trusted: a chunk with a missing or different id, or a thrown error, stops the run before any later chunk and goes to a read-back; a 4xx (`isYnabRefusal`) proves nothing was written; the record is written only when every id is verified (DECISIONS #128, #156).
-- `data/reconcile/reconciled/` is written only by the commit service through `writeJsonAtomic`, and `readReconcileRecord` rejects a file naming another account (DECISIONS #156).
+- A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #157).
+- Never change a `reconciled` row in any route, and never add an un-reconcile: a person does that in YNAB (DECISIONS #157).
+- The cleared route changes only ids listed in the stored check and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #157).
+- The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs; only the commit also refuses while the account has a waiting review session (DECISIONS #157).
+- A PATCH answer is verified per id, never trusted: a chunk with a missing or different id, or a thrown error, stops the run before any later chunk and goes to a read-back; a 4xx (`isYnabRefusal`) proves nothing was written; the record is written only when every id is verified (DECISIONS #128, #157).
+- `data/reconcile/reconciled/` is written only by the commit service through `writeJsonAtomic`, and `readReconcileRecord` rejects a file naming another account (DECISIONS #157).
 
 ### The ledger (`data/sync-decisions.json`)
 
@@ -284,7 +284,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A package the running app loads is in `dependencies` (`runtime-dependencies.test.ts`).
 - The display name lives in `src/sync/product.ts`. The old working name appears in no tracked file outside the allow-list in `src/ci/product-name.test.ts`; MCP servers report `israeli-bank-sync-<role>` (DECISIONS #141).
 - AGPL-3.0-only in every manifest (`license-metadata.test.ts`). The AGPL allows commercial use and the copyright holder offers a separate commercial licence; never write that the AGPL forbids it. A new dependency licence or vendored code is checked and named in `THIRD_PARTY_NOTICES.md` (DECISIONS #109, #139).
-- Every non-demo e2e spec arms `blockRealSync`, which also stubs `GET /api/reconcile` and every `POST /api/reconcile/**` (the check and both commit routes); only `demo.spec.ts` reconciles for real, against the stand-in (DECISIONS #155, #156).
+- Every non-demo e2e spec arms `blockRealSync`, which also stubs `GET /api/reconcile` and every `POST /api/reconcile/**` (the check and both commit routes); only `demo.spec.ts` reconciles for real, against the stand-in (DECISIONS #155, #157).
 - Playwright runs with `workers: 1` on its own project root (`e2e-root-guard.test.ts`). An import e2e stubs `POST /api/sessions/:id/import`, or it writes to the real budget; only `demo.spec.ts` on the demo server is exempt. After a run, `git checkout -- web/next-env.d.ts`.
 - A test that passes only on retry is a product bug (`failOnFlakyTests`): read the first attempt's error.
 - After merging a change to shared `src/sync` code, run the scenario suite.

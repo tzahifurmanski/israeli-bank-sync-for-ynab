@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Scenario — reconcile: check → un-clear → re-check → reconcile (DECISIONS #156).
+ * Scenario — reconcile: check → un-clear → re-check → reconcile (DECISIONS #157).
  *
  * The demo's shape on the scenario YNAB: one card with two cleared rows the bank also shows and
  * one extra cleared row it does not, so the first check says `mismatch`. A person marks the

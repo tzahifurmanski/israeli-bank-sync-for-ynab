@@ -21,7 +21,7 @@
  *
  * The reconcile writes are guarded too. `POST /api/reconcile/<account>` marks rows `reconciled`
  * in YNAB and `POST /api/reconcile/<account>/cleared` changes a row's cleared status, so every
- * POST under `/api/reconcile/` is fulfilled with 503 (DECISIONS #156). Playwright runs the
+ * POST under `/api/reconcile/` is fulfilled with 503 (DECISIONS #157). Playwright runs the
  * route registered LAST first, so this stub goes before the check stub, which keeps its own
  * message for its path.
  */

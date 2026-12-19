@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
  * Marks listed rows of the stored check `uncleared` (YNAB-only cleared rows) or `cleared` (rows
  * done at the source) so the balance can match. At most 200 ids; sends only `{ id, cleared }`; a
  * row that is `reconciled`, deleted or not in the check's lists is a 409 and nothing is sent
- * (DECISIONS #156). The app never changes a `reconciled` row.
+ * (DECISIONS #157). The app never changes a `reconciled` row.
  */
 export async function POST(
   request: Request,

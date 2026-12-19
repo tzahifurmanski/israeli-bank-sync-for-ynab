@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
  * POST /api/reconcile/[accountId]  { expectedClearedBalance, checkedAt }
  * Marks the account's `cleared` YNAB rows `reconciled`, when its stored check is fresh, is the
  * one the page showed, and the provider's balance, the request's balance, YNAB's cleared balance
- * and the sum of its rows are all equal now (DECISIONS #156). Sends only `{ id, cleared }`. A
+ * and the sum of its rows are all equal now (DECISIONS #157). Sends only `{ id, cleared }`. A
  * refusal is a 409 `{ error, reason }`; YNAB not confirming every row is a 502
  * `{ error, reconciled, remaining }`.
  */

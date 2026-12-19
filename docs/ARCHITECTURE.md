@@ -623,7 +623,7 @@ writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconci
 `reconciled` while it is newer than the check and YNAB's balance has not moved.
 `POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
 `cleared`, for at most 200 ids from the stored check. The app never changes a `reconciled` row
-and has no un-reconcile. [156][d156]
+and has no un-reconcile. [157][d157]
 
 ## 7. State models
 
@@ -1084,7 +1084,7 @@ account.
 [d130]: decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md
 [d131]: decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md
 [d155]: decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md
-[d156]: decisions/0156-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md
+[d157]: decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md
 [d132]: decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md
 [d133]: decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md
 [d134]: decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md

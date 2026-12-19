@@ -13,7 +13,7 @@
  *   POST /v1/budgets/{b}/transactions                 create; a reserved import id comes back in
  *                                                     `duplicate_import_ids` and is not created
  *   PATCH /v1/budgets/{b}/transactions                set several rows' `cleared` status (the
- *                                                     reconcile step, decision 0156); all or none
+ *                                                     reconcile step, decision 0157); all or none
  *   PUT  /v1/budgets/{b}/transactions/{id}            update; never changes an import id, and a
  *                                                     split's date and amount stay as they were
  *

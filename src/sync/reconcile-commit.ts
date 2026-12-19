@@ -1,5 +1,5 @@
 /**
- * The pure rules of a reconcile commit (DECISIONS #156): the exact gate that decides whether an
+ * The pure rules of a reconcile commit (DECISIONS #157): the exact gate that decides whether an
  * account may be marked reconciled, which ids that touches, and which ids a person may mark
  * uncleared or cleared. Nothing here reads a file, a clock or YNAB; the app service reads the
  * live rows and calls these. Amounts are milliunits.

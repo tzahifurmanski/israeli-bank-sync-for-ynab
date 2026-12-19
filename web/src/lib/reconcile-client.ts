@@ -1,6 +1,6 @@
 /**
  * The browser's one reader of `GET /api/reconcile` and its one caller of the two reconcile POST
- * routes (DECISIONS #156), shared by the dashboard (chips, "Reconcile all matching") and the
+ * routes (DECISIONS #157), shared by the dashboard (chips, "Reconcile all matching") and the
  * reconcile page. It fetches, tells a refusal (the route's 409 carries a configuration message)
  * from a failure, and checks the shape of every view before a screen reads it. Client-safe:
  * `reconcile-status.ts` reaches Node fs, so only its TYPES are imported here.

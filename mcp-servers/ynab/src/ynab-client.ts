@@ -386,7 +386,7 @@ export class YnabClient {
 
   /**
    * Set the `cleared` status of several existing transactions in one request (`PATCH
-   * /budgets/{b}/transactions`, decision 0156). YNAB may silently leave a row unchanged (a split,
+   * /budgets/{b}/transactions`, decision 0157). YNAB may silently leave a row unchanged (a split,
    * a transfer side): the answer's `transactions` lists what changed, and callers verify it.
    *
    * @param budgetId - The budget ID

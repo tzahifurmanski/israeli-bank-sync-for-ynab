@@ -21,7 +21,7 @@ import { writeJsonAtomic } from './write-json-atomic.js';
 /** Where the results live, relative to the project root. */
 export const CHECKS_DIR = ['data', 'reconcile', 'checks'] as const;
 
-/** Where the reconcile records live, relative to the project root (DECISIONS #156). */
+/** Where the reconcile records live, relative to the project root (DECISIONS #157). */
 export const RECONCILED_DIR = ['data', 'reconcile', 'reconciled'] as const;
 
 /** Days before the newest reconciliation the window starts, so the rows around it are seen. */

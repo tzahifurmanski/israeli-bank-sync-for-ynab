@@ -15,7 +15,7 @@ import { test, expect, type Page } from '@playwright/test';
  * (ignore one, accept a split, categorise one and let it fill its twin, approve the rest) →
  * Import → a calm dashboard → Sync all again, which finds nothing new → Check balances, which
  * finds one card off by its extra cleared row → Mark uncleared → a second check → Reconcile (the
- * real routes, the real YNAB client and the stand-in's bulk PATCH; DECISIONS #156). The banner is
+ * real routes, the real YNAB client and the stand-in's bulk PATCH; DECISIONS #157). The banner is
  * checked on every page.
  */
 

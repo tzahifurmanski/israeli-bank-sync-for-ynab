@@ -144,7 +144,7 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   outside the app can set or clear `reconciled` with no balance gate: this repository's YNAB MCP
   `ynab_update_transaction` when writes are switched on (its `cleared` values include
   `reconciled`), or YNAB's official MCP server. "Never un-reconciles" holds for this app only
-  ([decision 156](decisions/0156-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)).
+  ([decision 157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)).
 
 ### Sync and import
 

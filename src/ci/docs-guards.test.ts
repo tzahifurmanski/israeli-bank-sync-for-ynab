@@ -126,7 +126,7 @@ const LIVE_PATHS = new Set([
   'data/sync-timings/',
   // One stored balance check per YNAB account (src/sync/reconcile-check-io.ts, DECISIONS #155).
   'data/reconcile/checks/',
-  // One reconcile record per YNAB account (src/sync/reconcile-check-io.ts, DECISIONS #156).
+  // One reconcile record per YNAB account (src/sync/reconcile-check-io.ts, DECISIONS #157).
   'data/reconcile/reconciled/',
   // Created by the first rewrite of the alias file and of the ledger (src/sync/store-file.ts).
   'config/backups/',

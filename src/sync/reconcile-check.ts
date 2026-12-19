@@ -138,7 +138,7 @@ export type ReconcileState =
   'notChecked' | 'stale' | 'noBalance' | 'matches' | 'mismatch' | 'reconciled';
 
 /**
- * What a reconcile commit leaves behind (`data/reconcile/reconciled/<id>.json`, DECISIONS #156):
+ * What a reconcile commit leaves behind (`data/reconcile/reconciled/<id>.json`, DECISIONS #157):
  * when it ran and the cleared balance it reconciled. It lives here, not in the I/O module, so
  * client bundles never import `node:`.
  */

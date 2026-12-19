@@ -204,7 +204,7 @@ export class YnabModel {
 
   /**
    * Make `updateTransactions` leave these ids unchanged and out of its answer while it still
-   * answers 200: how YNAB silently ignores a split or a transfer side (decision 0156).
+   * answers 200: how YNAB silently ignores a split or a transfer side (decision 0157).
    *
    * Test-only, like `failNextCreate`: the demo's HTTP stand-in has no route that reaches it.
    */
@@ -498,7 +498,7 @@ export class YnabModel {
   }
 
   /**
-   * The bulk cleared PATCH (`PATCH /budgets/{b}/transactions`, decision 0156): all-or-nothing, an
+   * The bulk cleared PATCH (`PATCH /budgets/{b}/transactions`, decision 0157): all-or-nothing, an
    * unknown or deleted id rejects with YNAB's 404 and no row changes. `transactions` lists the rows
    * that changed. `last_reconciled_at` stays null here: whether a real PATCH moves it is measured
    * by a canary, not assumed.

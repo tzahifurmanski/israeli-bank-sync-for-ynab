@@ -1,7 +1,7 @@
 /**
  * The one rule for "this account has a waiting review session that still holds rows": its rows
  * are not in YNAB yet, so its balance cannot match. The balance check refuses such an account
- * before any sign-in (DECISIONS #155) and a reconcile commit refuses it too (DECISIONS #156);
+ * before any sign-in (DECISIONS #155) and a reconcile commit refuses it too (DECISIONS #157);
  * both ask here, so the two cannot drift.
  */
 import { waitingSession, waitingCountsOf, type WaitingSessionInput } from '@sync/waiting-session';

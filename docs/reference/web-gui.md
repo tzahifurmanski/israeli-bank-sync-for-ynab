@@ -345,7 +345,7 @@ of transfers not checked). A matching account has Reconcile (a confirm dialog, t
 `POST /api/reconcile/[accountId]`), and a listed row with a YNAB id has Mark uncleared or Mark cleared
 (`…/cleared`); the rows changed during a visit are kept in component state, since the stored check
 is never rewritten. The dashboard's "Reconcile all matching" posts each matching account with no
-differing row, in turn (DECISIONS #156). A broken accounts file is a 409 whose message the dashboard shows.
+differing row, in turn (DECISIONS #157). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce

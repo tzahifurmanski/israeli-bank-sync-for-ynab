@@ -50,9 +50,12 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   YNAB. An account is `matches` only when the provider's balance equals YNAB's cleared balance
   to the milliunit; otherwise it shows the difference, "No balance from provider", "Not checked"
   or a result older than an hour. A page per account lists the row differences.
-- A check writes nothing to YNAB and creates no session. It does not mark rows reconciled:
-  reconciling stays a manual step in YNAB. Isracard and Amex give no balance, and a card's
-  balance may rarely match because of pending authorisations and instalments.
+- A check writes nothing to YNAB and creates no session. Isracard and Amex give no balance, and a
+  card's balance may rarely match because of pending authorisations and instalments.
+- On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
+  dashboard) and the app marks the account's `cleared` YNAB rows `reconciled`, with no adjustment
+  row. On a mismatch a listed row can be marked uncleared, or a done row cleared. The app never
+  changes a `reconciled` row and has no un-reconcile; that is done in YNAB.
 
 ### Review and import
 
@@ -195,9 +198,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ## Planned
 
-- **Reconciling from the app:** after a matching balance check, mark the matching cleared rows
-  reconciled on a person's click, with no adjustment row; read the card balance Isracard and Amex
-  hide today; and a YNAB MCP writer for it behind the existing write switch.
+- **Reconciling further:** read the card balance Isracard and Amex hide today, and a YNAB MCP
+  writer for reconciling behind the existing write switch.
 - **A shorter Isracard pause:** measure whether the pause between Isracard sign-ins can be
   shortened without raising the bank's automation block.
 - **A browser profile kept per provider:** reuse one provider's cookies across syncs, so a bank

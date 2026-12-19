@@ -8,6 +8,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Reconcile a matching account; mark a listed row uncleared or cleared. When an account's fresh
+  check matches YNAB's cleared balance to the milliunit, a Reconcile button (and "Reconcile all
+  matching" on the dashboard) marks its `cleared` YNAB rows `reconciled` after a confirm
+  dialog, with no adjustment row. A listed row can be marked uncleared, or a done row cleared, so
+  a balance can be made to match. The app never changes a `reconciled` row. The review MCP
+  server's status tool now shows `reconciled`.
 - Balance check: "Check balances" on the dashboard signs in once to each bank login that can report a balance, reads each
   provider's balance and a short window of rows, and shows whether it equals YNAB's cleared
   balance to the agora, with a chip per account and a read-only page listing the row

@@ -823,7 +823,11 @@ YNAB.
   rows, all equal (`planReconcile`). The write is `PATCH /transactions` of `{ id, cleared }` only,
   `RECONCILE_PATCH_CHUNK` (200) rows at a time; every sent id must be in the answer with the
   target value, or the account is read back (an unknown outcome, DECISIONS #128): all rows done
-  is a success, else a 502 with `{ reconciled, remaining }` and no record. The cleared route
+  is a success, else a 502 with `{ reconciled, remaining }` and no record. The first unverified
+  chunk (an id missing or different, or a thrown error) stops the run: no later chunk is sent, and
+  a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is `isCheckFresh` in
+  `src/sync/reconcile-check.ts` (60 minutes plus the clock-skew bound), used by the status view
+  and both routes; `readReconcileRecord` rejects a file naming another account. The cleared route
   (`planClearedChange`) accepts at most `MAX_CLEARED_IDS` (200) ids the stored check lists and
   that are still in the expected state; a `reconciled`, deleted or unlisted row refuses all.
 - **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both

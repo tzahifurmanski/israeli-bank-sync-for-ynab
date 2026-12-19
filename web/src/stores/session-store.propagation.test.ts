@@ -445,6 +445,57 @@ describe('propagateCategoryToSiblings — after a pick (row still pending)', () 
 
     expect(await store().propagateCategoryToSiblings('s1', 'new-3')).toBeNull();
   });
+
+  // A pick spreads once its PATCH saves, and an Approve clicked right after spreads again once
+  // its own PATCH saves. On a slow round-trip the two runs overlapped: each re-checked its
+  // targets against live state, so they split the siblings between them — two "1 more" toasts,
+  // each Undo restoring only half. They run one after the other, so one toast covers them all.
+  it('a pick and an Approve spreading at once give one toast that undoes every fill', async () => {
+    // Every request hangs until the test lets it through, so the two runs really overlap.
+    const held: Array<() => void> = [];
+    global.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          held.push(() =>
+            resolve({ ok: true, status: 200, json: async () => ({}) } as unknown as Response)
+          );
+        })
+    );
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    useSessionStore.setState({
+      activeSession: sess({
+        newTransactions: [
+          picked('cat-groceries', '🍎 Groceries'),
+          candidate({ rowId: 'new-1' }),
+          candidate({ rowId: 'new-2' }),
+        ],
+      }),
+    });
+
+    const onPick = store().propagateCategoryToSiblings('s1', 'new-3');
+    await tick(); // the pick's first fill is now in flight
+    const onApprove = store().propagateCategoryToSiblings('s1', 'new-3');
+
+    let settled = false;
+    const both = Promise.all([onPick, onApprove]).finally(() => {
+      settled = true;
+    });
+    while (!settled) {
+      for (const release of held.splice(0)) release();
+      await tick();
+    }
+    const [first, second] = await both;
+
+    expect(first?.targets).toEqual([
+      { sessionId: 's1', rowId: 'new-1' },
+      { sessionId: 's1', rowId: 'new-2' },
+    ]);
+    expect(second).toBeNull();
+
+    first!.undo();
+    const siblings = store().activeSession!.newTransactions.filter((r) => r.rowId !== 'new-3');
+    expect(siblings.map((r) => r.categoryId)).toEqual([null, null]);
+  });
 });
 
 // ── updateTransaction's saved flag ────────────────────────────────────────────

@@ -233,9 +233,12 @@ const HAPOALIM_WAITS_120S_FOR_REDIRECT = /waitForRedirect\)\(this\.page, 120000\
 // patches/israeli-bank-scrapers+6.13.0.patch, hunk 7 (base-isracard-amex.js): the card-list
 // balance fetch upstream added in 6.10.0 (#1154) is never called. The helper itself stays.
 const BASE_ISRACARD_AMEX_CALLS_CARD_BALANCES = /await fetchCardBalances\(/;
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 7: the patch's own replacement line, so a
-// pass means the skip is ours, not upstream having dropped the feature.
-const BASE_ISRACARD_AMEX_SKIPS_CARD_BALANCES = /const cardBalances = new Map\(\);/;
+// patches/israeli-bank-scrapers+6.13.0.patch, hunk 7: the patch's own lines. The visit runs only
+// when the option is exactly true, and goes through the scraper's own navigateTo (hunk 6's
+// Cloudflare wait) with no retry, so a pass means the gate and the route are ours.
+const BASE_ISRACARD_AMEX_GATES_CARD_BALANCES = /options\.fetchCardBalances === true/;
+const BASE_ISRACARD_AMEX_NAVIGATES_CARD_LIST =
+  /this\.navigateTo\(this\.cardListPageUrl, 'domcontentloaded', 0\)/;
 
 describe('israeli-bank-scrapers endDate patch — lib/helpers/dates.js (behavioral)', () => {
   // Fixed "today" so every case's outcome is a hardcoded literal, never observed output.
@@ -325,11 +328,39 @@ interface IsracardFetch {
   billingMonths: string[];
   accounts: Record<string, unknown>[];
   pemTouches: number;
+  cardBalancesOutcome?: string;
+  elapsedMs: number;
+  unhandled: number;
 }
-const isracardFetches = new Map<number | undefined, IsracardFetch>();
-function runIsracardFetch(endMonthsAgo?: number): IsracardFetch {
-  const cached = isracardFetches.get(endMonthsAgo);
+/**
+ * What the fake card-list page does. `goto` answers `null` (today's fake), an ok response, a
+ * plain 429, or a Cloudflare challenge (403, `cf-mitigated`); `waitForNavigation` answers ok,
+ * hangs, or rejects at `rejectAtMs`; `waitForFunction` resolves or hangs. `cards` are the card
+ * numbers the dashboard lists; `pageText` is what `document.body.innerText` returns.
+ */
+interface CardListScenario {
+  scraperOptions?: Record<string, unknown>;
+  goto?: 'null' | 'ok' | 'refused' | 'challenge';
+  waitForNavigation?: 'ok' | 'hang' | 'rejectLate';
+  waitForFunction?: 'resolve' | 'hang';
+  cards?: string[];
+  pageText?: string;
+  settleMs?: number;
+}
+// Invented card-list text in the library's own formats (parseCardListBalances). Isracard: the
+// card's 4 digits, then its frame, remaining credit and billing date; no other 4-digit run, and
+// no Amex separator. 10000 frame, 8765.5 remaining: -1234.5, exact in floating point.
+const ISRACARD_TEXT_7101 = 'כרטיס 7101 מסגרת: ₪10,000 נותר לניצול: ₪8,765.5 לחיוב ב-10/01';
+const ISRACARD_TEXT_7102 = 'כרטיס 7102 מסגרת: ₪5,000 נותר לניצול: ₪4,000 לחיוב ב-10/01';
+// Amex: the separator, the card's 4 digits, used amount, frame and "as of" date. Used 1,500: -1500.
+const AMEX_TEXT_7101 =
+  'עבור כרטיס שמסתיים ב 7101 ניצלת עד כה 1,500 ₪ מתוך מסגרת האשראי 10,000 נכון לתאריך: 10/01/2027';
+const isracardFetches = new Map<string, IsracardFetch>();
+function runIsracardFetch(endMonthsAgo?: number, scenario: CardListScenario = {}): IsracardFetch {
+  const key = JSON.stringify([endMonthsAgo, scenario]);
+  const cached = isracardFetches.get(key);
   if (cached) return cached;
+  const cards = scenario.cards ?? ['7101'];
   const stdout = runNode(
     `
     ${PEM_TOUCH_SPY}
@@ -338,17 +369,36 @@ function runIsracardFetch(endMonthsAgo?: number): IsracardFetch {
     const Isracard = lib('lib/scrapers/isracard').default;
     const BODY = JSON.stringify({
       Header: { Status: '1' },
-      DashboardMonthBean: { cardsCharges: [{ cardIndex: '0', cardNumber: '7101', billingDate: '10/11/2026' }] },
-      CardsTransactionsListBean: { Index0: { CurrentCardTransactions: [] } },
+      DashboardMonthBean: { cardsCharges: ${JSON.stringify(cards)}.map((cardNumber, i) => ({
+        cardIndex: String(i), cardNumber, billingDate: '10/11/2026' })) },
+      ${cards
+        .map((_, i) => `Index${i}: { CurrentCardTransactions: [] }`)
+        .join(', ')
+        .replace(/^/, 'CardsTransactionsListBean: { ')
+        .concat(' },')}
     });
+    const res = (status, headers = {}) => ({ ok: () => status >= 200 && status < 300,
+      status: () => status, headers: () => headers });
+    const GOTO = {
+      null: null, ok: res(200), refused: res(429), challenge: res(403, { 'cf-mitigated': 'challenge' }),
+    }[${JSON.stringify(scenario.goto ?? 'null')}];
+    const NAV = ${JSON.stringify(scenario.waitForNavigation ?? 'ok')};
+    const FUNCTION = ${JSON.stringify(scenario.waitForFunction ?? 'resolve')};
+    const PAGE_TEXT = ${JSON.stringify(scenario.pageText ?? '')};
+    let unhandled = 0;
+    process.on('unhandledRejection', () => { unhandled += 1; });
     const gotos = [];
     const billingMonths = [];
     const page = {
-      goto: async (url) => { gotos.push(url); return null; },
+      goto: async (url) => { gotos.push(url); return GOTO; },
       url: () => 'https://digital.isracard.co.il/personalarea/dashboard',
-      waitForFunction: async () => {},
+      waitForNavigation: () => NAV === 'hang' ? new Promise(() => {})
+        : NAV === 'rejectLate' ? new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('Session closed')), 300))
+        : Promise.resolve(res(200)),
+      waitForFunction: () => FUNCTION === 'hang' ? new Promise(() => {}) : Promise.resolve(),
       evaluate: async (fn, url) => {
-        if (typeof url !== 'string') return '';
+        if (typeof url !== 'string') return PAGE_TEXT;
         const u = new URL(url);
         if (u.searchParams.get('reqName') === 'DashboardMonth') {
           billingMonths.push(u.searchParams.get('billingDate').slice(0, 7));
@@ -360,17 +410,24 @@ function runIsracardFetch(endMonthsAgo?: number): IsracardFetch {
     const scraper = new Isracard({
       companyId: 'isracard',
       futureMonthsToScrape: 0,
+      ...${JSON.stringify(scenario.scraperOptions ?? {})},
       startDate: new Date(now.getFullYear(), now.getMonth() - 3, 1),
       ${endMonthsAgo === undefined ? '' : `endDate: new Date(now.getFullYear(), now.getMonth() - ${endMonthsAgo}, 15),`}
     });
     scraper.page = page;
-    scraper.fetchData().then((r) => process.stdout.write(JSON.stringify({
-      gotos, billingMonths, accounts: r.accounts, pemTouches: global.pemTouches })));
+    const startedAt = Date.now();
+    scraper.fetchData().then((r) => {
+      const elapsedMs = Date.now() - startedAt;
+      setTimeout(() => process.stdout.write(JSON.stringify({
+        gotos, billingMonths, accounts: r.accounts, pemTouches: global.pemTouches,
+        cardBalancesOutcome: r.cardBalancesOutcome, elapsedMs, unhandled })),
+        ${scenario.settleMs ?? 0});
+    });
   `,
     { env: { [PEM_ENV]: pemFile('cert-then-rsa-key.pem') } }
   );
   const result = JSON.parse(stdout) as IsracardFetch;
-  isracardFetches.set(endMonthsAgo, result);
+  isracardFetches.set(key, result);
   return result;
 }
 
@@ -385,10 +442,118 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
     expect(billingMonths[0]).toBe(runIsracardFetch().billingMonths[0]);
   });
 
-  it('never opens the card-list balance page, and accounts carry no balance (hunk 7)', () => {
-    const { gotos, accounts } = runIsracardFetch();
-    expect(gotos).toEqual([]);
+  it('never opens the card-list page without fetchCardBalances (hunk 7)', () => {
+    for (const scraperOptions of [undefined, { fetchCardBalances: false }]) {
+      const { gotos, accounts, cardBalancesOutcome } = runIsracardFetch(undefined, {
+        ...(scraperOptions ? { scraperOptions } : {}),
+        pageText: ISRACARD_TEXT_7101,
+      });
+      expect(gotos).toEqual([]);
+      expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+      expect(cardBalancesOutcome).toBeUndefined();
+    }
+  });
+
+  it('with fetchCardBalances, opens the card-list page through navigateTo and gives card 7101 its balance', () => {
+    const isracard = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true },
+      goto: 'ok',
+      pageText: ISRACARD_TEXT_7101,
+    });
+    expect(isracard.gotos).toHaveLength(1);
+    expect(isracard.gotos[0]).toMatch(/\/personalarea\/cardlist\/\?WebPage=true$/);
+    expect(isracard.accounts).toEqual([
+      expect.objectContaining({ accountNumber: '7101', txns: [], balance: -1234.5 }),
+    ]);
+    expect(isracard.cardBalancesOutcome).toBe('loaded');
+    const amex = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true },
+      goto: 'ok',
+      pageText: AMEX_TEXT_7101,
+    });
+    expect(amex.accounts).toEqual([
+      expect.objectContaining({ accountNumber: '7101', balance: -1500 }),
+    ]);
+    expect(amex.cardBalancesOutcome).toBe('loaded');
+  });
+
+  it('a Cloudflare challenge on the card list that clears still gives the balance (hunk 6 applies)', () => {
+    const { accounts, cardBalancesOutcome } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true },
+      goto: 'challenge',
+      waitForNavigation: 'ok',
+      pageText: ISRACARD_TEXT_7101,
+    });
+    expect(accounts).toEqual([
+      expect.objectContaining({ accountNumber: '7101', balance: -1234.5 }),
+    ]);
+    expect(cardBalancesOutcome).toBe('loaded');
+  });
+
+  it('a challenge that never clears gives up at cardBalancesTimeout, not the scraper timeout', () => {
+    const { accounts, cardBalancesOutcome, elapsedMs } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true, timeout: 600000, cardBalancesTimeout: 200 },
+      goto: 'challenge',
+      waitForNavigation: 'hang',
+    });
+    expect(elapsedMs).toBeLessThan(5000);
     expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+    expect(cardBalancesOutcome).toBe('timeout');
+  });
+
+  it('an abandoned visit that rejects after the timer won is handled', () => {
+    const { cardBalancesOutcome, unhandled } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true, timeout: 600000, cardBalancesTimeout: 200 },
+      goto: 'challenge',
+      waitForNavigation: 'rejectLate',
+      settleMs: 500,
+    });
+    expect(cardBalancesOutcome).toBe('timeout');
+    expect(unhandled).toBe(0);
+  });
+
+  it('two cards on one page: each account gets its own card’s balance', () => {
+    const { accounts } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true },
+      goto: 'ok',
+      cards: ['7101', '7102'],
+      pageText: `${ISRACARD_TEXT_7101} ${ISRACARD_TEXT_7102}`,
+    });
+    expect(accounts).toEqual([
+      expect.objectContaining({ accountNumber: '7101', balance: -1234.5 }),
+      expect.objectContaining({ accountNumber: '7102', balance: -1000 }),
+    ]);
+  });
+
+  it('a card missing from the page gets no balance', () => {
+    const { accounts } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true },
+      goto: 'ok',
+      cards: ['7101', '7103'],
+      pageText: ISRACARD_TEXT_7101,
+    });
+    expect(accounts[0]).toEqual(expect.objectContaining({ balance: -1234.5 }));
+    expect(accounts[1]).toEqual({ accountNumber: '7103', txns: [] });
+  });
+
+  it('a card-list page that never shows its markers gives no balance within cardBalancesTimeout', () => {
+    const { accounts, cardBalancesOutcome, elapsedMs } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true, timeout: 600000, cardBalancesTimeout: 200 },
+      goto: 'ok',
+      waitForFunction: 'hang',
+    });
+    expect(elapsedMs).toBeLessThan(5000);
+    expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+    expect(cardBalancesOutcome).toBe('noMarkers');
+  });
+
+  it('a refused card-list page (non-ok, no challenge) gives no balance and no error', () => {
+    const { accounts, cardBalancesOutcome } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true },
+      goto: 'refused',
+    });
+    expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+    expect(cardBalancesOutcome).toBe('refused');
   });
 
   // Hunk 4 reads OneZero's certificate file lazily, at a OneZero request (DECISIONS #119).
@@ -397,11 +562,15 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
   });
 });
 
-describe('israeli-bank-scrapers card-balance skip patch — source guard', () => {
-  it('base-isracard-amex.js never awaits fetchCardBalances (hunk 7)', () => {
+describe('israeli-bank-scrapers card-balance patch — source guard', () => {
+  it('base-isracard-amex.js never awaits upstream fetchCardBalances; its own visit is gated and goes through navigateTo (hunk 7)', () => {
     const path = scrapersLibPath('lib/scrapers/base-isracard-amex.js');
     expect(readFileSync(path, 'utf8')).not.toMatch(BASE_ISRACARD_AMEX_CALLS_CARD_BALANCES);
-    expectSourceMatches(path, BASE_ISRACARD_AMEX_SKIPS_CARD_BALANCES);
+    expectSourceMatches(
+      path,
+      BASE_ISRACARD_AMEX_GATES_CARD_BALANCES,
+      BASE_ISRACARD_AMEX_NAVIGATES_CARD_LIST
+    );
   });
 });
 

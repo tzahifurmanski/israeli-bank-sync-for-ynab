@@ -16,7 +16,7 @@ index 0000000..b85d5dc
 +}>;
 diff --git a/node_modules/israeli-bank-scrapers/lib/helpers/android-tls.js b/node_modules/israeli-bank-scrapers/lib/helpers/android-tls.js
 new file mode 100644
-index 0000000..c46d9e4
+index 0000000..34aa5a3
 --- /dev/null
 +++ b/node_modules/israeli-bank-scrapers/lib/helpers/android-tls.js
 @@ -0,0 +1,28 @@
@@ -180,11 +180,15 @@ index 618bf63..e2db6a7 100644
      throw new Error(result.errors[0].message);
    }
 diff --git a/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js b/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js
-index 17393ab..c5ef585 100644
+index 17393ab..1845f59 100644
 --- a/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js
 +++ b/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js
-@@ -284,13 +284,19 @@ async function getAdditionalTransactionInformation(scraperOptions, accountsWithI
- async function fetchAllTransactions(page, options, companyServiceOptions, startMoment) {
+@@ -281,16 +281,24 @@ async function getAdditionalTransactionInformation(scraperOptions, accountsWithI
+   }
+   return (0, _waiting.runSerial)(accountsWithIndex.map((a, i) => () => getExtraScrapAccount(page, options, a, allMonths[i])));
+ }
+-async function fetchAllTransactions(page, options, companyServiceOptions, startMoment) {
++async function fetchAllTransactions(page, options, companyServiceOptions, startMoment, loadCardBalances) {
    const fetchStartTime = performance.now();
    const futureMonthsToScrape = options.futureMonthsToScrape ?? 1;
 -  const allMonths = (0, _dates.default)(startMoment, futureMonthsToScrape);
@@ -196,17 +200,89 @@ index 17393ab..c5ef585 100644
    }));
    const finalResult = await getAdditionalTransactionInformation(options, results, page, companyServiceOptions, allMonths);
 -  const cardBalances = await fetchCardBalances(page, companyServiceOptions.cardListPageUrl);
-+  // project patch (hunk 7, 2026-11-15): never open the card-list page for balances. Upstream
-+  // #1154 visits `/personalarea/cardlist/` after every fetch with a bare `page.goto` (outside the
-+  // hunk-6 Cloudflare wait) plus a `waitForFunction` that can wait 30 s before its error is
-+  // swallowed. That is one more request on a site that IP-blocks automation for days, and
-+  // the app never reads card balances, so accounts carry none, as in 6.7.1.
-+  const cardBalances = new Map();
++  // project patch (hunk 7, 2026-11-15, amended 2026-12-19, decision 0158): the card-list page
++  // is opened only when the caller passes `loadCardBalances`, which `fetchData` does only for
++  // `options.fetchCardBalances === true` (a balance check, never a sync). Upstream #1154 visited
++  // `/personalarea/cardlist/` after every fetch with a bare `page.goto` (outside the hunk-6
++  // Cloudflare wait) and a `waitForFunction` that could wait 30 s: one more request on a site
++  // that IP-blocks automation for days. Without the loader, accounts carry no balance, as in 6.7.1.
++  const cardBalanceVisit = loadCardBalances ? await loadCardBalances() : null;
++  const cardBalances = cardBalanceVisit ? cardBalanceVisit.balances : new Map();
    const combinedTxns = {};
    finalResult.forEach(result => {
      Object.keys(result).forEach(accountNumber => {
+@@ -317,7 +325,10 @@ async function fetchAllTransactions(page, options, companyServiceOptions, startM
+   debug(`fetchAllTransactions completed in ${performance.now() - fetchStartTime}ms`);
+   return {
+     success: true,
+-    accounts
++    accounts,
++    ...(cardBalanceVisit ? {
++      cardBalancesOutcome: cardBalanceVisit.outcome
++    } : {})
+   };
+ }
+ class IsracardAmexBaseScraper extends _baseScraperWithBrowser.BaseScraperWithBrowser {
+@@ -415,7 +426,56 @@ class IsracardAmexBaseScraper extends _baseScraperWithBrowser.BaseScraperWithBro
+       servicesUrl: this.servicesUrl,
+       companyCode: this.companyCode,
+       cardListPageUrl: this.cardListPageUrl
+-    }, startMoment);
++    }, startMoment, this.options.fetchCardBalances === true ? () => this.fetchCardBalancesBounded() : null);
++  }
++
++  /**
++   * project patch (hunk 7, decision 0158): one visit to the card-list page, bounded as a whole
++   * by `options.cardBalancesTimeout ?? 60000` ms (not the scraper's `timeout`). It goes through
++   * `navigateTo` (so hunk 6's Cloudflare wait applies), never retries, and never throws: any
++   * failure or the timer gives an empty Map and an outcome code. The visit's `.catch` is attached
++   * before the race, so an abandoned visit that rejects after `terminate()` closed the browser
++   * is handled, never an unhandled rejection.
++   */
++  async fetchCardBalancesBounded() {
++    const boundMs = this.options.cardBalancesTimeout ?? 60000;
++    const deadline = Date.now() + boundMs;
++    let stage = 'navigate';
++    const empty = outcome => ({
++      balances: new Map(),
++      outcome
++    });
++    const visit = (async () => {
++      await this.navigateTo(this.cardListPageUrl, 'domcontentloaded', 0);
++      stage = 'markers';
++      await this.page.waitForFunction(markers => markers.some(marker => document.body.innerText.includes(marker)), {
++        timeout: Math.max(1, deadline - Date.now())
++      }, CARD_LIST_BALANCE_READY_MARKERS);
++      stage = 'read';
++      const balances = parseCardListBalances(await this.page.evaluate(() => document.body.innerText));
++      return {
++        balances,
++        outcome: 'loaded'
++      };
++    })().catch(e => {
++      const message = e instanceof Error ? e.message : '';
++      if (stage === 'navigate') {
++        return empty(message.startsWith('Failed to navigate to url') ? 'refused' : 'error');
++      }
++      if (stage === 'markers') {
++        return empty(e instanceof Error && e.name === 'TimeoutError' ? 'noMarkers' : 'error');
++      }
++      return empty('error');
++    });
++    let timer;
++    const timedOut = new Promise(resolve => {
++      timer = setTimeout(() => resolve(empty(stage === 'markers' ? 'noMarkers' : 'timeout')), boundMs);
++    });
++    try {
++      return await Promise.race([visit, timedOut]);
++    } finally {
++      clearTimeout(timer);
++    }
+   }
+ }
+ var _default = exports.default = IsracardAmexBaseScraper;
 diff --git a/node_modules/israeli-bank-scrapers/lib/scrapers/base-scraper-with-browser.js b/node_modules/israeli-bank-scrapers/lib/scrapers/base-scraper-with-browser.js
-index 4c13609..7c20218 100644
+index 4c13609..fe7ba68 100644
 --- a/node_modules/israeli-bank-scrapers/lib/scrapers/base-scraper-with-browser.js
 +++ b/node_modules/israeli-bank-scrapers/lib/scrapers/base-scraper-with-browser.js
 @@ -162,7 +162,7 @@ class BaseScraperWithBrowser extends _baseScraper.BaseScraper {
@@ -309,7 +385,7 @@ index 0000000..e7332e3
 +export declare function loadOneZeroClientCert(): OneZeroClientCertificate;
 diff --git a/node_modules/israeli-bank-scrapers/lib/scrapers/one-zero-client-cert.js b/node_modules/israeli-bank-scrapers/lib/scrapers/one-zero-client-cert.js
 new file mode 100644
-index 0000000..d3e9473
+index 0000000..18be1cb
 --- /dev/null
 +++ b/node_modules/israeli-bank-scrapers/lib/scrapers/one-zero-client-cert.js
 @@ -0,0 +1,186 @@
@@ -666,7 +742,7 @@ index 1bf8d21..9f8fbd5 100644
      return {
        success: true,
 diff --git a/node_modules/israeli-bank-scrapers/lib/scrapers/visa-cal.js b/node_modules/israeli-bank-scrapers/lib/scrapers/visa-cal.js
-index 1e38c90..ddfc61b 100644
+index 1e38c90..8b8a701 100644
 --- a/node_modules/israeli-bank-scrapers/lib/scrapers/visa-cal.js
 +++ b/node_modules/israeli-bank-scrapers/lib/scrapers/visa-cal.js
 @@ -81,8 +81,21 @@ async function getLoginFrame(page) {

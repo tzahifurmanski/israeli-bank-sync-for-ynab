@@ -19,6 +19,7 @@ import {
   type ProviderType,
   type ProviderCredentials,
   type ScraperResult,
+  type ScraperSuccessResult,
   type ScraperErrorType,
 } from './types.js';
 import { assertSafeOpName } from './op-name.js';
@@ -319,11 +320,13 @@ async function scrapeOnce(
     }
     // The library's typings do not declare the patched field: narrow it from `unknown`, and
     // drop anything that is not one of the known codes.
-    const { cardBalancesOutcome: raw, ...rest } = result as ScraperResult & {
-      cardBalancesOutcome?: unknown;
+    const success = result as ScraperSuccessResult & { cardBalancesOutcome?: unknown };
+    const outcome = toCardBalancesOutcome(success.cardBalancesOutcome);
+    return {
+      success: true,
+      accounts: success.accounts,
+      ...(outcome !== undefined ? { cardBalancesOutcome: outcome } : {}),
     };
-    const outcome = toCardBalancesOutcome(raw);
-    return outcome !== undefined ? { ...rest, cardBalancesOutcome: outcome } : rest;
   } catch (error) {
     return {
       success: false,

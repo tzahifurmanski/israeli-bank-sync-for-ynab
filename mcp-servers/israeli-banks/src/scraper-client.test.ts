@@ -7,6 +7,7 @@ import { EventEmitter } from 'events';
 import type { ScraperOptions } from 'israeli-bank-scrapers';
 import {
   resolveCredentialItemName,
+  type CardBalancesOutcome,
   type ProviderType,
   type ProviderCredentials,
   type ScraperResult,
@@ -783,7 +784,9 @@ describe('ScraperClient', () => {
     });
 
     it('drops a value that is not one of the known codes', async () => {
-      mockScrape.mockResolvedValue({ success: true, accounts: [], cardBalancesOutcome: '1234.5' });
+      // A value outside the codes, which the type forbids: that is what is under test.
+      const bad = '1234.5' as unknown as CardBalancesOutcome;
+      mockScrape.mockResolvedValue({ success: true, accounts: [], cardBalancesOutcome: bad });
       client = new ScraperClient({ credentials: creds, fetchCardBalances: true });
       const result = await client.fetchTransactions('isracard', new Date('2024-01-01'));
       expect(result).not.toHaveProperty('cardBalancesOutcome');

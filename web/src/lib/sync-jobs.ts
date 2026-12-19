@@ -131,8 +131,6 @@ import {
   isWorkerChildReport,
   jobErrorEvent,
 } from '@sync/sync-events';
-import { BALANCE_BASIS } from '@sync/provider-balance';
-import { isSyncProvider } from '@sync/sync-providers';
 import { maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
@@ -715,14 +713,6 @@ export const WAITING_SESSION_REFUSAL =
   "Finish reviewing this account's waiting sync first: the balance cannot match while its rows are not in YNAB.";
 
 /**
- * Shown on a check's account whose provider cannot report a balance yet (its `BALANCE_BASIS` is
- * `cardList`): refused before any credential, token or spawn, so a check never signs in just to
- * find no balance. Changing the basis map lifts the refusal.
- */
-export const NO_BALANCE_PROVIDER_REFUSAL =
-  'Isracard and Amex do not report a balance yet, so they are not checked.';
-
-/**
  * Shown on a requested account that `config/accounts.json` does not contain, while the others
  * in the job sync (DECISIONS #122). Until then it was dropped from the job, and `/sync` left
  * its row "queued" forever. Names the id: the account has no name the job could know.
@@ -914,17 +904,12 @@ export async function startSyncJob(
     // while a waiting session's rows are not in YNAB. Such an account is refused here, before any
     // credential, token or spawn, while the other accounts are checked (a waiting session with no
     // rows left is not refused).
-    // An account of a provider with no balance (`cardList`) is refused the same way, first.
     let checkable = accounts;
     if (isCheck) {
       const summaries = await listSessions();
       if (abandoned()) return { jobId };
       const refused = new Map<string, string>();
       for (const a of accounts) {
-        if (isSyncProvider(a.provider) && BALANCE_BASIS[a.provider] === 'cardList') {
-          refused.set(a.ynabAccountId, NO_BALANCE_PROVIDER_REFUSAL);
-          continue;
-        }
         if (hasWaitingRows(summaries, a.ynabAccountId)) {
           refused.set(a.ynabAccountId, WAITING_SESSION_REFUSAL);
         }

@@ -27,8 +27,7 @@ import {
   type DemoRowKind,
 } from './demo-dataset.js';
 import { checkWindowStart } from '../sync/reconcile-check-io.js';
-import { BALANCE_BASIS } from '../sync/provider-balance.js';
-import { isSyncProvider, type SyncProvider } from '../sync/sync-providers.js';
+import { isSyncProvider } from '../sync/sync-providers.js';
 import { DemoBank } from './demo-bank.js';
 import { createDemoYnabModel, demoBudget } from './demo-ynab.js';
 import { createDemoRoot, demoAccountsConfig } from './demo-root.js';
@@ -100,12 +99,11 @@ describe('the dataset is invented and well formed', () => {
     }
   });
 
-  it('puts the off card on a provider a check signs in to, never Isracard or Amex', () => {
+  it('puts the off card on a provider the demo syncs', () => {
     const provider = DEMO_ACCOUNTS.find((a) => a.key === DEMO_RECONCILE_OFF_ACCOUNT)?.sync
       ?.provider;
     expect(provider).toBeDefined();
     expect(isSyncProvider(provider ?? '')).toBe(true);
-    expect(BALANCE_BASIS[provider as SyncProvider]).not.toBe('cardList');
   });
 
   it('balances every split', () => {

@@ -16,8 +16,7 @@
  * at different layers — see that file for the boundary rationale.
  */
 
-import { BALANCE_BASIS } from './provider-balance.js';
-import { SYNC_PROVIDERS, type SyncProvider } from './sync-providers.js';
+import type { SyncProvider } from './sync-providers.js';
 import type { SyncSessionStatus } from './types.js';
 import {
   latestSession,
@@ -80,17 +79,6 @@ export const PROVIDER_KEYS = {
 
 /** The dashboard's provider tile: one per provider the app syncs. */
 export type ProviderKey = (typeof PROVIDER_KEYS)[SyncProvider];
-
-/**
- * Whether a balance check can read this provider's balance: false for a provider whose basis is
- * `cardList` (`BALANCE_BASIS`), which the check refuses before any sign-in. Derived from the
- * basis map, so giving that provider a balance lifts it there and here.
- */
-export function canCheckBalance(key: ProviderKey): boolean {
-  return SYNC_PROVIDERS.every(
-    (provider) => PROVIDER_KEYS[provider] !== key || BALANCE_BASIS[provider] !== 'cardList'
-  );
-}
 
 /** The same keys, looked up case-insensitively (session files keep the provider as written). */
 const KEY_BY_LOWERCASE: ReadonlyMap<string, ProviderKey> = new Map(

@@ -341,25 +341,25 @@ describe('Dashboard — balance checks', () => {
     ).toBeInTheDocument();
   });
 
-  it('sends no Isracard or Amex account id to onCheck', () => {
+  it('Check balances sends every mapped account, Isracard and Amex included', () => {
     const { onCheck } = renderChecked([], undefined, [
       ...MIXED,
       acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
       acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
     ]);
     fireEvent.click(screen.getByRole('button', { name: 'Check balances' }));
-    expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
+    expect(onCheck).toHaveBeenCalledWith(['r', 'f', 'i', 'a']);
   });
 
-  it('disables "Check balances" when only Isracard and Amex accounts are left', () => {
+  it('enables "Check balances" when only Isracard and Amex accounts exist', () => {
     const { onCheck } = renderChecked([], undefined, [
       acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
       acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
     ]);
     const button = screen.getByRole('button', { name: 'Check balances' });
-    expect(button).toBeDisabled();
+    expect(button).toBeEnabled();
     fireEvent.click(button);
-    expect(onCheck).not.toHaveBeenCalled();
+    expect(onCheck).toHaveBeenCalledWith(['i', 'a']);
   });
 
   it('shows no check button when the screen gives no onCheck', () => {

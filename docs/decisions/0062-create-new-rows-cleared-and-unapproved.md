@@ -1,9 +1,10 @@
 # 62. Create new rows cleared and unapproved
 
-- **Status:** Active
+- **Status:** Amended by [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)
 - **Date:** 2026-06-06
 - **Area:** Import and YNAB
 - **Amends:** [#7](0007-create-new-transactions-uncleared-and-unapproved.md)
+- **Since then:** The app now checks whether an account is ready to reconcile, by comparing the provider's fresh balance with YNAB's cleared balance ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)); it still never reconciles, and a person does.
 - **Recorded:** Retrospectively, on 2026-10-05. The decision was made in pull request 30 and not written down at the time. This record is assembled from the sources listed at the end.
 
 **Context.** [#7](0007-create-new-transactions-uncleared-and-unapproved.md) created new rows uncleared and unapproved, so the owner would confirm each one inside YNAB. But a row fetched from a bank has already been posted by the bank.

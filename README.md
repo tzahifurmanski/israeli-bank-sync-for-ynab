@@ -19,8 +19,8 @@
 - **Local only.** It runs on your own machine and listens on `127.0.0.1`, and your credentials
   stay in 1Password. There is no hosted service. Real syncs run on macOS.
 - **Optional MCP servers for AI agents.** An agent can fetch bank transactions, read or write
-  your budget, and propose a payee, a category and a memo on rows waiting for review. The app
-  does not need them ([For AI agents](#for-ai-agents)).
+  your budget, propose a payee, a category and a memo on rows waiting for review, and read whether each
+  account's balance matches. The app does not need them ([For AI agents](#for-ai-agents)).
 
 ## Try it in four commands
 
@@ -319,7 +319,7 @@ npm packages or listed in an MCP registry.
 |---|---|---|
 | `israeli-banks` (`israeli-bank-sync-banks`) | Fetches one bank's or card company's transactions. Every call is a real sign-in | `op` signed in; one 1Password item per provider, in `ISRAELI_BANKS_VAULT` |
 | `ynab` (`israeli-bank-sync-ynab`) | Reads the YNAB budget. Two tools write to it with no review step; they are off unless `YNAB_MCP_ALLOW_WRITES=1` | `op` signed in; the YNAB token at `YNAB_TOKEN_REF` |
-| `review` (`israeli-bank-sync-review`) | Proposes a payee, a category and a memo on rows waiting for review. Cannot approve, import, close or sync | The running app on this machine (`YNAB_SYNC_APP_URL`); no credentials |
+| `review` (`israeli-bank-sync-review`) | Proposes a payee, a category and a memo on rows waiting for review, and reads each account's balance-check state. Cannot approve, import, close, sync or start a check | The running app on this machine (`YNAB_SYNC_APP_URL`); no credentials |
 
 The YNAB server is read-only unless its entry sets `YNAB_MCP_ALLOW_WRITES=1`. Every snippet
 below also sets `YNAB_MCP_READ_ONLY=1`, which keeps writes off even then, because each one gives

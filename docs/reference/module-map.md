@@ -256,10 +256,11 @@ Not enforced by the guard test. Listed so the map is complete.
 
 | Path | What is in it |
 |---|---|
-| `web/src/app/` | Pages: dashboard at the root, `sync`, `review`, `sessions`, and the single-session `session/[id]`. The app's own error screens: `error.tsx` (a page failed to render), `global-error.tsx` (the root layout failed; its own document) and `not-found.tsx` (an address with no page), all through `components/error-screen.tsx`. API routes under `api/`, listed in [ARCHITECTURE.md](../ARCHITECTURE.md#8-api-routes). The fonts: `fonts.css` declares the committed files under `fonts/`, one folder per family with its licence, and sets the `--font-*` variables `globals.css` consumes (DECISIONS #88) |
+| `web/src/app/` | Pages: dashboard at the root, `sync` (`?kind=check` follows a balance check), `review`, `sessions`, the single-session `session/[id]`, and the read-only `reconcile/[accountId]` (one account's balance check). The app's own error screens: `error.tsx` (a page failed to render), `global-error.tsx` (the root layout failed; its own document) and `not-found.tsx` (an address with no page), all through `components/error-screen.tsx`. API routes under `api/`, listed in [ARCHITECTURE.md](../ARCHITECTURE.md#8-api-routes). The fonts: `fonts.css` declares the committed files under `fonts/`, one folder per family with its licence, and sets the `--font-*` variables `globals.css` consumes (DECISIONS #88) |
 | `web/src/instrumentation.ts` | The boot hook: hands over to `server-boot.ts` in the Node runtime, and its `onRequestError` writes a request that failed on the server to the log (`logRequestError`) |
 | `web/src/proxy.ts` | Next 16's proxy (the renamed middleware, Node.js runtime; DECISIONS #117). Runs before a page, a route or a static file is served: refuses a `Host` that is not a loopback name, and any request from another site except the owner opening a page by a link |
-| `web/src/components/dashboard/` | The dashboard, its configuration notice, and the sync progress screen |
+| `web/src/components/dashboard/` | The dashboard (with each account's balance chip and "Check balances"), its configuration notice, and the sync progress screen |
+| `web/src/components/reconcile/` | The balance chip (`reconcile-chip.tsx`) and one account's read-only balance-check page (`reconcile-account.tsx`) |
 | `web/src/components/review/` | Review tables, rows, the category cell, the split editor, headers, toolbars, dialogs, and the review notices (also shown on the dashboard) |
 | `web/src/components/import/` | The import dialog |
 | `web/src/components/pickers/` | Category picker and payee autocomplete |

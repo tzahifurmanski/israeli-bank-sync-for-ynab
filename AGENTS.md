@@ -40,8 +40,8 @@ history, learned aliases, config rules), and a person approves every row before 
 Three optional MCP servers live in `mcp-servers/` (`israeli-banks`, `ynab`, `review`), separate
 from the app. They let an AI agent read bank data, write to YNAB or propose on review rows, only
 when the user runs them. `review` is the one for agents doing review work: it reads the running
-app's waiting sessions and proposes payees, categories and memos on pending rows, through the
-app's own routes. A person still approves every row.
+app's waiting sessions, proposes payees, categories and memos on pending rows, and reads each
+account's balance-check state, through the app's own routes. A person still approves every row.
 
 ## Where things are
 
@@ -124,6 +124,13 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - The user's category conventions live in their gitignored `config/category-rules.json`; read it, never guess.
 - Card-payment routing and closed cards live only in the user's live `config/provider-rules.json`; a rule targeting a closed card fails that provider's sync (DECISIONS #80).
 - Scrapers stamp the host's local midnight. Convert instants only through `calendar.ts` (`israelYmd`, `israelDayStartMs`, `israelDayEndMs`), never a hand-coded offset.
+
+### The balance check
+
+- A check is a worker job kind (`kind: 'check'`): it never creates a session and never writes YNAB, and an account with a waiting session that still has pending rows is refused before any sign-in (DECISIONS #155).
+- The balance gate is exact: milliunits through `toMilliunits`, no tolerance, and no adjustment row ever created to close a gap; a missing balance is `noBalance`, never a match (DECISIONS #155).
+- A check's window is one per login (the earliest among its accounts), so a login signs in once and DECISIONS #99 holds (DECISIONS #155).
+- A check's timing reports go under `<timingsDir>/checks`, never beside a sync's, and `loadLoginOutcomes` reads both so the Cal retry guard sees a check's sign-ins (DECISIONS #155).
 
 ### The ledger (`data/sync-decisions.json`)
 
@@ -244,7 +251,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Schemas and dispatch live in each server's `src/tools.ts`. Every tool carries `annotations`; the bank fetch is not read-only (a real sign-in).
 - The YNAB writers are listed and run only with `YNAB_MCP_ALLOW_WRITES=1` and without `YNAB_MCP_READ_ONLY=1`, which wins (`writeModeFromEnv`; each server's `tools.test.ts`, DECISIONS #123, #148). They bypass the review screen: never turn them on by default or make them easier to call.
 - MCP dates are strict `YYYY-MM-DD`, `endDate` inclusive, Israel wall-clock; `israel-day.ts` copies `calendar.ts`'s helpers, so keep them in step.
-- The review server only proposes: exactly `review_list_sessions`, `review_get_rows`, `review_propose`, over loopback, never following a redirect. Never give it a tool or request that approves, skips, un-ignores, imports, closes, syncs or reaches credentials or files (`mcp-servers/review/src/guards.test.ts`, DECISIONS #131).
+- The review server has exactly 4 tools: `review_list_sessions`, `review_get_rows`, `review_propose` (the only one that writes, and only proposals) and `review_reconcile_status` (states and balances, no rows), over loopback, never following a redirect. Never give it a tool or request that approves, skips, un-ignores, imports, closes, syncs or reaches credentials or files (`mcp-servers/review/src/guards.test.ts`, DECISIONS #131, #155).
 - The proposal rules live in the app (`applyRowPatch`'s agent branch): payee, category and memo on a `pending` row, set but never cleared, unsafe characters refused, confidence `low` or `medium`. Keep them there.
 - `isTrustedSuggestion` is the one high-confidence rule; never compare a confidence with `'high'` elsewhere (`trusted-suggestion-rule.test.ts`). Approving a row with an `agentRevision` carries the rendered revision.
 - `llms.txt` (relative links only, at most 60 lines), the Claude Code snippet in the README, the other clients' snippets in `docs/agents.md` and `docs/agents.md` itself are held to the code by `src/ci/agent-docs.test.ts` (DECISIONS #143). Every snippet that registers the YNAB server sets `YNAB_MCP_READ_ONLY=1`, and none sets `YNAB_MCP_ALLOW_WRITES`.
@@ -270,6 +277,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A package the running app loads is in `dependencies` (`runtime-dependencies.test.ts`).
 - The display name lives in `src/sync/product.ts`. The old working name appears in no tracked file outside the allow-list in `src/ci/product-name.test.ts`; MCP servers report `israeli-bank-sync-<role>` (DECISIONS #141).
 - AGPL-3.0-only in every manifest (`license-metadata.test.ts`). The AGPL allows commercial use and the copyright holder offers a separate commercial licence; never write that the AGPL forbids it. A new dependency licence or vendored code is checked and named in `THIRD_PARTY_NOTICES.md` (DECISIONS #109, #139).
+- Every non-demo e2e spec arms `blockRealSync`, which also stubs `GET /api/reconcile` and `POST /api/reconcile/check`; an e2e that commits a reconciliation must stub `POST /api/reconcile/**` (DECISIONS #155).
 - Playwright runs with `workers: 1` on its own project root (`e2e-root-guard.test.ts`). An import e2e stubs `POST /api/sessions/:id/import`, or it writes to the real budget; only `demo.spec.ts` on the demo server is exempt. After a run, `git checkout -- web/next-env.d.ts`.
 - A test that passes only on retry is a product bug (`failOnFlakyTests`): read the first attempt's error.
 - After merging a change to shared `src/sync` code, run the scenario suite.

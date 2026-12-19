@@ -594,6 +594,18 @@ ledger is moved aside first, a file that cannot be read fails the write, and a f
 damaged part is copied before that part is dropped. The learned aliases follow the same
 rules. [69][d69]
 
+### The balance check
+
+A person can check whether an account is ready to reconcile. `POST /api/reconcile/check` starts a
+worker job of `kind: 'check'`. It runs through the same lanes, pauses and shared sign-ins as a
+sync, reads each account's provider balance and a short window of rows, and compares them with
+the same account in YNAB (`src/sync/reconcile-check.ts`, exact match tiers only). It writes one
+result file per account and nothing else: no session, and nothing to YNAB. `GET /api/reconcile`
+turns the files and YNAB's cleared balance now into a state per account: matches, mismatch,
+no balance, stale (older than an hour) or not checked. The gate is exact, in milliunits, with no
+adjustment row. An account whose review still has pending rows is refused before any sign-in.
+Marking rows reconciled is not part of it. [155][d155]
+
 ## 7. State models
 
 **A session** is one account's sync, waiting for review.
@@ -724,6 +736,7 @@ is ignored by git.
 |---|---|---|---|---|
 | `data/sessions/` | One file per account per sync: the rows to review, the suggestions, and a copy of the categories and payees at sync time | The worker creates; the server updates, and removes old finished ones | Server, worker | Sync again. Edits not yet imported are gone |
 | `data/sync-decisions.json` | The ledger: reconciliations and ignores | Server | Server, worker | Reconciled rows are offered once more. **Ignored rows all come back**. Restore from `data/backups/` |
+| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window and the row differences) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
 | `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
 | `config/accounts.json` | Which YNAB account maps to which provider and card | The user, by hand | Server | No account can be synced |
@@ -902,17 +915,18 @@ update may set only an allow-listed set of fields. Every tool carries MCP annota
 writing tools are listed and callable only with `YNAB_MCP_ALLOW_WRITES=1`, and
 `YNAB_MCP_READ_ONLY=1` keeps them off even then. [123][d123] [148][d148]
 
-**`mcp-servers/review/`** has three tools: `review_list_sessions` and `review_get_rows` read the
-running app's waiting review sessions, and `review_propose` proposes a payee, a category (by id,
+**`mcp-servers/review/`** has four tools: `review_list_sessions` and `review_get_rows` read the
+running app's waiting review sessions, `review_reconcile_status` reads each account's balance
+check (states and balances, no rows), and `review_propose` proposes a payee, a category (by id,
 from the session's own list) and a memo on rows still pending review, at most 25 per call, each
 with a reason. It is the one server that works through the app: its only requests are
-`GET /api/sessions?waiting=1`, `GET /api/sessions/[id]` and the row PATCH, on loopback
+`GET /api/sessions?waiting=1`, `GET /api/sessions/[id]`, the row PATCH and `GET /api/reconcile`, on loopback
 (`YNAB_SYNC_APP_URL`, default `http://127.0.0.1:3141`), so the guards, the session lock and
 `applyRowPatch` apply to it as to the browser. The PATCH carries an `agentProposal` marker; the
 agent branch of `applyRowPatch` holds the rules in the app, and records each value as the
 agent's (`categorySuggestion.source: 'agent'`, `agentPayee`, `agentMemo`), which review shows as
 a neutral "Agent" chip and the import never learns as an alias. Nothing approves, skips or
-imports but a person. [131][d131]
+imports but a person. [131][d131] [155][d155]
 
 The app reuses two classes from them: `YnabClient` and `ScraperClient`. Given a token or
 credentials directly, neither calls `op`.
@@ -1047,6 +1061,7 @@ account.
 [d128]: decisions/0128-hold-back-unanswered-creates-without-an-import-id-ignore-duplicate-ids.md
 [d130]: decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md
 [d131]: decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md
+[d155]: decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md
 [d132]: decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md
 [d133]: decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md
 [d134]: decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md

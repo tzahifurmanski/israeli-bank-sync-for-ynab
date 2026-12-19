@@ -333,6 +333,16 @@ path as the OneZero "Sync again" (`rerunRows`): a new job for those accounts alo
 fold back into their rows while the others keep their last result. `blocked`, `config` and
 `tokenExpired` get no Retry; nothing retries on its own.
 
+**Balance checks** (DECISIONS #155). The dashboard shows each account's balance chip from
+`GET /api/reconcile` (`loadReconcile`) and a "Check balances" button that starts a job of
+`kind: 'check'` through `POST /api/reconcile/check`. `/sync?kind=check` follows it with the same
+runner and screen as a sync: the job answers on `GET /api/sync/status`, a 409 carries the running
+job's `kind` and the screen attaches as that kind, and it has no "Review N" step. A chip links to
+`/reconcile/[accountId]`, a read-only page: the state, the difference and both balances through
+`money-format.ts`, and the row differences (at the source and not in YNAB, cleared in YNAB and not
+at the source, pending at the source, completed at the source and uncleared in YNAB, and a count
+of transfers not checked). A broken accounts file is a 409 whose message the dashboard shows.
+
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce
 home silently. `Dashboard` has no `busy` prop: wiring one needs a `GET /api/sync/current`, which

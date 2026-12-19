@@ -62,8 +62,8 @@ import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { YnabClient } from '../mcp-servers/ynab/src/ynab-client.js';
-import type { Account } from '../mcp-servers/ynab/src/types.js';
+import { YnabClient } from '../src/ynab/ynab-client.js';
+import type { Account } from '../src/ynab/types.js';
 import { redact } from '../src/sync/redact.js';
 import {
   buildPayeeCategoryMap,

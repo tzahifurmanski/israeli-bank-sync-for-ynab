@@ -26,7 +26,7 @@
  * against it. A new account needs an entry in `DEMO_ACCOUNTS` (a new login also needs one in
  * `DEMO_LOGINS`, `src/sync/demo-mode.ts`). Then add a case to the dataset test.
  */
-import type { AccountType } from '../../mcp-servers/ynab/src/types.js';
+import type { AccountType } from '../ynab/types.js';
 import type { DemoProvider } from '../sync/demo-mode.js';
 import type { ProviderRules } from '../sync/provider-rules.js';
 

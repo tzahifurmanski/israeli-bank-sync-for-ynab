@@ -4,6 +4,7 @@
 - **Date:** 2026-12-15
 - **Area:** Web app and review
 - **Amends:** [#59](0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md)
+- **Since then:** A pick and an Approve on one row spread one after the other, never at once (`propagateCategoryToSiblings` waits for the earlier run from the same row), so the Approve's run finds nothing left to fill and one toast covers every fill, as this decision says.
 
 **Context.** [#59](0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md)
 spreads a category to the other rows of the same expense only when a row is approved. The owner

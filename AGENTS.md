@@ -37,9 +37,9 @@ Next.js; `npm run app`: Dashboard, Sync, Review, Import; one 1Password prompt at
 in the money path is decided by an AI: matching and categorisation are deterministic (YNAB
 history, learned aliases, config rules), and a person approves every row before it is imported.
 
-Three optional MCP servers live in `mcp-servers/` (`israeli-banks`, `ynab`, `review`), separate
-from the app. They let an AI agent read bank data, write to YNAB or propose on review rows, only
-when the user runs them. `review` is the one for agents doing review work: it reads the running
+Two optional MCP servers live in `mcp-servers/` (`israeli-banks`, `review`), separate from the
+app. They let an AI agent read bank data or propose on review rows, only when the user runs
+them; for the budget itself an agent uses YNAB's own MCP server (DECISIONS #156). `review` is the one for agents doing review work: it reads the running
 app's waiting sessions, proposes payees, categories and memos on pending rows, and reads each
 account's balance-check state, through the app's own routes. A person still approves every row.
 
@@ -47,7 +47,7 @@ account's balance-check state, through the app's own routes. A person still appr
 
 ### Layout
 
-- npm workspaces: `web/` (Next.js 16) and `mcp-servers/israeli-banks`, `mcp-servers/ynab`, `mcp-servers/review`. The root `src/sync/` holds the mostly pure sync modules, most with a sibling `.test.ts`; shared test builders are in `src/sync/test-support/`.
+- npm workspaces: `web/` (Next.js 16) and `mcp-servers/israeli-banks`, `mcp-servers/review`. The root `src/sync/` holds the mostly pure sync modules, most with a sibling `.test.ts`; shared test builders are in `src/sync/test-support/`.
 - `src/credentials/` is the 1Password note I/O (`op-exec.ts` is the one `op` runner). Also `src/launcher/`, `src/demo/`, `src/ci/` (guard tests), `scripts/` (launchers, the sync worker, fallback CLIs, probes), `config/` (examples and schemas committed, live files gitignored) and `data/` (sessions, ledger, logs; gitignored).
 
 ### Documents
@@ -78,7 +78,7 @@ Node 22 or newer; `.nvmrc` pins the version CI tests. `npm install` applies the 
 npm install                                    # also applies the scraper patch
 npm run build                                  # all workspaces (--workspace=web for one)
 npx tsx <script.ts>                            # a one-shot script; long-running ones run as node --import tsx
-npm test                                       # four workspace suites, then the sync suite
+npm test                                       # three workspace suites, then the sync suite
 npm run test:coverage && npm run coverage:drift   # the coverage gates
 npm run test:sync -- src/sync/matcher.test.ts  # one sync test file (-t "name" for one test)
 npm run test --workspace=web                   # web Vitest
@@ -171,10 +171,10 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 - One 1Password secure note (default `YNAB-Sync-Credentials` in vault `YNAB-Automation`) holds the `CredentialBundle`. `bootServer()` reads it once and registers every value with `redact()`; no route returns a value. `updateBankField` writes through stdin, never argv.
 - `writeNote` sets the old note aside as `<item>-previous`, creates the new one, then deletes the old by id; after any failed step it lists the vault and acts on what is there. Never delete a note before its replacement exists, or a `<item>-new` unread (DECISIONS #130).
-- Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in each MCP server) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
+- Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in the bank MCP server and `src/ynab/ynab-client.ts`) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
 - The israeli-banks server runs `op` by argv `execFileSync` and validates `itemName` against `OP_NAME_PATTERN`.
 - A test runs a stub `op` by absolute path, never the bare name: under Jest a PATH set in a test does not reach the child, and the real 1Password CLI runs.
-- Do not delete the per-item 1Password entries: the MCP servers, fallback scripts and `scripts/migrate-credentials-to-note.ts` read them.
+- Do not delete the per-item 1Password entries: the bank MCP server, fallback scripts and `scripts/migrate-credentials-to-note.ts` read them.
 - The repository holds no OneZero certificate or key, tests included (`src/ci/key-material.test.ts`, DECISIONS #119). The user supplies `config/onezero-client.pem`; tests make a throwaway pair (`throwaway-client-pem.ts`). The app warns once on a key file readable by others, never refuses it.
 - `YNAB_SYNC_FAKE_CREDENTIALS=1` (Playwright only) never calls `op`.
 - `YNAB_SYNC_TEST_YNAB_BASE_URL` is test-only and loopback-only; the worker sends the YNAB token there, so never widen `src/sync/ynab-base-url.ts` (DECISIONS #73).
@@ -256,13 +256,13 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ## MCP servers
 
 - Schemas and dispatch live in each server's `src/tools.ts`. Every tool carries `annotations`; the bank fetch is not read-only (a real sign-in).
-- The YNAB writers are listed and run only with `YNAB_MCP_ALLOW_WRITES=1` and without `YNAB_MCP_READ_ONLY=1`, which wins (`writeModeFromEnv`; each server's `tools.test.ts`, DECISIONS #123, #148). They bypass the review screen: never turn them on by default or make them easier to call.
+- This repository has no YNAB MCP server: agents use YNAB's own (`https://api.ynab.com/mcp`), connected read-only beside the review server. Never add one back or register a local YNAB server in an agent document (`src/ci/agent-docs.test.ts`, DECISIONS #156). The YNAB API client is `src/ynab/ynab-client.ts` (`@ynab-client` in web).
 - MCP dates are strict `YYYY-MM-DD`, `endDate` inclusive, Israel wall-clock; `israel-day.ts` copies `calendar.ts`'s helpers, so keep them in step.
 - The review server has exactly 4 tools: `review_list_sessions`, `review_get_rows`, `review_propose` (the only one that writes, and only proposals) and `review_reconcile_status` (states and balances, no rows), over loopback, never following a redirect. Never give it a tool or request that approves, skips, un-ignores, imports, closes, syncs or reaches credentials or files (`mcp-servers/review/src/guards.test.ts`, DECISIONS #131, #155).
 - The proposal rules live in the app (`applyRowPatch`'s agent branch): payee, category and memo on a `pending` row, set but never cleared, unsafe characters refused, confidence `low` or `medium`. Keep them there.
 - `isTrustedSuggestion` is the one high-confidence rule; never compare a confidence with `'high'` elsewhere (`trusted-suggestion-rule.test.ts`). Approving a row with an `agentRevision` carries the rendered revision.
-- `llms.txt` (relative links only, at most 60 lines), the Claude Code snippet in the README, the other clients' snippets in `docs/agents.md` and `docs/agents.md` itself are held to the code by `src/ci/agent-docs.test.ts` (DECISIONS #143). Every snippet that registers the YNAB server sets `YNAB_MCP_READ_ONLY=1`, and none sets `YNAB_MCP_ALLOW_WRITES`.
-- A change to a server's reported name, its tools, the write switches, the review address rule or the demo's flags or port updates those documents in the same diff.
+- `llms.txt` (relative links only, at most 60 lines), the Claude Code snippet in the README, the other clients' snippets in `docs/agents.md` and `docs/agents.md` itself are held to the code by `src/ci/agent-docs.test.ts` (DECISIONS #143). Each points at YNAB's own server for the budget and names it read-only for an agent that reads review rows.
+- A change to a server's reported name, its tools, the review address rule or the demo's flags or port updates those documents in the same diff.
 - Check a client's configuration format against that client, never from memory; Claude Code does not read `mcpServers` from a `settings.json` (DECISIONS #143).
 
 ## Configuration and demo mode

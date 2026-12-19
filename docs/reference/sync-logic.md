@@ -251,8 +251,8 @@ memo back.
   differs from its history in spacing, a company suffix or a Hebrew quote mark still gets it. The
   search and the "Use …" check stay plain case-insensitive text comparisons.
 - A row is approvable with a category or a transfer. The import route imports such rows by
-  `payee_id`: new ones through `toYnabTransferTransactions`, pending ones as a
-  `ynab_update_transaction`-shaped update through `toYnabTransferUpdates` (`ynab-payloads.ts`).
+  `payee_id`: new ones through `toYnabTransferTransactions`, pending ones as an
+  update through `toYnabTransferUpdates` (`ynab-payloads.ts`).
 - Optional row fields: `transferPayeeId`, `transferAccountId`, `transferAccountName` (in the shared
   patch type `RowUpdate`).
 - **Pending transfer updates carry the bank's `date` and `amount`** (`toYnabTransferUpdates`): a
@@ -987,7 +987,7 @@ ends itself explicitly (DECISIONS #132).
 - **Scheduled transaction matching**: YNAB matches an import to an existing scheduled transaction
   by amount and date (the schedule-merge tier handles the result).
 - **Pending transactions**: `matchTransactions()` finds pending YNAB rows and routes them to
-  `pendingMatches`, to be updated (as `ynab_update_transaction` does) instead of created twice.
+  `pendingMatches`, to be updated in place instead of created twice.
 - **An existing `import_id` cannot be changed**; the date and amount tiers handle later runs.
 
 ### An import_id outlives its transaction
@@ -1055,7 +1055,7 @@ Only a 4xx answer proves a create wrote nothing (DECISIONS #128).
 
 ### Client resilience
 
-The YNAB client (`mcp-servers/ynab/src/ynab-client.ts`, imported by the web app as `@ynab-client`):
+The YNAB client (`src/ynab/ynab-client.ts`, imported by the web app as `@ynab-client`):
 
 - every request carries a 30 s `AbortSignal.timeout` (`timeoutMs`); a timeout surfaces as
   `YNAB API request timed out after Nms`;

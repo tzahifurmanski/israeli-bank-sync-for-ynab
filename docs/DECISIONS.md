@@ -127,11 +127,12 @@ describes.
 | [68](decisions/0068-bind-to-loopback-and-check-the-host-header-on-every-request.md) | Bind to loopback and check the Host header on every request | 2026-10-05 | Amended by [#74](decisions/0074-tighten-the-origin-fallback-do-not-cache-api-responses.md), [#117](decisions/0117-move-to-next-js-16-on-webpack-the-request-guard-becomes-a-proxy.md) |
 | [74](decisions/0074-tighten-the-origin-fallback-do-not-cache-api-responses.md) | Tighten the Origin fallback; do not cache API responses; record the guard's limits | 2026-10-06 | Active |
 | [89](decisions/0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md) | Keep the app-captured OneZero phone when the note is rebuilt | 2026-11-14 | Amended by [#151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) |
-| [123](decisions/0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md) | Annotate every MCP tool and let the YNAB server run read-only | 2026-11-27 | Amended by [#148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md) |
+| [123](decisions/0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md) | Annotate every MCP tool and let the YNAB server run read-only | 2026-11-27 | Amended by [#148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md), [#156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) |
 | [125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md) | Log to a redacted rotating file, prune finished sessions, version session files | 2026-11-27 | Amended by [#129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md) |
 | [130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) | Bound op, save the note crash-safely, allow-list worker variables, flag readable keys | 2026-11-28 | Active |
-| [148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md) | The YNAB MCP server is read-only by default; writes are opt-in | 2026-11-29 | Active |
+| [148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md) | The YNAB MCP server is read-only by default; writes are opt-in | 2026-11-29 | Superseded by [#156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) |
 | [151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) | A rebuilt note keeps the OneZero idToken the app saved | 2026-12-15 | Active |
+| [156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) | Agents use YNAB's own MCP server for the budget | 2026-12-19 | Active |
 
 ### Web app and review
 

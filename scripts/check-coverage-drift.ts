@@ -50,12 +50,6 @@ const SUITES: readonly SuiteSource[] = [
     thresholdsOf: thresholdsFromJestConfig,
   },
   {
-    suite: 'mcp ynab',
-    summaryDir: 'mcp-servers/ynab',
-    config: 'mcp-servers/ynab/jest.config.js',
-    thresholdsOf: thresholdsFromJestConfig,
-  },
-  {
     suite: 'web',
     summaryDir: 'web',
     config: 'web/vitest.config.ts',

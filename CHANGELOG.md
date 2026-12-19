@@ -41,6 +41,15 @@ All notable changes to this project are recorded here. The format follows
   an update instead of a new row. A refund never pairs with a charge, and when two rows could
   pair either way, both go to review as new.
 
+### Removed
+
+- The optional YNAB MCP server (`mcp-servers/ynab`, `israeli-bank-sync-ynab`) and its
+  `YNAB_MCP_ALLOW_WRITES` and `YNAB_MCP_READ_ONLY` switches. For the budget, connect an agent
+  to YNAB's own MCP server, `https://api.ynab.com/mcp`, read-only if the same agent has the
+  review server. Remove a `ynab` entry from your MCP client's configuration. The app is
+  unchanged; its YNAB client moved to `src/ynab/`, so a script of your own that imported
+  `mcp-servers/ynab/src/ynab-client.ts` imports `src/ynab/ynab-client.ts` instead.
+
 ### Fixed
 
 - After an import from the review screen, the "All set!" step no longer disappears when the
@@ -48,6 +57,9 @@ All notable changes to this project are recorded here. The format follows
 - Rebuilding the credentials note (`npm run setup:credentials -- --force`) keeps the OneZero
   token that Refresh token saved, instead of replacing it with the older one in the per-item
   1Password entry. OneZero no longer needs a new code after a rebuild.
+- Review: picking a category and clicking Approve straight after it now gives one "Applied …"
+  toast that counts every row it filled, and its Undo puts them all back. On a slow connection the
+  two could each fill part of the rows, with two toasts that each undid only half.
 
 ## [1.0.0] - 2026-11-30
 

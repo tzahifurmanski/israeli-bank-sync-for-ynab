@@ -96,9 +96,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   version; a file from a newer version of the app is left untouched.
 - The server listens on `127.0.0.1` only. It refuses a request with a foreign `Host` header or
   from another site.
-- The optional MCP servers (`mcp-servers/`) let Claude Code fetch transactions and write to
-  YNAB by hand. The app does not need them. They read per-provider 1Password items. Every MCP
-  tool carries annotations, and the YNAB server is read-only unless `YNAB_MCP_ALLOW_WRITES=1`.
+- The optional bank MCP server (`mcp-servers/israeli-banks`) lets an agent fetch transactions
+  by hand. The app does not need it. It reads per-provider 1Password items, and every MCP tool
+  carries annotations. For the budget, agents use YNAB's own MCP server; this project has none.
 - The review MCP server lets an agent propose payees, categories and memos on rows still
   pending review, and read each account's balance-check state, through the running app's own routes. Proposals show with an "Agent" chip and
   wait for a person's approval; it cannot approve, import or close anything.
@@ -141,9 +141,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 - **The app's reconcile gate binds the app only.** Agents can read reconcile state
   (`review_reconcile_status`) but cannot commit or change a row's cleared status. A YNAB writer
-  outside the app can set or clear `reconciled` with no balance gate: this repository's YNAB MCP
-  `ynab_update_transaction` when writes are switched on (its `cleared` values include
-  `reconciled`), or YNAB's official MCP server. "Never un-reconciles" holds for this app only
+  outside the app can set or clear `reconciled` with no balance gate: YNAB's own MCP server,
+  connected with write access, can. "Never un-reconciles" holds for this app only
   ([decision 157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)).
 
 ### Sync and import
@@ -178,8 +177,7 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - The app's diagnostics go to its terminal and to `data/logs/ynab-sync.log` (owner-only,
   rotated, credentials removed). Messages from Next.js itself reach the terminal only and are
   not redacted. No route serves the log.
-- The YNAB MCP server reads its API token once, on its first call: restart it after you change
-  the token. The israeli-banks server reads each credential on every fetch.
+- The israeli-banks MCP server reads each credential on every fetch.
 - Every 1Password call is bounded at 120 seconds, per call, and the server waits for it. Saving
   the credentials note makes several calls, so a save that times out at several steps can hold
   the server for several minutes.

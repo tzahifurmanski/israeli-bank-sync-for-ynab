@@ -27,7 +27,7 @@
  *     relies on it (WOLT TLV/מאפה נאמן have no seeded payee).
  */
 import type { YnabPort } from '../sync/sync-cli-core.js';
-import type { YnabClient } from '../../mcp-servers/ynab/src/ynab-client.js';
+import type { YnabClient } from '../ynab/ynab-client.js';
 import type {
   Account,
   CategoryGroup,
@@ -44,7 +44,7 @@ import type {
   CategoriesResponse,
   PayeesResponse,
   AccountsResponse,
-} from '../../mcp-servers/ynab/src/types.js';
+} from '../ynab/types.js';
 
 /** YNAB's "Split" pseudo-category id — deliberately absent from `getCategories`' output
  *  (see `isUnassignableCategory`/`isLockedSplit` in `src/sync/splits.ts`). */

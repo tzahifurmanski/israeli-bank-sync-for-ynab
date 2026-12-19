@@ -25,8 +25,8 @@ import { PRODUCT_NAME as REVIEW_SERVER_PRODUCT_NAME } from '../../mcp-servers/re
  * Limit: comments are removed by regex, so a string that contains `//` (outside a `://` URL)
  * is read as a comment from there to the line's end, and a name after it is missed.
  *
- * The MCP servers cannot import root `src/`. The bank and YNAB servers carry no product name
- * (their `Server` names are `israeli-bank-sync-ynab` and `israeli-bank-sync-banks`). The review server's
+ * The MCP servers cannot import root `src/`. The bank server carries no product name
+ * (its `Server` name is `israeli-bank-sync-banks`). The review server's
  * messages do ("The Israeli Bank Sync for YNAB app is not running at …"), so it has its own constant,
  * `mcp-servers/review/src/product.ts`, the one other file allowed to spell the name, held equal to
  * PRODUCT_NAME below (DECISIONS #131). A server that starts naming the product does the same.
@@ -261,7 +261,7 @@ describe('the old working name', () => {
       expect(name).toBeDefined();
       names.push(name ?? '');
     }
-    expect(names).toHaveLength(3);
+    expect(names).toHaveLength(2);
     for (const name of names) {
       expect(name).toMatch(/^israeli-bank-sync-[a-z]+$/);
       expect(name).not.toMatch(/^ynab/i);

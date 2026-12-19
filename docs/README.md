@@ -40,7 +40,7 @@ should change it in the same pull request.
 | [DECISIONS.md](DECISIONS.md) | The index of decisions, grouped by area, with the status of each |
 | [decisions/](decisions/) | One file per decision: context, the decision, what follows from it. [TEMPLATE.md](decisions/TEMPLATE.md) is the form for a new one |
 | [process.md](process.md) | How changes are made and checked: agents write, a person approves, guards, CI and review check, and what stays private |
-| [agents.md](agents.md) | The three MCP servers, notes on registering them per client, and a walkthrough of the demo with the review agent proposing and a person approving. `src/ci/agent-docs.test.ts` holds it, the README's snippets and `../llms.txt` to the code |
+| [agents.md](agents.md) | The two MCP servers and YNAB's own, notes on registering them per client, and a walkthrough of the demo with the review agent proposing and a person approving. `src/ci/agent-docs.test.ts` holds it, the README's snippets and `../llms.txt` to the code |
 | [LESSONS.md](LESSONS.md) | The engineering lessons from incidents, each with the mechanism behind it |
 | [STATUS.md](STATUS.md) | The current state: what works, the known issues and limits, and what is planned. Not a log: it changes when one of those changes |
 | [perf/sync-all-baseline-2026-11.md](perf/sync-all-baseline-2026-11.md) | What a 1-month "Sync all" costs, step by step, on the maintainer's real runs, and one row per change that set out to make it faster |

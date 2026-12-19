@@ -11,7 +11,7 @@
  */
 import path from 'path';
 import { isYnabRefusal, type YnabClient } from '@ynab-client';
-import type { ClearedPatch, ClearedStatus, Transaction } from '../../../mcp-servers/ynab/src/types';
+import type { ClearedPatch, ClearedStatus, Transaction } from '../../../src/ynab/types';
 import { isCheckFresh } from '@sync/reconcile-check';
 import {
   CHECKS_DIR,

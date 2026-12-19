@@ -58,8 +58,8 @@ export function legacyNewNoteTitle(item: string): string {
 }
 
 /**
- * Also maintained independently as `OP_REF` in `mcp-servers/ynab/src/ynab-client.ts` — pinned
- * equal by a test in that workspace (`ynab-client.op.test.ts`) rather than shared via import,
+ * Also maintained independently as `OP_REF` in `src/ynab/ynab-client.ts` — pinned
+ * equal by a test beside it (`ynab-client.op.test.ts`) rather than shared via import,
  * since importing this module there would drag `node:child_process` (via `op-read.ts` →
  * `op-exec.ts`) into a file whose tests mock `child_process` before import.
  */

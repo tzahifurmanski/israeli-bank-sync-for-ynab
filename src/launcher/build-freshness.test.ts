@@ -15,7 +15,6 @@ describe('the shared web build', () => {
       '/r/web/postcss.config.mjs',
       '/r/src',
       '/r/mcp-servers/israeli-banks/src',
-      '/r/mcp-servers/ynab/src',
       '/r/package-lock.json',
       // What is installed: `npm ci` rewrites this and never package-lock.json (measured), so a
       // build made before an install is stale after it (DECISIONS #140).

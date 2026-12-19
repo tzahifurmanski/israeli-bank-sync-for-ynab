@@ -621,7 +621,7 @@ describe('the real workflows satisfy the CI gate guards', () => {
 
   it('ci.yml boots every built MCP server, under timeout, after the build', () => {
     const servers = mcpServerNames();
-    expect(servers).toEqual(['israeli-banks', 'review', 'ynab']);
+    expect(servers).toEqual(['israeli-banks', 'review']);
     expect(findMcpSmokeProblems(CI, servers)).toEqual([]);
     expect(findMcpSmokeProblems(CI, servers, MACOS_JOB, MACOS_WRAPPER)).toEqual([]);
   });
@@ -1099,7 +1099,7 @@ describe('findTypecheckCoverageProblems — negative controls', () => {
 });
 
 describe('findMcpSmokeProblems — negative controls (guard 8)', () => {
-  const SERVERS = ['israeli-banks', 'review', 'ynab'];
+  const SERVERS = ['israeli-banks', 'review'];
   const BOOT = /node mcp-servers\/review\/dist\/index\.js/;
 
   /** Rewrites the review server's boot line in every step that has one. */

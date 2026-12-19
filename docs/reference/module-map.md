@@ -107,8 +107,9 @@ Test fixtures shared by every suite live in `src/sync/test-support/`.
 | `op-exec.ts` | The `op` runner: argv array, optional stdin, message-only errors, every call bounded at 120 s and SIGKILLed at the bound (`OpTimeoutError`, DECISIONS #130), refused before any spawn in demo mode (DECISIONS #129); test seams for the bound and the process runner | `op` |
 | `op-item-field.ts` | Sets one field on an existing item, with the value sent on stdin | `op` |
 | `op-location.ts` | Resolves vault, item and reference from options, environment and defaults; the titles an interrupted save can leave (`<item>-previous`, `<item>-new`) | environment |
-| `op-note.ts` | Reads, checks and writes the credentials note; a write sets the old note aside, creates the new one under its name, then deletes the old one, re-listing the vault after any failed step; it refuses two notes with one title and a legacy `<item>-new` (DECISIONS #130) | `op` |
+| `op-note.ts` | Reads, checks and writes the credentials note (the migration script's write; the app never calls it, DECISIONS #158); a write sets the old note aside, creates the new one under its name, then deletes the old one, re-listing the vault after any failed step; it refuses two notes with one title and a legacy `<item>-new` (DECISIONS #130) | `op` |
 | `op-read.ts` | Reads one field by reference, after validating the names | `op` |
+| `op-token-item.ts` | Reads and writes the token item (`<item>-tokens`): the OneZero token and phone the app saves, the one 1Password item it writes; creates it or edits its one field in place, values on stdin (DECISIONS #158) | `op` |
 | `types.ts` | `CredentialBundle`, `BankCredentialEntry` and the error classes | none |
 
 ### `src/launcher/`

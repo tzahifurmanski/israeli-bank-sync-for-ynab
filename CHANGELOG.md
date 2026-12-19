@@ -36,6 +36,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- OneZero: a sign-in in the app now saves its token and phone to their own 1Password item,
+  `<item>-tokens` (`YNAB-Sync-Credentials-tokens` by default), beside the credentials note. The
+  app no longer rewrites the note with your bank passwords; only the migration script writes it.
+  An existing install keeps using the token in the note until the next OneZero sign-in.
 - A bank row now updates a pending YNAB row with the same payee up to 3 days and 400 ILS
   apart (it was 5 ILS), so a scheduled monthly payment whose amount has changed is offered as
   an update instead of a new row. A refund never pairs with a charge, and when two rows could

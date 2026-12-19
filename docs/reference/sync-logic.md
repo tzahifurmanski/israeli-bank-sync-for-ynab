@@ -828,7 +828,7 @@ YNAB.
   a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is `isCheckFresh` in
   `src/sync/reconcile-check.ts` (60 minutes plus the clock-skew bound), used by the status view
   and both routes; `readReconcileRecord` rejects a file naming another account. The cleared route
-  (`planClearedChange`) accepts at most `MAX_CLEARED_IDS` (200) ids the stored check lists and
+  (which refuses a running job but not a waiting session; `planClearedChange`) accepts at most `MAX_CLEARED_IDS` (200) ids the stored check lists and
   that are still in the expected state; a `reconciled`, deleted or unlisted row refuses all.
 - **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both
   folders.

@@ -135,7 +135,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #156).
 - Never change a `reconciled` row in any route, and never add an un-reconcile: a person does that in YNAB (DECISIONS #156).
 - The cleared route changes only ids listed in the stored check and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #156).
-- The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs or a review session waits (DECISIONS #156).
+- The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs; only the commit also refuses while the account has a waiting review session (DECISIONS #156).
 - A PATCH answer is verified per id, never trusted: a chunk with a missing or different id, or a thrown error, stops the run before any later chunk and goes to a read-back; a 4xx (`isYnabRefusal`) proves nothing was written; the record is written only when every id is verified (DECISIONS #128, #156).
 - `data/reconcile/reconciled/` is written only by the commit service through `writeJsonAtomic`, and `readReconcileRecord` rejects a file naming another account (DECISIONS #156).
 

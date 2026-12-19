@@ -26,6 +26,7 @@ function account(overrides: Partial<Account> = {}): Account {
     uncleared_balance: 0,
     transfer_payee_id: 'tp-1',
     deleted: false,
+    last_reconciled_at: null,
     ...overrides,
   };
 }

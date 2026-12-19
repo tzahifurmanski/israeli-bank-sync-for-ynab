@@ -163,7 +163,7 @@ function classifyErrorMessage(message: string): SyncErrorType {
  * `Error` message via `classifyErrorMessage` above rather than defaulting straight
  * to 'unknown'.
  */
-function classifyError(err: unknown): { type: SyncErrorType; message: string } {
+export function classifyError(err: unknown): { type: SyncErrorType; message: string } {
   const message = err instanceof Error ? err.message : String(err);
   let attachedType: SyncErrorType | undefined;
   if (err && typeof err === 'object' && 'syncErrorType' in err) {
@@ -171,6 +171,32 @@ function classifyError(err: unknown): { type: SyncErrorType; message: string } {
     if (typeof t === 'string') attachedType = t as SyncErrorType;
   }
   return { type: attachedType ?? classifyErrorMessage(message), message };
+}
+
+/**
+ * Cross-window dedup, the one rule for a sync and a check: by identifier + date + amount, first
+ * occurrence wins, and a row with NO identifier is never deduped (two genuine same-day
+ * same-amount purchases look identical without one).
+ */
+export function dedupeAcrossWindows(rows: ProviderTransaction[]): {
+  rows: ProviderTransaction[];
+  dropped: number;
+} {
+  const seenKeys = new Set<string>();
+  const kept: ProviderTransaction[] = [];
+  let dropped = 0;
+  for (const tx of rows) {
+    if (tx.identifier !== undefined) {
+      const key = `${tx.identifier}|${tx.date}|${tx.amount}`;
+      if (seenKeys.has(key)) {
+        dropped++;
+        continue;
+      }
+      seenKeys.add(key);
+    }
+    kept.push(tx);
+  }
+  return { rows: kept, dropped };
 }
 
 const ZERO_STATS = { fetched: 0, matched: 0, neu: 0, pending: 0, skipped: 0 } as const;
@@ -251,20 +277,7 @@ async function syncAccountBody(
   // one, and merging them would silently drop a real transaction. Everything
   // downstream (classification, matching, the final fetched count) uses this deduped
   // array.
-  const seenKeys = new Set<string>();
-  const dedupedTxs: ProviderTransaction[] = [];
-  let droppedDuplicates = 0;
-  for (const tx of providerTxs) {
-    if (tx.identifier !== undefined) {
-      const key = `${tx.identifier}|${tx.date}|${tx.amount}`;
-      if (seenKeys.has(key)) {
-        droppedDuplicates++;
-        continue;
-      }
-      seenKeys.add(key);
-    }
-    dedupedTxs.push(tx);
-  }
+  const { rows: dedupedTxs, dropped: droppedDuplicates } = dedupeAcrossWindows(providerTxs);
   if (droppedDuplicates > 0) {
     // Same diagnostic channel `logWindow` already uses for the fetch-window summary
     // (stderr in the real worker, via `logDiag` — see sync-cli-core.ts) — no new dep.

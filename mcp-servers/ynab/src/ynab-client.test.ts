@@ -72,6 +72,7 @@ describe('YnabClient', () => {
           uncleared_balance: 100000,
           transfer_payee_id: 'payee-1',
           deleted: false,
+          last_reconciled_at: null,
         },
       ];
 

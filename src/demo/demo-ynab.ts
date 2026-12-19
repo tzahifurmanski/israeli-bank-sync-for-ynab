@@ -32,6 +32,7 @@ export function demoBudget(): YnabModelBudget {
     uncleared_balance: 0,
     transfer_payee_id: transferPayeeIdOf(a.key),
     deleted: false,
+    last_reconciled_at: null,
   }));
   const categoryGroups: CategoryGroup[] = DEMO_CATEGORY_GROUPS.map((g) => ({
     id: g.id,

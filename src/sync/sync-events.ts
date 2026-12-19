@@ -151,6 +151,8 @@ export interface AccountProgress {
 /** The full job snapshot returned by `GET /api/sync/status`. */
 export interface JobState {
   jobId: string;
+  /** What the job does; absent means a sync. */
+  kind?: 'sync' | 'check';
   status: 'running' | 'done' | 'cancelled' | 'error';
   accounts: AccountProgress[];
   /**
@@ -274,7 +276,7 @@ export type RetryableSignInFailure = 'rejected' | 'dashboardNotLoaded';
 
 /**
  * Which repeatable sign-in failure a scrape failure is, if any. Worked out once, where the
- * failure is read (`scrapedRows`), and carried on the thrown error for the retry guard.
+ * failure is read (`scrapedWindow`), and carried on the thrown error for the retry guard.
  */
 export function retryableSignInFailure(
   provider: string,
@@ -748,4 +750,12 @@ export interface JobSpec {
   requestedAt?: number;
   /** Where the worker writes its timing report (`<root>/data/sync-timings`); absent → none. */
   timingsDir?: string;
+  /**
+   * What the job does: `'sync'` (absent means this) copies rows into review sessions, `'check'`
+   * reads each account's balance and rows and compares them with YNAB, writing nothing to YNAB
+   * and no session.
+   */
+  kind?: 'sync' | 'check';
+  /** Where a check job writes each account's result (`<root>/data/reconcile/checks`). */
+  checksDir?: string;
 }

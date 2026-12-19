@@ -1,0 +1,81 @@
+/**
+ * File I/O for the reconciliation check results (`data/reconcile/checks/<ynabAccountId>.json`).
+ *
+ * Split out of `reconcile-check.ts` on purpose: that module reaches client bundles, so it must
+ * stay free of `node:` builtins. The sync worker writes through here; the app's route reads.
+ * A result is a disposable snapshot, so a missing or unreadable file is "not checked", never an
+ * error.
+ */
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { addDaysYmd, israelYmd } from './calendar.js';
+import { isReconcileCheck, type ReconcileCheck } from './reconcile-check.js';
+import { writeJsonAtomic } from './write-json-atomic.js';
+
+/** Where the results live, relative to the project root. */
+export const CHECKS_DIR = ['data', 'reconcile', 'checks'] as const;
+
+/** Days before the newest reconciliation the window starts, so the rows around it are seen. */
+const WINDOW_BACK_DAYS = 7;
+/** The window never starts later than this many days before today. */
+const WINDOW_MIN_DAYS = 30;
+
+/** A YNAB account id is a UUID; anything that could leave the directory is refused. */
+const SAFE_ID = /^[\w-]+$/;
+
+function checkFile(checksDir: string, ynabAccountId: string): string {
+  if (!SAFE_ID.test(ynabAccountId)) throw new Error('invalid account id for a check file');
+  return path.join(checksDir, `${ynabAccountId}.json`);
+}
+
+/** Replaces the account's stored check (atomically). */
+export async function writeReconcileCheck(check: ReconcileCheck, checksDir: string): Promise<void> {
+  await writeJsonAtomic(checkFile(checksDir, check.ynabAccountId), check);
+}
+
+/** The account's stored check; null when there is none or it is not one this version wrote. */
+export async function readReconcileCheck(
+  checksDir: string,
+  ynabAccountId: string
+): Promise<ReconcileCheck | null> {
+  if (!SAFE_ID.test(ynabAccountId)) return null;
+  let text: string;
+  try {
+    text = await readFile(checkFile(checksDir, ynabAccountId), 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isReconcileCheck(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The first day a check fetches. It starts a week before the latest known reconciliation (the
+ * account's `last_reconciled_at`, read as an Israel date, or its newest `reconciled` row, whichever
+ * is later), so the rows YNAB has locked are not re-judged. It is never later than today − 30
+ * days (a short account history still gets a month) and never earlier than the job's own start.
+ * With neither date it is the job's start.
+ */
+export function checkWindowStart(input: {
+  jobStart: string;
+  today: string;
+  lastReconciledAt: string | null;
+  newestReconciledDate: string | null;
+}): string {
+  const dates: string[] = [];
+  if (input.lastReconciledAt !== null) {
+    const at = Date.parse(input.lastReconciledAt);
+    if (!Number.isNaN(at)) dates.push(israelYmd(at));
+  }
+  if (input.newestReconciledDate !== null) dates.push(input.newestReconciledDate);
+  if (dates.length === 0) return input.jobStart;
+  const latest = dates.reduce((a, b) => (a > b ? a : b));
+  const wanted = addDaysYmd(latest, -WINDOW_BACK_DAYS);
+  const ceiling = addDaysYmd(input.today, -WINDOW_MIN_DAYS);
+  const start = wanted > ceiling ? ceiling : wanted;
+  return start < input.jobStart ? input.jobStart : start;
+}

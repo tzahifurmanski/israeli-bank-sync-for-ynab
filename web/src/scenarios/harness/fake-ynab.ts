@@ -46,6 +46,7 @@ export function makeBudget(): YnabModelBudget {
     uncleared_balance: 0,
     transfer_payee_id: transferPayeeId,
     deleted: false,
+    last_reconciled_at: null,
   });
 
   const category = (id: string, groupId: string, groupName: string, name: string): Category => ({

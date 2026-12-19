@@ -44,6 +44,7 @@ import { loadCategoryRules } from '../src/sync/category-rules-io.js';
 import { loadAliasStore } from '../src/sync/payee-aliases.js';
 import { loadDecisionLookup } from '../src/sync/sync-decisions-io.js';
 import { writeSyncSession } from '../src/sync/session-writer.js';
+import { writeReconcileCheck } from '../src/sync/reconcile-check-io.js';
 import { redact } from '../src/sync/redact.js';
 import { resolveYnabBaseUrl, YNAB_BASE_URL_ENV } from '../src/sync/ynab-base-url.js';
 import {
@@ -155,6 +156,7 @@ async function main(): Promise<void> {
     loadAliasStore,
     loadDecisionLookup,
     writeSession: writeSyncSession,
+    writeCheck: writeReconcileCheck,
     // The rejected-sign-in retry guard reads each login's last attempt from the run reports.
     loadLoginOutcomes: () => loadLoginOutcomes(spec.timingsDir),
     // Diagnostic only → stderr, so it never corrupts the NDJSON event stream on stdout.
@@ -169,7 +171,8 @@ async function main(): Promise<void> {
   };
 
   await runSyncJob(spec, deps, (event) => guards.emit(event));
-  await recordRunTimings(spec, timer, (line) => deps.logDiag(line));
+  // A check job is not a sync run: its timings would skew the sync reports the retry guard reads.
+  if (spec.kind !== 'check') await recordRunTimings(spec, timer, (line) => deps.logDiag(line));
   guards.finished();
   // The run, its sessions and its timing report are done: end here, once every line has left,
   // never when the event loop drains. A drain waits for every timer still armed in the

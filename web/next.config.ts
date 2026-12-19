@@ -334,6 +334,12 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/reconcile-check-io.ts'
       ),
+      // dashboard-view reads BALANCE_BASIS and SYNC_PROVIDERS (the check's refusal, mirrored on
+      // the dashboard); sync-providers imports nothing relative.
+      [path.resolve(__dirname, '../src/sync/sync-providers.js')]: path.resolve(
+        __dirname,
+        '../src/sync/sync-providers.ts'
+      ),
       [path.resolve(__dirname, '../src/sync/provider-balance.js')]: path.resolve(
         __dirname,
         '../src/sync/provider-balance.ts'

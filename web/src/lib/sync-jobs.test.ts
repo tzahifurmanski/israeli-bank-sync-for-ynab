@@ -72,6 +72,7 @@ import {
   notConfiguredMessage,
   STDOUT_LINE_CAP_CHARS,
   WAITING_SESSION_REFUSAL,
+  NO_BALANCE_PROVIDER_REFUSAL,
 } from './sync-jobs';
 import {
   markOneZeroTokenFresh,
@@ -113,6 +114,12 @@ const MAPPING_ISRACARD: SyncAccountMapping = {
   ynabAccountName: 'Isracard-7107',
   provider: 'isracard',
   itemName: 'Isracard-Alex',
+};
+
+const MAPPING_MAX: SyncAccountMapping = {
+  ynabAccountId: 'acct-4',
+  ynabAccountName: 'Max-7104',
+  provider: 'max',
 };
 
 // Worker child reports; `pid: unknown` so a test can send what a broken worker might.
@@ -2911,6 +2918,7 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     mocks.getBankCredentialsMap.mockReturnValue({
       Hapoalim: { userCode: 'U', password: 'P' },
       'Isracard-Alex': { id: 'I', card6Digits: 'C', password: 'P' },
+      Max: { username: 'U', password: 'P' },
     });
   }
 
@@ -2952,7 +2960,7 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     expect(mocks.getYnabToken).not.toHaveBeenCalled();
     const job = getJob(jobId);
     expect(job?.kind).toBe('check');
-    expect(job?.status).not.toBe('running');
+    expect(job?.status).toBe('done');
     expect(itemAt(job?.accounts ?? [], 0).error).toEqual({
       type: 'config',
       message:
@@ -2961,20 +2969,76 @@ describe('startSyncJob — a balance check (kind "check")', () => {
   });
 
   it('a check refuses only the waiting account and checks the rest', async () => {
-    seed([MAPPING_HAPOALIM, MAPPING_ISRACARD]);
+    seed([MAPPING_HAPOALIM, MAPPING_MAX]);
     mocks.listSessions.mockResolvedValue([waitingSummary('acct-1', { new: 0, pendingUpdates: 1 })]);
     const child = makeFakeChild();
     mocks.spawn.mockReturnValue(child);
 
-    const { jobId } = await startSyncJob(['acct-1', 'acct-3'], { kind: 'check' });
+    const { jobId } = await startSyncJob(['acct-1', 'acct-4'], { kind: 'check' });
 
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
-    expect(specOf(child).accounts.map((a) => a.ynabAccountId)).toEqual(['acct-3']);
+    expect(specOf(child).accounts.map((a) => a.ynabAccountId)).toEqual(['acct-4']);
     const job = getJob(jobId);
     expect(job?.status).toBe('running');
     expect(job?.accounts.find((a) => a.accountId === 'acct-1')?.error?.message).toBe(
       WAITING_SESSION_REFUSAL
     );
+  });
+
+  it('a check of only an Isracard account spawns nothing, reads no credential, and says why', async () => {
+    seed([MAPPING_ISRACARD]);
+
+    const { jobId } = await startSyncJob(['acct-3'], { kind: 'check' });
+
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.getYnabToken).not.toHaveBeenCalled();
+    expect(mocks.getBankCredentialsMap).not.toHaveBeenCalled();
+    const job = getJob(jobId);
+    expect(job?.status).toBe('done');
+    expect(itemAt(job?.accounts ?? [], 0).error).toEqual({
+      type: 'config',
+      message: 'Isracard and Amex do not report a balance yet, so they are not checked.',
+    });
+    expect(NO_BALANCE_PROVIDER_REFUSAL).toBe(
+      'Isracard and Amex do not report a balance yet, so they are not checked.'
+    );
+  });
+
+  it('a check of an Amex account is refused the same way', async () => {
+    seed([{ ...MAPPING_ISRACARD, ynabAccountId: 'acct-5', provider: 'amex' }]);
+
+    const { jobId } = await startSyncJob(['acct-5'], { kind: 'check' });
+
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(itemAt(getJob(jobId)?.accounts ?? [], 0).error?.message).toBe(
+      NO_BALANCE_PROVIDER_REFUSAL
+    );
+  });
+
+  it('a check of Isracard and Max together spawns for Max only', async () => {
+    seed([MAPPING_ISRACARD, MAPPING_MAX]);
+    const child = makeFakeChild();
+    mocks.spawn.mockReturnValue(child);
+
+    const { jobId } = await startSyncJob(['acct-3', 'acct-4'], { kind: 'check' });
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    expect(specOf(child).accounts.map((a) => a.ynabAccountId)).toEqual(['acct-4']);
+    const job = getJob(jobId);
+    expect(job?.status).toBe('running');
+    expect(job?.accounts.find((a) => a.accountId === 'acct-3')?.error).toEqual({
+      type: 'config',
+      message: NO_BALANCE_PROVIDER_REFUSAL,
+    });
+  });
+
+  it('a sync of an Isracard account is not refused', async () => {
+    seed([MAPPING_ISRACARD]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+
+    await startSyncJob(['acct-3']);
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
   });
 
   it('a waiting session with no pending rows does not refuse the check', async () => {

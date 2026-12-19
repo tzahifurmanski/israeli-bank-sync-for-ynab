@@ -8,11 +8,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
-- Balance check: "Check balances" on the dashboard signs in to the chosen accounts, reads each
+- Balance check: "Check balances" on the dashboard signs in once to each bank login that can report a balance, reads each
   provider's balance and a short window of rows, and shows whether it equals YNAB's cleared
   balance to the agora, with a chip per account and a read-only page listing the row
   differences. Nothing is written to YNAB, and an account with rows still waiting for review
-  is not checked. Isracard and Amex give no balance yet. The review MCP server has a fourth,
+  is not checked. Isracard and Amex give no balance yet, so they are left out. The review MCP server has a fourth,
   read-only tool, `review_reconcile_status`.
 - Sync: an account that failed can be synced again from the sync screen once the sync is over.
   Its row has a Retry button, and "Retry failed (N)" retries several at once. Only those

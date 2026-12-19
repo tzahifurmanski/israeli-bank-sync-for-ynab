@@ -270,11 +270,15 @@ describe('Dashboard — balance checks', () => {
     over: Partial<ReconcileChipData> & Pick<ReconcileChipData, 'ynabAccountId'>
   ): ReconcileChipData => ({ state: 'matches', differenceMilli: 0, ...over });
 
-  function renderChecked(reconcile: ReconcileChipData[] | undefined, reconcileError?: string) {
+  function renderChecked(
+    reconcile: ReconcileChipData[] | undefined,
+    reconcileError?: string,
+    accounts: DashAccount[] = MIXED
+  ) {
     const onCheck = vi.fn();
     render(
       <Dashboard
-        accounts={MIXED}
+        accounts={accounts}
         budgetName="My Budget"
         months={1}
         onSyncAll={vi.fn()}
@@ -332,6 +336,27 @@ describe('Dashboard — balance checks', () => {
         'Signs in to each bank once to read its balance. Nothing is written to YNAB.'
       )
     ).toBeInTheDocument();
+  });
+
+  it('sends no Isracard or Amex account id to onCheck', () => {
+    const { onCheck } = renderChecked([], undefined, [
+      ...MIXED,
+      acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
+      acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Check balances' }));
+    expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
+  });
+
+  it('disables "Check balances" when only Isracard and Amex accounts are left', () => {
+    const { onCheck } = renderChecked([], undefined, [
+      acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
+      acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
+    ]);
+    const button = screen.getByRole('button', { name: 'Check balances' });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onCheck).not.toHaveBeenCalled();
   });
 
   it('shows no check button when the screen gives no onCheck', () => {

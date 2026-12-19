@@ -118,7 +118,9 @@ function checkedLine(check: ReconcileCheck): string {
 export function ReconcileAccount({ account }: { account: ReconcileAccountView }) {
   const { check } = account;
   const providerKey = toProviderKey(account.provider);
-  const labelled = check?.atSourceNotInYnab.some((r) => r.label !== undefined) ?? false;
+  // A left-out row of ₪0 does not keep the balance from matching, so it earns no note.
+  const labelled =
+    check?.atSourceNotInYnab.some((r) => r.label !== undefined && r.amountMilli !== 0) ?? false;
 
   return (
     <div className="mx-auto flex max-w-[880px] flex-col gap-5 px-7 pb-14 pt-7">
@@ -169,6 +171,9 @@ export function ReconcileAccount({ account }: { account: ReconcileAccountView })
             </div>
             <p className="mt-3 text-sm text-text-secondary">{BASIS_LINE[check.basis]}</p>
             <p className="mt-1 text-xs text-text-muted">{checkedLine(check)}</p>
+            {account.liveClearedMilli !== check.ynabClearedAtCheck && (
+              <p className="mt-1 text-xs text-text-muted">YNAB has changed since this check.</p>
+            )}
             {account.state === 'stale' && (
               <p className="mt-1 text-xs text-text-muted">
                 This check is over an hour old, so YNAB may have changed since.

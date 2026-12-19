@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { addDaysYmd, israelYmd } from './calendar.js';
 import { isReconcileCheck, type ReconcileCheck } from './reconcile-check.js';
+import { syncLookbackStart } from './sync-windows.js';
 import { writeJsonAtomic } from './write-json-atomic.js';
 
 /** Where the results live, relative to the project root. */
@@ -78,4 +79,17 @@ export function checkWindowStart(input: {
   const ceiling = addDaysYmd(input.today, -WINDOW_MIN_DAYS);
   const start = wanted > ceiling ? ceiling : wanted;
   return start < input.jobStart ? input.jobStart : start;
+}
+
+/**
+ * Clamps a check's start so the login fetches exactly ONE window: no earlier than
+ * `syncLookbackStart(maxMonths)`, the start of the single newest window the provider's
+ * per-request cap allows (`splitDateRange` then returns one window ending today). The clamp
+ * wins over every other rule here, including the today − 30 ceiling, which a cap under a month
+ * would otherwise break; no provider's cap is that short. It only moves a start later, so the
+ * YNAB rows read before the sign-in still cover the window.
+ */
+export function clampToOneWindow(start: string, maxMonths: number, now: number): string {
+  const earliest = syncLookbackStart(maxMonths, now);
+  return start < earliest ? earliest : start;
 }

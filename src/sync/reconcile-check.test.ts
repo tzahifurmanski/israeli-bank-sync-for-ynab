@@ -269,6 +269,22 @@ describe('reconcileState', () => {
     expect(result).toEqual({ state: 'stale', differenceMilli: null });
   });
 
+  it('is stale when the check is more than 5 minutes in the future, fresh within that', () => {
+    const farFuture = reconcileState({
+      check: check(),
+      liveClearedMilli: 5_000_000,
+      now: NOW - 5 * 60 * 1000 - 1,
+    });
+    const nearFuture = reconcileState({
+      check: check(),
+      liveClearedMilli: 5_000_000,
+      now: NOW - 5 * 60 * 1000,
+    });
+
+    expect(farFuture).toEqual({ state: 'stale', differenceMilli: null });
+    expect(nearFuture.state).toBe('matches');
+  });
+
   it('is fresh exactly at the freshness limit', () => {
     const result = reconcileState({
       check: check(),

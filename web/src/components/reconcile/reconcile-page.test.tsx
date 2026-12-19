@@ -96,6 +96,60 @@ describe('ReconcileAccount', () => {
     expect(screen.getByText('Ignored')).toBeInTheDocument();
   });
 
+  it('shows no left-out note when the only labelled row is for ₪0', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          check: reconcileCheck({
+            atSourceNotInYnab: [{ ...row('Cafe Alex', 0), label: 'ignored' }],
+          }),
+        })}
+      />
+    );
+    expect(screen.queryByText(/cannot match while they are left out/i)).toBeNull();
+    expect(screen.getByText('Ignored')).toBeInTheDocument();
+  });
+
+  it('shows the left-out note when a ₪0 labelled row sits beside a non-zero one', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          check: reconcileCheck({
+            atSourceNotInYnab: [
+              { ...row('Cafe Alex', 0), label: 'ignored' },
+              { ...row('Cafe Sam', -5_000), label: 'skippedByRule' },
+            ],
+          }),
+        })}
+      />
+    );
+    expect(screen.getByText(/cannot match while they are left out/i)).toBeInTheDocument();
+  });
+
+  it('says YNAB has changed when its cleared balance is not what the check saw', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          liveClearedMilli: -1_000_000,
+          check: reconcileCheck({ ynabClearedAtCheck: -900_000 }),
+        })}
+      />
+    );
+    expect(screen.getByText('YNAB has changed since this check.')).toBeInTheDocument();
+  });
+
+  it('says nothing about a change when its cleared balance is what the check saw', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          liveClearedMilli: -1_000_000,
+          check: reconcileCheck({ ynabClearedAtCheck: -1_000_000 }),
+        })}
+      />
+    );
+    expect(screen.queryByText('YNAB has changed since this check.')).toBeNull();
+  });
+
   it('shows no left-out note when no row is labelled', () => {
     render(
       <ReconcileAccount

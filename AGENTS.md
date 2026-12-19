@@ -129,7 +129,8 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 - A check is a worker job kind (`kind: 'check'`): it never creates a session and never writes YNAB, and an account with a waiting session that still has pending rows is refused before any sign-in (DECISIONS #155).
 - The balance gate is exact: milliunits through `toMilliunits`, no tolerance, and no adjustment row ever created to close a gap; a missing balance is `noBalance`, never a match (DECISIONS #155).
-- A check's window is one per login (the earliest among its accounts), so a login signs in once and DECISIONS #99 holds (DECISIONS #155).
+- A check's window runs from the last reconcile (minus 7 days), clamped to one fetch window per login, so a login signs in once and DECISIONS #99 holds (DECISIONS #155).
+- A check refuses every account whose `BALANCE_BASIS` is `cardList` (Isracard, Amex) before any credential or spawn, and the dashboard never sends one (DECISIONS #155).
 - A check's timing reports go under `<timingsDir>/checks`, never beside a sync's, and `loadLoginOutcomes` reads both so the Cal retry guard sees a check's sign-ins (DECISIONS #155).
 
 ### The ledger (`data/sync-decisions.json`)

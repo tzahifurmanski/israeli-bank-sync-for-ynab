@@ -120,6 +120,9 @@ function ynabCheckRow(ynab: YnabTransaction, payee: string): CheckRow {
   return { ynabId: ynab.id, date: ynab.date, amountMilli: ynab.amount, payee };
 }
 
+/** How far ahead of now a check's time may be before it is no longer trusted (clock drift). */
+const CHECK_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
 export type ReconcileState = 'notChecked' | 'stale' | 'noBalance' | 'matches' | 'mismatch';
 
 /** One account's state: the stored check against YNAB's cleared balance read now. */
@@ -131,8 +134,12 @@ export function reconcileState(input: {
   const { check } = input;
   if (check === null) return { state: 'notChecked', differenceMilli: null };
   const checkedAt = Date.parse(check.checkedAt);
-  // An unreadable time is not a fresh check.
-  if (Number.isNaN(checkedAt) || input.now - checkedAt > CHECK_FRESH_MS) {
+  // An unreadable time, or one well in the future (a clock set wrong), is not a fresh check.
+  if (
+    Number.isNaN(checkedAt) ||
+    input.now - checkedAt > CHECK_FRESH_MS ||
+    checkedAt - input.now > CHECK_CLOCK_SKEW_MS
+  ) {
     return { state: 'stale', differenceMilli: null };
   }
   if (check.providerBalanceMilli === null) return { state: 'noBalance', differenceMilli: null };

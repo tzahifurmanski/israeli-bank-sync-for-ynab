@@ -166,7 +166,7 @@ describe('POST /api/sync', () => {
 
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({
-      error: 'A sync is already running',
+      error: 'A balance check is already running',
       jobId: 'j-check',
       kind: 'check',
     });

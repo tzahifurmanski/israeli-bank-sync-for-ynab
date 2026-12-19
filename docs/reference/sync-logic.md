@@ -806,9 +806,13 @@ YNAB.
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
   Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
-- **Window.** The latest of `last_reconciled_at` and the newest `reconciled` row, minus 7 days;
-  at most today minus 30 days, at least the job's lookback start; one start per login (the
-  earliest of its accounts), so the login signs in once.
+- **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
+  `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
+  start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
+  `syncLookbackStart(maxMonths)` for the provider's cap, which wins over the today minus 30
+  ceiling), so a login signs in once. A login's accounts share the earliest start.
+- **Refused.** An account whose `BALANCE_BASIS` is `cardList` is refused as `config` before any
+  credential, token or spawn; the dashboard sends none.
 - **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both
   folders.
 

@@ -13,7 +13,7 @@ import { addDaysYmd, israelYmd } from './calendar.js';
 import { splitDateRange, formatWindowLog } from './sync-windows.js';
 import { HISTORY_LOOKBACK_DAYS } from './match-criteria.js';
 import { buildReconcileCheck } from './reconcile-check.js';
-import { checkWindowStart } from './reconcile-check-io.js';
+import { checkWindowStart, clampToOneWindow } from './reconcile-check-io.js';
 import { providerBalance } from './provider-balance.js';
 import { isSyncProvider } from './sync-providers.js';
 import { classifyError, dedupeAcrossWindows, type AccountSyncInput } from './run-account-sync.js';
@@ -136,21 +136,27 @@ export async function runCheckBody(
   // One window start per LOGIN: a login's sign-ins are shared by key (login, start, end), so two
   // cards reconciled on different days would otherwise sign in twice, which a bank that blocks
   // automation by IP punishes. Every account on a login takes the earliest start among them; a
-  // longer window only checks more rows.
+  // longer window only checks more rows. Each start is clamped to one fetch window first, and a
+  // login's accounts share one provider, so one cap: the shared start is still one window.
   const ownStart = new Map<string, string>();
   for (const acct of spec.accounts) {
     const side = ynabSide.get(acct.ynabAccountId);
     if (side === undefined || !('rows' in side)) continue;
     ownStart.set(
       acct.ynabAccountId,
-      checkWindowStart({
-        jobStart: acct.startDate,
-        today: israelYmd(now),
-        lastReconciledAt: ynabAccountOf(acct.ynabAccountId)?.last_reconciled_at ?? null,
-        newestReconciledDate: side.rows
-          .filter((t) => t.cleared === 'reconciled')
-          .reduce<string | null>((max, t) => (max === null || t.date > max ? t.date : max), null),
-      })
+      // Clamped to one fetch window, so a login signs in once whatever its reconcile dates.
+      clampToOneWindow(
+        checkWindowStart({
+          jobStart: acct.startDate,
+          today: israelYmd(now),
+          lastReconciledAt: ynabAccountOf(acct.ynabAccountId)?.last_reconciled_at ?? null,
+          newestReconciledDate: side.rows
+            .filter((t) => t.cleared === 'reconciled')
+            .reduce<string | null>((max, t) => (max === null || t.date > max ? t.date : max), null),
+        }),
+        acct.maxMonths ?? 4,
+        now
+      )
     );
   }
   const loginStart = new Map<string, string>();

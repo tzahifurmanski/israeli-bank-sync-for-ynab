@@ -72,6 +72,19 @@ describe('POST /api/reconcile/check', () => {
     });
   });
 
+  it('409s a check that meets a running check with the check wording', async () => {
+    mocks.startSyncJob.mockRejectedValue(new SyncAlreadyRunningError('j-check', 'check'));
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'A balance check is already running',
+      jobId: 'j-check',
+      kind: 'check',
+    });
+  });
+
   it('answers any other failure with the generic 500, never the raw message', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.startSyncJob.mockRejectedValue(new Error('spawn failed: ENOENT /secret/path'));

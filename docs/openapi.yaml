@@ -595,10 +595,12 @@ paths:
         `POST /api/sync/cancel`.
 
         - One job runs at a time, a sync or a check. While one is running, a start is 409 with
-          that job's id and `kind`, and the caller follows that job as that kind.
+          that job's id and `kind`, and the caller attaches only to a job of its own kind.
         - An account whose latest review session still has rows is not checked: its entry in the
           job's state carries a `config` error that says to finish the review first. The other
           accounts are checked.
+        - An account of a provider that gives no balance yet (Isracard, Amex) is not checked either:
+          its entry carries a `config` error saying so, and it never signs in.
         - Every call signs in to real banks, with the same cautions as `POST /api/sync`.
       requestBody:
         required: true
@@ -621,7 +623,9 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: "`A sync is already running`. The body carries that job's id and kind."
+          description: >-
+            `A sync is already running` (`A balance check is already running` when the running
+            job is a check). The body carries that job's id and kind.
           content:
             application/json:
               schema:
@@ -672,7 +676,9 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: "`A sync is already running`. The body carries that job's id and kind."
+          description: >-
+            `A sync is already running` (`A balance check is already running` when the running
+            job is a check). The body carries that job's id and kind.
           content:
             application/json:
               schema:
@@ -1043,7 +1049,8 @@ components:
       properties:
         error:
           type: string
-          const: A sync is already running
+          enum: [A sync is already running, A balance check is already running]
+          description: The second text when the running job is a balance check.
         jobId:
           type: string
           format: uuid

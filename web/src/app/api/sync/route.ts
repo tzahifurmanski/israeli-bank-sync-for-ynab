@@ -42,7 +42,13 @@ export async function POST(request: Request) {
       // The runner ATTACHES to this job (sync-runner.ts) — the body must carry its id.
       // A fixed text, not the error's own message: the body is a deliberate, test-pinned shape.
       return errorResponse(
-        new ApiError(409, 'A sync is already running', { jobId: error.jobId, kind: error.kind }),
+        new ApiError(
+          409,
+          error.kind === 'check'
+            ? 'A balance check is already running'
+            : 'A sync is already running',
+          { jobId: error.jobId, kind: error.kind }
+        ),
         'Failed to start sync'
       );
     }

@@ -15,6 +15,7 @@ import {
   type SyncJobDeps,
 } from './sync-cli-core.js';
 import { redact, clearRegisteredSecretValues, registerSecretValues } from './redact.js';
+import { maxMonthsForProvider, splitDateRange, syncLookbackStart } from './sync-windows.js';
 import { buildSetupFailureEvents } from './sync-events.js';
 import { CONFIG_GUIDANCE, ConfigFileError } from './config-files.js';
 import type { SyncEvent } from './sync-events.js';
@@ -1963,17 +1964,52 @@ describe('runSyncJob: a check job', () => {
     expect(r.reads).toEqual([]);
   });
 
-  it('a check job takes the balance from the last window', async () => {
+  it('a check job fetches one window even from an old start, and takes its balance', async () => {
     const bank = scriptedScraper([
       okLogin([{ n: '7101', balance: 111 }]),
       okLogin([{ n: '7101', balance: 222 }]),
     ]);
-    // 2026-01-01 .. 2026-05-31 at 3 months a window is exactly two windows, one answer each.
+    // 2026-01-01 .. 2026-05-31 would be two 3-month windows; the clamp keeps only the newest.
     const r = await runCheck([card('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 })], bank);
 
-    expect(bank.logins).toHaveLength(2);
-    expect(itemAt(r.checks, 0).providerBalanceMilli).toBe(222_000);
-    expect(itemAt(r.checks, 0).window.start).toBe('2026-01-01');
+    expect(bank.logins).toHaveLength(1);
+    expect(itemAt(r.checks, 0).providerBalanceMilli).toBe(111_000);
+    expect(itemAt(r.checks, 0).window).toEqual({ start: '2026-03-01', end: '2026-05-31' });
+  });
+
+  describe.each([
+    ['hapoalim', 'Hapoalim'],
+    ['max', 'Max'],
+    ['visaCal', 'CAL'],
+    ['oneZero', 'OneZero'],
+  ] as const)('a never-reconciled %s check', (provider, itemName) => {
+    it('signs in once, over the provider cap', async () => {
+      const bank = scriptedScraper([
+        okLogin([{ n: '7101', balance: 1 }]),
+        okLogin([{ n: '7101', balance: 2 }]),
+        okLogin([{ n: '7101', balance: 3 }]),
+        okLogin([{ n: '7101', balance: 4 }]),
+      ]);
+      // The job's own start: twelve months back, as the app gives every job.
+      const r = await runCheck(
+        [
+          card('A1', '7101', {
+            provider,
+            itemName,
+            startDate: syncLookbackStart(12, NOW),
+            maxMonths: maxMonthsForProvider(provider),
+          }),
+        ],
+        bank
+      );
+
+      expect(bank.logins).toHaveLength(1);
+      const stored = itemAt(r.checks, 0);
+      expect(stored.window.start).toBe(syncLookbackStart(maxMonthsForProvider(provider), NOW));
+      expect(
+        splitDateRange(stored.window.start, undefined, maxMonthsForProvider(provider), NOW)
+      ).toHaveLength(1);
+    });
   });
 
   it('a check job writes a null balance when the provider gives none', async () => {
@@ -2114,41 +2150,62 @@ describe('runSyncJob: a check job', () => {
       last_reconciled_at: at,
     });
 
-    it('signs in once per window and gives both the earlier start', async () => {
+    it('signs in once and gives both the earlier start', async () => {
       const bank = scriptedScraper([login(1), login(2)]);
       const r = await runCheck(accounts(), bank, {
         ynab: makeYnabPort({
           getAccounts: () =>
             Promise.resolve({
               accounts: [
-                reconciledOn('A1', '2026-02-10T09:00:00.000Z'),
-                reconciledOn('A2', '2026-03-20T09:00:00.000Z'),
+                reconciledOn('A1', '2026-04-10T09:00:00.000Z'),
+                reconciledOn('A2', '2026-05-20T09:00:00.000Z'),
               ],
             }),
         }),
       });
 
-      // A1 starts 2026-02-03, A2 2026-03-13; both use the earlier. Two windows, one sign-in each.
-      expect(bank.logins).toHaveLength(2);
-      expect(r.checks.map((c) => c.window.start)).toEqual(['2026-02-03', '2026-02-03']);
-      expect(r.checks.map((c) => c.providerBalanceMilli)).toEqual([2_000, 4_000]);
+      // A1 starts 2026-04-03, A2 2026-05-01 (today − 30); both use the earlier: one window.
+      expect(bank.logins).toHaveLength(1);
+      expect(r.checks.map((c) => c.window.start)).toEqual(['2026-04-03', '2026-04-03']);
+      expect(r.checks.map((c) => c.providerBalanceMilli)).toEqual([1_000, 2_000]);
       expect(
         r.diag.filter((l) => l.includes('reusing')).every((l) => l.startsWith('[check]'))
       ).toBe(true);
       expect(r.diag.some((l) => l.includes('reusing'))).toBe(true);
     });
+
+    it('signs in once when one of them was reconciled long ago', async () => {
+      const bank = scriptedScraper([login(1), login(2)]);
+      const r = await runCheck(accounts(), bank, {
+        ynab: makeYnabPort({
+          getAccounts: () =>
+            Promise.resolve({
+              accounts: [
+                reconciledOn('A1', '2026-01-10T09:00:00.000Z'),
+                reconciledOn('A2', '2026-05-20T09:00:00.000Z'),
+              ],
+            }),
+        }),
+      });
+
+      // A1 alone would start 2026-01-03; the one-window clamp (3 months) moves both to 03-01.
+      expect(bank.logins).toHaveLength(1);
+      expect(r.checks.map((c) => c.window)).toEqual([
+        { start: '2026-03-01', end: '2026-05-31' },
+        { start: '2026-03-01', end: '2026-05-31' },
+      ]);
+    });
   });
 
-  it('a check job pauses between two windows and before a second login on one bank', async () => {
-    // Two logins on one bank (Isracard), the first with two windows.
+  it('a check job pauses before a second login on one bank', async () => {
+    // Two logins on one bank (Isracard), one window each.
     const bank = scriptedScraper([
       okLogin([{ n: '7101', balance: 1 }]),
-      okLogin([{ n: '7101', balance: 2 }]),
       okLogin([{ n: '8101', balance: 3 }]),
     ]);
     const r = await runCheck(
       [
-        card('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 }),
+        card('A1', '7101', { startDate: '2026-05-01', maxMonths: 3 }),
         card('B1', '8101', { itemName: 'Isracard-B', startDate: '2026-05-01' }),
       ],
       bank,
@@ -2156,7 +2213,7 @@ describe('runSyncJob: a check job', () => {
       45_000
     );
 
-    expect(r.sleeps).toEqual([45_000, 45_000]);
+    expect(r.sleeps).toEqual([45_000]);
     expect(r.events.filter((e) => e.type === 'waiting')).toEqual([
       { v: 1, accountId: 'B1', type: 'waiting', waitMs: 45_000 },
     ]);

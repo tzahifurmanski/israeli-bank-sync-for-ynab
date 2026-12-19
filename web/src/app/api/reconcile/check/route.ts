@@ -34,7 +34,13 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof SyncAlreadyRunningError) {
       return errorResponse(
-        new ApiError(409, 'A sync is already running', { jobId: error.jobId, kind: error.kind }),
+        new ApiError(
+          409,
+          error.kind === 'check'
+            ? 'A balance check is already running'
+            : 'A sync is already running',
+          { jobId: error.jobId, kind: error.kind }
+        ),
         'Failed to start balance check'
       );
     }

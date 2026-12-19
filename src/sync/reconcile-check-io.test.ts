@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   checkWindowStart,
+  clampToOneWindow,
   readReconcileCheck,
   writeReconcileCheck,
   CHECKS_DIR,
@@ -125,5 +126,36 @@ describe('reconcile check files', () => {
   it('refuses an account id that would leave the directory', async () => {
     await expect(writeReconcileCheck(check({ ynabAccountId: '../x' }), dir)).rejects.toThrow();
     expect(await readReconcileCheck(dir, '../x')).toBeNull();
+  });
+});
+
+describe('clampToOneWindow', () => {
+  // 2026-05-31 noon UTC: Israel's date is the same day.
+  const now = Date.UTC(2026, 4, 31, 9);
+
+  it('moves an old start to the newest single window the cap allows', () => {
+    expect(clampToOneWindow('2025-06-01', 4, now)).toBe('2026-02-01');
+    expect(clampToOneWindow('2025-06-01', 6, now)).toBe('2025-12-01');
+    expect(clampToOneWindow('2025-06-01', 12, now)).toBe('2025-06-01');
+  });
+
+  it('leaves a start inside that window as it is, and never moves one earlier', () => {
+    expect(clampToOneWindow('2026-04-03', 4, now)).toBe('2026-04-03');
+    expect(clampToOneWindow('2026-02-01', 4, now)).toBe('2026-02-01');
+  });
+
+  it('wins over the today minus 30 ceiling when a one-month cap is shorter than 30 days', () => {
+    const july1 = Date.UTC(2026, 6, 1, 9);
+    // The ceiling alone would give 2026-06-01 (30 days back); one window of a 1-month cap starts
+    // 2026-06-02, and a start of 06-01 would be two windows.
+    expect(
+      checkWindowStart({
+        jobStart: '2025-07-01',
+        today: '2026-07-01',
+        lastReconciledAt: '2026-06-28T09:00:00.000Z',
+        newestReconciledDate: null,
+      })
+    ).toBe('2026-06-01');
+    expect(clampToOneWindow('2026-06-01', 1, july1)).toBe('2026-06-02');
   });
 });

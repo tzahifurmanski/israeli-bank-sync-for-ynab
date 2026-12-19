@@ -45,7 +45,7 @@ import {
 import { MonoTile, PROVIDERS } from '@/components/shared/provider-tile';
 import { ReconcileChip, type ReconcileChipData } from '@/components/reconcile/reconcile-chip';
 import { MONTHS_OPTIONS, monthsLabel } from '@/lib/sync-months';
-import type { DashAccount } from '@sync/dashboard-view';
+import { canCheckBalance, type DashAccount } from '@sync/dashboard-view';
 
 /**
  * Pill hues for the owners, in order of first appearance, so two owners get different colours
@@ -318,6 +318,12 @@ export function Dashboard({
   const windowLabel = monthsLabel(months);
   const requestSyncAll = () => (months > 1 ? setConfirmSyncAll(true) : onSyncAll());
 
+  // A provider with no balance to read (Isracard, Amex) is left out of a check, so it never
+  // signs in for nothing; its chip keeps the state the server gives.
+  const checkableIds = useMemo(
+    () => accounts.filter((a) => canCheckBalance(a.provider)).map((a) => a.id),
+    [accounts]
+  );
   const reconcileById = useMemo(
     () => new Map((reconcile ?? []).map((r) => [r.ynabAccountId, r])),
     [reconcile]
@@ -405,7 +411,8 @@ export function Dashboard({
                 <Button
                   size="lg"
                   variant="outline"
-                  onClick={() => onCheck(accounts.map((a) => a.id))}
+                  disabled={checkableIds.length === 0}
+                  onClick={() => onCheck(checkableIds)}
                 >
                   <Scale className="size-[18px]" /> Check balances
                 </Button>

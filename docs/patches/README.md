@@ -12,7 +12,7 @@ We maintain one patch for `israeli-bank-scrapers` v6.13.0, the exact version `mc
 4. OneZero: mTLS client certificate handling, Android TLS fingerprint, User-Agent and the `idToken` login (several files). The patch holds no key material: the hunk reads the app's certificate and key from the user's local `config/onezero-client.pem` (DECISIONS #119).
 5. `lib/scrapers/visa-cal.js`: wrong-password detection.
 6. `lib/scrapers/base-scraper-with-browser.js`: wait out a Cloudflare challenge in `navigateTo`.
-7. `lib/scrapers/base-isracard-amex.js`: skip the card-balance page.
+7. `lib/scrapers/base-isracard-amex.js`: open the card-list page only for a balance check, bounded at 60 s.
 
 [UPSTREAM.md](./UPSTREAM.md) says for each one whether upstream has the change and when ours can be dropped. The file structure is in the [technical documentation](./israeli-bank-scrapers-enddate.md#patch-file-structure). There is no second patch: the `@puppeteer/browsers` one was retired with 6.13.0.
 

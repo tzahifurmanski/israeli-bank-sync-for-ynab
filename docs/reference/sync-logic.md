@@ -798,8 +798,8 @@ YNAB.
 
 - **Balance.** `providerBalance` (`src/sync/provider-balance.ts`) gives milliunits through
   `toMilliunits`, with a basis per provider: `bankBalance` (Hapoalim, OneZero), `nextCharge`
-  (Visa Cal), `creditUsed` (Max), `cardList` (Isracard, Amex: no balance while patch hunk 7
-  disables the card list). A provider with none is `noBalance`.
+  (Visa Cal), `creditUsed` (Max), `cardList` (Isracard, Amex: the card-list page's figure, read only by a check, no date). A provider with none, or a card-list visit
+  that fails, is `noBalance`.
 - **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now:
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
   `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file, and `reconciled` while the app's
@@ -813,8 +813,8 @@ YNAB.
   start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
   `syncLookbackStart(maxMonths)` for the provider's cap, which wins over the today minus 30
   ceiling), so a login signs in once. A login's accounts share the earliest start.
-- **Refused.** An account whose `BALANCE_BASIS` is `cardList` is refused as `config` before any
-  credential, token or spawn; the dashboard sends none.
+- **Card list.** A check job alone sets `fetchCardBalances`; patch hunk 7 then opens the card-list page through `navigateTo`,
+  bounded at 60 s, and logs `cardBalances=<code>` per account (DECISIONS #158). A sync never opens it.
 - **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
   (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
   `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or

@@ -16,6 +16,9 @@ import { itemAt } from '@sync/test-support';
 
 afterEach(() => cleanup());
 
+// next/link needs the app-router context to render; stub it to a plain anchor.
+vi.mock('next/link', () => import('@/test-support/next-link-stub'));
+
 const item = (over: Partial<SyncPlanItem> = {}): SyncPlanItem => ({
   acct: 'a',
   name: 'Acct A',
@@ -1326,5 +1329,94 @@ describe('SyncProgress — Retry a failed account', () => {
     emit([SIGN_IN_FAILED], 100);
     fail('The sync server stopped responding.');
     expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
+  });
+});
+
+describe('SyncProgress — a balance check (kind: check)', () => {
+  const NO_BANK = { phase: 'error', stepIdx: SYNC_STEPS.length, fetched: 0 } as const;
+
+  it('titles itself "Checking balances" and has no import counts', () => {
+    render(
+      <SyncProgress
+        plan={[item()]}
+        kind="check"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={queuedRunner}
+      />
+    );
+    expect(screen.getByText('Checking balances')).toBeInTheDocument();
+    expect(screen.queryByText('Syncing')).toBeNull();
+    expect(screen.queryByText('To update')).toBeNull();
+    expect(screen.getByRole('button', { name: /cancel check/i })).toBeInTheDocument();
+  });
+
+  it('links a finished row to its reconcile page, never to Review', () => {
+    const onComplete = vi.fn();
+    render(
+      <SyncProgress
+        plan={[item({ acct: 'acct 1', neu: 4, pending: 2 })]}
+        kind="check"
+        onComplete={onComplete}
+        onCancel={vi.fn()}
+        runner={doneRunner}
+      />
+    );
+    expect(screen.getByRole('link', { name: /details/i })).toHaveAttribute(
+      'href',
+      '/reconcile/acct%201'
+    );
+    expect(screen.queryByText(/Review \d+ transactions/)).toBeNull();
+    // The plan's seeded review counts never make a check "have work".
+    fireEvent.click(screen.getByRole('button', { name: /back to dashboard/i }));
+    expect(onComplete).toHaveBeenCalledWith([]);
+  });
+
+  it('shows a config refusal (an account with a waiting session) as a configuration problem', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item()]}
+        kind="check"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [{ ...NO_BANK, error: 'Finish the review first.', errorType: 'config' }],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+    expect(screen.getByText('Finish the review first.')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Fix the configuration for these accounts, then check them again\./)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /retry/i })).toBeNull();
+  });
+
+  it('Retry starts the same runner again for the failed account only', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item({ acct: 'a', name: 'Acct A' }), item({ acct: 'b', name: 'Acct B' })]}
+        kind="check"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [statusFor('done'), { ...NO_BANK, error: 'Sign-in failed', errorType: 'auth' }],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct B' }));
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.plan.map((p) => p.acct)).toEqual(['b']);
   });
 });

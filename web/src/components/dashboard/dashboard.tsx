@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Check,
   User,
+  Scale,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useGreeting } from '@/hooks/use-greeting';
@@ -42,6 +43,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { MonoTile, PROVIDERS } from '@/components/shared/provider-tile';
+import { ReconcileChip, type ReconcileChipData } from '@/components/reconcile/reconcile-chip';
 import { MONTHS_OPTIONS, monthsLabel } from '@/lib/sync-months';
 import type { DashAccount } from '@sync/dashboard-view';
 
@@ -165,10 +167,12 @@ function SummaryCard({
 
 function AcctRow({
   a,
+  reconcile,
   onReview,
   onSync,
 }: {
   a: DashAccount;
+  reconcile: ReconcileChipData | undefined;
   onReview: (id: string) => void;
   onSync: (id: string) => void;
 }) {
@@ -195,6 +199,13 @@ function AcctRow({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-3">
+        {reconcile && (
+          <ReconcileChip
+            state={reconcile.state}
+            differenceMilli={reconcile.differenceMilli}
+            href={`/reconcile/${encodeURIComponent(a.id)}`}
+          />
+        )}
         <StatePill a={a} />
         {a.state === 'review' ? (
           <button
@@ -223,12 +234,14 @@ function AcctGroup({
   title,
   icon: Icon,
   items,
+  reconcile,
   onReview,
   onSync,
 }: {
   title: string;
   icon: React.ElementType;
   items: DashAccount[];
+  reconcile: ReadonlyMap<string, ReconcileChipData>;
   onReview: (id: string) => void;
   onSync: (id: string) => void;
 }) {
@@ -241,7 +254,13 @@ function AcctGroup({
       </div>
       <div className="flex flex-col gap-0.5">
         {items.map((a) => (
-          <AcctRow key={a.id} a={a} onReview={onReview} onSync={onSync} />
+          <AcctRow
+            key={a.id}
+            a={a}
+            reconcile={reconcile.get(a.id)}
+            onReview={onReview}
+            onSync={onSync}
+          />
         ))}
       </div>
     </div>
@@ -261,6 +280,12 @@ export interface DashboardProps {
   onReviewAll: (ids: string[]) => void;
   onReview: (id: string) => void;
   onSyncOne: (id: string) => void;
+  /** Start a balance check over these accounts. Absent → no "Check balances" button. */
+  onCheck?: (ids: string[]) => void;
+  /** Each account's balance state (`GET /api/reconcile`); absent → no chips. */
+  reconcile?: readonly ReconcileChipData[];
+  /** Why the balance state could not be read (a configuration problem); shown instead of chips. */
+  reconcileError?: string;
   /** Quiet content under the accounts (the configuration-files disclosure). */
   footer?: ReactNode;
 }
@@ -274,6 +299,9 @@ export function Dashboard({
   onReviewAll,
   onReview,
   onSyncOne,
+  onCheck,
+  reconcile,
+  reconcileError,
   footer,
 }: DashboardProps) {
   const needReview = accounts.filter((a) => a.state === 'review');
@@ -288,6 +316,11 @@ export function Dashboard({
   const [confirmSyncAll, setConfirmSyncAll] = useState(false);
   const windowLabel = monthsLabel(months);
   const requestSyncAll = () => (months > 1 ? setConfirmSyncAll(true) : onSyncAll());
+
+  const reconcileById = useMemo(
+    () => new Map((reconcile ?? []).map((r) => [r.ynabAccountId, r])),
+    [reconcile]
+  );
 
   const hues = useMemo(() => ownerHues(accounts.map((a) => a.owner)), [accounts]);
   const greeting = useGreeting();
@@ -335,53 +368,82 @@ export function Dashboard({
               </Link>
             </div>
           </div>
-          <div className="flex items-center gap-2.5">
-            {/* Quiet outline weight on purpose — must not compete with the primary Sync
+          <div className="flex flex-col items-end gap-2">
+            <div className="flex items-center gap-2.5">
+              {/* Quiet outline weight on purpose — must not compete with the primary Sync
               button. h-10 pairs with the size="lg" buttons; fixed width so the row
               doesn't jump between "1 month" and "6 months". */}
-            <Select value={String(months)} onValueChange={(value) => onMonthsChange(Number(value))}>
-              <SelectTrigger
-                aria-label="Months to sync"
-                className="w-[7.5rem] text-text-secondary data-[size=default]:h-10"
+              <Select
+                value={String(months)}
+                onValueChange={(value) => onMonthsChange(Number(value))}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {MONTHS_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {pendingTotal > 0 && (
-              <Button
-                size="lg"
-                className="bg-primary-soft-2 text-[color:var(--brand-ink)] shadow-none hover:brightness-95"
-                onClick={() => onReviewAll(needReview.map((a) => a.id))}
-              >
-                <Check className="size-[18px]" /> Review all
+                <SelectTrigger
+                  aria-label="Months to sync"
+                  className="w-[7.5rem] text-text-secondary data-[size=default]:h-10"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MONTHS_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {pendingTotal > 0 && (
+                <Button
+                  size="lg"
+                  className="bg-primary-soft-2 text-[color:var(--brand-ink)] shadow-none hover:brightness-95"
+                  onClick={() => onReviewAll(needReview.map((a) => a.id))}
+                >
+                  <Check className="size-[18px]" /> Review all
+                </Button>
+              )}
+              {onCheck && (
+                <Button
+                  size="lg"
+                  variant="outline"
+                  onClick={() => onCheck(accounts.map((a) => a.id))}
+                >
+                  <Scale className="size-[18px]" /> Check balances
+                </Button>
+              )}
+              <Button size="lg" onClick={requestSyncAll} className="shadow-[var(--sh-brand)]">
+                <RefreshCw className="size-[18px]" /> Sync all accounts
               </Button>
+              <AlertDialog open={confirmSyncAll} onOpenChange={setConfirmSyncAll}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      Sync all accounts for the last {windowLabel}?
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This fetches <strong>{windowLabel}</strong> of transactions from all{' '}
+                      {accounts.length} accounts. Longer windows mean more bank logins (and possibly
+                      more verification codes) and can trip Isracard&apos;s rate limit.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction onClick={onSyncAll}>Sync {windowLabel}</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+            {onCheck && (
+              <p className="max-w-[420px] text-right text-xs text-text-muted">
+                Signs in to each bank once to read its balance. Nothing is written to YNAB.
+              </p>
             )}
-            <Button size="lg" onClick={requestSyncAll} className="shadow-[var(--sh-brand)]">
-              <RefreshCw className="size-[18px]" /> Sync all accounts
-            </Button>
-            <AlertDialog open={confirmSyncAll} onOpenChange={setConfirmSyncAll}>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Sync all accounts for the last {windowLabel}?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This fetches <strong>{windowLabel}</strong> of transactions from all{' '}
-                    {accounts.length} accounts. Longer windows mean more bank logins (and possibly
-                    more verification codes) and can trip Isracard&apos;s rate limit.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={onSyncAll}>Sync {windowLabel}</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            {reconcileError && (
+              <p
+                role="alert"
+                className="max-w-[420px] break-words text-right text-xs text-text-muted"
+              >
+                {reconcileError}
+              </p>
+            )}
           </div>
         </div>
 
@@ -416,6 +478,7 @@ export function Dashboard({
             title="Bank accounts"
             icon={Landmark}
             items={banks}
+            reconcile={reconcileById}
             onReview={onReview}
             onSync={onSyncOne}
           />
@@ -423,6 +486,7 @@ export function Dashboard({
             title="Credit cards"
             icon={CreditCard}
             items={cards}
+            reconcile={reconcileById}
             onReview={onReview}
             onSync={onSyncOne}
           />

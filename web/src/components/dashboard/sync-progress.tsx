@@ -11,6 +11,7 @@
    ============================================================ */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { RefreshCw, RotateCw, Check, ArrowRight, X, Monitor, FileWarning } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PROVIDERS } from '@/components/shared/provider-tile';
@@ -27,7 +28,9 @@ import {
 import { Button } from '@/components/ui/button';
 import {
   SYNC_STEPS,
+  CHECK_STEPS,
   createSimulatedRunner,
+  type JobKind,
   type AccountStatus,
   type CancelSync,
   type SyncRunner,
@@ -102,6 +105,55 @@ function configProblemsOf(snapshot: SyncSnapshot, plan: SyncPlanItem[]): ConfigP
 
 type HeroMode = 'running' | 'done' | 'failed';
 
+/**
+ * The words that differ between a sync and a balance check. The sync's are the screen's own, word
+ * for word; a check says what it does (it reads, compares and changes nothing in YNAB).
+ */
+const COPY = {
+  sync: {
+    running: 'Syncing',
+    starting: 'Starting sync…',
+    failed: 'Sync failed',
+    configFix: 'The configuration needs a fix',
+    couldNotStart: 'Sync could not start',
+    noneDone: 'No account synced',
+    complete: 'Sync complete',
+    many: (n: number) => `Syncing ${n} accounts…`,
+    between: 'Syncing…',
+    nothingDone: 'Nothing was imported.',
+    jobFailed: 'Nothing was synced.',
+    configAll: 'Nothing was synced: fix the configuration, then sync again.',
+    configSome: 'Fix the configuration for these accounts, then sync them again.',
+    cancel: 'Cancel sync',
+    stopTitle: 'Stop this sync?',
+    stopBody:
+      'Accounts still syncing will stop and nothing from them is imported. Accounts that already finished keep their results — you can review them from the dashboard.',
+    keep: 'Keep syncing',
+    stop: 'Stop sync',
+  },
+  check: {
+    running: 'Checking balances',
+    starting: 'Starting balance check…',
+    failed: 'Balance check failed',
+    configFix: 'The configuration needs a fix',
+    couldNotStart: 'Balance check could not start',
+    noneDone: 'No account checked',
+    complete: 'Check complete',
+    many: (n: number) => `Checking ${n} accounts…`,
+    between: 'Checking balances…',
+    nothingDone: 'Nothing was changed.',
+    jobFailed: 'Nothing was checked.',
+    configAll: 'Nothing was checked: fix the configuration, then check again.',
+    configSome: 'Fix the configuration for these accounts, then check them again.',
+    cancel: 'Cancel check',
+    stopTitle: 'Stop this check?',
+    stopBody:
+      'Accounts still being checked will stop. Accounts that already finished keep their results. Nothing is written to YNAB either way.',
+    keep: 'Keep checking',
+    stop: 'Stop check',
+  },
+} as const satisfies Record<JobKind, unknown>;
+
 /** Everything the hero renders per mode — one table, so a new mode is one row, not seven edits. */
 const HERO: Record<
   HeroMode,
@@ -135,14 +187,20 @@ export function SyncProgress({
   onComplete,
   onCancel,
   runner,
+  kind = 'sync',
 }: {
   plan: SyncPlanItem[];
   onComplete: (accountsWithWork: string[]) => void;
   /** The user confirmed "Stop sync": the job's cancel has been sent; leave the screen. */
   onCancel: () => void;
   runner?: SyncRunner | undefined;
+  /** A balance check reads each balance and writes nothing; it reviews and imports nothing. */
+  kind?: JobKind;
 }) {
   const demo = useDemoMode();
+  const isCheck = kind === 'check';
+  const copy = COPY[kind];
+  const steps = isCheck ? CHECK_STEPS : SYNC_STEPS;
   // Default to the simulated runner; memoize so the effect doesn't restart each render.
   const activeRunner = useMemo(() => runner ?? createSimulatedRunner(), [runner]);
   const [snapshot, setSnapshot] = useState<SyncSnapshot>(() => ({
@@ -257,7 +315,8 @@ export function SyncProgress({
     (sum, s, i) => sum + (s.neu ?? plan[i]?.neu ?? 0) + (s.pending ?? plan[i]?.pending ?? 0),
     0
   );
-  const accountsWithWork = plan
+  // A check has no review: the plan's seeded counts must never send one to Review.
+  const accountsWithWork = (isCheck ? [] : plan)
     .filter((p, i) => (statuses[i]?.neu ?? p.neu) + (statuses[i]?.pending ?? p.pending) > 0)
     .map((p) => p.acct);
 
@@ -299,7 +358,7 @@ export function SyncProgress({
   // row in HERO, not seven scattered ternaries. `failure` and an all-failed finish both win
   // over `allDone` by construction.
   const mode: HeroMode = failure || everyAccountFailed ? 'failed' : allDone ? 'done' : 'running';
-  const hero = HERO[mode];
+  const hero = mode === 'running' ? { ...HERO.running, label: copy.running } : HERO[mode];
   // The clock behind the running time and every pause's countdown; it stops once the job ends.
   const now = useNow(mode === 'running' ? TICK_MS : null);
   // The banks pausing between two sign-ins (DECISIONS #103), in plan order, once each, with the
@@ -323,17 +382,17 @@ export function SyncProgress({
   // A job-level failure that is not a configuration one (credentials not loaded): its own banner.
   const jobFailure =
     snapshot.jobError && snapshot.jobError.type !== 'config' ? snapshot.jobError.message : null;
-  let activity = 'Starting sync…';
-  if (failure) activity = 'Sync failed';
-  else if (snapshot.jobError?.type === 'config') activity = 'The configuration needs a fix';
-  else if (snapshot.jobError) activity = 'Sync could not start';
-  else if (everyAccountFailed) activity = 'No account synced';
-  else if (mode === 'done') activity = 'Sync complete';
-  else if (activeCount > 1) activity = `Syncing ${activeCount} accounts…`;
+  let activity: string = copy.starting;
+  if (failure) activity = copy.failed;
+  else if (snapshot.jobError?.type === 'config') activity = copy.configFix;
+  else if (snapshot.jobError) activity = copy.couldNotStart;
+  else if (everyAccountFailed) activity = copy.noneDone;
+  else if (mode === 'done') activity = copy.complete;
+  else if (activeCount > 1) activity = copy.many(activeCount);
   else if (activeIdx >= 0) {
     const active = statuses[activeIdx];
     const account = plan[activeIdx];
-    const step = active && SYNC_STEPS[active.stepIdx];
+    const step = active && steps[active.stepIdx];
     if (step && account) activity = `${step.verb} ${account.name}…`;
   } else if (waitingBanks.length > 0) {
     const labels = waitingBanks.map(([label]) => label).join(' and ');
@@ -345,7 +404,7 @@ export function SyncProgress({
           ? `Starting the next ${labels} sign-in…`
           : `${waitLabel(left)} before the next ${labels} sign-in…`;
   } else if (statuses.some((s) => s.phase !== 'queued')) {
-    activity = 'Syncing…'; // between one account's end and the next one's start
+    activity = copy.between; // between one account's end and the next one's start
   }
 
   return (
@@ -402,10 +461,14 @@ export function SyncProgress({
           />
         </div>
         <div className="relative mt-[18px] flex flex-wrap gap-2.5">
-          <AggChip label="Fetched" value={agg.fetched} ink="var(--pos-ink)" />
-          <AggChip label="Matched" value={agg.matched} ink="var(--color-text-secondary)" />
-          <AggChip label="New" value={agg.neu} ink="var(--color-primary)" />
-          <AggChip label="To update" value={agg.pending} ink="var(--info-ink)" />
+          {!isCheck && (
+            <>
+              <AggChip label="Fetched" value={agg.fetched} ink="var(--pos-ink)" />
+              <AggChip label="Matched" value={agg.matched} ink="var(--color-text-secondary)" />
+              <AggChip label="New" value={agg.neu} ink="var(--color-primary)" />
+              <AggChip label="To update" value={agg.pending} ink="var(--info-ink)" />
+            </>
+          )}
         </div>
       </div>
 
@@ -419,7 +482,7 @@ export function SyncProgress({
             strokeWidth={2.2}
           />
           <p className="text-sm leading-relaxed text-[color:var(--neg-ink)]">
-            <span className="font-semibold">Nothing was imported.</span> {failure}
+            <span className="font-semibold">{copy.nothingDone}</span> {failure}
           </p>
         </div>
       )}
@@ -434,7 +497,7 @@ export function SyncProgress({
             strokeWidth={2.2}
           />
           <p className="text-sm leading-relaxed text-[color:var(--neg-ink)]">
-            <span className="font-semibold">Nothing was synced.</span> {jobFailure}
+            <span className="font-semibold">{copy.jobFailed}</span> {jobFailure}
           </p>
         </div>
       )}
@@ -453,9 +516,7 @@ export function SyncProgress({
           />
           <div className="min-w-0 text-sm leading-relaxed text-[color:var(--warn-ink)]">
             <p id="config-problems-title" className="font-semibold">
-              {snapshot.jobError?.type === 'config'
-                ? 'Nothing was synced: fix the configuration, then sync again.'
-                : 'Fix the configuration for these accounts, then sync them again.'}
+              {snapshot.jobError?.type === 'config' ? copy.configAll : copy.configSome}
             </p>
             <ul className="mt-1.5 flex flex-col gap-1.5 break-words">
               {configProblems.map((p) => (
@@ -525,7 +586,7 @@ export function SyncProgress({
                 <div className="min-w-0">
                   <span className="text-[14.5px] font-bold">{p.name}</span>
                   <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-                    {SYNC_STEPS.map((step, j) => {
+                    {steps.map((step, j) => {
                       const done = s.stepIdx > j || s.phase === 'done';
                       const active = s.stepIdx === j && s.phase !== 'done';
                       return (
@@ -595,7 +656,22 @@ export function SyncProgress({
                     </span>
                   </div>
                 )}
+                {s.phase === 'done' && isCheck && (
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/reconcile/${encodeURIComponent(p.acct)}`}
+                      className="inline-flex items-center gap-1 rounded-full bg-primary-soft-2 px-2.5 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)] transition hover:brightness-95"
+                    >
+                      Details <ArrowRight className="size-3" strokeWidth={2.6} />
+                    </Link>
+                    <AccountDuration ms={s.durationMs} />
+                    <span className="grid size-5 place-items-center rounded-full bg-success text-white">
+                      <Check className="size-3" strokeWidth={3.2} />
+                    </span>
+                  </div>
+                )}
                 {s.phase === 'done' &&
+                  !isCheck &&
                   (() => {
                     const neu = s.neu ?? p.neu;
                     const pending = s.pending ?? p.pending;
@@ -652,6 +728,13 @@ export function SyncProgress({
           >
             Back to dashboard
           </button>
+        ) : mode === 'done' && isCheck ? (
+          <button
+            onClick={() => onComplete([])}
+            className="inline-flex h-12 items-center gap-2 rounded-xl bg-primary px-6 text-[15px] font-semibold text-primary-foreground shadow-[var(--sh-brand)] transition hover:brightness-105"
+          >
+            Back to dashboard <ArrowRight className="size-[18px]" />
+          </button>
         ) : mode === 'done' ? (
           <button
             onClick={() => onComplete(accountsWithWork)}
@@ -668,7 +751,7 @@ export function SyncProgress({
               onClick={() => setCancelDialogOpen(true)}
               className="inline-flex h-11 items-center gap-2 rounded-xl border border-border bg-surface px-5 text-[14.5px] font-semibold text-text-secondary shadow-[var(--sh-1)] transition hover:bg-surface-raised"
             >
-              <X className="size-4" strokeWidth={2.4} /> Cancel sync
+              <X className="size-4" strokeWidth={2.4} /> {copy.cancel}
             </button>
             <span className="text-sm text-text-muted">
               {demo
@@ -682,16 +765,13 @@ export function SyncProgress({
       <AlertDialog open={cancelDialogOpen && mode === 'running'} onOpenChange={setCancelDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Stop this sync?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Accounts still syncing will stop and nothing from them is imported. Accounts that
-              already finished keep their results — you can review them from the dashboard.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{copy.stopTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{copy.stopBody}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep syncing</AlertDialogCancel>
+            <AlertDialogCancel>{copy.keep}</AlertDialogCancel>
             <Button variant="destructive" onClick={stopSync}>
-              Stop sync
+              {copy.stop}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

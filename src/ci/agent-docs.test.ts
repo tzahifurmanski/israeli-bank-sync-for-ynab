@@ -395,7 +395,12 @@ describe('MCP snippets in the agent documents', () => {
     ]);
     for (const [where, text] of texts) {
       if (where !== '.mcp.json.example') {
-        expect([where, text.includes(YNAB_OFFICIAL_MCP)]).toEqual([where, true]);
+        // Every URL in the text, trailing punctuation dropped; one must be YNAB's address
+        // exactly, so a longer or look-alike address does not count.
+        const urls = (text.match(/https?:\/\/[^\s)<>`"'\]]+/g) ?? []).map((url) =>
+          url.replace(/[.,;:]+$/, '')
+        );
+        expect([where, urls.includes(YNAB_OFFICIAL_MCP)]).toEqual([where, true]);
       }
       expect([where, text.match(/YNAB_MCP_[A-Z_]+|YNAB_TOKEN_REF|mcp-servers\/ynab/g)]).toEqual([
         where,

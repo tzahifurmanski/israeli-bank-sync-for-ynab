@@ -37,8 +37,8 @@ import {
   buildPayeeCategoryMap,
   buildSplitShapeMap,
 } from './matcher.js';
-import { israelDayStartMs, israelDayEndMs, addDaysYmd, israelYmd } from './calendar.js';
-import { ISRACARD_FAMILY, splitDateRange, formatWindowLog } from './sync-windows.js';
+import { israelDayStartMs, israelDayEndMs } from './calendar.js';
+import { ISRACARD_FAMILY } from './sync-windows.js';
 import type {
   ProviderTransaction,
   SyncSession,
@@ -47,17 +47,9 @@ import type {
   SplitShape,
   ResolvedRowDirective,
 } from './types.js';
-import {
-  runAccountSync,
-  classifyError,
-  dedupeAcrossWindows,
-  type AccountSyncInput,
-  type AccountSyncDeps,
-} from './run-account-sync.js';
-import { HISTORY_LOOKBACK_DAYS } from './match-criteria.js';
-import { buildReconcileCheck, type ReconcileCheck } from './reconcile-check.js';
-import { checkWindowStart } from './reconcile-check-io.js';
-import { providerBalance } from './provider-balance.js';
+import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
+import { runCheckBody } from './run-account-check.js';
+import type { ReconcileCheck } from './reconcile-check.js';
 import { redact, registerSecretValues } from './redact.js';
 import { isSyncProvider } from './sync-providers.js';
 import {
@@ -471,7 +463,7 @@ function loginNameOf(input: AccountSyncInput): string | undefined {
  * are cards on one login, and they share its sign-ins (DECISIONS #99). A provider the worker
  * cannot sign in to has no login, so each of its accounts stays its own and still pauses.
  */
-function loginKeyOf(provider: string, itemName: string | undefined): string | undefined {
+export function loginKeyOf(provider: string, itemName: string | undefined): string | undefined {
   return canSignIn(provider) ? `${provider}|${loginItemOf(provider, itemName) ?? ''}` : undefined;
 }
 
@@ -817,8 +809,9 @@ export async function runSyncJob(
 ): Promise<void> {
   const job = (deps.timer ?? NO_TIMING).start('job');
   try {
-    if (spec.kind === 'check') await runCheckBody(spec, deps, emit, job);
-    else await runJobBody(spec, deps, emit, job);
+    if (spec.kind === 'check') {
+      await runCheckBody(spec, deps, emit, job, { runInLanes, loginKeyOf, rowClassifier });
+    } else await runJobBody(spec, deps, emit, job);
   } finally {
     job.end();
   }
@@ -1029,17 +1022,7 @@ async function runJobBody(
         // Provider-rules classifier: classify against the merged config, then
         // resolve transfer-target names → ids. An unresolvable target degrades to
         // a regular review row (never guessed) and is reported via `logDiag`.
-        classifyRows: (provider, rows) =>
-          resolveDirectives(
-            classifyProviderRows(provider, rows, providerRules),
-            transferTargets,
-            (name) =>
-              deps.logDiag(
-                redact(
-                  `provider-rules: transfer target "${name}" not found in budget — leaving row for manual review`
-                )
-              )
-          ),
+        classifyRows: rowClassifier(deps, providerRules, transferTargets),
         now,
         span: ctx.accountSpan,
       };
@@ -1068,6 +1051,29 @@ async function runJobBody(
   emit({ v: 1, accountId: '', type: 'all-done' });
 }
 
+/**
+ * The provider-rules classifier a job builds once: classify against the merged config, then
+ * resolve transfer-target names → ids. An unresolvable target degrades to a regular row (never
+ * guessed) and is reported through `logDiag`, redacted. A sync and a check job both use it.
+ */
+export function rowClassifier(
+  deps: Pick<SyncJobDeps, 'logDiag'>,
+  providerRules: ProviderRules,
+  transferTargets: TargetIndex
+): (provider: string, rows: ProviderTransaction[]) => ResolvedRowDirective[] {
+  return (provider, rows) =>
+    resolveDirectives(
+      classifyProviderRows(provider, rows, providerRules),
+      transferTargets,
+      (name) =>
+        deps.logDiag(
+          redact(
+            `provider-rules: transfer target "${name}" not found in budget — leaving row for manual review`
+          )
+        )
+    );
+}
+
 /** What `runInLanes` hands one account: its fetch, its pauses, its span and its events. */
 export interface LaneContext {
   /** One window of this account: reuses its login's sign-in when the job already made one. */
@@ -1087,7 +1093,7 @@ export interface LaneContext {
  * account and returns true when it already ended that account (an error emitted, no sign-in).
  * Throws after every lane has ended when a lane broke; the caller emits `all-done` after it.
  */
-async function runInLanes(
+export async function runInLanes(
   spec: JobSpec,
   deps: SyncJobDeps,
   emit: (e: SyncEvent) => void,
@@ -1172,7 +1178,7 @@ async function runInLanes(
         const shared = signIns.resultFor(input, start, end);
         if (shared) {
           deps.logDiag(
-            `[sync] ${input.provider}/${input.ynabAccountId}: reusing the "${loginNameOf(input)}" ` +
+            `[${spec.kind === 'check' ? 'check' : 'sync'}] ${input.provider}/${input.ynabAccountId}: reusing the "${loginNameOf(input)}" ` +
               `sign-in for ${start}..${end}`
           );
           return scrapedWindow(input, await shared);
@@ -1241,182 +1247,4 @@ async function runInLanes(
   const settled = await Promise.allSettled([...lanes.values()].map(runLane));
   const broken = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
   if (broken) throw broken.reason;
-}
-
-// ---------------------------------------------------------------------------
-// runCheckBody — a check job: read each account's balance and rows, compare, write nothing
-// to YNAB and no session
-// ---------------------------------------------------------------------------
-
-/**
- * The body of a `kind: 'check'` job. It signs in to each account's provider through the same
- * lanes, pauses and shared sign-ins as a sync, reads the balance and the rows of a short window,
- * and stores one `ReconcileCheck` per account through `deps.writeCheck`. It loads no budget
- * history, categories, payees or aliases, and never writes a session or anything to YNAB.
- */
-async function runCheckBody(
-  spec: JobSpec,
-  deps: SyncJobDeps,
-  emit: (e: SyncEvent) => void,
-  job: SpanHandle
-): Promise<void> {
-  const { checksDir } = spec;
-  if (deps.writeCheck === undefined || checksDir === undefined) {
-    // The app's own wiring is broken: say so once, before any sign-in.
-    emit(jobErrorEvent('config', 'This check job has nowhere to store its results.'));
-    return;
-  }
-  const writeCheck = (check: ReconcileCheck, dir: string): Promise<void> =>
-    deps.writeCheck?.(check, dir) ?? Promise.resolve();
-  const setup = job.child('setup');
-  let providerRules: ProviderRules;
-  try {
-    providerRules = await timed(setup, 'setup.rules', () => deps.loadProviderRules());
-  } catch (err) {
-    setup.end({ outcome: 'error' });
-    if (!isConfigFileError(err)) throw err;
-    emit(jobErrorEvent('config', redact(err.message)));
-    return;
-  }
-  const loginOutcomes = new Map(
-    await timed(setup, 'setup.loginHistory', () =>
-      deps.loadLoginOutcomes().catch(() => new Map<string, SpanOutcome>())
-    )
-  );
-  let decisions: DecisionLookup;
-  let budgetAccounts: YnabAccountRaw[];
-  let transferTargets: TargetIndex;
-  try {
-    const [decisionLookup, accountResp] = await Promise.all([
-      timed(setup, 'setup.decisions', () => deps.loadDecisionLookup()),
-      timed(setup, 'setup.ynab.accounts', () => deps.ynab.getAccounts(spec.budgetId)),
-    ]);
-    decisions = decisionLookup;
-    budgetAccounts = accountResp.accounts;
-    transferTargets = indexAccounts(budgetAccounts);
-  } catch (err) {
-    setup.end({ outcome: 'error' });
-    const message = redact(err instanceof Error ? err.message : String(err));
-    for (const event of buildSetupFailureEvents(
-      spec.accounts.map((acct) => acct.ynabAccountId),
-      message
-    )) {
-      emit(event);
-    }
-    return;
-  }
-  setup.end({ outcome: 'ok' });
-
-  const now = deps.now(); // one clock for the whole run
-
-  /** One account's check; returns how many rows the provider gave, once the result is stored. */
-  const checkAccount = async (
-    acct: AccountSyncInput,
-    ctx: LaneContext,
-    say: (e: Omit<SyncEvent, 'v' | 'accountId'>) => void
-  ): Promise<number> => {
-    const ynabAccount = budgetAccounts.find((a) => a.id === acct.ynabAccountId);
-    if (ynabAccount === undefined || typeof ynabAccount.cleared_balance !== 'number') {
-      throw makeSyncError(
-        'config',
-        "This account was not found among the budget's YNAB accounts. Edit config/accounts.json: " +
-          'set ynabAccountId to an account that exists in the budget.'
-      );
-    }
-    const ynabRows = mapYnabTransactions(
-      (
-        await deps.ynab.getTransactions(spec.budgetId, {
-          accountId: acct.ynabAccountId,
-          sinceDate: addDaysYmd(acct.startDate, -HISTORY_LOOKBACK_DAYS),
-        })
-      ).transactions
-    );
-    const newestReconciled = ynabRows
-      .filter((t) => t.cleared === 'reconciled')
-      .reduce<string | null>((max, t) => (max === null || t.date > max ? t.date : max), null);
-    const start = checkWindowStart({
-      jobStart: acct.startDate,
-      today: israelYmd(now),
-      lastReconciledAt: ynabAccount.last_reconciled_at ?? null,
-      newestReconciledDate: newestReconciled,
-    });
-    const maxMonths = acct.maxMonths ?? 4;
-    const windows = splitDateRange(start, undefined, maxMonths, now);
-    deps.logDiag(formatWindowLog(acct.provider, windows, maxMonths));
-    const firstWindow = windows[0];
-    const lastWindow = windows[windows.length - 1];
-    // Nothing in range (a start in the future): nothing to compare, so nothing is stored.
-    if (!firstWindow || !lastWindow) return 0;
-
-    say({ type: 'phase', phase: 'fetch' });
-    const fetchedRows: ProviderTransaction[] = [];
-    let balance: ScrapedWindow = { rows: [] };
-    for (const [i, w] of windows.entries()) {
-      if (i > 0) await ctx.betweenWindows?.();
-      balance = await ctx.fetchWindow(acct, w.start, w.end);
-      fetchedRows.push(...balance.rows);
-      say({ type: 'counts', fetched: fetchedRows.length });
-    }
-    // `balance` is the LAST window's: it ends today, so it is the balance as of now.
-    const { rows: providerRows, dropped } = dedupeAcrossWindows(fetchedRows);
-    if (dropped > 0) {
-      deps.logDiag(
-        `[check] ${acct.provider}/${acct.ynabAccountId}: dropped ${dropped} duplicate row(s) repeated across fetch windows`
-      );
-    }
-
-    const directives = new Map<ProviderTransaction, ResolvedRowDirective>();
-    const resolved = resolveDirectives(
-      classifyProviderRows(acct.provider, providerRows, providerRules),
-      transferTargets,
-      (name) =>
-        deps.logDiag(
-          redact(
-            `provider-rules: transfer target "${name}" not found in budget — leaving row for manual review`
-          )
-        )
-    );
-    providerRows.forEach((tx, i) => directives.set(tx, resolved[i] ?? { kind: 'regular' }));
-
-    say({ type: 'phase', phase: 'match' });
-    if (!isSyncProvider(acct.provider)) {
-      // Unreachable: `fetchWindow` has already refused a provider the app cannot sign in to.
-      throw makeSyncError('config', `The app cannot check provider "${acct.provider}" yet.`);
-    }
-    const check = buildReconcileCheck({
-      ynabAccountId: acct.ynabAccountId,
-      provider: acct.provider,
-      now,
-      window: { start: firstWindow.start, end: lastWindow.end },
-      balance: providerBalance(acct.provider, balance),
-      ynabClearedMilli: ynabAccount.cleared_balance,
-      providerRows,
-      ynabRows,
-      decisions,
-      directives,
-    });
-    await writeCheck(check, checksDir);
-    return providerRows.length;
-  };
-
-  await runInLanes(
-    spec,
-    deps,
-    emit,
-    job,
-    async (acct, ctx) => {
-      const say = (e: Omit<SyncEvent, 'v' | 'accountId'>): void =>
-        ctx.accountEmit({ v: 1, accountId: acct.ynabAccountId, ...e });
-      say({ type: 'phase', phase: 'connect' });
-      try {
-        const fetched = await checkAccount(acct, ctx, say);
-        say({ type: 'account-done', fetched });
-      } catch (err) {
-        const error = classifyError(err);
-        say({ type: 'account-error', errorType: error.type, message: error.message });
-      }
-    },
-    { loginOutcomes }
-  );
-  emit({ v: 1, accountId: '', type: 'all-done' });
 }

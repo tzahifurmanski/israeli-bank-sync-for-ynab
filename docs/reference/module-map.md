@@ -66,12 +66,13 @@ The shared logic. The worker, the web server and the browser all import from her
 | `row-approval.ts` | When a review row is approvable (`rowIsApprovable`, `isAutoApprovable`, `expectedTotalMilliunits`) and the row-patch transforms, in their one composition (`composeRowUpdate`: `healStaleTransferPayee`, then `withApprovalDemotion`) | none | yes |
 | `rule-target-check.ts` | The pure half of `scripts/check-provider-rule-targets.ts`: how each transfer target meets the budget's accounts, and the lines it prints (names and rule locations only) | none | no |
 | `rule-pattern.ts` | The fail-loud regex compiler both rule engines use; its errors name the rule's place, never the pattern | none | no |
+| `run-account-check.ts` | The body of a check job (`runCheckBody`): per account, the provider's balance and rows against the same YNAB account, one stored `ReconcileCheck`; one window start per login so shared sign-ins hold; writes nothing to YNAB and no session | injected | no |
 | `run-account-sync.ts` | The pipeline for one account, from fetch to session file | injected | no |
 | `session-card-view.ts` | Provider tile and session badge | none | yes |
 | `session-retention.ts` | The opt-in retention rule for finished sessions (which may go, and after how many days), judged by file name, and `YNAB_SYNC_SESSION_RETENTION_DAYS` (DECISIONS #125) | none | no |
 | `session-writer.ts` | Payee and category resolution, `createSyncSession`, and session read, write, list and remove; the directory read with file names and its signature for retention; the session schema version is written, and a newer one refused (DECISIONS #125) | files | no |
 | `splits.ts` | Split detection, validation, suggestion and conversion | none | yes |
-| `sync-cli-core.ts` | Worker orchestrator: `runSyncJob` (a sync, or a `check` job that reads balances and rows and writes no session), the shared lane loop `runInLanes`, `pickAccount`, fetch windows, job-spec parsing, and the one repeat of a failed Visa Cal sign-in (`fetchWindowWithRetry`, DECISIONS #96, #106) | injected | no |
+| `sync-cli-core.ts` | Worker orchestrator: `runSyncJob` (routes a sync, or a `check` job to `run-account-check.ts`), the shared lane loop `runInLanes`, `pickAccount`, fetch windows, job-spec parsing, and the one repeat of a failed Visa Cal sign-in (`fetchWindowWithRetry`, DECISIONS #96, #106) | injected | no |
 | `sync-decisions.ts` | Ledger types and the pure folds and lookups over them | none | yes |
 | `store-file.ts` | The two doors to a one-document store file: look (never throws, never touches it) and update (load, change, write). A write keeps what was on disk first: an unusable file is moved aside, a partly usable one copied (and the caller is told where, `KeptCopy`), and the day's first write takes a snapshot | files | no |
 | `sync-decisions-io.ts` | The ledger file: a load that only looks, and an update. Decides which documents are a usable ledger | files | no |

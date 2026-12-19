@@ -171,8 +171,9 @@ async function main(): Promise<void> {
   };
 
   await runSyncJob(spec, deps, (event) => guards.emit(event));
-  // A check job is not a sync run: its timings would skew the sync reports the retry guard reads.
-  if (spec.kind !== 'check') await recordRunTimings(spec, timer, (line) => deps.logDiag(line));
+  // A check's report lands in the timings folder's `checks/`: the retry guard reads it, no sync
+  // baseline does.
+  await recordRunTimings(spec, timer, (line) => deps.logDiag(line));
   guards.finished();
   // The run, its sessions and its timing report are done: end here, once every line has left,
   // never when the event loop drains. A drain waits for every timer still armed in the

@@ -612,6 +612,7 @@ function scrapedRows(input: AccountSyncInput, result: ScraperFetchResult): Provi
       chargedAmount: t.chargedAmount,
       description: t.description,
       type: t.type,
+      status: t.status,
       ...(t.memo !== undefined ? { memo: t.memo } : {}),
       ...(t.identifier !== undefined ? { identifier: t.identifier } : {}),
       ...(t.category !== undefined ? { category: t.category } : {}),

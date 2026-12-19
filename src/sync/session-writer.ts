@@ -16,7 +16,8 @@ import {
   toMilliunits,
   transferPayeeLabel,
 } from './matcher.js';
-import { isIgnored, ignoreReason, type DecisionLookup } from './sync-decisions.js';
+import { ignoreReason, type DecisionLookup } from './sync-decisions.js';
+import { isIgnoredBankRow } from './match-criteria.js';
 import { isUnassignableCategory, isLockedSplit, buildSplitSuggestion } from './splits.js';
 import { lookupAlias } from './payee-aliases.js';
 import { countWaitingRows, waitingCountsOf, type WaitingCounts } from './waiting-session.js';
@@ -536,23 +537,6 @@ export function healLegacyPendingMemos(session: SyncSession): number {
     healed++;
   }
   return healed;
-}
-
-/**
- * Did the user ignore this bank row (Skip in an earlier finished review)? Pass the YNAB row's id
- * for a PENDING match. The ONE predicate `createSyncSession`'s partition and `run-account-sync`'s
- * progress counts share, so the "Review N" the sync screen shows is what review will list.
- */
-export function isIgnoredBankRow(
-  ignores: DecisionLookup | undefined,
-  ynabAccountId: string,
-  tx: ProviderTransaction,
-  ynabTransactionId?: string
-): boolean {
-  return (
-    ignores !== undefined &&
-    isIgnored(ignores, ynabAccountId, providerKey(tx), toMilliunits(tx.amount), ynabTransactionId)
-  );
 }
 
 /**

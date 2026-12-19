@@ -20,7 +20,8 @@
 import { splitDateRange, formatWindowLog } from './sync-windows.js';
 import { addDaysYmd, israelYmd } from './calendar.js';
 import { matchTransactions, HISTORY_LOOKBACK_DAYS } from './matcher.js';
-import { createSyncSession, isIgnoredBankRow, requireDirective } from './session-writer.js';
+import { createSyncSession, requireDirective } from './session-writer.js';
+import { isIgnoredBankRow } from './match-criteria.js';
 import { type CategoryRules } from './category-rules.js';
 import { type DecisionLookup } from './sync-decisions.js';
 import { redact } from './redact.js';

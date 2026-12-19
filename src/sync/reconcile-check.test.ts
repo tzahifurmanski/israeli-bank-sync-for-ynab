@@ -339,6 +339,10 @@ describe('isReconcileCheck', () => {
     expect(isReconcileCheck(rest)).toBe(false);
   });
 
+  it('refuses an unknown basis', () => {
+    expect(isReconcileCheck({ ...build(), basis: 'guess' })).toBe(false);
+  });
+
   it('refuses a wrongly typed balance', () => {
     expect(isReconcileCheck({ ...build(), providerBalanceMilli: '5' })).toBe(false);
   });

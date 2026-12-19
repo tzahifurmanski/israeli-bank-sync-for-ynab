@@ -5,10 +5,10 @@
  */
 import { addDaysYmd } from './calendar.js';
 import { toMilliunits } from './milliunits.js';
+import { isIgnoredBankRow } from './match-criteria.js';
 import { matchTransactions } from './match-transactions.js';
-import { isIgnoredBankRow } from './session-writer.js';
 import type { DecisionLookup } from './sync-decisions.js';
-import type { BalanceBasis, ProviderBalance } from './provider-balance.js';
+import { BALANCE_BASIS, type BalanceBasis, type ProviderBalance } from './provider-balance.js';
 import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
 
 export const RECONCILE_CHECK_SCHEMA_VERSION = 1;
@@ -140,6 +140,7 @@ export function reconcileState(input: {
   return { state: differenceMilli === 0 ? 'matches' : 'mismatch', differenceMilli };
 }
 
+const BASES: ReadonlySet<string> = new Set(Object.values(BALANCE_BASIS));
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isNullable = (v: unknown, test: (x: unknown) => boolean): boolean => v === null || test(v);
@@ -172,7 +173,7 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     window !== null &&
     isString(window['start']) &&
     isString(window['end']) &&
-    isString(c['basis']) &&
+    BASES.has(String(c['basis'])) &&
     isNullable(c['providerBalanceMilli'], isNumber) &&
     isNullable(c['balanceDate'], isString) &&
     isNumber(c['ynabClearedAtCheck']) &&

@@ -3,7 +3,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { YnabClient, isYnabRefusal } from './ynab-client.js';
+import { YnabClient, isYnabRefusal, ynabErrorStatus } from './ynab-client.js';
 import { jsonResponse, textResponse } from './test-support/fake-response.js';
 import type { Budget, Account, Transaction, CategoryGroup } from './types.js';
 
@@ -806,6 +806,19 @@ describe('YnabClient', () => {
         (error: unknown) => error
       );
     }
+
+    it.each([400, 503])('ynabErrorStatus reads %i from the error YNAB answered', async (status) => {
+      const error = await thrownBy(() =>
+        mockFetch.mockResolvedValueOnce(textResponse('{"error":{"detail":"no"}}', { status }))
+      );
+      expect(ynabErrorStatus(error)).toBe(status);
+    });
+
+    it('ynabErrorStatus is undefined for anything YNAB did not answer', () => {
+      expect(ynabErrorStatus(new Error('YNAB API request timed out after 1000ms'))).toBeUndefined();
+      expect(ynabErrorStatus('YNAB API error (400): no')).toBeUndefined();
+      expect(ynabErrorStatus(undefined)).toBeUndefined();
+    });
 
     it.each([400, 401, 404, 409, 422])('is true when YNAB answered %i', async (status) => {
       const error = await thrownBy(() =>

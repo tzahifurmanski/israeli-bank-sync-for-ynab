@@ -119,7 +119,8 @@ function expectUnknownOutcomeLogged(kind: 'commit' | 'cleared'): void {
   expect(call).toBeDefined();
   const [level, , options] = call as unknown[];
   expect(level).toBe('warn');
-  expect((options as { error: unknown }).error).toBeInstanceOf(Error);
+  // A fixed summary, never the raw error: a YNAB error detail can name a row.
+  expect(typeof (options as { error: unknown }).error).toBe('string');
 }
 
 const RUNNING = 'A sync or balance check is running. Wait for it to finish.';
@@ -532,6 +533,20 @@ describe('commitReconcile: the write', () => {
     expect(error.body).toEqual({ reconciled: 0, remaining: 450 });
     expect(updateCalls).toHaveLength(1);
     expect(await recordOf()).toBeNull();
+  });
+
+  it('logs only the status of a YNAB error, never its detail', async () => {
+    const ids = clearedRows(2);
+    await storeCheck();
+    updateImpl = () =>
+      Promise.reject(new Error(`YNAB API error (400): transaction ${itemAt(ids, 0)} is invalid`));
+
+    await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(logs.logServer).toHaveBeenCalledWith('warn', '[reconcile] commit outcome unknown', {
+      error: 'YNAB API error (400)',
+    });
+    expect(JSON.stringify(logs.logServer.mock.calls)).not.toContain(itemAt(ids, 0));
   });
 
   it('a 200 that leaves an id unchanged is a 502, never a success (Review Focus 6)', async () => {

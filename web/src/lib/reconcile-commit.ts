@@ -10,7 +10,7 @@
  * account id, a payee or a row.
  */
 import path from 'path';
-import { isYnabRefusal, type YnabClient } from '@ynab-client';
+import { isYnabRefusal, ynabErrorStatus, type YnabClient } from '@ynab-client';
 import type { ClearedPatch, ClearedStatus, Transaction } from '../../../src/ynab/types';
 import { isCheckFresh } from '@sync/reconcile-check';
 import {
@@ -156,6 +156,20 @@ interface WriteContext {
   kind: 'commit' | 'cleared';
 }
 
+/** What YNAB answered without its error detail, which can name a row: a log line carries this. */
+const UNVERIFIED_ANSWER = 'YNAB answered without every row in its target state';
+
+/**
+ * A fixed summary of a failed chunk for the log: YNAB's status, the unverified answer, or only
+ * the kind of error when YNAB did not answer. Never an error's message, which can carry a row id.
+ */
+function failureSummary(failure: unknown): string {
+  const status = ynabErrorStatus(failure);
+  if (status !== undefined) return `YNAB API error (${status})`;
+  if (failure instanceof Error && failure.message === UNVERIFIED_ANSWER) return UNVERIFIED_ANSWER;
+  return failure instanceof Error ? `${failure.name}: no answer from YNAB` : 'no answer from YNAB';
+}
+
 /**
  * Sends `ids` as `{ id, cleared: target }` patches, one request per chunk, and returns when every
  * id is verified. A chunk whose answer is not verified, or that threw, STOPS the loop: nothing
@@ -176,12 +190,12 @@ async function sendVerified(
     try {
       const answer = await d.client.updateTransactions(d.budgetId, patches);
       if (answerConfirms(answer, patches)) continue;
-      failure = new Error('YNAB answered without every row in its target state');
+      failure = new Error(UNVERIFIED_ANSWER);
     } catch (error) {
       failure = error;
     }
 
-    logServer('warn', `[reconcile] ${kind} outcome unknown`, { error: failure });
+    logServer('warn', `[reconcile] ${kind} outcome unknown`, { error: failureSummary(failure) });
     let live: Transaction[];
     try {
       live = (await d.client.getTransactions(d.budgetId, { accountId: ynabAccountId }))

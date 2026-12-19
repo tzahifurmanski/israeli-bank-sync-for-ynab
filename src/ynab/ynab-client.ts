@@ -138,11 +138,21 @@ const API_ERROR_MESSAGE = /^YNAB API error \((\d{3})\): /;
  * of this client also throws. Anything else, a non-Error included, is not a refusal.
  */
 export function isYnabRefusal(error: unknown): boolean {
+  const status = ynabErrorStatus(error);
+  return status !== undefined && status >= 400 && status < 500;
+}
+
+/**
+ * The HTTP status YNAB answered with, read from the message `request` builds, or `undefined` when
+ * YNAB did not answer (a timeout, a network failure, anything that is not this client's error).
+ * Lets a caller log the status without the error's detail, which can name a row.
+ */
+export function ynabErrorStatus(error: unknown): number | undefined {
   const message =
     typeof error === 'object' && error !== null && 'message' in error ? error.message : undefined;
-  if (typeof message !== 'string') return false;
-  const status = Number(API_ERROR_MESSAGE.exec(message)?.[1]);
-  return status >= 400 && status < 500;
+  if (typeof message !== 'string') return undefined;
+  const status = API_ERROR_MESSAGE.exec(message)?.[1];
+  return status === undefined ? undefined : Number(status);
 }
 
 /**

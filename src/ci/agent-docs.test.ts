@@ -400,7 +400,7 @@ describe('MCP snippets in the agent documents', () => {
         const urls = (text.match(/https?:\/\/[^\s)<>`"'\]]+/g) ?? []).map((url) =>
           url.replace(/[.,;:]+$/, '')
         );
-        expect([where, urls.includes(YNAB_OFFICIAL_MCP)]).toEqual([where, true]);
+        expect([where, urls.some((url) => url === YNAB_OFFICIAL_MCP)]).toEqual([where, true]);
       }
       expect([where, text.match(/YNAB_MCP_[A-Z_]+|YNAB_TOKEN_REF|mcp-servers\/ynab/g)]).toEqual([
         where,

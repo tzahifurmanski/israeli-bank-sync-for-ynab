@@ -32,6 +32,7 @@ import {
   prepareJobSpec,
   makeEmitter,
   makeScraperSelector,
+  scraperOptionsFor,
   runSyncJob,
   type ScraperFactoryConfig,
   type ScraperPort,
@@ -150,9 +151,12 @@ async function main(): Promise<void> {
       accessToken: spec.credentials.ynabAccessToken,
       ...(baseUrl !== undefined ? { baseUrl } : {}),
     }),
-    scraperFor: makeScraperSelector(makeScraper, spec.credentials.banks, spec.showBrowser, {
-      fetchCardBalances: spec.kind === 'check',
-    }),
+    scraperFor: makeScraperSelector(
+      makeScraper,
+      spec.credentials.banks,
+      spec.showBrowser,
+      scraperOptionsFor(spec)
+    ),
     loadProviderRules,
     loadCategoryRules,
     loadAliasStore,

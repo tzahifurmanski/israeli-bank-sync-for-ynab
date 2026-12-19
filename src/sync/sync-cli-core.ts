@@ -399,6 +399,14 @@ export interface ScraperFactoryConfig {
 }
 
 /**
+ * The scraper options a job earns: only a balance check may read the Isracard/Amex card-list
+ * balance (DECISIONS #158); a sync, and a job with no kind, never does.
+ */
+export function scraperOptionsFor(spec: Pick<JobSpec, 'kind'>): { fetchCardBalances: boolean } {
+  return { fetchCardBalances: spec.kind === 'check' };
+}
+
+/**
  * Build the worker's `scraperFor` provider→scraper selector.
  *
  * HEADLESS_PROVIDERS / INTERACTIVE_PROVIDERS (the shared contract in

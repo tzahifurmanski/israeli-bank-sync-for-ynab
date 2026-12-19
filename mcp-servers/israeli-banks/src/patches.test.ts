@@ -463,7 +463,12 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
   });
 
   it('never opens the card-list page without fetchCardBalances (hunk 7)', () => {
-    for (const scraperOptions of [undefined, { fetchCardBalances: false }]) {
+    for (const scraperOptions of [
+      undefined,
+      { fetchCardBalances: false },
+      { fetchCardBalances: 'true' },
+      { fetchCardBalances: 1 },
+    ]) {
       const { gotos, accounts, hasOutcomeKey } = runIsracardFetch(undefined, {
         ...(scraperOptions ? { scraperOptions } : {}),
         pageText: ISRACARD_TEXT_7101,

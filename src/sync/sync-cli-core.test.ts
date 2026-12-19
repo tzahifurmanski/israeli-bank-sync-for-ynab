@@ -5,6 +5,7 @@ import {
   pickAccount,
   toDate,
   makeScraperSelector,
+  scraperOptionsFor,
   fetchWindowVia,
   runSyncJob,
   INTERACTIVE_TIMEOUT_MS,
@@ -70,6 +71,14 @@ function makeFullSession(over: Partial<SyncSession> = {}): SyncSession {
     ...over,
   };
 }
+
+describe('scraperOptionsFor', () => {
+  it('asks for card-list balances only for a check job', () => {
+    expect(scraperOptionsFor({ kind: 'check' })).toEqual({ fetchCardBalances: true });
+    expect(scraperOptionsFor({ kind: 'sync' })).toEqual({ fetchCardBalances: false });
+    expect(scraperOptionsFor({})).toEqual({ fetchCardBalances: false });
+  });
+});
 
 describe('parseJobSpec', () => {
   it('malformed JSON syntax throws exactly the generic message', () => {
@@ -1994,13 +2003,13 @@ describe('runSyncJob: a check job', () => {
           { n: '7101', balance: -1234.5 },
           { n: '7102', balance: -99.25 },
         ],
-        'timeout'
+        'loaded'
       ),
     ]);
     const r = await runCheck([card('A1', '7101'), card('A2', '7102')], bank);
 
     expect(bank.logins).toHaveLength(1);
-    expect(r.diag.filter((l) => l.includes('cardBalances=timeout'))).toHaveLength(2);
+    expect(r.diag.filter((l) => l.includes('cardBalances=loaded'))).toHaveLength(2);
   });
 
   it('a check logs nothing about the card list when the visit did not run', async () => {
@@ -2011,11 +2020,11 @@ describe('runSyncJob: a check job', () => {
   });
 
   it('a check logs the card-list outcome as a code, never a figure', async () => {
-    const bank = scriptedScraper([okLogin([{ n: '7101', balance: -1234.5 }], 'timeout')]);
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: -1234.5 }], 'loaded')]);
     const r = await runCheck([card('A1', '7101')], bank);
 
     const line = r.diag.find((l) => l.includes('cardBalances='));
-    expect(line).toBe('[check] isracard: cardBalances=timeout');
+    expect(line).toBe('[check] isracard: cardBalances=loaded');
     expect(line).not.toMatch(/1234|7101/);
   });
 

@@ -123,6 +123,17 @@ function ynabCheckRow(ynab: YnabTransaction, payee: string): CheckRow {
 /** How far ahead of now a check's time may be before it is no longer trusted (clock drift). */
 const CHECK_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * The one freshness rule: the time parses, is at most `CHECK_FRESH_MS` old, and is not more than
+ * the clock-skew allowance ahead of `now` (a clock set wrong). `reconcileState` and the reconcile
+ * commit both use it.
+ */
+export function isCheckFresh(checkedAt: string, now: number): boolean {
+  const at = Date.parse(checkedAt);
+  if (Number.isNaN(at)) return false;
+  return now - at <= CHECK_FRESH_MS && at - now <= CHECK_CLOCK_SKEW_MS;
+}
+
 export type ReconcileState =
   'notChecked' | 'stale' | 'noBalance' | 'matches' | 'mismatch' | 'reconciled';
 
@@ -162,15 +173,7 @@ export function reconcileState(input: {
     }
   }
   if (check === null) return { state: 'notChecked', differenceMilli: null };
-  const checkedAt = Date.parse(check.checkedAt);
-  // An unreadable time, or one well in the future (a clock set wrong), is not a fresh check.
-  if (
-    Number.isNaN(checkedAt) ||
-    input.now - checkedAt > CHECK_FRESH_MS ||
-    checkedAt - input.now > CHECK_CLOCK_SKEW_MS
-  ) {
-    return { state: 'stale', differenceMilli: null };
-  }
+  if (!isCheckFresh(check.checkedAt, input.now)) return { state: 'stale', differenceMilli: null };
   if (check.providerBalanceMilli === null) return { state: 'noBalance', differenceMilli: null };
   const differenceMilli = input.liveClearedMilli - check.providerBalanceMilli;
   return { state: differenceMilli === 0 ? 'matches' : 'mismatch', differenceMilli };

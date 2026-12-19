@@ -12,7 +12,7 @@
 import path from 'path';
 import { isYnabRefusal, type YnabClient } from '@ynab-client';
 import type { ClearedPatch, ClearedStatus, Transaction } from '../../../mcp-servers/ynab/src/types';
-import { CHECK_FRESH_MS } from '@sync/reconcile-check';
+import { isCheckFresh } from '@sync/reconcile-check';
 import {
   CHECKS_DIR,
   RECONCILED_DIR,
@@ -136,9 +136,7 @@ async function requireFreshCheck(
   const check = await readReconcileCheck(path.join(d.projectRoot, ...CHECKS_DIR), ynabAccountId);
   if (check === null) throw refuse('noCheck');
   if (checkedAt !== check.checkedAt) throw refuse('checkChanged');
-  const age = d.now() - Date.parse(check.checkedAt);
-  // An unreadable time is never fresh.
-  if (Number.isNaN(age) || age > CHECK_FRESH_MS) throw refuse('stale');
+  if (!isCheckFresh(check.checkedAt, d.now())) throw refuse('stale');
   return check;
 }
 
@@ -159,11 +157,10 @@ interface WriteContext {
 
 /**
  * Sends `ids` as `{ id, cleared: target }` patches, one request per chunk, and returns when every
- * id is verified. A chunk whose answer is not verified, or that threw, stops the loop: nothing
- * later is sent, and the account is read back. When the read-back shows the chunk's ids in the
- * target state (the request applied and its answer was lost) the loop goes on; otherwise it
- * throws a 502 with the counts of all `ids` now in the target state. Only a read-back can turn an
- * unknown outcome into a success.
+ * id is verified. A chunk whose answer is not verified, or that threw, STOPS the loop: nothing
+ * later is sent, and the account is read back. The read-back is a success only when every id (all
+ * chunks) is in the target state; otherwise it throws a 502 with the counts over all `ids`. Only
+ * a read-back can turn an unknown outcome into a success.
  */
 async function sendVerified(
   ctx: WriteContext,
@@ -194,8 +191,9 @@ async function sendVerified(
     const inTarget = new Set(
       live.filter((t) => !t.deleted && t.cleared === target).map((t) => t.id)
     );
-    if (part.every((id) => inTarget.has(id))) continue;
     const done = ids.filter((id) => inTarget.has(id)).length;
+    // Success only when EVERY id is in the target state; nothing later is ever sent.
+    if (done === ids.length) return;
     throw new ApiError(502, isYnabRefusal(failure) ? YNAB_REFUSED_TEXT : YNAB_UNCONFIRMED_TEXT, {
       [kind === 'commit' ? 'reconciled' : 'changed']: done,
       remaining: ids.length - done,

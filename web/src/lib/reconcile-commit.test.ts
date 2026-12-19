@@ -240,6 +240,16 @@ describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
     expect(result.reconciled).toBe(3);
   });
 
+  it('stale: a check dated beyond the clock skew in the future is not fresh', async () => {
+    const future = new Date(NOW + 6 * 60_000).toISOString();
+    await storeCheck({ checkedAt: future });
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody({ checkedAt: future }), deps),
+      'stale',
+      STALE
+    );
+  });
+
   it('stale: a check time that is not a date is not fresh', async () => {
     await storeCheck({ checkedAt: 'not-a-date' });
     await expectRefused(
@@ -459,25 +469,23 @@ describe('commitReconcile: the write', () => {
     expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] commit: 3 row(s) reconciled');
   });
 
-  it('a timeout on a first chunk that applied goes on to the later chunks', async () => {
+  it('a timeout on a first chunk stops the run even when it applied: no later chunk, a 502', async () => {
     const ids = clearedRows(450);
     await storeCheck();
     const base = updateImpl;
-    let first = true;
     updateImpl = async (items) => {
-      const answer = await base(items);
-      if (first) {
-        first = false;
-        throw new Error(CREATE_TIMEOUT_MESSAGE);
-      }
-      return answer;
+      await base(items);
+      throw new Error(CREATE_TIMEOUT_MESSAGE);
     };
 
-    const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
 
-    expect(result.reconciled).toBe(450);
-    expect(updateCalls.map((c) => c.length)).toEqual([200, 200, 50]);
-    expect(ids.every((id) => fake.byId(id)?.cleared === 'reconciled')).toBe(true);
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(UNCONFIRMED_TEXT);
+    expect(error.body).toEqual({ reconciled: 200, remaining: 250 });
+    expect(updateCalls.map((c) => c.length)).toEqual([200]);
+    expect(ids.filter((id) => fake.byId(id)?.cleared === 'reconciled')).toHaveLength(200);
+    expect(await recordOf()).toBeNull();
   });
 
   it('a timeout that applied nothing is a 502 with counts and no record', async () => {
@@ -757,7 +765,11 @@ describe('changeCleared', () => {
     await expect(changeCleared(ACCOUNT, body(), deps)).resolves.toEqual({ changed: 2 });
   });
 
-  it('holds the same lock as a commit', async () => {
+  it('holds the same lock as a commit: the two never run at once', async () => {
+    await storeCheck({
+      clearedInYnabNotAtSource: listed(ids),
+      completedAtSourceUnclearedInYnab: listed(['done']),
+    });
     let inFlight = 0;
     let most = 0;
     const base = updateImpl;
@@ -769,10 +781,41 @@ describe('changeCleared', () => {
       inFlight -= 1;
       return answer;
     };
-    await Promise.all([
-      changeCleared(ACCOUNT, body({ transactionIds: [itemAt(ids, 0)] }), deps),
-      changeCleared(ACCOUNT, body({ transactionIds: [itemAt(ids, 1)] }), deps),
-    ]);
+    const commit = commitReconcile(ACCOUNT, await commitBody(), deps);
+    const change = changeCleared(ACCOUNT, body({ transactionIds: [itemAt(ids, 0)] }), deps);
+
+    const [committed, changed] = await Promise.allSettled([commit, change]);
+
+    // The commit ran first and reconciled both rows; the change then found its row reconciled.
+    expect(committed.status).toBe('fulfilled');
+    expect(changed.status).toBe('rejected');
+    expect((changed as PromiseRejectedResult).reason).toMatchObject({
+      status: 409,
+      body: { reason: 'notInExpectedState' },
+    });
     expect(most).toBe(1);
+    expect(updateCalls).toHaveLength(1);
+    expect(fake.byId(itemAt(ids, 0))?.cleared).toBe('reconciled');
+  });
+
+  it('checks the refusals in the table order', async () => {
+    const attempt = (over: Parameters<typeof body>[0], checkedAt = 'x') =>
+      changeCleared(ACCOUNT, body({ ...over, checkedAt }), deps);
+    state.running = 'check';
+    await expectRefused(attempt({}), 'jobRunning', RUNNING);
+    state.running = null;
+    await fs.rm(path.join(root, ...CHECKS_DIR), { recursive: true, force: true });
+    await expectRefused(attempt({}), 'noCheck', NO_CHECK);
+    const old = new Date(NOW - CHECK_FRESH_MS - 1).toISOString();
+    await storeCheck({ checkedAt: old, clearedInYnabNotAtSource: listed(ids) });
+    await expectRefused(attempt({}), 'checkChanged', CHANGED);
+    await expectRefused(attempt({}, old), 'stale', STALE);
+    await storeCheck({ clearedInYnabNotAtSource: listed(ids) });
+    await expectRefused(attempt({ transactionIds: [] }, CHECKED_AT), 'empty', ROW_CHANGED);
+    await expectRefused(
+      attempt({ transactionIds: ['nope'] }, CHECKED_AT),
+      'notInCheck',
+      ROW_CHANGED
+    );
   });
 });

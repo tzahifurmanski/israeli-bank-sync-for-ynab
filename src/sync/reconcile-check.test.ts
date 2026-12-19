@@ -8,6 +8,7 @@ import {
   isReconcileRecord,
   type ReconcileRecord,
   type ReconcileCheck,
+  isCheckFresh,
 } from './reconcile-check.js';
 import { providerTx, ynabTx, itemAt } from './test-support/index.js';
 import { buildDecisionLookup, EMPTY_DECISION_LOOKUP, isIgnored } from './sync-decisions.js';
@@ -461,5 +462,22 @@ describe('isReconcileRecord', () => {
     expect(isReconcileRecord({ ...ok, reconciledAt: 5 })).toBe(false);
     expect(isReconcileRecord({ ...ok, ynabAccountId: undefined })).toBe(false);
     expect(isReconcileRecord(null)).toBe(false);
+  });
+});
+
+describe('isCheckFresh', () => {
+  const now = Date.parse('2026-12-19T12:00:00.000Z');
+  const at = (offsetMs: number): string => new Date(now + offsetMs).toISOString();
+
+  it('is true from the skew allowance ahead to exactly the freshness window back', () => {
+    expect(isCheckFresh(at(0), now)).toBe(true);
+    expect(isCheckFresh(at(-CHECK_FRESH_MS), now)).toBe(true);
+    expect(isCheckFresh(at(5 * 60_000), now)).toBe(true);
+  });
+
+  it('is false past the window, beyond the skew ahead, or for a time that is not a date', () => {
+    expect(isCheckFresh(at(-CHECK_FRESH_MS - 1), now)).toBe(false);
+    expect(isCheckFresh(at(5 * 60_000 + 1), now)).toBe(false);
+    expect(isCheckFresh('not-a-date', now)).toBe(false);
   });
 });

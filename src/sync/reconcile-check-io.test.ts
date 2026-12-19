@@ -205,6 +205,22 @@ describe('reconcile record files', () => {
     expect(await readReconcileRecord(dir, '../x')).toBeNull();
   });
 
+  it('names a record, not a check file, when a record id is refused', async () => {
+    await expect(writeReconcileRecord({ ...record, ynabAccountId: '../x' }, dir)).rejects.toThrow(
+      'invalid account id for a reconcile record'
+    );
+    await expect(writeReconcileCheck(check({ ynabAccountId: '../x' }), dir)).rejects.toThrow(
+      'invalid account id for a check file'
+    );
+  });
+
+  it('gives null for a file that holds another account than the one asked for', async () => {
+    await fs.writeFile(path.join(dir, 'acct-2.json'), JSON.stringify(record));
+    expect(await readReconcileRecord(dir, 'acct-2')).toBeNull();
+    await writeReconcileRecord(record, dir);
+    expect(await readReconcileRecord(dir, 'acct-1')).toEqual(record);
+  });
+
   it('exposes the id rule as a predicate', () => {
     expect(isSafeAccountId('abc-123_x')).toBe(true);
     expect(isSafeAccountId('../x')).toBe(false);

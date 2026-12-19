@@ -218,14 +218,16 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `server-boot.ts` | What the boot hook runs: demo mode's boot step (when on), configure the log file, load credentials once, start the session prune in the background; and `logRequestError`, the one log line for a request that failed on the server (the route's pattern, where, Next's digest) | server |
 | `server-boot.edge-stub.ts` | A throwing stand-in for `server-boot.ts`, used only when `next dev`'s edge compiler bundles the boot hook (the production build has no edge part, DECISIONS #117) | build only |
 | `reconcile-client.ts` | `loadReconcile`: the browser's one reader of `GET /api/reconcile` for the dashboard chips and the reconcile page; tells a 409's message from any other failure and drops a view of the wrong shape | client |
-| `reconcile-status.ts` | `buildReconcileView`, behind `GET /api/reconcile`: each configured account's stored balance check read from the check results directory, with its state against YNAB's cleared balance now; read-only | server |
+| `reconcile-commit.ts` | The two YNAB writes behind `POST /api/reconcile/[accountId]` and its `/cleared` (DECISIONS #156): `commitReconcile` (refusals in a fixed order under one lock per account, one read, the chunked `PATCH` of `{ id, cleared }` with every answer verified, a read-back on an unknown outcome, then the reconcile record) and `changeCleared` | server |
+| `reconcile-status.ts` | `buildReconcileView`, behind `GET /api/reconcile`: each configured account's stored balance check and reconcile record, read from their results directories, with its state against YNAB's cleared balance now; read-only | server |
 | `session-store.ts` | Session access for routes: validate the id, heal on read (refusing a newer schema with a 409), `mutateSession`, the read-change-write lock, and the retention prune under that lock (`pruneFinishedSessions`, `scheduleSessionPrune`) | server |
 | `store-notices.ts` | `captureWithNotices`: runs one best-effort capture for the import and close routes and turns a failure, or a copy the write kept aside (named from the project root), into a `StoreNotice` for the answer (DECISIONS #134) | server |
 | `sync-decisions-store.ts` | Writes reconciliations and ignores to the ledger, and removes an ignore, under a lock | server |
-| `sync-jobs.ts` | The job registry: start a job, spawn the worker, fold its events, cancel, clean up | server |
+| `sync-jobs.ts` | The job registry: start a job, spawn the worker, fold its events, cancel, clean up; `runningJobKind` says what is running now | server |
 | `sync-months.ts` | The months-to-sync range and its wording, shared by the dropdown and the route | both |
 | `sync-runner.ts` | What the sync screen drives: the real runner that posts and polls, and the simulated one | browser |
 | `utils.ts` | `cn` for class names, and a key-event helper for row buttons | browser |
+| `waiting-rows.ts` | `hasWaitingRows` / `accountHasWaitingRows`: whether an account's waiting review session still holds rows, the one rule the balance check and a reconcile commit both refuse on | server |
 | `write-lock.ts` | A promise-chain lock for a store that is one file, kept once per store name for the whole process | server |
 | `ynab.ts` | Builds the YNAB client from the loaded token; in demo mode, aimed at the stand-in | server |
 

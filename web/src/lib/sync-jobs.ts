@@ -136,8 +136,9 @@ import { isSyncProvider } from '@sync/sync-providers';
 import { maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
-import { waitingSession, waitingCountsOf } from '@sync/waiting-session';
 import { listSessions } from './session-store';
+import { hasWaitingRows } from './waiting-rows';
+import type { JobKind } from './sync-runner';
 import type {
   JobState,
   SyncEvent,
@@ -398,6 +399,17 @@ function findRunningJob(): JobEntry | undefined {
     if (entry.state.status === 'running') return entry;
   }
   return undefined;
+}
+
+/**
+ * The kind of the job running now (a sync or a balance check), or null when none runs. Prunes
+ * first, as a start does, so an aged-out entry cannot look running. A reconcile commit asks it:
+ * it must not write YNAB rows while a worker reads or writes them.
+ */
+export function runningJobKind(): JobKind | null {
+  pruneJobs();
+  const running = findRunningJob();
+  return running ? (running.state.kind ?? 'sync') : null;
 }
 
 /** Drop every job that has been terminal for `JOB_TTL_MS` or longer. A running job is never touched.
@@ -913,10 +925,7 @@ export async function startSyncJob(
           refused.set(a.ynabAccountId, NO_BALANCE_PROVIDER_REFUSAL);
           continue;
         }
-        const waiting = waitingSession(summaries, { id: a.ynabAccountId });
-        if (!waiting) continue;
-        const counts = waitingCountsOf(waiting);
-        if (counts.new + counts.pendingUpdates > 0) {
+        if (hasWaitingRows(summaries, a.ynabAccountId)) {
           refused.set(a.ynabAccountId, WAITING_SESSION_REFUSAL);
         }
       }

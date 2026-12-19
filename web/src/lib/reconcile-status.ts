@@ -1,11 +1,22 @@
 /**
  * The server-side assembly behind `GET /api/reconcile`: each configured account's stored check
- * (`data/reconcile/checks`) against YNAB's cleared balance read now, as one state per account.
- * Read-only: it reads two files' worth of state and one YNAB call, and writes nothing.
+ * (`data/reconcile/checks`) and reconcile record (`data/reconcile/reconciled`) against YNAB's
+ * cleared balance read now, as one state per account. Read-only: it reads two files per account
+ * and one YNAB call, and writes nothing.
  */
 import path from 'path';
-import { CHECKS_DIR, readReconcileCheck } from '@sync/reconcile-check-io';
-import { reconcileState, type ReconcileCheck, type ReconcileState } from '@sync/reconcile-check';
+import {
+  CHECKS_DIR,
+  RECONCILED_DIR,
+  readReconcileCheck,
+  readReconcileRecord,
+} from '@sync/reconcile-check-io';
+import {
+  reconcileState,
+  type ReconcileCheck,
+  type ReconcileRecord,
+  type ReconcileState,
+} from '@sync/reconcile-check';
 import { ApiError } from './api-errors';
 import { loadSyncAccounts, type SyncAccountsResult } from './accounts-config';
 import { getBudgetId } from './budget-id';
@@ -21,8 +32,8 @@ export interface ReconcileAccountView {
   /** YNAB's cleared balance for the account, read now. */
   liveClearedMilli: number;
   lastReconciledAt: string | null;
-  /** When the app's own reconcile ran; the view carries it from the record (set in a later step). */
-  reconciledAt?: string | null;
+  /** When the app's own reconcile last ran (its record's time), or null when it never did. */
+  reconciledAt: string | null;
   /** The full stored check for the account's page; the MCP tool trims it. */
   check: ReconcileCheck | null;
 }
@@ -38,6 +49,7 @@ export interface ReconcileViewDeps {
   loadAccounts: () => Promise<SyncAccountsResult>;
   getYnabAccounts: () => Promise<ReconcileYnabAccount[]>;
   readCheck: (ynabAccountId: string) => Promise<ReconcileCheck | null>;
+  readRecord: (ynabAccountId: string) => Promise<ReconcileRecord | null>;
   now: () => number;
 }
 
@@ -46,6 +58,7 @@ function defaultDeps(): ReconcileViewDeps {
     loadAccounts: loadSyncAccounts,
     getYnabAccounts: async () => (await getYnabClient().getAccounts(getBudgetId())).accounts,
     readCheck: (id) => readReconcileCheck(path.join(getProjectRoot(), ...CHECKS_DIR), id),
+    readRecord: (id) => readReconcileRecord(path.join(getProjectRoot(), ...RECONCILED_DIR), id),
     now: () => Date.now(),
   };
 }
@@ -69,10 +82,10 @@ export async function buildReconcileView(
     const ynab = ynabAccounts.get(mapping.ynabAccountId);
     if (!ynab) continue;
     const check = await deps.readCheck(mapping.ynabAccountId);
+    const record = await deps.readRecord(mapping.ynabAccountId);
     const { state, differenceMilli } = reconcileState({
       check,
-      // Task 4 wires the real record.
-      record: null,
+      record,
       liveClearedMilli: ynab.cleared_balance,
       now,
     });
@@ -84,6 +97,7 @@ export async function buildReconcileView(
       differenceMilli,
       liveClearedMilli: ynab.cleared_balance,
       lastReconciledAt: ynab.last_reconciled_at ?? null,
+      reconciledAt: record?.reconciledAt ?? null,
       check,
     });
   }

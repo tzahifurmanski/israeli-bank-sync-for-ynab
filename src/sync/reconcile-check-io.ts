@@ -37,10 +37,13 @@ export function isSafeAccountId(id: string): boolean {
   return SAFE_ID.test(id);
 }
 
-function checkFile(checksDir: string, ynabAccountId: string): string {
-  if (!SAFE_ID.test(ynabAccountId)) throw new Error('invalid account id for a check file');
-  return path.join(checksDir, `${ynabAccountId}.json`);
+function accountFile(dir: string, ynabAccountId: string, what: string): string {
+  if (!SAFE_ID.test(ynabAccountId)) throw new Error(`invalid account id for ${what}`);
+  return path.join(dir, `${ynabAccountId}.json`);
 }
+
+const checkFile = (dir: string, id: string): string => accountFile(dir, id, 'a check file');
+const recordFile = (dir: string, id: string): string => accountFile(dir, id, 'a reconcile record');
 
 /** Replaces the account's stored check (atomically). */
 export async function writeReconcileCheck(check: ReconcileCheck, checksDir: string): Promise<void> {
@@ -69,10 +72,10 @@ export async function readReconcileCheck(
 
 /** Replaces the account's reconcile record (atomically). */
 export async function writeReconcileRecord(record: ReconcileRecord, dir: string): Promise<void> {
-  await writeJsonAtomic(checkFile(dir, record.ynabAccountId), record);
+  await writeJsonAtomic(recordFile(dir, record.ynabAccountId), record);
 }
 
-/** The account's reconcile record; null when there is none or it is not one this version wrote. */
+/** The account's reconcile record; null when there is none, it is not one this version wrote, or it names another account. */
 export async function readReconcileRecord(
   dir: string,
   ynabAccountId: string
@@ -80,13 +83,14 @@ export async function readReconcileRecord(
   if (!SAFE_ID.test(ynabAccountId)) return null;
   let text: string;
   try {
-    text = await readFile(checkFile(dir, ynabAccountId), 'utf8');
+    text = await readFile(recordFile(dir, ynabAccountId), 'utf8');
   } catch {
     return null;
   }
   try {
     const parsed: unknown = JSON.parse(text);
-    return isReconcileRecord(parsed) ? parsed : null;
+    // A file that names another account (copied or renamed by hand) is not this account's record.
+    return isReconcileRecord(parsed) && parsed.ynabAccountId === ynabAccountId ? parsed : null;
   } catch {
     return null;
   }

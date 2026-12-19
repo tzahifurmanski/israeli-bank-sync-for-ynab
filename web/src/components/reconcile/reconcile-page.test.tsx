@@ -24,6 +24,7 @@ function view(over: Partial<ReconcileAccountView> = {}): ReconcileAccountView {
     differenceMilli: -412_360,
     liveClearedMilli: -1_000_000,
     lastReconciledAt: null,
+    reconciledAt: null,
     check: reconcileCheck({ providerBalanceMilli: -587_640, basis: 'creditUsed' }),
     ...over,
   };

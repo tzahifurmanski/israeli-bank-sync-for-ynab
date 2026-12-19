@@ -303,7 +303,7 @@ Optional. See [the MCP section](../ARCHITECTURE.md#13-the-optional-mcp-servers).
 | `index.ts` | Standard-input bootstrap for the server |
 | `product.ts` | The server's copy of the product's display name, held equal to `src/sync/product.ts` by `src/ci/product-name.test.ts` |
 | `review-view.ts` | What the tools show: the session list, a page of rows with what may be proposed on each, the category list |
-| `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row) |
+| `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose`, `review_reconcile_status` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row) |
 
 `mcp-servers/review/src/test-support/fake-app.ts` is a real loopback HTTP server that records every request, plus JSON builders; `guards.test.ts` reads the source for any other route or request.
 

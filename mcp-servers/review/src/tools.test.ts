@@ -11,8 +11,14 @@ import {
   type ProposalFields,
   type ProposalMeta,
 } from './app-client.js';
-import type { ReviewRow, ReviewSession, SessionSummary } from './app-types.js';
-import { newRow, pendingUpdateRow, reviewSession, summary } from './test-support/fake-app.js';
+import type { ReconcileAccount, ReviewRow, ReviewSession, SessionSummary } from './app-types.js';
+import {
+  newRow,
+  pendingUpdateRow,
+  reconcileAccount,
+  reviewSession,
+  summary,
+} from './test-support/fake-app.js';
 
 const SESSION_ID = '2026-06-01T09-00-00_max_7101A';
 
@@ -29,16 +35,23 @@ function stubClient(
     session?: ReviewSession;
     propose?: (call: ProposeCall) => ReviewRow;
     listError?: Error;
+    reconcile?: ReconcileAccount[];
+    reconcileError?: Error;
   } = {}
 ) {
   const session = options.session ?? reviewSession();
-  const calls = { list: 0, get: [] as string[], propose: [] as ProposeCall[] };
+  const calls = { list: 0, reconcile: 0, get: [] as string[], propose: [] as ProposeCall[] };
   const client: ReviewToolClient = {
     baseUrl: 'http://127.0.0.1:3141',
     listWaitingSessions: () => {
       calls.list += 1;
       if (options.listError) return Promise.reject(options.listError);
       return Promise.resolve(options.waiting ?? [summary()]);
+    },
+    getReconcileStatus: () => {
+      calls.reconcile += 1;
+      if (options.reconcileError) return Promise.reject(options.reconcileError);
+      return Promise.resolve(options.reconcile ?? [reconcileAccount()]);
     },
     getSession: (id) => {
       calls.get.push(id);
@@ -62,12 +75,20 @@ const jsonOf = (result: Awaited<ReturnType<typeof handleToolCall>>) =>
   JSON.parse(textOf(result)) as Record<string, unknown>;
 
 describe('TOOLS', () => {
-  it('is exactly the three review tools', () => {
+  it('is exactly the four review tools', () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       'review_list_sessions',
       'review_get_rows',
       'review_propose',
+      'review_reconcile_status',
     ]);
+  });
+
+  it('review_reconcile_status is read-only, takes no input and names no other route', () => {
+    const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
+    expect(tool?.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+    expect(tool?.inputSchema.properties).toEqual({});
+    for (const route of ['/sync', '/ynab']) expect(tool?.description).not.toContain(route);
   });
 
   it('annotates each one (decision 123): two read-only, one non-destructive idempotent writer, none open-world', () => {
@@ -96,6 +117,81 @@ describe('TOOLS', () => {
     );
     expect(items.maxItems).toBe(MAX_PROPOSALS_PER_CALL);
     expect(tool?.description).toContain('never approves');
+  });
+});
+
+describe('review_reconcile_status', () => {
+  it('lists states and balances and no rows', async () => {
+    const { client, calls } = stubClient({
+      reconcile: [
+        reconcileAccount(),
+        reconcileAccount({
+          ynabAccountName: 'Amex - 7105 (S)',
+          provider: 'amex',
+          state: 'mismatch',
+          differenceMilli: 23_500,
+          liveClearedMilli: -100_000,
+          lastReconciledAt: '2026-05-01T00:00:00.000Z',
+          check: {
+            checkedAt: '2026-06-01T09:31:00.000Z',
+            providerBalanceMilli: -76_500,
+            clearedInYnabNotAtSource: [{ description: 'EXMPL ROW', amount: -23_500 }],
+          },
+        }),
+        reconcileAccount({
+          ynabAccountName: 'Checking (OZ)',
+          provider: 'oneZero',
+          state: 'notChecked',
+          differenceMilli: null,
+          check: null,
+        }),
+      ],
+    });
+    const result = await handleToolCall(client, 'review_reconcile_status', {});
+    expect(result.isError).toBeUndefined();
+    expect(calls.reconcile).toBe(1);
+    expect(jsonOf(result)).toEqual({
+      app: 'http://127.0.0.1:3141',
+      accounts: [
+        {
+          ynabAccountName: 'Max - 7101 (A)',
+          provider: 'max',
+          state: 'matches',
+          differenceMilli: 0,
+          providerBalanceMilli: -250_000,
+          liveClearedMilli: -250_000,
+          checkedAt: '2026-06-01T09:30:00.000Z',
+        },
+        {
+          ynabAccountName: 'Amex - 7105 (S)',
+          provider: 'amex',
+          state: 'mismatch',
+          differenceMilli: 23_500,
+          providerBalanceMilli: -76_500,
+          liveClearedMilli: -100_000,
+          checkedAt: '2026-06-01T09:31:00.000Z',
+        },
+        {
+          ynabAccountName: 'Checking (OZ)',
+          provider: 'oneZero',
+          state: 'notChecked',
+          differenceMilli: null,
+          providerBalanceMilli: null,
+          liveClearedMilli: -250_000,
+          checkedAt: null,
+        },
+      ],
+    });
+    expect(textOf(result)).not.toContain('EXMPL ROW');
+  });
+
+  it('answers an isError with the app’s own text when it refuses', async () => {
+    const { client } = stubClient({
+      reconcileError: new AppRequestError(409, 'The accounts file needs a fix.'),
+    });
+    const result = await handleToolCall(client, 'review_reconcile_status', {});
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe('Error: The accounts file needs a fix.');
   });
 });
 

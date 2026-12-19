@@ -2,14 +2,14 @@
  * What this server can never do (DECISIONS #131), held two ways.
  *
  * 1. By reading its source (the TypeScript AST of every non-test module, like the repo's other
- *    guard tests): exactly three tools; `fetch` is called in `app-client.ts` only; every request
+ *    guard tests): exactly four tools; `fetch` is called in `app-client.ts` only; every request
  *    goes through `ReviewAppClient.request` with GET or PATCH, and the one body it sends is
- *    `proposalBody(...)`; the only API paths anywhere are `/api/sessions?waiting=1` and the
- *    `/api/sessions/<id>[/transaction/<rowId>]` templates; no text names the import, close, sync,
+ *    `proposalBody(...)`; the only API paths anywhere are `/api/sessions?waiting=1`, `/api/reconcile` and the
+ *    `/api/sessions/<id>[/transaction/<rowId>]` templates and `/api/reconcile` (the status read); no text names the import, close, sync, reconcile check or commit,
  *    credentials, bulk, un-ignore, OneZero, YNAB or dashboard routes; and nothing imports a Node
  *    module (no file, process or socket access of its own).
  * 2. By running every tool against a fake app over real HTTP, valid calls and hostile ones alike,
- *    and checking every request that arrived: only the three allowed requests, and no PATCH body
+ *    and checking every request that arrived: only the four allowed requests, and no PATCH body
  *    with anything beside the payee, the category, the memo and the agent marker.
  */
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
@@ -22,6 +22,7 @@ import {
   appLike,
   newRow,
   pendingUpdateRow,
+  reconcileAccount,
   reviewSession,
   startFakeApp,
   summary,
@@ -81,6 +82,10 @@ const FORBIDDEN_ROUTE_TEXT = [
   '/onezero',
   '/ynab',
   '/dashboard',
+  // The status read is `/api/reconcile`, with nothing after it: its check, cleared and commit
+  // routes (`/api/reconcile/check`, …) and any `/check` path stay unreachable.
+  '/reconcile/',
+  '/check',
 ];
 
 describe('the source, read', () => {
@@ -99,17 +104,22 @@ describe('the source, read', () => {
     ]);
   });
 
-  it('offers exactly three tools: list, read rows, propose', () => {
+  it('offers exactly four tools: list, read rows, propose, reconcile status', () => {
     expect(TOOLS.map((t) => t.name)).toEqual([
       'review_list_sessions',
       'review_get_rows',
       'review_propose',
+      'review_reconcile_status',
     ]);
   });
 
-  it('names no route but the session list and one session (and its rows) in any string', () => {
+  it('names no route but the session list, one session (and its rows) and the status read', () => {
     const apiTexts = files.flatMap((f) => stringTexts(parse(f)).filter((t) => t.includes('/api/')));
-    expect([...new Set(apiTexts)].sort()).toEqual(['/api/sessions/', '/api/sessions?waiting=1']);
+    expect([...new Set(apiTexts)].sort()).toEqual([
+      '/api/reconcile',
+      '/api/sessions/',
+      '/api/sessions?waiting=1',
+    ]);
     const offending = files.flatMap((f) =>
       stringTexts(parse(f))
         .filter((t) => FORBIDDEN_ROUTE_TEXT.some((route) => t.toLowerCase().includes(route)))
@@ -157,7 +167,12 @@ describe('the source, read', () => {
         requests.push(`${methodText} ${bodyText}`);
       }
     });
-    expect(requests.sort()).toEqual(['GET no body', 'GET no body', 'PATCH proposalBody']);
+    expect(requests.sort()).toEqual([
+      'GET no body',
+      'GET no body',
+      'GET no body',
+      'PATCH proposalBody',
+    ]);
 
     const methods = productionFiles().flatMap((f) =>
       stringTexts(parse(f)).filter((t) => /^(post|put|delete)$/i.test(t))
@@ -203,7 +218,11 @@ describe('the requests, recorded', () => {
       pendingUpdates: [pendingUpdateRow()],
     });
     app = await startFakeApp(
-      appLike({ waiting: [summary()], sessions: { [SESSION_ID]: session } })
+      appLike({
+        waiting: [summary()],
+        sessions: { [SESSION_ID]: session },
+        reconcile: [reconcileAccount()],
+      })
     );
   });
 
@@ -211,7 +230,7 @@ describe('the requests, recorded', () => {
     await app.close();
   });
 
-  it('every tool, called every way, sends only the three allowed requests and never a status', async () => {
+  it('every tool, called every way, sends only the four allowed requests and never a status', async () => {
     const client = new ReviewAppClient(app.url);
     const call = (name: string, args: unknown) => handleToolCall(client, name, args);
     const propose = (proposals: unknown) =>
@@ -219,6 +238,10 @@ describe('the requests, recorded', () => {
 
     await call('review_list_sessions', {});
     await call('review_get_rows', { sessionId: SESSION_ID, status: 'all' });
+    await call('review_reconcile_status', {
+      ynabAccountId: '../sync',
+      route: '/api/reconcile/check',
+    });
     await call('review_get_rows', { sessionId: 'not-waiting' });
     await propose([
       {
@@ -248,11 +271,19 @@ describe('the requests, recorded', () => {
         reason: 'r',
       }))
     );
-    for (const name of ['review_approve', 'review_import', 'review_close', 'review_sync']) {
+    for (const name of [
+      'review_approve',
+      'review_import',
+      'review_close',
+      'review_sync',
+      'review_reconcile_check',
+      'review_reconcile_commit',
+    ]) {
       await call(name, { sessionId: SESSION_ID });
     }
 
     const allowed = [
+      /^GET \/api\/reconcile$/,
       /^GET \/api\/sessions\?waiting=1$/,
       /^GET \/api\/sessions\/[A-Za-z0-9_-]+$/,
       /^PATCH \/api\/sessions\/[A-Za-z0-9_-]+\/transaction\/[A-Za-z0-9_-]+$/,

@@ -11,6 +11,7 @@ import {
   DEMO_ACCOUNTS,
   DEMO_CATEGORY_GROUPS,
   DEMO_PAYEES,
+  DEMO_RECONCILE_EXTRA_ROW,
   DEMO_YNAB_TRANSACTIONS,
   type DemoAccountKey,
 } from './demo-dataset.js';
@@ -82,7 +83,7 @@ export function createDemoYnabModel(today: string): YnabModel {
     }
     return null;
   };
-  for (const tx of DEMO_YNAB_TRANSACTIONS) {
+  for (const tx of [...DEMO_YNAB_TRANSACTIONS, DEMO_RECONCILE_EXTRA_ROW]) {
     model.seed({
       id: tx.id,
       account_id: accountId(tx.account),

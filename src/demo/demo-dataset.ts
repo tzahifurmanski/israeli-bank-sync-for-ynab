@@ -345,6 +345,26 @@ export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
   },
 ];
 
+/**
+ * The one card whose YNAB cleared balance the check shows as off The stand-in holds one cleared row on it that its bank never lists,
+ * so "Cleared in YNAB, not at the bank" has something to show.
+ */
+export const DEMO_RECONCILE_OFF_ACCOUNT: DemoAccountKey = 'amex7105';
+
+/** The extra cleared row on that card: recent, small, and no bank row's date or amount. */
+export const DEMO_RECONCILE_EXTRA_ROW: DemoYnabTransaction = {
+  id: 'extra-cleared',
+  account: DEMO_RECONCILE_OFF_ACCOUNT,
+  daysAgo: 4,
+  amount: -23.5,
+  payee: 'Harbor Pizza',
+  categoryId: 'cat-dining',
+  cleared: 'cleared',
+};
+
+/** Its amount in milliunits: how far off the card's balance is. */
+export const DEMO_RECONCILE_EXTRA_MILLI = Math.round(DEMO_RECONCILE_EXTRA_ROW.amount * 1000);
+
 /** What a bank row is engineered to show; the dataset test asserts each on a written session. */
 export type DemoRowKind =
   | 'income'
@@ -550,6 +570,22 @@ export const DEMO_BANK_ROWS: Readonly<Record<string, readonly DemoBankRow[]>> = 
     },
   ],
 };
+
+/**
+ * The balance a demo account's bank reports, in shekels: the cleared rows YNAB starts with
+ * (without the extra one the bank never lists) plus every bank row YNAB did not already hold,
+ * so it equals YNAB's cleared balance once every demo row is imported. A pending row is not
+ * cleared until the bank row updates it, and that row is then counted at the bank's amount.
+ */
+export function demoAccountBalance(key: DemoAccountKey): number {
+  const milli = (amount: number): number => Math.round(amount * 1000);
+  const held = DEMO_YNAB_TRANSACTIONS.filter((t) => t.account === key && t.cleared === 'cleared');
+  const imported = (DEMO_BANK_ROWS[key] ?? []).filter((r) => r.shows !== 'already-in-ynab');
+  const total =
+    held.reduce((sum, t) => sum + milli(t.amount), 0) +
+    imported.reduce((sum, r) => sum + milli(r.amount), 0);
+  return total / 1000;
+}
 
 /** `config/provider-rules.json`: a transfer to savings, a card payment, and the card fee skip. */
 export const DEMO_PROVIDER_RULES = {

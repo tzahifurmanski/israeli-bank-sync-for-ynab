@@ -27,7 +27,7 @@ the project, and [AGENTS.md](../AGENTS.md) the rules for an agent changing the c
 |---|---|---|---|
 | [`israeli-banks`](../mcp-servers/israeli-banks/README.md) | `israeli-bank-sync-banks` | `israeli_banks_list_providers`, `israeli_banks_fetch_transactions` | The 1Password CLI (`op`) signed in, one item per provider in `ISRAELI_BANKS_VAULT`, and the Chrome Puppeteer pins. Every fetch is a real bank sign-in |
 | [`ynab`](../mcp-servers/ynab/README.md) | `israeli-bank-sync-ynab` | six readers, and `ynab_create_transactions` and `ynab_update_transaction`, which write to the real budget with no review step | `op` signed in, and a YNAB token at `YNAB_TOKEN_REF`. The two writers are off unless `YNAB_MCP_ALLOW_WRITES=1` |
-| [`review`](../mcp-servers/review/README.md) | `israeli-bank-sync-review` | `review_list_sessions`, `review_get_rows`, `review_propose` | Only the running app, at `YNAB_SYNC_APP_URL`. No credentials, no files, no bank, no YNAB |
+| [`review`](../mcp-servers/review/README.md) | `israeli-bank-sync-review` | `review_list_sessions`, `review_get_rows`, `review_propose`, `review_reconcile_status` | Only the running app, at `YNAB_SYNC_APP_URL`. No credentials, no files, no bank, no YNAB |
 
 The key you register a server under (`review`, `ynab`, `israeli-banks` in the examples) is your
 own choice; the client lists the tools under it. The reported name is what the server says in
@@ -358,6 +358,10 @@ A proposal that tries to approve is refused before anything is sent:
 Error: proposals[0] has a field review_propose does not take (reviewStatus). It sets only payee, categoryId and memo; a person approves each row in the app.
 ```
 
+`review_reconcile_status` (no input) reads each account's balance check from the app: the state,
+the difference, the provider's balance and YNAB's cleared balance, never a row. A person starts a
+check in the app; the tool cannot.
+
 ### 5. A person reviews
 
 Open http://localhost:3151, then the account's review. The proposed category and memo carry a
@@ -410,7 +414,7 @@ claude --no-chrome --strict-mcp-config --mcp-config review-agent.mcp.json --tool
   commands, write files or reach the web, so they stay shut out if you later replace `""` with
   a list of tools. With `--tools ""` it changes nothing.
 - In the session, run `/mcp`. It lists the connected servers with their tool counts, and
-  `review`, with three tools, must be the only one. If another is there, such as
+  `review`, with four tools, must be the only one. If another is there, such as
   `claude-in-chrome` (the browser extension) or `computer-use` (computer use, which Claude Code
   also lists there), turn it off in that panel, or quit and start again without it, before you
   ask the agent anything.
@@ -478,7 +482,7 @@ The setup steps are from the MCP project's guide to
   `confidence` is refused.
 - Change a row that is approved, skipped or imported, or any row of a finished session.
 - Make a split or a transfer, clear a field, or put `Inflow: Ready to Assign` on an expense.
-- Reach credentials, files, a bank or YNAB. Its only requests are three of the app's routes on
+- Reach credentials, files, a bank or YNAB. Its only requests are four of the app's routes on
   this machine, and the app checks every proposal itself, under the session's lock.
 
 The full list is in the [review server's README](../mcp-servers/review/README.md), and the

@@ -5,12 +5,6 @@ import { PRODUCT_NAME } from '../sync/product.js';
 import { APP_PORT, DEFAULT_DEMO_PORT, parseDemoArgs } from '../launcher/demo-args.js';
 import { TOOLS as REVIEW_TOOLS } from '../../mcp-servers/review/src/tools.js';
 import { APP_URL_ENV, resolveAppUrl } from '../../mcp-servers/review/src/app-url.js';
-import {
-  ALLOW_WRITES_ENV,
-  READ_ONLY_ENV,
-  TOOLS as YNAB_TOOLS,
-  writeModeFromEnv,
-} from '../../mcp-servers/ynab/src/tools.js';
 
 /**
  * Agent documents guard (DECISIONS #143).
@@ -30,12 +24,10 @@ import {
  *      `package.json` `main` and `tsconfig.json` build that file from `src/index.ts`. No build
  *      is needed. The README's Claude Code block is `.mcp.json.example`, and no agent document
  *      points at a Claude Code settings file for the servers (Claude Code reads none there).
- *   3. Every snippet that registers the YNAB server leaves its writes off and locked as the
- *      server reads it (`writeModeFromEnv` gives `locked`: `YNAB_MCP_READ_ONLY=1`), and none
- *      sets `YNAB_MCP_ALLOW_WRITES`, because each one also hands the agent the review server's
- *      bank text (DECISIONS #148). Every document names the opt-in, and every value it gives
- *      either variable is one the server reads the way the document means it. Every review
- *      server address is one `resolveAppUrl` accepts.
+ *   3. No snippet registers a YNAB server of this repository's, and no document names the
+ *      switches the removed one read: YNAB runs its own (DECISIONS #155). Every agent document
+ *      and `llms.txt` points at YNAB's server instead. Every review server address is one
+ *      `resolveAppUrl` accepts.
  *   4. The walkthrough names only tools the servers have, names every review tool, and shows a
  *      `review_propose` call whose keys the tool's own input schema takes. Every
  *      `npm run demo -- …` they show parses, and the ports they name are the demo's and the app's.
@@ -256,11 +248,8 @@ function bankToolNames(): string[] {
   ].flatMap((match) => match[1] ?? []);
 }
 
-/** Every value the text gives the variable `name`: `NAME=v`, `"NAME": "v"`, `NAME = "v"`. */
-function envValues(name: string, text: string): string[] {
-  const pattern = new RegExp(`\\b${name}(?:=|"\\s*:\\s*"|\\s+=\\s+")([^\\s"\`,)]*)`, 'g');
-  return [...text.matchAll(pattern)].map((match) => match[1] ?? '');
-}
+/** YNAB's own MCP server, which the agent documents point at (DECISIONS #155). */
+const YNAB_OFFICIAL_MCP = 'https://api.ynab.com/mcp';
 
 describe('llms.txt', () => {
   const lines = (): string[] => read(LLMS_FILE).trimEnd().split('\n');
@@ -292,7 +281,7 @@ describe('llms.txt', () => {
 
   it('names each MCP server by the name it reports, linked to its README', () => {
     const names = reportedNames();
-    expect(names.size).toBe(3);
+    expect([...names.keys()].sort()).toEqual(['israeli-banks', 'review']);
     const text = read(LLMS_FILE);
     const missing = [...names]
       .filter(([dir, name]) => !text.includes(`[${name}](mcp-servers/${dir}/README.md)`))
@@ -337,8 +326,8 @@ describe('MCP snippets in the agent documents', () => {
 
   it("runs node on a server entry file the tree builds, under the server's own key", () => {
     const entries = serverEntries();
-    // Four clients times three servers, the CLI lines and the walkthrough's demo entries.
-    expect(entries.length).toBeGreaterThanOrEqual(16);
+    // Four clients times two servers, the CLI lines and the walkthrough's demo entries.
+    expect(entries.length).toBeGreaterThanOrEqual(10);
     expect(entries.flatMap((entry) => entryProblem(entry) ?? [])).toEqual([]);
     // Every server is shown in every client's form: JSON, TOML and the CLI.
     for (const dir of reportedNames().keys()) {
@@ -346,15 +335,13 @@ describe('MCP snippets in the agent documents', () => {
     }
   });
 
-  it("keeps the YNAB server's writes off and locked wherever it registers it", () => {
-    const ynab = serverEntries().filter((entry) => entry.key === 'ynab');
-    expect(ynab.length).toBeGreaterThanOrEqual(6);
+  it('registers no YNAB server of its own: YNAB runs one (DECISIONS #155)', () => {
+    // Vacuity guard: the snippets are read at all.
+    expect(serverEntries().length).toBeGreaterThan(0);
     expect(
-      ynab.filter((entry) => writeModeFromEnv(entry.env) !== 'locked').map((entry) => entry.where)
-    ).toEqual([]);
-    // A snippet a reader copies never comes with the opt-in in it, even locked.
-    expect(
-      ynab.filter((entry) => ALLOW_WRITES_ENV in entry.env).map((entry) => entry.where)
+      serverEntries()
+        .filter((entry) => /ynab/i.test(entry.key))
+        .map((entry) => `${entry.where} "${entry.key}"`)
     ).toEqual([]);
   });
 
@@ -400,32 +387,20 @@ describe('MCP snippets in the agent documents', () => {
     expect(JSON.parse(first?.body ?? 'null')).toEqual(JSON.parse(read('.mcp.json.example')));
   });
 
-  it('states the opt-in and the lock as the YNAB server reads them', () => {
-    const texts = new Map([...agentDocs(), [LLMS_FILE, read(LLMS_FILE)]]);
+  it("points at YNAB's own server and names none of the removed one's switches", () => {
+    const texts = new Map([
+      ...agentDocs(),
+      [LLMS_FILE, read(LLMS_FILE)],
+      ['.mcp.json.example', read('.mcp.json.example')],
+    ]);
     for (const [where, text] of texts) {
-      const allow = envValues(ALLOW_WRITES_ENV, text);
-      // Each document says how writes are turned on at least once, in the form the server reads.
-      expect([where, allow.length > 0]).toEqual([where, true]);
-      const wrongAllow = allow.filter(
-        (value) => writeModeFromEnv({ [ALLOW_WRITES_ENV]: value }) !== 'on'
-      );
-      expect([where, wrongAllow]).toEqual([where, []]);
-      const wrongLock = envValues(READ_ONLY_ENV, text).filter(
-        (value) =>
-          writeModeFromEnv({ [ALLOW_WRITES_ENV]: '1', [READ_ONLY_ENV]: value }) !== 'locked'
-      );
-      expect([where, wrongLock]).toEqual([where, []]);
-    }
-  });
-
-  it('reads the values the way a document can write them', () => {
-    // The pattern itself, so a loosened one fails here even while the documents pass.
-    for (const name of [READ_ONLY_ENV, ALLOW_WRITES_ENV]) {
-      expect(envValues(name, `\`${name}=1\``)).toEqual(['1']);
-      expect(envValues(name, `"${name}": "true"`)).toEqual(['true']);
-      expect(envValues(name, `${name} = "yes"`)).toEqual(['yes']);
-      expect(envValues(name, `-e ${name}=0 --`)).toEqual(['0']);
-      expect(envValues(name, `\`${name}\` set to exactly \`1\``)).toEqual([]);
+      if (where !== '.mcp.json.example') {
+        expect([where, text.includes(YNAB_OFFICIAL_MCP)]).toEqual([where, true]);
+      }
+      expect([where, text.match(/YNAB_MCP_[A-Z_]+|YNAB_TOKEN_REF|mcp-servers\/ynab/g)]).toEqual([
+        where,
+        null,
+      ]);
     }
   });
 
@@ -444,7 +419,9 @@ describe('MCP snippets in the agent documents', () => {
     });
     expect(entryProblem(entry('review', 'mcp-servers/review/dist/index.js'))).toBeNull();
     expect(entryProblem(entry('review', 'mcp-servers/review/src/index.ts'))).toMatch(/is not/);
-    expect(entryProblem(entry('ynab', 'mcp-servers/review/dist/index.js'))).toMatch(/runs review/);
+    expect(entryProblem(entry('israeli-banks', 'mcp-servers/review/dist/index.js'))).toMatch(
+      /runs review/
+    );
     expect(entryProblem(entry('nope', 'mcp-servers/nope/dist/index.js'))).toMatch(/no workspace/);
   });
 });
@@ -453,6 +430,7 @@ describe('the walkthrough (docs/agents.md)', () => {
   /** Backticked tool-shaped names in the agent documents and llms.txt. */
   function toolMentions(): string[] {
     const text = [...agentDocs().values(), read(LLMS_FILE)].join('\n');
+    // `ynab_` names the removed server's tools: none may stay (DECISIONS #155).
     const pattern = /`((?:review|ynab|israeli_banks)_[a-z_]+)`/g;
     return [...new Set([...text.matchAll(pattern)].flatMap((match) => match[1] ?? []))];
   }
@@ -460,7 +438,6 @@ describe('the walkthrough (docs/agents.md)', () => {
   it('names only tools the servers have, and every review tool', () => {
     const known = new Set([
       ...REVIEW_TOOLS.map((tool) => tool.name),
-      ...YNAB_TOOLS.map((tool) => tool.name),
       ...bankToolNames(),
     ]);
     expect(bankToolNames()).toHaveLength(2);

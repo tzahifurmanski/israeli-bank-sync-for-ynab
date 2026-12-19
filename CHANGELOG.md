@@ -15,8 +15,9 @@ All notable changes to this project are recorded here. The format follows
   a balance can be made to match. The app never changes a `reconciled` row. The review MCP
   server's status tool now shows `reconciled`.
 - Balance check: "Check balances" on the dashboard signs in once to each bank login that can
-  report a balance, reads each provider's balance and a short window of rows, and shows whether it equals YNAB's cleared
-  balance to the agora, with a chip per account and a read-only page listing the row
+  report a balance, reads each provider's balance and a short window of rows, and shows
+  whether it equals YNAB's cleared balance to the agora, with a chip per account and a
+  read-only page listing the row
   differences. Nothing is written to YNAB, and an account with rows still waiting for review
   is not checked. For Isracard and Amex a check reads the card-list page, only for a check and
   with a 60-second limit, and a failed read shows as no balance. The review MCP server has a

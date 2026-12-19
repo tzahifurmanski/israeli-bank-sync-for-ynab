@@ -329,8 +329,11 @@ interface IsracardFetch {
   accounts: Record<string, unknown>[];
   pemTouches: number;
   cardBalancesOutcome?: string;
+  hasOutcomeKey: boolean;
   elapsedMs: number;
   unhandled: number;
+  waitsForNavigation: number;
+  functionOptions: { timeout?: number }[];
 }
 /**
  * What the fake card-list page does. `goto` answers `null` (today's fake), an ok response, a
@@ -346,6 +349,8 @@ interface CardListScenario {
   cards?: string[];
   pageText?: string;
   settleMs?: number;
+  /** Card 7101 has one invented transaction (served once), so "rows intact" can be asserted. */
+  withTransaction?: boolean;
 }
 // Invented card-list text in the library's own formats (parseCardListBalances). Isracard: the
 // card's 4 digits, then its frame, remaining credit and billing date; no other 4-digit run, and
@@ -379,6 +384,13 @@ function runIsracardFetch(endMonthsAgo?: number, scenario: CardListScenario = {}
     });
     const res = (status, headers = {}) => ({ ok: () => status >= 200 && status < 300,
       status: () => status, headers: () => headers });
+    const TXN = { fullPurchaseDate: (() => { const d = new Date(); d.setMonth(d.getMonth() - 1);
+      return '02/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear(); })(),
+      dealSum: 12.5, paymentSum: 12.5, currencyId: 'ILS', voucherNumberRatz: '123456789',
+      fullSupplierNameHeb: 'Invented Shop', dealSumType: '2' };
+    const BODY_WITH_TXN = JSON.stringify({ ...JSON.parse(BODY), CardsTransactionsListBean:
+      { Index0: { CurrentCardTransactions: [{ txnIsrael: [TXN] }] } } });
+    let txnServed = false;
     const GOTO = {
       null: null, ok: res(200), refused: res(429), challenge: res(403, { 'cf-mitigated': 'challenge' }),
     }[${JSON.stringify(scenario.goto ?? 'null')}];
@@ -386,22 +398,29 @@ function runIsracardFetch(endMonthsAgo?: number, scenario: CardListScenario = {}
     const FUNCTION = ${JSON.stringify(scenario.waitForFunction ?? 'resolve')};
     const PAGE_TEXT = ${JSON.stringify(scenario.pageText ?? '')};
     let unhandled = 0;
+    let waitsForNavigation = 0;
+    const functionOptions = [];
     process.on('unhandledRejection', () => { unhandled += 1; });
     const gotos = [];
     const billingMonths = [];
     const page = {
       goto: async (url) => { gotos.push(url); return GOTO; },
       url: () => 'https://digital.isracard.co.il/personalarea/dashboard',
-      waitForNavigation: () => NAV === 'hang' ? new Promise(() => {})
+      waitForNavigation: () => (waitsForNavigation += 1) && NAV === 'hang' ? new Promise(() => {})
         : NAV === 'rejectLate' ? new Promise((_, reject) =>
             setTimeout(() => reject(new Error('Session closed')), 300))
         : Promise.resolve(res(200)),
-      waitForFunction: () => FUNCTION === 'hang' ? new Promise(() => {}) : Promise.resolve(),
+      waitForFunction: (fn, options) => { functionOptions.push(options);
+        return FUNCTION === 'hang' ? new Promise(() => {}) : Promise.resolve(); },
       evaluate: async (fn, url) => {
         if (typeof url !== 'string') return PAGE_TEXT;
         const u = new URL(url);
         if (u.searchParams.get('reqName') === 'DashboardMonth') {
           billingMonths.push(u.searchParams.get('billingDate').slice(0, 7));
+        }
+        if (${scenario.withTransaction === true} && !txnServed && u.searchParams.get('reqName') !== 'DashboardMonth') {
+          txnServed = true;
+          return [BODY_WITH_TXN, 200];
         }
         return [BODY, 200];
       },
@@ -420,7 +439,8 @@ function runIsracardFetch(endMonthsAgo?: number, scenario: CardListScenario = {}
       const elapsedMs = Date.now() - startedAt;
       setTimeout(() => process.stdout.write(JSON.stringify({
         gotos, billingMonths, accounts: r.accounts, pemTouches: global.pemTouches,
-        cardBalancesOutcome: r.cardBalancesOutcome, elapsedMs, unhandled })),
+        cardBalancesOutcome: r.cardBalancesOutcome, hasOutcomeKey: 'cardBalancesOutcome' in r,
+        elapsedMs, unhandled, waitsForNavigation, functionOptions })),
         ${scenario.settleMs ?? 0});
     });
   `,
@@ -444,13 +464,13 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
 
   it('never opens the card-list page without fetchCardBalances (hunk 7)', () => {
     for (const scraperOptions of [undefined, { fetchCardBalances: false }]) {
-      const { gotos, accounts, cardBalancesOutcome } = runIsracardFetch(undefined, {
+      const { gotos, accounts, hasOutcomeKey } = runIsracardFetch(undefined, {
         ...(scraperOptions ? { scraperOptions } : {}),
         pageText: ISRACARD_TEXT_7101,
       });
       expect(gotos).toEqual([]);
       expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
-      expect(cardBalancesOutcome).toBeUndefined();
+      expect(hasOutcomeKey).toBe(false);
     }
   });
 
@@ -478,12 +498,14 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
   });
 
   it('a Cloudflare challenge on the card list that clears still gives the balance (hunk 6 applies)', () => {
-    const { accounts, cardBalancesOutcome } = runIsracardFetch(undefined, {
+    const { accounts, cardBalancesOutcome, waitsForNavigation } = runIsracardFetch(undefined, {
       scraperOptions: { fetchCardBalances: true },
       goto: 'challenge',
       waitForNavigation: 'ok',
       pageText: ISRACARD_TEXT_7101,
     });
+    // Only hunk 6's wait calls waitForNavigation, once: a bare page.goto would call it never.
+    expect(waitsForNavigation).toBe(1);
     expect(accounts).toEqual([
       expect.objectContaining({ accountNumber: '7101', balance: -1234.5 }),
     ]);
@@ -495,13 +517,21 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
       scraperOptions: { fetchCardBalances: true, timeout: 600000, cardBalancesTimeout: 200 },
       goto: 'challenge',
       waitForNavigation: 'hang',
+      withTransaction: true,
     });
     expect(elapsedMs).toBeLessThan(5000);
-    expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+    expect(accounts).toEqual([
+      {
+        accountNumber: '7101',
+        txns: [expect.objectContaining({ description: 'Invented Shop', chargedAmount: -12.5 })],
+      },
+    ]);
     expect(cardBalancesOutcome).toBe('timeout');
   });
 
-  it('an abandoned visit that rejects after the timer won is handled', () => {
+  // Promise.race handles its inputs itself, so this does not prove the visit's own catch; it
+  // pins the outcome and that the child sees no unhandled rejection.
+  it('a visit that rejects after the bound leaves no unhandled rejection and the outcome timeout', () => {
     const { cardBalancesOutcome, unhandled } = runIsracardFetch(undefined, {
       scraperOptions: { fetchCardBalances: true, timeout: 600000, cardBalancesTimeout: 200 },
       goto: 'challenge',
@@ -541,9 +571,15 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
       scraperOptions: { fetchCardBalances: true, timeout: 600000, cardBalancesTimeout: 200 },
       goto: 'ok',
       waitForFunction: 'hang',
+      withTransaction: true,
     });
     expect(elapsedMs).toBeLessThan(5000);
-    expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+    expect(accounts).toEqual([
+      {
+        accountNumber: '7101',
+        txns: [expect.objectContaining({ description: 'Invented Shop', chargedAmount: -12.5 })],
+      },
+    ]);
     expect(cardBalancesOutcome).toBe('noMarkers');
   });
 
@@ -551,9 +587,36 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
     const { accounts, cardBalancesOutcome } = runIsracardFetch(undefined, {
       scraperOptions: { fetchCardBalances: true },
       goto: 'refused',
+      withTransaction: true,
     });
-    expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+    expect(accounts).toEqual([
+      {
+        accountNumber: '7101',
+        txns: [expect.objectContaining({ description: 'Invented Shop', chargedAmount: -12.5 })],
+      },
+    ]);
     expect(cardBalancesOutcome).toBe('refused');
+  });
+
+  it('a refused card list is tried once, whatever navigationRetryCount says', () => {
+    const { gotos, cardBalancesOutcome } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true, navigationRetryCount: 2 },
+      goto: 'refused',
+    });
+    expect(gotos).toHaveLength(1);
+    expect(cardBalancesOutcome).toBe('refused');
+  });
+
+  it('the marker wait is bounded by what is left of cardBalancesTimeout', () => {
+    const { functionOptions } = runIsracardFetch(undefined, {
+      scraperOptions: { fetchCardBalances: true, timeout: 600000, cardBalancesTimeout: 200 },
+      goto: 'ok',
+      pageText: ISRACARD_TEXT_7101,
+    });
+    expect(functionOptions).toHaveLength(1);
+    const timeout = functionOptions[0]?.timeout ?? 0;
+    expect(timeout).toBeGreaterThan(0);
+    expect(timeout).toBeLessThanOrEqual(200);
   });
 
   // Hunk 4 reads OneZero's certificate file lazily, at a OneZero request (DECISIONS #119).

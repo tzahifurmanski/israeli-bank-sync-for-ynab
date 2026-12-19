@@ -1011,7 +1011,7 @@ Only a 4xx answer proves a create wrote nothing (DECISIONS #128).
 
 ### Client resilience
 
-The YNAB client (`mcp-servers/ynab/src/ynab-client.ts`, imported by the web app as `@ynab-client`):
+The YNAB client (`src/ynab/ynab-client.ts`, imported by the web app as `@ynab-client`):
 
 - every request carries a 30 s `AbortSignal.timeout` (`timeoutMs`); a timeout surfaces as
   `YNAB API request timed out after Nms`;

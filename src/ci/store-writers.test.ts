@@ -21,7 +21,6 @@ const SOURCE_DIRS = [
   'scripts',
   'mcp-servers/israeli-banks/src',
   'mcp-servers/review/src',
-  'mcp-servers/ynab/src',
 ];
 
 /** Repo-relative paths of every non-test TypeScript file under `dir`. */

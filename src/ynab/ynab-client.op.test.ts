@@ -4,7 +4,7 @@
  * `getAccessToken` is private, so it's exercised indirectly through a public
  * method (`getBudgets`). It shells out via `child_process.execFileSync`
  * (argv, never a shell string), so — same as scraper-client.test.ts /
- * provider-registry.test.ts in the israeli-banks server — `child_process` is
+ * provider-registry.test.ts in the israeli-banks MCP server — `child_process` is
  * mocked BEFORE `ynab-client.ts` is imported (a plain static `import` at the
  * top of this file would run before `jest.unstable_mockModule` takes effect
  * and shell out for real). This is kept in a separate file from
@@ -15,8 +15,8 @@
  * `global.fetch` is also mocked so no test here ever hits the network.
  */
 
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { OP_NAME_PATTERN as ISRAELI_BANKS_OP_NAME_PATTERN } from '../../israeli-banks/src/op-name.js';
+import { jest, describe, it, expect, beforeAll, beforeEach } from '@jest/globals';
+import { OP_NAME_PATTERN as ISRAELI_BANKS_OP_NAME_PATTERN } from '../../mcp-servers/israeli-banks/src/op-name.js';
 import { jsonResponse } from './test-support/fake-response.js';
 
 const mockExecSync = jest.fn<(cmd: string, options: unknown) => string>();
@@ -27,8 +27,15 @@ jest.unstable_mockModule('child_process', () => ({
   execFileSync: mockExecFileSync,
 }));
 
-// Import after mocking
-const { YnabClient, OP_NAME_PATTERN, OP_REF } = await import('./ynab-client.js');
+// Import after mocking, in a hook: the root package is not ESM to the type checker, so this file
+// cannot use a top-level `await` (same pattern as src/sync/demo-net-guard.process.test.ts).
+type ClientModule = typeof import('./ynab-client.js');
+let YnabClient: ClientModule['YnabClient'];
+let OP_NAME_PATTERN: ClientModule['OP_NAME_PATTERN'];
+let OP_REF: ClientModule['OP_REF'];
+beforeAll(async () => {
+  ({ YnabClient, OP_NAME_PATTERN, OP_REF } = await import('./ynab-client.js'));
+});
 
 const mockFetch = jest.fn<typeof fetch>();
 global.fetch = mockFetch;
@@ -196,7 +203,7 @@ describe('YnabClient — getAccessToken (1Password)', () => {
     expect(OP_NAME_PATTERN.flags).toBe(ISRAELI_BANKS_OP_NAME_PATTERN.flags);
   });
 
-  it("pins OP_REF to the shared op:// ref literal (mirrored independently in src/credentials/op-location.ts, which this workspace does not import to avoid dragging child_process into this file's Jest ESM mock setup)", () => {
+  it("pins OP_REF to the shared op:// ref literal (mirrored independently in src/credentials/op-location.ts, which this module does not import to avoid dragging child_process into this file's Jest ESM mock setup)", () => {
     expect(OP_REF.source).toBe(/^op:\/\/([^/]+)\/([^/]+)\/([^/]+)$/.source);
   });
 });

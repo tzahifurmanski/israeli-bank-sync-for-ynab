@@ -20,7 +20,7 @@ export interface ProviderTransaction {
 
 /**
  * One line of an EXISTING YNAB split, as read back from the API. Structurally typed (not
- * mcp-servers/ynab's SubTransaction) so src/sync stays decoupled from API shapes — the sync
+ * src/ynab's SubTransaction) so src/sync stays decoupled from API shapes — the sync
  * layer only needs the fields it actually reasons about (amount/category/memo/payee/transfer),
  * not the full wire shape YNAB happens to return today.
  */

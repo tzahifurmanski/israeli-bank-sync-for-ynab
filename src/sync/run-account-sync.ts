@@ -129,7 +129,7 @@ export interface AccountSyncResult {
 /**
  * Message-based fallback patterns for `classifyError` below. Used ONLY
  * when a thrown value carries no `syncErrorType` — chiefly a plain `Error` from the
- * YNAB client (`mcp-servers/ynab/src/ynab-client.ts`), which this pipeline never
+ * YNAB client (`src/ynab/ynab-client.ts`), which this pipeline never
  * itself classifies: `YNAB API request timed out after ${timeoutMs}ms` (its
  * `AbortSignal.timeout`) and `YNAB API error (429): …` (its rate-limit response) both
  * used to fall all the way through to 'unknown'.

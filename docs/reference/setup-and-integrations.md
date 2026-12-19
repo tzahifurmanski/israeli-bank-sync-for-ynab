@@ -398,7 +398,7 @@ of `classifyScraperError`, as `config`, because its message carries the user's p
 
 - Talks to the YNAB API for budgets, accounts, categories, transactions and payees. The token is
   read from the 1Password reference in `YNAB_TOKEN_REF`; the code default is
-  `op://YNAB-Automation/ynab_api_token/password` (`mcp-servers/ynab/src/ynab-client.ts`). Any
+  `op://YNAB-Automation/ynab_api_token/password` (`src/ynab/ynab-client.ts`). Any
   other location is the user's choice.
 - Tools: `ynab_get_budgets`, `ynab_get_accounts`, `ynab_get_categories`,
   `ynab_get_transactions`, `ynab_get_payees`, `ynab_get_payee_transactions` (readers), and

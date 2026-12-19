@@ -4,7 +4,7 @@
  * set from "today". The launcher serves it over loopback (`ynab-stand-in.ts`); the dataset test
  * and the demo scenario use it in-process.
  */
-import type { Account, Category, CategoryGroup, Payee } from '../../mcp-servers/ynab/src/types.js';
+import type { Account, Category, CategoryGroup, Payee } from '../ynab/types.js';
 import { addDaysYmd } from '../sync/calendar.js';
 import { toMilliunits } from '../sync/matcher.js';
 import {

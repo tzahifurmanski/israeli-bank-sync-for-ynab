@@ -5,7 +5,7 @@
  * itself is Puppeteer-coupled and can't be unit-tested, so the logic lives here.
  *
  * Inputs are typed structurally (only the fields we read) to keep `src/sync`
- * decoupled from the `mcp-servers/ynab` response types.
+ * decoupled from the `src/ynab` response types.
  */
 
 import { isUnassignableInternalCategory } from './category-policy.js';

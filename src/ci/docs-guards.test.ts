@@ -156,6 +156,7 @@ const MAPPED_DIRS = [
   'src/credentials',
   'src/launcher',
   'src/demo',
+  'src/ynab',
   'web/src/lib',
   'web/src/lib/import',
   'web/src/stores',

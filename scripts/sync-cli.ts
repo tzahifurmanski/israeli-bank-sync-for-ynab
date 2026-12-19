@@ -27,7 +27,7 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { YnabClient } from '../mcp-servers/ynab/src/ynab-client.js';
+import { YnabClient } from '../src/ynab/ynab-client.js';
 import {
   prepareJobSpec,
   makeEmitter,

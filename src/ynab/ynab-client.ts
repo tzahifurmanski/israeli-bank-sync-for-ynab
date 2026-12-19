@@ -24,7 +24,7 @@ const YNAB_API_BASE = 'https://api.ynab.com/v1';
 /**
  * Same charset as israeli-banks' `OP_NAME_PATTERN` — this equality is pinned by a
  * test in `ynab-client.op.test.ts` that imports the israeli-banks module directly
- * and asserts `.source`/`.flags` match (duplicated on purpose: this workspace stays
+ * and asserts `.source`/`.flags` match (duplicated on purpose: this module stays
  * self-contained, so the pinning test is the source of truth, not a shared import).
  * `OP_REF` below only splits the ref on `/` — `OP_NAME_PATTERN` is the SOLE charset
  * authority for each segment (it explicitly allows spaces, so a segment like
@@ -35,14 +35,14 @@ export const OP_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,127}$/u;
 // Exported (in addition to `OP_NAME_PATTERN` above) so a test can pin it to the identical
 // literal maintained independently in `src/credentials/op-location.ts`'s `OP_REF_PATTERN` —
 // see `ynab-client.op.test.ts`. Not a shared import: that module reaches `node:child_process`
-// (via `op-exec.ts`), and this workspace's tests mock `child_process` before import, so pulling
+// (via `op-exec.ts`), and this module's tests mock `child_process` before import, so pulling
 // it in here would fight that mock setup instead of the two staying independently pinned.
 export const OP_REF = /^op:\/\/([^/]+)\/([^/]+)\/([^/]+)$/;
 
 /**
  * The bound on the one `op read` (DECISIONS #130), the same 120 s as the app's runner
- * (`src/credentials/op-exec.ts`, which this workspace does not import): time for a person to
- * answer the 1Password prompt. `execFileSync` blocks the server, so an `op` that never answers
+ * (`src/credentials/op-exec.ts`, which this module does not import): time for a person to
+ * answer the 1Password prompt. `execFileSync` blocks the process, so an `op` that never answers
  * would freeze it. SIGKILL, because `execFileSync` waits for the child to exit and SIGTERM can
  * be ignored.
  */

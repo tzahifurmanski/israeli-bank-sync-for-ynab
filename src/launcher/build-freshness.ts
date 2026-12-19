@@ -23,7 +23,6 @@ export const WATCHED_PATHS: readonly string[] = [
   'web/postcss.config.mjs',
   'src',
   'mcp-servers/israeli-banks/src',
-  'mcp-servers/ynab/src',
   'package-lock.json',
   'node_modules/.package-lock.json',
   'patches',

@@ -126,8 +126,9 @@ describe('release version: the repository', () => {
   it('states the changelog version in every manifest, the lock file, each MCP server and the OpenAPI document', () => {
     const version = changelogVersion(read('CHANGELOG.md'));
     const stated = statedVersions();
-    // Vacuity guard: the root, web, three MCP servers (manifest, lock, reported) and the API.
-    expect(stated.length).toBeGreaterThanOrEqual(1 + 4 + 2 + 4 + 3 + 1);
+    // Vacuity guard: the root, web, the MCP servers (manifest, lock, reported) and the API. The
+    // YNAB server's three went with it (DECISIONS #156).
+    expect(stated.length).toBeGreaterThanOrEqual(1 + 4 + 2 + 4 + 3 + 1 - 3);
     expect(stated.filter(([, value]) => value !== version)).toEqual([]);
   });
 });

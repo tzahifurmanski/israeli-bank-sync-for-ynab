@@ -23,7 +23,7 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { SaveTransaction } from '../../mcp-servers/ynab/src/types.js';
+import type { SaveTransaction } from '../ynab/types.js';
 import { YMD_RE } from '../sync/calendar.js';
 import type { YnabModel } from './ynab-model.js';
 

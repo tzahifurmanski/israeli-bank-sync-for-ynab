@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import fs from 'node:fs';
 import path from 'node:path';
-import { YnabClient } from '../../mcp-servers/ynab/src/ynab-client.js';
+import { YnabClient } from '../ynab/ynab-client.js';
 import { DEMO_YNAB_TOKEN } from '../sync/demo-mode.js';
 import { createDemoYnabModel, transferPayeeIdOf } from './demo-ynab.js';
 import { DEMO_ACCOUNTS } from './demo-dataset.js';

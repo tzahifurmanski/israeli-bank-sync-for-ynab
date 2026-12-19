@@ -24,7 +24,7 @@ npm run test:coverage                         # the same suites with coverage, a
 npm run test:sync                             # sync tests only
 npm run test:sync -- src/sync/matcher.test.ts # one test file
 npm run test:sync -- -t "test name"           # one test by name
-npm run test --workspace=mcp-servers/ynab     # one MCP server's tests
+npm run test --workspace=mcp-servers/review   # one MCP server's tests
 npm run test --workspace=web                  # web tests (Vitest; node by default, jsdom where a test says `// @vitest-environment jsdom`)
 cd web && npx vitest run src/scenarios        # the cross-layer scenario suite: real worker, session file, routes
 npx playwright test --config web/playwright.config.ts   # web e2e (boots its own dev servers)
@@ -144,7 +144,7 @@ this is the local half, for what only you know.
   with `.not`, `toBeUndefined`, `toBeFalsy` or `toBe(undefined)` the chain could pass vacuously,
   so use `itemAt` there. A value the test goes on to use is `itemAt(list, i)` from
   `@sync/test-support`, which throws with the index and the length (DECISIONS #136).
-- **Coverage ratchet.** CI gates the coverage of all five suites (the sync core, the three MCP
+- **Coverage ratchet.** CI gates the coverage of all four suites (the sync core, the two MCP
   servers and the web app). Each suite's thresholds (`coverageThreshold.global` in the Jest
   configs, `coverage.thresholds` in `web/vitest.config.ts`) are `floor(measured − 1)` per metric
   and never go down without a decision. The runners fail a measurement below a threshold, and

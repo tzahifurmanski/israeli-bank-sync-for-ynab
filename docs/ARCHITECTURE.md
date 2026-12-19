@@ -40,7 +40,7 @@ Three properties shape everything else:
   blocks an IP address for days after too many logins. The design keeps as much logic as
   possible in pure modules that can be tested without a bank. [28][d28] [61][d61]
 
-Three MCP servers also exist, for driving a sync or a review from an AI agent's MCP client.
+Two MCP servers also exist, for driving a sync or a review from an AI agent's MCP client.
 They are optional and are described in [section 13](#13-the-optional-mcp-servers). A demo mode
 runs the same app on invented data with no bank and no YNAB, and connects to nothing off the
 machine while it runs, described in [section 3](#demo-mode). [129][d129]
@@ -699,10 +699,10 @@ does not compare the shapes with the code. [127][d127]
 | Sync core | `src/sync/` | nothing outside itself, except provider types from the banks server and the OneZero certificate from the scraper library |
 | Credentials | `src/credentials/` | the `op` command |
 | Launcher logic | `src/launcher/` | nothing |
-| Entry points | `scripts/` | all of the above, and both MCP server clients |
+| YNAB client | `src/ynab/` | the YNAB API, the `op` command |
+| Entry points | `scripts/` | all of the above, and the bank MCP server's client |
 | Web server and UI | `web/` | sync core, credentials, the YNAB client |
 | Banks server | `mcp-servers/israeli-banks/` | `israeli-bank-scrapers` |
-| YNAB server | `mcp-servers/ynab/` | the YNAB API |
 
 The full list of modules is in the [module map](reference/module-map.md).
 
@@ -900,7 +900,7 @@ Rules the code relies on. "Held by" says what stops a change from breaking the r
 
 ## 13. The optional MCP servers
 
-Three servers let an AI agent drive a sync or a review by hand, from any MCP client. The app does
+Two servers let an AI agent drive a sync or a review by hand, from any MCP client. The app does
 not need them. They share code or routes with it, which is why they are here. [1][d1]
 
 **`mcp-servers/israeli-banks/`** has two tools: `israeli_banks_list_providers` and
@@ -908,12 +908,10 @@ not need them. They share code or routes with it, which is why they are here. [1
 fetch, from per-provider items, not from the app's note. Dates are `YYYY-MM-DD` in Israel time
 and the end date is inclusive. [2][d2] [3][d3]
 
-**`mcp-servers/ynab/`** has eight tools: `ynab_get_budgets`, `ynab_get_accounts`,
-`ynab_get_categories`, `ynab_get_transactions`, `ynab_get_payees`,
-`ynab_get_payee_transactions`, `ynab_create_transactions` and `ynab_update_transaction`. An
-update may set only an allow-listed set of fields. Every tool carries MCP annotations. The two
-writing tools are listed and callable only with `YNAB_MCP_ALLOW_WRITES=1`, and
-`YNAB_MCP_READ_ONLY=1` keeps them off even then. [123][d123] [148][d148]
+There is no YNAB server here. An agent that needs the budget uses YNAB's own MCP server
+(`https://api.ynab.com/mcp`), connected read-only when it also has the review server; the
+project's earlier YNAB server was removed. Its API client moved to `src/ynab/`, where the app,
+the worker, the demo and the scripts use it. [156][d156]
 
 **`mcp-servers/review/`** has four tools: `review_list_sessions` and `review_get_rows` read the
 running app's waiting review sessions, `review_reconcile_status` reads each account's balance
@@ -1054,7 +1052,6 @@ account.
 [d129]: decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md
 [d119]: decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md
 [d122]: decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md
-[d123]: decisions/0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md
 [d124]: decisions/0124-read-israel-s-today-for-both-the-fetch-end-and-the-lookback-start.md
 [d125]: decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md
 [d127]: decisions/0127-describe-the-api-routes-in-openapi-held-equal-to-the-route-files.md
@@ -1067,4 +1064,4 @@ account.
 [d134]: decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md
 [d135]: decisions/0135-split-the-import-route-into-stage-modules-the-route-is-the-sequence.md
 [d140]: decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md
-[d148]: decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md
+[d156]: decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md

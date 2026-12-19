@@ -48,8 +48,8 @@ the per-item source credentials being read — they must live in the same
 1Password vault.
 
 YNAB_TOKEN_REF (if set) selects where the YNAB API token is read from
-(default op://<vault>/ynab_api_token/password — the same ref the YNAB MCP
-server uses).
+(default op://<vault>/ynab_api_token/password — in the default vault, the
+same ref the scripts' YNAB client reads, src/ynab/ynab-client.ts).
 `;
 
 function readConfigFile(): string | null {

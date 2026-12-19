@@ -18,7 +18,7 @@
  *     -> does the check. `new YnabClient()` does its own `op read` for the token: expect one
  *        1Password prompt. The budget defaults to YNAB_BUDGET_ID, else "last-used".
  */
-import { YnabClient } from '../mcp-servers/ynab/src/ynab-client.js';
+import { YnabClient } from '../src/ynab/ynab-client.js';
 import { getBudgetId } from '../web/src/lib/budget-id.js';
 import { loadProviderRules } from '../src/sync/provider-rules.js';
 import { checkRuleTargets, formatTargetCheck } from '../src/sync/rule-target-check.js';

@@ -1,7 +1,7 @@
 # Setup and integrations — reference
 
 How the app is set up and how it talks to the outside world: the repository layout, the patched
-scraper library, each bank's limits, the three MCP servers, configuration and environment
+scraper library, each bank's limits, the two MCP servers and the YNAB client, configuration and environment
 variables, provider rules, credentials, the OneZero certificate and demo mode. The rules
 themselves, one line each, are in [AGENTS.md](../../AGENTS.md); this file holds the detail and the
 reasons behind them. Read the matching section before changing that area.
@@ -35,9 +35,10 @@ Import, with a single 1Password prompt at boot.
 There is no AI in the money path. Matching and categorisation are deterministic (YNAB history,
 learned aliases and config-driven rules), and a person approves every row.
 
-Three MCP (Model Context Protocol) servers are an optional integration for interactive use: an
-AI agent can read bank data, read or write YNAB, or propose on review rows and read balance checks through them, but only
-when the user runs them.
+Two MCP (Model Context Protocol) servers are an optional integration for interactive use: an
+AI agent can read bank data, or propose on review rows and read balance checks through them, but
+only when the user runs them. For the budget itself an agent uses YNAB's own MCP server
+(DECISIONS #156).
 
 See also [ARCHITECTURE.md](../ARCHITECTURE.md) for the system design and data flow,
 [DECISIONS.md](../DECISIONS.md) for the decisions and their reasons,
@@ -50,10 +51,10 @@ patch in depth.
 | Path | What it holds |
 |---|---|
 | `mcp-servers/israeli-banks/` | MCP server that fetches from the banks |
-| `mcp-servers/ynab/` | MCP server for the YNAB API |
 | `mcp-servers/review/` | MCP server that proposes on the running app's review rows (DECISIONS #131) |
 | `src/sync/` | The sync and matching logic: mostly pure modules, most with a sibling `.test.ts`; shared test builders in `src/sync/test-support/` (import them as `@sync/test-support` from web) |
 | `src/credentials/` | The 1Password note I/O and the one-time migration |
+| `src/ynab/` | The YNAB API client and its types, used by the app (`@ynab-client`), the worker, the demo and the scripts |
 | `src/launcher/` | The pure decisions behind `scripts/app.ts` (DECISIONS #140) and `scripts/doctor.ts` (DECISIONS #149) |
 | `src/demo/` | Demo mode's invented data and stand-ins (DECISIONS #129) |
 | `src/ci/` | Guard tests: workflows, docs, security rules, licences and the like |
@@ -394,30 +395,20 @@ of `classifyScraperError`, as `config`, because its message carries the user's p
   the CJS-root `calendar.ts` from this ESM workspace, so the mirrored DST-edge test tables are the
   only agreement guard: keep the two in step.
 
-### YNAB server
+### YNAB: the client, and YNAB's own MCP server
 
-- Talks to the YNAB API for budgets, accounts, categories, transactions and payees. The token is
-  read from the 1Password reference in `YNAB_TOKEN_REF`; the code default is
-  `op://YNAB-Automation/ynab_api_token/password` (`mcp-servers/ynab/src/ynab-client.ts`). Any
-  other location is the user's choice.
-- Tools: `ynab_get_budgets`, `ynab_get_accounts`, `ynab_get_categories`,
-  `ynab_get_transactions`, `ynab_get_payees`, `ynab_get_payee_transactions` (readers), and
-  `ynab_create_transactions`, `ynab_update_transaction` (writers).
-- Use `ynab_create_transactions` for new rows and `ynab_update_transaction` for existing or
-  pending rows. The update accepts `date`, `amount`, `payee_id`, `payee_name`, `category_id`,
-  `memo`, `cleared`, `approved`, `flag_color` and `subtransactions`
-  (`UPDATABLE_TRANSACTION_KEYS` in `mcp-servers/ynab/src/tools.ts`); `import_id`, `account_id` and
-  unknown keys are dropped by that allowlist (`pickUpdatableFields`).
-- **Read-only by default** (DECISIONS #123, #148). The two writers are in `tools/list`
-  (`listTools`) and run in `handleToolCall` only when `writeModeFromEnv` gives `on`:
-  `YNAB_MCP_ALLOW_WRITES` exactly `1` and `YNAB_MCP_READ_ONLY` not exactly `1` (`true`, `yes`,
-  `0` and empty count as unset). Otherwise a call to a writer gets an `isError` result before any
-  client method runs, naming `YNAB_MCP_ALLOW_WRITES=1`; with `YNAB_MCP_READ_ONLY=1` (`locked`,
-  which wins over the opt-in) the text says so. The mode is read once at start-up in
-  `mcp-servers/ynab/src/index.ts`; the rule lives in `tools.ts`. The writers bypass the review
-  screen: never turn them on by default or make them easier to call.
-- The bank server has no such switch: its fetch writes nowhere, and registering the server is the
-  opt-in to its sign-ins.
+- The app, the worker, the demo and the scripts talk to the YNAB API through `YnabClient`
+  (`src/ynab/ynab-client.ts`). The app passes the token from the credentials note; called with
+  none, as the scripts do, the client reads it with one bounded `op read` of
+  `op://YNAB-Automation/ynab_api_token/password`.
+- This project has no YNAB MCP server (DECISIONS #156, which supersedes #148). Its own was
+  removed once YNAB ran one: `https://api.ynab.com/mcp`, connected with
+  [YNAB's setup guide](https://support.ynab.com/en_us/mcp-S1wvNaXAMe). The user chooses read-only
+  or read and write when connecting, and YNAB gives a read-only connection only its read tools.
+  Its rows carry formatted amounts and names, without `import_id` or the ids the matcher uses,
+  and YNAB holds it to the API's rate limit (200 requests an hour per token).
+- The bank server has no write switch: its fetch writes nowhere, and registering the server is
+  the opt-in to its sign-ins.
 
 ### Tool annotations
 
@@ -425,8 +416,6 @@ Every tool of every server carries MCP `annotations` (`title`, `readOnlyHint`, `
 and `destructiveHint` and `idempotentHint` on the writers; the field names are the SDK's
 `ToolAnnotationsSchema`).
 
-- The YNAB getters are read-only. `ynab_create_transactions` is additive and not idempotent
-  (`import_id` is optional). `ynab_update_transaction` is destructive and idempotent.
 - `israeli_banks_fetch_transactions` is not read-only, not destructive and open-world: each call
   is a real bank sign-in, which can send an SMS, lock an account or get the address blocked, and
   it changes nothing at the bank (DECISIONS #148).
@@ -477,19 +466,19 @@ imports, closes or syncs, and has no tool that could.
   app refuses (409 or 400) is reported with the app's text and the next row is still sent; an app
   that stops answering stops the call, and the rest are reported `not sent`.
 - **Prompt injection.** Bank descriptions and memos reach the agent through `review_get_rows`.
-  Other people wrote them, so they are prompt-injection input. Do not give the same agent the YNAB
-  server with writes on (leave `YNAB_MCP_ALLOW_WRITES` unset; the examples also set
-  `YNAB_MCP_READ_ONLY=1`) or a shell: the app's routes accept any program on this machine, so an
+  Other people wrote them, so they are prompt-injection input. Do not give the same agent a
+  connection to YNAB's server with write access (connect it read-only) or a shell: the app's routes accept any program on this machine, so an
   agent with a shell can approve and import. [agents.md](../agents.md) shows how to limit a Claude
   Code session (`--no-chrome --strict-mcp-config --mcp-config`, `--tools ""`, then `/mcp` must
-  list only `review`) or Claude Desktop (computer use, the browser extension and web-reaching
-  connectors off in the review chat) to the review server and the read-only YNAB server.
+  list only `review`, so YNAB's server is not in that session) or Claude Desktop (computer use,
+  the browser extension and web-reaching connectors off in the review chat) to the review
+  server, and in Claude Desktop a read-only connection to YNAB's server.
 - It is registered like the others (`.mcp.json.example`, or the README's per-client snippets).
   After pulling a change, rebuild the server AND the app (`npm run app -- --build`).
 
 ### Developing a server
 
-- All three servers are TypeScript compiled with `tsc` to `dist/` (ESM, `"type": "module"`).
+- Both servers are TypeScript compiled with `tsc` to `dist/` (ESM, `"type": "module"`).
   The entry points are `mcp-servers/*/src/index.ts`; tools use `@modelcontextprotocol/sdk` over
   stdio.
 - **The `tools.ts` pattern.** Tool schemas (`TOOLS`) and dispatch (`handleToolCall`) live in each
@@ -499,9 +488,7 @@ imports, closes or syncs, and has no tool that could.
 - **After changing server code, run `npm run build` and restart the MCP connection** before the
   client picks up the change.
 - **Registering.** A client runs each server as `command: node`, `args: [".../dist/index.js"]`,
-  with `ISRAELI_BANKS_VAULT`, `YNAB_TOKEN_REF` and `YNAB_SYNC_APP_URL` in its environment, and
-  `YNAB_MCP_READ_ONLY=1`, which locks the YNAB writes off even if `YNAB_MCP_ALLOW_WRITES=1`
-  reaches the server another way.
+  with `ISRAELI_BANKS_VAULT` or `YNAB_SYNC_APP_URL` in its environment.
 - Claude Code reads a project's `.mcp.json` (copy `.mcp.json.example`) or what `claude mcp add`
   writes; it does not read `mcpServers` from a `settings.json` or `settings.local.json`
   (DECISIONS #143). The README's "For AI agents" section has the same servers for Claude Code,
@@ -509,8 +496,7 @@ imports, closes or syncs, and has no tool that could.
   VS Code (`.vscode/mcp.json`, top-level `servers`). `src/ci/agent-docs.test.ts` keeps those
   snippets parsing and pointing at real entry files. Their vault and item names are examples the
   reader replaces. [agents.md](../agents.md) walks through the demo with the review server.
-- **Tests.** `npm run test` inside `mcp-servers/israeli-banks`, `mcp-servers/review` or
-  `mcp-servers/ynab`, or `npm run test --workspaces` from the root. The review server's tests run
+- **Tests.** `npm run test` inside `mcp-servers/israeli-banks` or `mcp-servers/review`, or `npm run test --workspaces` from the root. The review server's tests run
   against a fake app on an ephemeral loopback port (never 3141); its cross-layer test against the
   real routes is `web/src/scenarios/agent-proposal.scenario.test.ts`. israeli-banks also carries
   a provider-registry agreement suite that pins the provider lists that must stay in step (the
@@ -548,10 +534,8 @@ loader reads. A missing `accounts.json` is an EMPTY configuration, never the exa
 |---|---|---|---|
 | `ISRAELI_BANKS_VAULT` | The israeli-banks MCP server; `scripts/fetch-hapoalim.ts` and `scripts/onezero-get-token.ts` | `Finance` in the MCP server (`mcp-servers/israeli-banks/src/index.ts`, `scraper-client.ts`); `YNAB-Automation` in the two scripts | The vault holding the per-provider items. Set it to yours (the README example uses `YNAB-Automation`, the web app's default vault). Not read by the web app |
 | `ISRAELI_BANKS_SHOW_BROWSER` | The israeli-banks MCP server and the fallback scripts | unset | `true` shows the browser for EVERY provider. The app's worker already shows it for `INTERACTIVE_PROVIDERS` (hapoalim, isracard, amex) |
-| `YNAB_MCP_ALLOW_WRITES` | The YNAB MCP server | unset | Exactly `1` turns its two writing tools on; unset, they are not listed and are refused |
-| `YNAB_MCP_READ_ONLY` | The YNAB MCP server | unset | Exactly `1` keeps it read-only even with `YNAB_MCP_ALLOW_WRITES=1` (read-only wins) |
 | `YNAB_SYNC_APP_URL` | The review MCP server | `http://127.0.0.1:3141` | Only `http://127.0.0.1:<port>` or `http://localhost:<port>` (`mcp-servers/review/src/app-url.ts`) |
-| `YNAB_TOKEN_REF` | The YNAB MCP server; `scripts/migrate-credentials-to-note.ts` | `op://YNAB-Automation/ynab_api_token/password` in the server; unset, the migration reads item `ynab_api_token`, field `password`, from the note's vault | Validated as `op://<vault>/<item>/<field>` with the safe-name charset. The web app's YNAB token comes from the credentials bundle, not from this |
+| `YNAB_TOKEN_REF` | `scripts/migrate-credentials-to-note.ts` | Unset, the migration reads item `ynab_api_token`, field `password`, from the note's vault | Validated as `op://<vault>/<item>/<field>` with the safe-name charset. The web app's YNAB token comes from the credentials bundle, not from this |
 | `YNAB_SYNC_OP_VAULT` | The web app's note reader and writer and the migration (`src/credentials/op-location.ts`) | `YNAB-Automation` | The vault of the app's single credentials note |
 | `YNAB_SYNC_OP_ITEM` | The same | `YNAB-Sync-Credentials` | The title of that note |
 | `YNAB_SYNC_ONEZERO_CLIENT_PEM` | The patched library, in every process that calls OneZero | `<project root>/config/onezero-client.pem` | An absolute path; a relative one is refused. See [OneZero client certificate](#onezero-client-certificate) |
@@ -918,8 +902,8 @@ a child that ignores it, and `execFileSync` waits for the child to exit.
   reader lists the vault once (1Password is unlocked then, so there is no second prompt) and names
   what it finds: the copy an interrupted save left and how to rename it back, or the two notes and
   which to keep. It never reads the credentials from a copy.
-- The MCP servers' own `op read` (`scraper-client.ts`, `ynab-client.ts`) have the same 120 s
-  bound, `OP_READ_TIMEOUT_MS`.
+- The bank MCP server's own `op read` (`scraper-client.ts`) and the YNAB client's
+  (`src/ynab/ynab-client.ts`) have the same 120 s bound, `OP_READ_TIMEOUT_MS`.
 
 ### The gate
 
@@ -1183,24 +1167,16 @@ it never goes into a commit message.
 rules, history and alias categorisation) → `/review` → approve → Import → a calm Dashboard.
 [web-gui.md](web-gui.md) has the screens and the sync pipeline.
 
-**The MCP path** (optional, interactive, per-fetch `op read`):
-
-1. Fetch transactions: `israeli_banks_fetch_transactions(provider, startDate)`.
-2. Fetch YNAB transactions: `ynab_get_transactions(budgetId, accountId, sinceDate)`.
-3. Normalise the provider transactions.
-4. Run matching to find the new transactions
-   ([sync-logic.md](sync-logic.md#transaction-matching)).
-5. Build the payee-to-category map from YNAB history.
-6. Categorise where possible, and suggest categories for unknown payees.
-7. Present every transaction with its category for the user's approval.
-8. The user reviews and corrects categories and payee names.
-9. Create the new transactions: `ynab_create_transactions`.
+**The MCP servers** (optional, interactive) do not import: `israeli_banks_fetch_transactions`
+fetches one provider's rows, and the review server proposes on rows a sync left waiting. Rows
+reach YNAB only through the app's import, after a person approves them.
 
 ## Finding account ids
 
 - Budget: use `last-used`, or set `YNAB_BUDGET_ID`.
 - Account ids are not kept in any tracked file. They live in `config/accounts.json` (gitignored),
-  and `GET /v1/budgets/last-used/accounts` (or `ynab_get_accounts`) returns the current ones. The
+  and `GET /v1/budgets/last-used/accounts` (or `list_accounts` on YNAB's own MCP server) returns
+  the current ones. The
   README's "Find your YNAB account ids" section walks through it.
 
 ## Demo mode

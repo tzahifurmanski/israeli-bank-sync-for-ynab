@@ -1,9 +1,10 @@
 # 148. The YNAB MCP server is read-only by default; writes are opt-in
 
-- **Status:** Active
+- **Status:** Superseded by [#156](0156-agents-use-ynabs-own-mcp-server-for-the-budget.md)
 - **Date:** 2026-11-29
 - **Area:** Credentials and security
 - **Amends:** [#123](0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md)
+- **Since then:** The YNAB MCP server was removed; agents use YNAB's own server, connected read-only beside the review server, and the YNAB client moved to `src/ynab/`. The bank fetch's not-read-only annotation still holds ([#156](0156-agents-use-ynabs-own-mcp-server-for-the-budget.md)).
 
 **Context.** YNA-214. The repository is about to be public. [#123](0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md) gave the YNAB MCP server a read-only switch but kept writes on by default, so that setups writing through the server kept working. For a public release that default is the wrong way round: someone who registers the server from a snippet of their own, or a client that drops the `env` block, gets two tools that write to the real budget with no review screen in front of them. The review server ([#131](0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md)) makes this sharper, because the agent it serves reads bank descriptions that other people wrote, and the docs told people to keep the YNAB writers away from that agent only by setting a variable. The maintainer decided that writes become opt-in. The same review found two smaller faults: `israeli_banks_fetch_transactions` was annotated `readOnlyHint: true` although each call is a real sign-in that can send an SMS code, lock an account or get the machine's address blocked, and the header comments of both servers' `index.ts` listed tool names that do not exist (`getBudgets`, `fetchTransactions`, …). The docs also never said plainly what the propose-only review server does not protect against: any program on the machine, an agent's shell included, can call the app's routes.
 

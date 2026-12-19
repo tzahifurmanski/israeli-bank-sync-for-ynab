@@ -158,13 +158,13 @@ const MAPPED_DIRS = [
   'src/credentials',
   'src/launcher',
   'src/demo',
+  'src/ynab',
   'web/src/lib',
   'web/src/lib/import',
   'web/src/stores',
   'scripts',
   'mcp-servers/israeli-banks/src',
   'mcp-servers/review/src',
-  'mcp-servers/ynab/src',
 ];
 
 /**

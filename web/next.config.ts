@@ -381,10 +381,10 @@ const nextConfig: NextConfig = {
       ),
       [path.resolve(__dirname, '../mcp-servers/israeli-banks/src/onezero-client-pem.js')]:
         path.resolve(__dirname, '../mcp-servers/israeli-banks/src/onezero-client-pem.ts'),
-      // Also resolve the ynab-client's internal .js imports
-      [path.resolve(__dirname, '../mcp-servers/ynab/src/types.js')]: path.resolve(
+      // Also resolve the YNAB client's internal .js imports (src/ynab/)
+      [path.resolve(__dirname, '../src/ynab/types.js')]: path.resolve(
         __dirname,
-        '../mcp-servers/ynab/src/types.ts'
+        '../src/ynab/types.ts'
       ),
       // src/credentials/ (the 1Password credential bundle store) + its israeli-banks
       // provider-type dependency — same .js -> .ts remap as the src/sync/ block above.

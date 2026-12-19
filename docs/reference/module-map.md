@@ -154,6 +154,15 @@ only by the demo launcher, the worker in demo mode, and tests.
 | `ynab-model.ts` | An in-memory model of the YNAB API with the behaviours the app depends on, shared by the scenario suite and the stand-in | none |
 | `ynab-stand-in.ts` | The stand-in YNAB: the model over HTTP on 127.0.0.1, exactly the endpoints the app calls, demo token only | network (loopback listen) |
 
+### `src/ynab/`
+
+| Module | What it does |
+|---|---|
+| `types.ts` | YNAB API types |
+| `ynab-client.ts` | `YnabClient`: the YNAB HTTP client, with a 30 second timeout and one retry on a 429; reads the token with its own bounded `op read` when none is given. The web app (as `@ynab-client`), the worker, the demo and the scripts use it |
+
+`src/ynab/test-support/fake-response.ts` builds real `Response` objects for the client's tests.
+
 `src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`) and the pure half of the accepted-advisory check (`audit-accepted.ts`).
 
 ## Entry points
@@ -307,12 +316,3 @@ Optional. See [the MCP section](../ARCHITECTURE.md#13-the-optional-mcp-servers).
 | `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row), `review_reconcile_status` (states and balances, no rows) |
 
 `mcp-servers/review/src/test-support/fake-app.ts` is a real loopback HTTP server that records every request, plus JSON builders; `guards.test.ts` reads the source for any other route or request.
-
-### `mcp-servers/ynab/src/`
-
-| Module | What it does |
-|---|---|
-| `index.ts` | Standard-input bootstrap for the server |
-| `tools.ts` | Tool schemas and dispatch, and the allow-list of fields an update may set |
-| `types.ts` | YNAB API types |
-| `ynab-client.ts` | `YnabClient`: the YNAB HTTP client, with a 30 second timeout and one retry on a 429. The web app and the worker use this class too |

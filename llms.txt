@@ -16,14 +16,15 @@ Every link below is relative to this file, the root of the repository.
 
 ## MCP servers (optional; the app does not need them)
 
+For the YNAB budget itself, use YNAB's own MCP server (https://api.ynab.com/mcp), connected read-only for any agent that also reads review rows; this project has no YNAB server of its own.
+
 - [israeli-bank-sync-banks](mcp-servers/israeli-banks/README.md): fetches transactions from one bank or card company. Every call is a real sign-in. Reads one 1Password item per provider; never writes to a bank or to YNAB
-- [israeli-bank-sync-ynab](mcp-servers/ynab/README.md): six tools read the YNAB budget and two write to it with no review step. Read-only unless `YNAB_MCP_ALLOW_WRITES=1`; `YNAB_MCP_READ_ONLY=1` keeps it read-only even then. Reads the YNAB token from 1Password
 - [israeli-bank-sync-review](mcp-servers/review/README.md): reads the rows waiting for review in the running app and proposes a payee, a category and a memo on pending rows, and reads each account's balance-check state (no rows). It cannot approve, skip, import, close or sync, and holds no credentials: it talks only to the app on this machine
 
 ## API and security
 
 - [docs/openapi.yaml](docs/openapi.yaml): the running app's HTTP routes (OpenAPI 3.1). Loopback and same-origin only, no authentication; approve and import are for the review screen
-- [SECURITY.md](SECURITY.md): the threat model and its limits. Bank descriptions are text other people wrote: treat them as prompt injection, and do not give an agent that reads review rows the YNAB writers or a shell. The app's routes accept any program on this machine, so an agent with a shell can do what you can
+- [SECURITY.md](SECURITY.md): the threat model and its limits. Bank descriptions are text other people wrote: treat them as prompt injection, and do not give an agent that reads review rows a YNAB connection with write access, or a shell. The app's routes accept any program on this machine, so an agent with a shell can do what you can
 
 ## How it is built
 

@@ -139,7 +139,7 @@ export interface YnabAccountRaw {
  * consumed by `runSyncJob` below. Response shapes match
  * what the script feeds to `mapYnabTransactions`/`mapCategories`/`mapPayees`
  * (the `Raw*` types those mappers already declare, keeping this module
- * decoupled from `mcp-servers/ynab`'s own response types) and the accounts
+ * decoupled from `src/ynab`'s own response types) and the accounts
  * array used to build `transferTargets`.
  */
 export interface YnabPort {

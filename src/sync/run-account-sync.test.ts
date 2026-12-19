@@ -599,7 +599,7 @@ describe('runAccountSync', () => {
 
   // `classifyError` only read an attached `err.syncErrorType`, so a plain
   // `Error` thrown by a dependency this pipeline doesn't itself classify — chiefly the
-  // YNAB client (`mcp-servers/ynab/src/ynab-client.ts`), whose timeouts and 429s are
+  // YNAB client (`src/ynab/ynab-client.ts`), whose timeouts and 429s are
   // ordinary `Error`s with no `syncErrorType` — always landed as 'unknown'.
   describe('classifyError message fallback (no syncErrorType attached)', () => {
     it.each<[string, SyncErrorType, string]>([

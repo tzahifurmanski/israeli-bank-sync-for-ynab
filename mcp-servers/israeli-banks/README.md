@@ -29,7 +29,7 @@ Register it by copying the `israeli-banks` entry of [`.mcp.json.example`](../../
 | `ISRAELI_BANKS_SHOW_BROWSER`   | `false`   | `true` shows the browser window for every provider (needed to type an SMS code, for example Hapoalim's first login). |
 | `YNAB_SYNC_ONEZERO_CLIENT_PEM` | `<repo>/config/onezero-client.pem` | Path of OneZero's client certificate file. Read only by a OneZero fetch. |
 
-There is no switch that turns the fetch off: register the server only for an agent you mean to let sign in to your banks. The opt-in for writes belongs to the [YNAB server](../ynab/README.md), which is read-only by default.
+There is no switch that turns the fetch off: register the server only for an agent you mean to let sign in to your banks. It never writes to YNAB; for the budget, an agent uses YNAB's own MCP server ([docs/agents.md](../../docs/agents.md#the-two-servers-and-ynabs-own)).
 
 ## Tools
 

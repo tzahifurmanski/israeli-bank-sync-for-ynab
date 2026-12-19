@@ -79,6 +79,14 @@ Dashboard**.
 - Close-the-loop: the dashboard re-fetches `/api/dashboard` on mount (server truth). It never
   mutates account state on the client.
 
+Before any page, two gates in the root layout. `CredentialsGate` holds the app until the
+credentials note is loaded. Inside it, `YnabAcknowledgementGate` shows YNAB's third-party
+notice (the text YNAB's terms ask every program using its API to show once and have
+acknowledged) until the person clicks "I understand", once per notice: `GET`/`POST
+/api/acknowledgement`, recorded in `data/ynab-acknowledgement.json`. The server holds the same
+rule without the screen: `getYnabToken()` and `startSyncJob()` answer 428 before it. Demo mode
+renders neither the notice nor the check (DECISIONS #158).
+
 ## Error screens
 
 Three screens render `components/error-screen.tsx`:

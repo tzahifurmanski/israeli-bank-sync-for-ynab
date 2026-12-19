@@ -8,6 +8,7 @@ import { Toaster } from '@/components/ui/sonner';
 import { AppFooter } from '@/components/app-footer';
 import { CredentialsGate } from '@/components/credentials-gate';
 import { DemoBanner } from '@/components/demo-banner';
+import { YnabAcknowledgementGate } from '@/components/ynab-acknowledgement-gate';
 import './fonts.css';
 import './globals.css';
 
@@ -24,7 +25,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="bg-background text-text-primary min-h-screen antialiased">
         {/* Demo mode only (DECISIONS #129): above the gate, so it shows on every page. */}
         <DemoBanner />
-        <CredentialsGate>{children}</CredentialsGate>
+        <CredentialsGate>
+          {/* YNAB's third-party notice, once (DECISIONS #158): inside the credentials gate so it
+              shows after 1Password is unlocked, and reads the demo flag that gate provides. */}
+          <YnabAcknowledgementGate>{children}</YnabAcknowledgementGate>
+        </CredentialsGate>
         <AppFooter />
         <Toaster />
       </body>

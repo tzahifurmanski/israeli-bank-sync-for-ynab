@@ -157,6 +157,7 @@ import {
   pinOneZeroClientPemPath,
 } from '@sync/onezero-client-pem';
 import { prepareOneZeroClientCert } from './onezero-client-cert';
+import { requireYnabAcknowledged } from './ynab-acknowledgement';
 
 interface JobEntry {
   state: JobState;
@@ -817,6 +818,9 @@ export async function startSyncJob(
    */
   opts: { months?: number | undefined; kind?: 'sync' | 'check' } = {}
 ): Promise<{ jobId: string }> {
+  // Before anything else (DECISIONS #158): a refusal here is a 428 the route shows as is; past
+  // this point a missing acknowledgement would surface as an `auth` job error from getYnabToken.
+  requireYnabAcknowledged();
   pruneJobs();
   const running = findRunningJob();
   if (running) throw new SyncAlreadyRunningError(running.state.jobId, running.state.kind ?? 'sync');

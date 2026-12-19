@@ -36,3 +36,23 @@ export const BANKS_NON_AFFILIATION =
 /** The licence and the warranty, in one line. */
 export const LICENCE_NOTICE =
   'Free software under the AGPL-3.0-only licence, provided as is, with no warranty.';
+
+/**
+ * YNAB's Terms of Service, the page that asks for the notice below ("Third-Party Applications").
+ */
+export const YNAB_TERMS_URL = 'https://www.ynab.com/terms';
+
+/**
+ * The notice YNAB's Terms of Service ask every program that uses YNAB's API to show at least
+ * once, and to have the user acknowledge before it works ("Third-Party Applications",
+ * https://www.ynab.com/terms, last modified April 9, 2026; DECISIONS #158). Word for word as
+ * YNAB wrote it, the missing word after "channels," included: it is their text, not ours to
+ * correct. `src/ci/product-name.test.ts` pins it. Changing it changes its hash, so the app asks
+ * again (`web/src/lib/ynab-acknowledgement.ts`).
+ */
+export const YNAB_THIRD_PARTY_ACKNOWLEDGEMENT =
+  'Such OAuth Apps are not officially supported by YNAB in any way. Use of these OAuth Apps could introduce problems with YNAB, through its official support channels, will not be able to troubleshoot or fix. Please use at your own risk!';
+
+/** One line above the notice, saying why the app shows it. */
+export const YNAB_ACKNOWLEDGEMENT_CONTEXT =
+  "YNAB's terms ask every program that uses its API to show this message once, and to have you acknowledge it.";

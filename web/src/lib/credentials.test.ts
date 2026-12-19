@@ -15,6 +15,7 @@ import {
 const mocks = vi.hoisted(() => ({
   loadCredentialBundle: vi.fn(),
   writeNote: vi.fn(),
+  requireYnabAcknowledged: vi.fn(),
 }));
 
 vi.mock('@credentials/credential-store', async (importOriginal) => ({
@@ -24,8 +25,14 @@ vi.mock('@credentials/credential-store', async (importOriginal) => ({
 vi.mock('@credentials/op-note', () => ({
   writeNote: mocks.writeNote,
 }));
+// YNAB's third-party notice (DECISIONS #158) reads a file under the project root; its own test
+// covers that. Here it is acknowledged unless a test says otherwise.
+vi.mock('./ynab-acknowledgement', () => ({
+  requireYnabAcknowledged: mocks.requireYnabAcknowledged,
+}));
 
 import { redact, clearRegisteredSecretValues } from '@sync/redact';
+import { ApiError } from './api-errors';
 import {
   loadCredentials,
   getCredentialStatus,
@@ -55,6 +62,7 @@ beforeEach(() => {
   __resetCredentialStateForTests();
   mocks.loadCredentialBundle.mockReset();
   mocks.writeNote.mockReset();
+  mocks.requireYnabAcknowledged.mockReset();
 });
 
 afterEach(() => {
@@ -371,6 +379,29 @@ describe('demo mode (YNAB_SYNC_DEMO, DECISIONS #129)', () => {
     expect(mocks.loadCredentialBundle).toHaveBeenCalledTimes(1);
     expect(getYnabToken()).toBe('SENTINEL_YNAB_TOKEN');
     expect(getCredentialStatus().demo).toBeUndefined();
+  });
+});
+
+describe("getYnabToken and YNAB's third-party notice (DECISIONS #158)", () => {
+  it('refuses with the 428 until the notice is acknowledged, after the credentials check', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    await loadCredentials();
+    mocks.requireYnabAcknowledged.mockImplementation(() => {
+      throw new ApiError(428, "Acknowledge the notice about YNAB's terms first");
+    });
+
+    expect(() => getYnabToken()).toThrow(ApiError);
+    expect(mocks.requireYnabAcknowledged).toHaveBeenCalledTimes(1);
+    // The other accessors do not reach YNAB and are not held by it.
+    expect(() => getBankCredentialsMap()).not.toThrow();
+  });
+
+  it('reports credentials not loaded first: the notice is never asked before 1Password', () => {
+    mocks.requireYnabAcknowledged.mockImplementation(() => {
+      throw new ApiError(428, 'not acknowledged');
+    });
+    expect(() => getYnabToken()).toThrow(CredentialsNotLoadedError);
+    expect(mocks.requireYnabAcknowledged).not.toHaveBeenCalled();
   });
 });
 

@@ -514,6 +514,18 @@ export async function fetchWindowVia(
   parent: SpanHandle = NO_SPAN,
   retry = false
 ): Promise<ProviderTransaction[]> {
+  return (await fetchWindowDetailVia(scraper, input, start, end, parent, retry)).rows;
+}
+
+/** `fetchWindowVia`, with the picked card's balance beside its rows (a check job reads both). */
+async function fetchWindowDetailVia(
+  scraper: ScraperPort,
+  input: AccountSyncInput,
+  start: string,
+  end: string,
+  parent: SpanHandle,
+  retry: boolean
+): Promise<ScrapedWindow> {
   if (!canSignIn(input.provider)) {
     // The mapping names a provider the schema accepts but the app cannot sign in to.
     throw makeSyncError(
@@ -546,10 +558,10 @@ export async function fetchWindowVia(
       marks.onProgress
     );
     if (result.loginCheck) loginAttrs = loginCheckAttrs(result.loginCheck);
-    const txs = scrapedRows(input, result);
+    const window = scrapedWindow(input, result);
     outcome = 'ok';
-    rows = txs.length;
-    return txs;
+    rows = window.rows.length;
+    return window;
   } finally {
     for (const phase of scraperPhaseSpans(startedAt, span.now(), marks.marks(), interactive)) {
       span.add(
@@ -581,8 +593,18 @@ function signInFailureOf(err: unknown): RetryableSignInFailure | undefined {
   return undefined;
 }
 
-/** A scrape's result as the account's rows; a failure throws, classified. */
-function scrapedRows(input: AccountSyncInput, result: ScraperFetchResult): ProviderTransaction[] {
+/**
+ * One fetch window as the picked card's rows and, when the scraper gave them, its balance and
+ * the balance's date. The balance is the library's own and never read from a row.
+ */
+export interface ScrapedWindow {
+  rows: ProviderTransaction[];
+  balance?: number;
+  balanceDate?: string;
+}
+
+/** A scrape's result as the account's window; a failure throws, classified. */
+function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): ScrapedWindow {
   if (!result.success) {
     const failure = describeScraperError(
       input.provider,
@@ -601,12 +623,12 @@ function scrapedRows(input: AccountSyncInput, result: ScraperFetchResult): Provi
   // Never guessed (DECISIONS #33): the mapping in config/accounts.json needs a fix.
   if ('error' in picked) throw makeSyncError('config', picked.error);
   const account = picked.account;
-  if (!account) return [];
+  if (!account) return { rows: [] };
   // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
   // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
   // (unlike the script, which nothing type-checks under this setting) rejects an explicit
   // `memo: undefined` against `normalizeProviderTransaction`'s equally-optional param type.
-  return account.txns.map((t) =>
+  const rows = account.txns.map((t) =>
     normalizeProviderTransaction({
       date: t.date,
       chargedAmount: t.chargedAmount,
@@ -618,6 +640,11 @@ function scrapedRows(input: AccountSyncInput, result: ScraperFetchResult): Provi
       ...(t.category !== undefined ? { category: t.category } : {}),
     })
   );
+  return {
+    rows,
+    ...(account.balance !== undefined ? { balance: account.balance } : {}),
+    ...(account.balanceDate !== undefined ? { balanceDate: account.balanceDate } : {}),
+  };
 }
 
 /**
@@ -640,13 +667,13 @@ async function fetchWindowWithRetry(
     staggerMs: number;
   },
   deps: Pick<SyncJobDeps, 'sleep' | 'isCancelled' | 'logDiag'>
-): Promise<ProviderTransaction[]> {
+): Promise<ScrapedWindow> {
   const login = loginNameOf(input);
-  const attempt = async (retry: boolean): Promise<ProviderTransaction[]> => {
+  const attempt = async (retry: boolean): Promise<ScrapedWindow> => {
     try {
-      const txs = await fetchWindowVia(job.scraper, input, start, end, job.span, retry);
+      const window = await fetchWindowDetailVia(job.scraper, input, start, end, job.span, retry);
       if (login !== undefined) job.loginOutcomes.set(login, 'ok');
-      return txs;
+      return window;
     } catch (err) {
       if (login !== undefined) job.loginOutcomes.set(login, 'error');
       throw err;
@@ -949,6 +976,108 @@ async function runJobBody(
   // ---- every bank at once: one lane per bank, its accounts one after another ----
   const now = deps.now(); // one clock for the whole run
   const runAccount = deps.runAccount ?? runAccountSync;
+  await runInLanes(
+    spec,
+    deps,
+    emit,
+    job,
+    async (acct, ctx) => {
+      const accountDeps: AccountSyncDeps = {
+        fetchWindow: async (input, start, end) => (await ctx.fetchWindow(input, start, end)).rows,
+        ...(ctx.betweenWindows ? { betweenWindows: ctx.betweenWindows } : {}),
+        getYnabTransactions: async (input, sinceDate) =>
+          mapYnabTransactions(
+            (
+              await deps.ynab.getTransactions(spec.budgetId, {
+                accountId: input.ynabAccountId,
+                sinceDate,
+              })
+            ).transactions
+          ),
+        payeeCategoryMap,
+        categories,
+        existingPayees,
+        payeeAliases,
+        categoryRules,
+        splitShapes,
+        decisions,
+        writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
+        // Diagnostic only → the injected sink (stderr in the real worker), so it
+        // never corrupts the NDJSON event stream on stdout.
+        logWindow: (line) => deps.logDiag(line),
+        // Provider-rules classifier: classify against the merged config, then
+        // resolve transfer-target names → ids. An unresolvable target degrades to
+        // a regular review row (never guessed) and is reported via `logDiag`.
+        classifyRows: (provider, rows) =>
+          resolveDirectives(
+            classifyProviderRows(provider, rows, providerRules),
+            transferTargets,
+            (name) =>
+              deps.logDiag(
+                redact(
+                  `provider-rules: transfer target "${name}" not found in budget — leaving row for manual review`
+                )
+              )
+          ),
+        now,
+        span: ctx.accountSpan,
+      };
+      await runAccount(acct, accountDeps, ctx.accountEmit);
+    },
+    {
+      loginOutcomes,
+      // A config fix: the rule's target name in config/provider-rules.json (DECISIONS #122).
+      // Never marks the bank seen — a target-failed account never talks to the bank, so it
+      // must not trigger the next account's stagger sleep either (pinned: sleepCalls === []).
+      preflight: (acct) => {
+        const targetFailure = failureByProvider.get(acct.provider);
+        if (targetFailure === undefined) return false;
+        emit({
+          v: 1,
+          accountId: acct.ynabAccountId,
+          type: 'account-error',
+          errorType: 'config',
+          message: targetFailure,
+        });
+        return true;
+      },
+    }
+  );
+
+  emit({ v: 1, accountId: '', type: 'all-done' });
+}
+
+/** What `runInLanes` hands one account: its fetch, its pauses, its span and its events. */
+export interface LaneContext {
+  /** One window of this account: reuses its login's sign-in when the job already made one. */
+  fetchWindow(input: AccountSyncInput, start: string, end: string): Promise<ScrapedWindow>;
+  /** Pause before a further window of this account; absent when it shares its login's sign-ins. */
+  betweenWindows?: () => Promise<void>;
+  accountSpan: SpanHandle;
+  /** Emits an account's event; a terminal one closes the span and carries its duration. */
+  accountEmit: (e: SyncEvent) => void;
+}
+
+/**
+ * Every bank at once: one lane per bank, its accounts one after another, with the same-bank
+ * pause, the shared sign-ins, the cancel checks and each account's span. What an account does
+ * with its fetches is `perAccount`; a sync job and a check job both run through here, so the
+ * lane rules (DECISIONS #99, #102, #103) are one piece of code. `preflight` runs first for each
+ * account and returns true when it already ended that account (an error emitted, no sign-in).
+ * Throws after every lane has ended when a lane broke; the caller emits `all-done` after it.
+ */
+async function runInLanes(
+  spec: JobSpec,
+  deps: SyncJobDeps,
+  emit: (e: SyncEvent) => void,
+  job: SpanHandle,
+  perAccount: (acct: AccountSyncInput, ctx: LaneContext) => Promise<void>,
+  opts: {
+    loginOutcomes: Map<string, SpanOutcome>;
+    preflight?: (acct: AccountSyncInput) => boolean;
+  }
+): Promise<void> {
+  const { loginOutcomes } = opts;
   const signIns = sharedSignIns();
   const seenLogins = new Set<string>();
   // "Seen" rather than "previous": staggering must key off whether THIS bank has already run
@@ -966,26 +1095,13 @@ async function runJobBody(
   };
 
   /** One account, inside its bank's lane. Returns false when a cancel stops the lane. */
-  const syncInLane = async (acct: AccountSyncInput): Promise<boolean> => {
+  const runInLane = async (acct: AccountSyncInput): Promise<boolean> => {
     if (deps.isCancelled()) {
       stopForCancel(acct.ynabAccountId);
       return false;
     }
     const bank = bankOf(acct.provider);
-    const targetFailure = failureByProvider.get(acct.provider);
-    if (targetFailure !== undefined) {
-      // A config fix: the rule's target name in config/provider-rules.json (DECISIONS #122).
-      emit({
-        v: 1,
-        accountId: acct.ynabAccountId,
-        type: 'account-error',
-        errorType: 'config',
-        message: targetFailure,
-      });
-      // Never marks the bank seen — a target-failed account never talks to the bank,
-      // so it must not trigger the next account's stagger sleep either (pinned: sleepCalls === []).
-      return true;
-    }
+    if (opts.preflight?.(acct)) return true;
     // A later account on a login the job already signed in to reuses those sign-ins: no pause.
     const loginKey = loginKeyOf(acct.provider, acct.itemName);
     const sharesSignIn = loginKey !== undefined && seenLogins.has(loginKey);
@@ -1030,7 +1146,7 @@ async function runJobBody(
       if (deps.isCancelled()) throw new Error('Cancelled before this account finished');
     };
 
-    const accountDeps: AccountSyncDeps = {
+    const ctx: LaneContext = {
       fetchWindow: async (input, start, end) => {
         const shared = signIns.resultFor(input, start, end);
         if (shared) {
@@ -1038,7 +1154,7 @@ async function runJobBody(
             `[sync] ${input.provider}/${input.ynabAccountId}: reusing the "${loginNameOf(input)}" ` +
               `sign-in for ${start}..${end}`
           );
-          return scrapedRows(input, await shared);
+          return scrapedWindow(input, await shared);
         }
         // Every account on a login has the same windows, so a later one signs in only for a
         // window the first never reached, and pauses first like any repeat sign-in.
@@ -1057,46 +1173,12 @@ async function runJobBody(
         );
       },
       ...(sharesSignIn ? {} : { betweenWindows: pauseBeforeSignIn }),
-      getYnabTransactions: async (input, sinceDate) =>
-        mapYnabTransactions(
-          (
-            await deps.ynab.getTransactions(spec.budgetId, {
-              accountId: input.ynabAccountId,
-              sinceDate,
-            })
-          ).transactions
-        ),
-      payeeCategoryMap,
-      categories,
-      existingPayees,
-      payeeAliases,
-      categoryRules,
-      splitShapes,
-      decisions,
-      writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
-      // Diagnostic only → the injected sink (stderr in the real worker), so it
-      // never corrupts the NDJSON event stream on stdout.
-      logWindow: (line) => deps.logDiag(line),
-      // Provider-rules classifier: classify against the merged config, then
-      // resolve transfer-target names → ids. An unresolvable target degrades to
-      // a regular review row (never guessed) and is reported via `logDiag`.
-      classifyRows: (provider, rows) =>
-        resolveDirectives(
-          classifyProviderRows(provider, rows, providerRules),
-          transferTargets,
-          (name) =>
-            deps.logDiag(
-              redact(
-                `provider-rules: transfer target "${name}" not found in budget — leaving row for manual review`
-              )
-            )
-        ),
-      now,
-      span: accountSpan,
+      accountSpan,
+      accountEmit,
     };
 
     try {
-      await runAccount(acct, accountDeps, accountEmit);
+      await perAccount(acct, ctx);
     } catch (err) {
       // Last-resort net: `runAccountSync` isolates its OWN body (per-account failure
       // isolation lives there — see its module header), so this only fires on a bug in the
@@ -1129,7 +1211,7 @@ async function runJobBody(
   }
   const runLane = async (accounts: AccountSyncInput[]): Promise<void> => {
     for (const acct of accounts) {
-      if (!(await syncInLane(acct))) return;
+      if (!(await runInLane(acct))) return;
     }
   };
   // Every lane runs to its end even when another breaks, so one bank's bug never strands a
@@ -1138,6 +1220,4 @@ async function runJobBody(
   const settled = await Promise.allSettled([...lanes.values()].map(runLane));
   const broken = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
   if (broken) throw broken.reason;
-
-  emit({ v: 1, accountId: '', type: 'all-done' });
 }

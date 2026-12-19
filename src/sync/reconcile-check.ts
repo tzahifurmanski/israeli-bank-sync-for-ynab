@@ -123,15 +123,44 @@ function ynabCheckRow(ynab: YnabTransaction, payee: string): CheckRow {
 /** How far ahead of now a check's time may be before it is no longer trusted (clock drift). */
 const CHECK_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
-export type ReconcileState = 'notChecked' | 'stale' | 'noBalance' | 'matches' | 'mismatch';
+export type ReconcileState =
+  'notChecked' | 'stale' | 'noBalance' | 'matches' | 'mismatch' | 'reconciled';
 
-/** One account's state: the stored check against YNAB's cleared balance read now. */
+/**
+ * What a reconcile commit leaves behind (`data/reconcile/reconciled/<id>.json`, DECISIONS #156):
+ * when it ran and the cleared balance it reconciled. It lives here, not in the I/O module, so
+ * client bundles never import `node:`.
+ */
+export interface ReconcileRecord {
+  schemaVersion: 1;
+  ynabAccountId: string;
+  /** ISO instant. */
+  reconciledAt: string;
+  clearedBalanceMilli: number;
+}
+
+/**
+ * One account's state: the stored check against YNAB's cleared balance read now. A record whose
+ * balance still equals the live one, and that is not older than the check, says `reconciled`
+ * (the check itself may be stale or absent by then); a newer check or a moved balance falls back
+ * to the check's own state.
+ */
 export function reconcileState(input: {
   check: ReconcileCheck | null;
+  record: ReconcileRecord | null;
   liveClearedMilli: number;
   now: number;
 }): { state: ReconcileState; differenceMilli: number | null } {
-  const { check } = input;
+  const { check, record } = input;
+  if (record !== null && input.liveClearedMilli === record.clearedBalanceMilli) {
+    const reconciledAt = Date.parse(record.reconciledAt);
+    if (!Number.isNaN(reconciledAt)) {
+      const checkedAt = check === null ? Number.NEGATIVE_INFINITY : Date.parse(check.checkedAt);
+      if (check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt) {
+        return { state: 'reconciled', differenceMilli: 0 };
+      }
+    }
+  }
   if (check === null) return { state: 'notChecked', differenceMilli: null };
   const checkedAt = Date.parse(check.checkedAt);
   // An unreadable time, or one well in the future (a clock set wrong), is not a fresh check.
@@ -189,5 +218,17 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     isRowList(c['pendingAtSource']) &&
     isRowList(c['completedAtSourceUnclearedInYnab']) &&
     isNumber(c['transfersNotChecked'])
+  );
+}
+
+/** True for a record this version wrote; any other shape or schema version is refused. */
+export function isReconcileRecord(value: unknown): value is ReconcileRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const r = value as Record<string, unknown>;
+  return (
+    r['schemaVersion'] === 1 &&
+    isString(r['ynabAccountId']) &&
+    isString(r['reconciledAt']) &&
+    isNumber(r['clearedBalanceMilli'])
   );
 }

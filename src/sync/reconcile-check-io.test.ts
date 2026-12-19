@@ -5,10 +5,18 @@ import {
   checkWindowStart,
   clampToOneWindow,
   readReconcileCheck,
+  readReconcileRecord,
   writeReconcileCheck,
+  writeReconcileRecord,
+  isSafeAccountId,
   CHECKS_DIR,
+  RECONCILED_DIR,
 } from './reconcile-check-io.js';
-import { RECONCILE_CHECK_SCHEMA_VERSION, type ReconcileCheck } from './reconcile-check.js';
+import {
+  RECONCILE_CHECK_SCHEMA_VERSION,
+  type ReconcileCheck,
+  type ReconcileRecord,
+} from './reconcile-check.js';
 
 const base = { jobStart: '2025-06-01', today: '2026-05-31' };
 
@@ -157,5 +165,49 @@ describe('clampToOneWindow', () => {
       })
     ).toBe('2026-06-01');
     expect(clampToOneWindow('2026-06-01', 1, july1)).toBe('2026-06-02');
+  });
+});
+
+describe('reconcile record files', () => {
+  const record: ReconcileRecord = {
+    schemaVersion: 1,
+    ynabAccountId: 'acct-1',
+    reconciledAt: '2026-12-12T10:00:00.000Z',
+    clearedBalanceMilli: -5_000,
+  };
+  let dir: string;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'reconciled-'));
+  });
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('keeps its files under data/reconcile/reconciled', () => {
+    expect(RECONCILED_DIR).toEqual(['data', 'reconcile', 'reconciled']);
+  });
+
+  it('reads back what it wrote', async () => {
+    await writeReconcileRecord(record, path.join(dir, 'nested'));
+    expect(await readReconcileRecord(path.join(dir, 'nested'), 'acct-1')).toEqual(record);
+  });
+
+  it('gives null for a missing file, another schema or text that is not JSON', async () => {
+    expect(await readReconcileRecord(dir, 'nope')).toBeNull();
+    await fs.writeFile(path.join(dir, 'a.json'), JSON.stringify({ ...record, schemaVersion: 2 }));
+    expect(await readReconcileRecord(dir, 'a')).toBeNull();
+    await fs.writeFile(path.join(dir, 'b.json'), '{nope');
+    expect(await readReconcileRecord(dir, 'b')).toBeNull();
+  });
+
+  it('refuses an account id that would leave the directory', async () => {
+    await expect(writeReconcileRecord({ ...record, ynabAccountId: '../x' }, dir)).rejects.toThrow();
+    expect(await readReconcileRecord(dir, '../x')).toBeNull();
+  });
+
+  it('exposes the id rule as a predicate', () => {
+    expect(isSafeAccountId('abc-123_x')).toBe(true);
+    expect(isSafeAccountId('../x')).toBe(false);
+    expect(isSafeAccountId('')).toBe(false);
   });
 });

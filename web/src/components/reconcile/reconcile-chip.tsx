@@ -8,6 +8,7 @@ export interface ReconcileChipData {
   ynabAccountId: string;
   state: ReconcileState;
   differenceMilli: number | null;
+  reconciledAt?: string | null;
 }
 
 type Tone = 'pos' | 'warn' | 'neutral';
@@ -18,12 +19,26 @@ const TONE: Record<Tone, string> = {
   neutral: 'bg-surface-raised text-text-secondary',
 };
 
+const RECONCILED_DAY = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'Asia/Jerusalem',
+});
+
 /** The chip's words and colour for one state. The one place the copy lives. */
 export function reconcileChipFor(
   state: ReconcileState,
-  differenceMilli: number | null
+  differenceMilli: number | null,
+  reconciledAt?: string | null
 ): { text: string; tone: Tone } {
   switch (state) {
+    case 'reconciled': {
+      const at = reconciledAt ? Date.parse(reconciledAt) : Number.NaN;
+      return {
+        text: Number.isNaN(at) ? 'Reconciled' : `Reconciled ${RECONCILED_DAY.format(at)}`,
+        tone: 'pos',
+      };
+    }
     case 'matches':
       return { text: 'Matches', tone: 'pos' };
     case 'mismatch':
@@ -44,16 +59,18 @@ export function reconcileChipFor(
 export function ReconcileChip({
   state,
   differenceMilli,
+  reconciledAt,
   href,
   accountName,
 }: {
   state: ReconcileState;
   differenceMilli: number | null;
+  reconciledAt?: string | null;
   href?: string;
   /** Names the account in a link's accessible name, so a screen reader can tell the chips apart. */
   accountName?: string;
 }) {
-  const { text, tone } = reconcileChipFor(state, differenceMilli);
+  const { text, tone } = reconcileChipFor(state, differenceMilli, reconciledAt);
   const className = cn(
     'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold',
     TONE[tone],

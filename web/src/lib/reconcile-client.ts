@@ -17,6 +17,7 @@ const STATES: ReadonlySet<string> = new Set([
   'noBalance',
   'stale',
   'notChecked',
+  'reconciled',
 ]);
 const BASES: ReadonlySet<string> = new Set(['bankBalance', 'nextCharge', 'creditUsed', 'cardList']);
 const LISTS = [
@@ -64,6 +65,9 @@ function isView(v: unknown): v is ReconcileAccountView {
     STATES.has(v.state) &&
     (v.differenceMilli === null || typeof v.differenceMilli === 'number') &&
     typeof v.liveClearedMilli === 'number' &&
+    (v.reconciledAt === undefined ||
+      v.reconciledAt === null ||
+      typeof v.reconciledAt === 'string') &&
     (v.check === null || isCheck(v.check))
   );
 }

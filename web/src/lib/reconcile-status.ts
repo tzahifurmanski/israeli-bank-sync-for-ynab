@@ -21,6 +21,8 @@ export interface ReconcileAccountView {
   /** YNAB's cleared balance for the account, read now. */
   liveClearedMilli: number;
   lastReconciledAt: string | null;
+  /** When the app's own reconcile ran; the view carries it from the record (set in a later step). */
+  reconciledAt?: string | null;
   /** The full stored check for the account's page; the MCP tool trims it. */
   check: ReconcileCheck | null;
 }
@@ -69,6 +71,8 @@ export async function buildReconcileView(
     const check = await deps.readCheck(mapping.ynabAccountId);
     const { state, differenceMilli } = reconcileState({
       check,
+      // Task 4 wires the real record.
+      record: null,
       liveClearedMilli: ynab.cleared_balance,
       now,
     });

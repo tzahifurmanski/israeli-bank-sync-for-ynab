@@ -24,6 +24,7 @@ import {
   RECONCILE_PATCH_CHUNK,
   chunk,
   planClearedChange,
+  clearedIdsRefusal,
   planReconcile,
   type ReconcileTxn,
 } from '@sync/reconcile-commit';
@@ -283,6 +284,8 @@ export async function changeCleared(
     const check = await requireFreshCheck(d, ynabAccountId, body.checkedAt, {
       waitingSession: false,
     });
+    const sizeRefusal = clearedIdsRefusal(body.transactionIds);
+    if (sizeRefusal) throw refuse(sizeRefusal);
     const live = (await d.client.getTransactions(d.budgetId, { accountId: ynabAccountId }))
       .transactions;
     const plan = planClearedChange({

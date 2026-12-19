@@ -442,6 +442,15 @@ describe('Dashboard: Reconcile all matching', () => {
     expect(screen.queryByRole('button', { name: /Reconcile all matching/ })).toBeNull();
   });
 
+  it('includes a matching account whose only listed row is ₪0', () => {
+    renderAll([
+      item('a', 'Visa 7101', 'matches', -5_000, {
+        atSourceNotInYnab: [{ date: '2026-05-10', amountMilli: 0, payee: 'Cafe Alex' }],
+      }),
+    ]);
+    expect(screen.getByRole('button', { name: 'Reconcile all matching (1)' })).toBeInTheDocument();
+  });
+
   it('opens a dialog naming each account and amount in dir="ltr", and how many were left out', () => {
     renderAll([
       item('a', 'Visa 7101', 'matches', -5_000),

@@ -737,6 +737,26 @@ describe('changeCleared', () => {
     );
   });
 
+  it('refuses an empty or oversized request before any YNAB read', async () => {
+    let reads = 0;
+    getTransactionsImpl = (budgetId, options) => {
+      reads += 1;
+      return fake.getTransactions(budgetId, options);
+    };
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: [] }), deps),
+      'empty',
+      ROW_CHANGED
+    );
+    const many = Array.from({ length: MAX_CLEARED_IDS + 1 }, (_, i) => `m${i}`);
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: many }), deps),
+      'tooMany',
+      ROW_CHANGED
+    );
+    expect(reads).toBe(0);
+  });
+
   it('a 200 that leaves a row unchanged is a 502 with changed and remaining', async () => {
     fake.ignoreClearedUpdatesFor([itemAt(ids, 0)]);
 

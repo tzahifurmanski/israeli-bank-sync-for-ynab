@@ -171,9 +171,9 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   await expect(confirm.getByRole('heading', { name: `Reconcile ${OFF_CARD}?` })).toBeVisible();
   await confirm.getByRole('button', { name: 'Reconcile', exact: true }).click();
   await expect(page.getByText(/^Reconciled \d+ rows?\.$/)).toBeVisible();
-  await expect(page.getByText(/^Reconciled \d{1,2} [A-Z][a-z]{2}$/)).toBeVisible();
+  await expect(page.getByText(/^Reconciled \d{1,2} [A-Z][a-z]{2,3}$/)).toBeVisible();
 
   // ── The dashboard chip reads Reconciled <d MMM> ──
   await page.goto('/');
-  await expect(chipOf(page, /Reconciled \d{1,2} [A-Z][a-z]{2}$/)).toBeVisible();
+  await expect(chipOf(page, /Reconciled \d{1,2} [A-Z][a-z]{2,3}$/)).toBeVisible();
 });

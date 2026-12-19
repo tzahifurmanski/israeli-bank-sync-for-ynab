@@ -103,7 +103,7 @@ function RowList({
   title: string;
   rows: readonly CheckRow[];
   note?: ReactNode;
-  action?: RowAction;
+  action?: RowAction | undefined;
   /** The rows changed during this visit, by YNAB id. */
   changed?: ReadonlyMap<string, ClearedTarget>;
   busy?: boolean;
@@ -235,6 +235,8 @@ export function ReconcileAccount({
       onChanged?.();
     } else {
       setError(result.error);
+      // A 502 means the change may have landed in part: show it.
+      if (result.status === 502) onChanged?.();
     }
   };
 
@@ -255,9 +257,12 @@ export function ReconcileAccount({
       onChanged?.();
     } else {
       setError(result.error);
+      // A 502 means the change may have landed in part: show it.
+      if (result.status === 502) onChanged?.();
     }
   };
 
+  const rowActionsOn = account.state !== 'reconciled';
   const providerKey = toProviderKey(account.provider);
   // A left-out row of ₪0 does not keep the balance from matching, so it earns no note.
   const labelled =
@@ -388,7 +393,7 @@ export function ReconcileAccount({
           <RowList
             title="Cleared in YNAB, not at the bank"
             rows={check.clearedInYnabNotAtSource}
-            action={MARK_UNCLEARED}
+            action={rowActionsOn ? MARK_UNCLEARED : undefined}
             changed={changed}
             busy={busy}
             onAct={(id, target) => void changeRow(id, target)}
@@ -396,7 +401,7 @@ export function ReconcileAccount({
           <RowList
             title="Pending at the bank, cleared in YNAB"
             rows={check.pendingAtSource}
-            action={MARK_UNCLEARED}
+            action={rowActionsOn ? MARK_UNCLEARED : undefined}
             changed={changed}
             busy={busy}
             onAct={(id, target) => void changeRow(id, target)}
@@ -404,7 +409,7 @@ export function ReconcileAccount({
           <RowList
             title="Done at the bank, uncleared in YNAB"
             rows={check.completedAtSourceUnclearedInYnab}
-            action={MARK_CLEARED}
+            action={rowActionsOn ? MARK_CLEARED : undefined}
             changed={changed}
             busy={busy}
             onAct={(id, target) => void changeRow(id, target)}

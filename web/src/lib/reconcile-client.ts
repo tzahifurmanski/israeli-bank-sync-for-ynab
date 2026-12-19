@@ -96,13 +96,16 @@ export async function loadReconcile(): Promise<ReconcileLoad> {
 
 const UNREACHABLE = 'Could not reach the app.';
 
-async function post(url: string, body: unknown): Promise<{ ok: boolean; body: unknown }> {
+async function post(
+  url: string,
+  body: unknown
+): Promise<{ ok: boolean; status: number; body: unknown }> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return { ok: res.ok, body: await res.json().catch(() => null) };
+  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
 }
 
 /** The route's own `error` text, or the fixed one when it sent none. */
@@ -120,7 +123,7 @@ export async function postReconcile(
   accountId: string,
   expectedClearedBalance: number,
   checkedAt: string
-): Promise<{ ok: true; reconciled: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; reconciled: number } | { ok: false; error: string; status: number }> {
   try {
     const r = await post(`/api/reconcile/${encodeURIComponent(accountId)}`, {
       expectedClearedBalance,
@@ -128,9 +131,9 @@ export async function postReconcile(
     });
     return r.ok
       ? { ok: true, reconciled: fixedCount(r.body, 'reconciled') }
-      : { ok: false, error: errorText(r.body) };
+      : { ok: false, error: errorText(r.body), status: r.status };
   } catch {
-    return { ok: false, error: UNREACHABLE };
+    return { ok: false, error: UNREACHABLE, status: 0 };
   }
 }
 
@@ -140,7 +143,7 @@ export async function postClearedChange(
   transactionIds: string[],
   cleared: 'uncleared' | 'cleared',
   checkedAt: string
-): Promise<{ ok: true; changed: number } | { ok: false; error: string }> {
+): Promise<{ ok: true; changed: number } | { ok: false; error: string; status: number }> {
   try {
     const r = await post(`/api/reconcile/${encodeURIComponent(accountId)}/cleared`, {
       transactionIds,
@@ -149,19 +152,21 @@ export async function postClearedChange(
     });
     return r.ok
       ? { ok: true, changed: fixedCount(r.body, 'changed') }
-      : { ok: false, error: errorText(r.body) };
+      : { ok: false, error: errorText(r.body), status: r.status };
   } catch {
-    return { ok: false, error: UNREACHABLE };
+    return { ok: false, error: UNREACHABLE, status: 0 };
   }
 }
 
 /**
  * How many listed rows still differ from the bank: the bank-only, YNAB-only and pending lists,
- * less the YNAB rows this visit already changed. Rows with no `ynabId` cannot be changed here.
+ * less the YNAB rows this visit already changed. Rows with no `ynabId` cannot be changed here. A ₪0 row cannot keep the balance from
+ * matching, so it is never counted.
  */
 export function differingRows(check: ReconcileCheck, changedIds: ReadonlySet<string>): number {
   const left = (rows: ReconcileCheck['atSourceNotInYnab']) =>
-    rows.filter((r) => r.ynabId === undefined || !changedIds.has(r.ynabId)).length;
+    rows.filter((r) => r.amountMilli !== 0 && (r.ynabId === undefined || !changedIds.has(r.ynabId)))
+      .length;
   return (
     left(check.atSourceNotInYnab) +
     left(check.clearedInYnabNotAtSource) +

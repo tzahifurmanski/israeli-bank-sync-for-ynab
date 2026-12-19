@@ -457,4 +457,65 @@ describe('Reconcile actions', () => {
     expect(screen.getByRole('button', { name: 'Mark uncleared' })).toBeInTheDocument();
     expect(screen.queryByText('Marked uncleared')).toBeNull();
   });
+
+  it('refetches after a 502 from a row action and still shows the error', async () => {
+    const fn = stubRoutes(
+      () => [withRows({ clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')] })],
+      () => ({ status: 502, body: { error: 'Some rows changed. Check the balance again.' } })
+    );
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Some rows changed.');
+    await waitFor(() =>
+      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Some rows changed.');
+  });
+
+  it('refetches after a 502 from Reconcile, and not after a 409', async () => {
+    for (const [status, refetches] of [
+      [502, true],
+      [409, false],
+    ] as const) {
+      const fn = stubRoutes(
+        () => [view(MATCH)],
+        () => ({ status, body: { error: 'Refused.' } })
+      );
+      render(<ReconcilePage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Reconcile' }));
+      fireEvent.click(
+        within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent('Refused.');
+      await new Promise((r) => setTimeout(r, 20));
+      const gets = fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length;
+      expect(gets > 1).toBe(refetches);
+      cleanup();
+    }
+  });
+
+  it('shows no row actions when the account is reconciled', () => {
+    render(
+      <ReconcileAccount
+        account={withRows({
+          clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')],
+          completedAtSourceUnclearedInYnab: [yrow('t3', 'Store 7103')],
+        })}
+      />
+    );
+    expect(screen.getAllByRole('button', { name: /Mark (un)?cleared/ })).toHaveLength(2);
+    cleanup();
+    render(
+      <ReconcileAccount
+        account={{
+          ...withRows({
+            clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')],
+            completedAtSourceUnclearedInYnab: [yrow('t3', 'Store 7103')],
+          }),
+          state: 'reconciled',
+        }}
+      />
+    );
+    expect(screen.queryByRole('button', { name: /Mark (un)?cleared/ })).toBeNull();
+  });
 });

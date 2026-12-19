@@ -55,6 +55,13 @@ export function planReconcile(input: {
 
 export type ClearedRefusal = 'empty' | 'tooMany' | 'notInCheck' | 'notInExpectedState';
 
+/** The refusals that need no read of YNAB: no ids, or more than the cap (counted before de-duplicating). */
+export function clearedIdsRefusal(ids: readonly string[]): 'empty' | 'tooMany' | null {
+  if (new Set(ids).size === 0) return 'empty';
+  if (ids.length > MAX_CLEARED_IDS) return 'tooMany';
+  return null;
+}
+
 /**
  * Which ids may change `cleared`: to `uncleared` only a row the check listed as cleared in YNAB
  * but not at the source, or pending at the source, and still `cleared` now; to `cleared` only a
@@ -67,9 +74,9 @@ export function planClearedChange(input: {
   target: 'uncleared' | 'cleared';
   live: readonly ReconcileTxn[];
 }): { kind: 'ok'; ids: string[] } | { kind: 'refused'; reason: ClearedRefusal } {
+  const sizeRefusal = clearedIdsRefusal(input.ids);
+  if (sizeRefusal) return { kind: 'refused', reason: sizeRefusal };
   const ids = [...new Set(input.ids)];
-  if (ids.length === 0) return { kind: 'refused', reason: 'empty' };
-  if (input.ids.length > MAX_CLEARED_IDS) return { kind: 'refused', reason: 'tooMany' };
 
   const lists =
     input.target === 'uncleared'
@@ -94,6 +101,8 @@ export function planClearedChange(input: {
 
 /** Consecutive pieces of at most `size` items. */
 export function chunk<T>(items: readonly T[], size: number): T[][] {
+  if (!Number.isInteger(size) || size < 1)
+    throw new RangeError('chunk size must be an integer ≥ 1');
   const parts: T[][] = [];
   for (let i = 0; i < items.length; i += size) parts.push(items.slice(i, i + size));
   return parts;

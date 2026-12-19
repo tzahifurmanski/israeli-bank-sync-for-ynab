@@ -142,6 +142,12 @@ describe('chunk', () => {
     expect(itemAt(parts, 2)).toEqual([5]);
   });
 
+  it('throws a RangeError for a size below 1 instead of looping forever', () => {
+    expect(() => chunk([1, 2], 0)).toThrow(RangeError);
+    expect(() => chunk([1, 2], -1)).toThrow(RangeError);
+    expect(() => chunk([1, 2], 1.5)).toThrow(RangeError);
+  });
+
   it('gives no chunks for no items', () => {
     expect(chunk([], 200)).toEqual([]);
   });

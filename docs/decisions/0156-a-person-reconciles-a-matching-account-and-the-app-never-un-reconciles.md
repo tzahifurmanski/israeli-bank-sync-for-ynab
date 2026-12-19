@@ -29,7 +29,9 @@
 **Consequences.**
 - Known limit: the two YNAB reads (the account, then its transactions) are not one moment. Requiring both the account's `cleared_balance` and the transaction sum to equal the expected balance covers a change between them.
 - Known limit: the cleared route can un-clear a row that someone reconciles in YNAB between its read and its PATCH. The window is milliseconds, and the row stays in YNAB, where it can be cleared again.
+- Known limit: if the record write fails after a verified PATCH, the person sees an error although the rows are reconciled; a re-click recovers (it reconciles 0 rows and writes the record again).
+- Known limit: Agents can read reconcile state (`review_reconcile_status`) but cannot commit or change a row's cleared status. A YNAB writer outside this app can set or clear `reconciled` with no balance gate: this repository's YNAB MCP `ynab_update_transaction` when writes are switched on (its `cleared` values include `reconciled`), or YNAB's official MCP server. "Never un-reconciles" holds for this app only.
 - A new check on a reconciled account shows "Matches" again, and committing it reconciles 0 rows. This is harmless.
 - `readReconcileRecord` rejects a file that names another account. The review server's `review_reconcile_status` reports `reconciled` and `reconciledAt`.
 - The end-to-end specs stub every `POST /api/reconcile/**` (only `demo.spec.ts` reconciles for real, against the stand-in) ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)), and the review MCP server never names these routes: it still has four tools and cannot commit.
-- The YNAB MCP writer `ynab_reconcile_account` is not part of this change.
+- A YNAB MCP writer for reconciling (`ynab_reconcile_account`) is not built: this repository's YNAB MCP server is being retired.

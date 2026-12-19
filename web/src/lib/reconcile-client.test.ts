@@ -69,6 +69,19 @@ describe('differingRows', () => {
   });
 });
 
+describe('differingRows: ₪0 rows', () => {
+  it('does not count a ₪0 row in any list, and still counts a non-zero one', () => {
+    const check = reconcileCheck({
+      atSourceNotInYnab: [row(undefined, 0), row('x', 0)],
+      clearedInYnabNotAtSource: [row('a', 0)],
+      pendingAtSource: [row('b', 0)],
+    });
+    expect(differingRows(check, new Set())).toBe(0);
+    const mixed = reconcileCheck({ atSourceNotInYnab: [row(undefined, 0), row(undefined, -300)] });
+    expect(differingRows(mixed, new Set())).toBe(1);
+  });
+});
+
 describe('postReconcile and postClearedChange', () => {
   afterEach(() => vi.unstubAllGlobals());
   const stub = (status: number, body: unknown) => {
@@ -106,7 +119,11 @@ describe('postReconcile and postClearedChange', () => {
 
   it("returns the route's error text, or 'Could not reach the app.'", async () => {
     stub(409, { error: 'This check is old.' });
-    expect(await postReconcile('a', 1, 'T')).toEqual({ ok: false, error: 'This check is old.' });
+    expect(await postReconcile('a', 1, 'T')).toEqual({
+      ok: false,
+      error: 'This check is old.',
+      status: 409,
+    });
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -116,6 +133,7 @@ describe('postReconcile and postClearedChange', () => {
     expect(await postClearedChange('a', ['x'], 'cleared', 'T')).toEqual({
       ok: false,
       error: 'Could not reach the app.',
+      status: 0,
     });
   });
 });

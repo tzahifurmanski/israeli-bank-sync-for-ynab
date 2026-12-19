@@ -9,6 +9,8 @@ import {
   PRODUCT_TAGLINE,
   REPOSITORY_URL,
   YNAB_NON_AFFILIATION,
+  YNAB_TERMS_URL,
+  YNAB_THIRD_PARTY_ACKNOWLEDGEMENT,
 } from '../sync/product.js';
 import { PRODUCT_NAME as REVIEW_SERVER_PRODUCT_NAME } from '../../mcp-servers/review/src/product.js';
 
@@ -141,6 +143,21 @@ describe('the notice the app shows on every page', () => {
     expect(LICENCE_NOTICE).toContain('AGPL-3.0-only');
     expect(LICENCE_NOTICE).toContain('no warranty');
     expect(BANKS_NON_AFFILIATION).toMatch(/not affiliated/i);
+  });
+
+  it("holds YNAB's third-party notice word for word, as its Terms of Service give it (DECISIONS #158)", () => {
+    // Copied from https://www.ynab.com/terms, "Third-Party Applications" (last modified April 9,
+    // 2026). A change here is a change to YNAB's text: read their page again, never paraphrase.
+    expect(YNAB_THIRD_PARTY_ACKNOWLEDGEMENT).toBe(
+      'Such OAuth Apps are not officially supported by YNAB in any way. ' +
+        'Use of these OAuth Apps could introduce problems with YNAB, through its official ' +
+        'support channels, will not be able to troubleshoot or fix. Please use at your own risk!'
+    );
+    expect(YNAB_TERMS_URL).toBe('https://www.ynab.com/terms');
+  });
+
+  it('shows the third-party notice in a gate inside the root layout', () => {
+    expect(read('web/src/app/layout.tsx')).toContain('<YnabAcknowledgementGate>');
   });
 
   it('is rendered by the root layout and by the global error screen', () => {

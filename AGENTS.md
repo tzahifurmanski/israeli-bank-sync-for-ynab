@@ -236,6 +236,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Error screens show fixed text and Next's `digest`, never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
+- `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).
 - `getBudgetId()` is the one reader of `YNAB_BUDGET_ID`; never write the literal `'last-used'` elsewhere in `web/src` (`budget-id-coverage.test.ts`).
 - Fonts are committed `.woff2` files; never `next/font/google` (`self-hosted-fonts.test.ts`, DECISIONS #88). Each Arial fallback face carries its family's `unicode-range`, so Heebo draws Hebrew (DECISIONS #91).
 

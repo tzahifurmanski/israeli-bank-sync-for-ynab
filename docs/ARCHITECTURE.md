@@ -680,6 +680,8 @@ has both. [68][d68]
 | GET | `/api/credentials/status` | Credential status and item names, never a value; the build it runs | nothing |
 | POST | `/api/credentials/reload` | Reads the credentials note again | memory |
 | POST | `/api/credentials/persist` | Retries a failed write to the note | 1Password |
+| GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
+| POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |

@@ -56,6 +56,8 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   // ── Dashboard ──
   await page.goto('/');
   await expectBanner(page);
+  // The demo never talks to YNAB's API, so it never shows YNAB's notice (DECISIONS #158).
+  await expect(page.getByTestId('ynab-acknowledgement-gate')).toHaveCount(0);
   await expect(page.getByText('Demo household (invented data)')).toBeVisible();
   await expect(page.getByText('Checking (OZ)')).toBeVisible();
   await expect(page.getByText('Max - 7104 (Sam)')).toBeVisible();

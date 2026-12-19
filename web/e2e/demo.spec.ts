@@ -37,10 +37,13 @@ async function checkBalances(page: Page): Promise<void> {
   await expect(page).toHaveURL(/\/$/);
 }
 
+/** Escapes every RegExp metacharacter, backslash included, so `text` matches literally. */
+const escapeRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
 /** The account's chip on the dashboard: a link named "<account>: <chip text>". */
 const chipOf = (page: Page, text: RegExp) =>
   page.getByRole('link', {
-    name: new RegExp(`^${OFF_CARD.replace(/[()]/g, '\\$&')}: ${text.source}`),
+    name: new RegExp(`^${escapeRegExp(OFF_CARD)}: ${text.source}`),
   });
 
 const row = (page: Page, text: string) => page.locator('tr[data-row-id]').filter({ hasText: text });

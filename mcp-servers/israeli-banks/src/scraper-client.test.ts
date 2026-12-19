@@ -751,6 +751,27 @@ describe('ScraperClient', () => {
     });
   });
 
+  describe('fetchCardBalances', () => {
+    it('passes fetchCardBalances to the library only when configured', async () => {
+      mockScrape.mockResolvedValue({ success: true, accounts: [] });
+      const creds = { Isracard: { id: 'u', card6Digits: '1', password: 'p' } };
+
+      client = new ScraperClient({ credentials: creds, fetchCardBalances: true });
+      await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(mockCreateScraper).toHaveBeenLastCalledWith(
+        expect.objectContaining({ fetchCardBalances: true })
+      );
+
+      mockCreateScraper.mockClear();
+      client = new ScraperClient({ credentials: creds });
+      await client.fetchTransactions('isracard', new Date('2024-01-01'));
+      expect(mockCreateScraper).toHaveBeenCalledTimes(1);
+      expect(mockCreateScraper).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ fetchCardBalances: true })
+      );
+    });
+  });
+
   describe('resolveCredentialItemName', () => {
     it('returns the custom item name when provided', () => {
       expect(resolveCredentialItemName('hapoalim', 'MyCustomItem')).toBe('MyCustomItem');

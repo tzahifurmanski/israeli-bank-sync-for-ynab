@@ -376,6 +376,28 @@ function makeFactory(): {
 }
 
 describe('makeScraperSelector', () => {
+  it('a check sets fetchCardBalances on the headless and the interactive scraper', () => {
+    const { factory, calls } = makeFactory();
+    const selector = makeScraperSelector(factory, {}, false, { fetchCardBalances: true });
+
+    selector('max');
+    selector('isracard');
+
+    expect(calls).toHaveLength(2);
+    expect(calls.map((c) => c.fetchCardBalances)).toEqual([true, true]);
+  });
+
+  it('a sync never sets fetchCardBalances', () => {
+    for (const opts of [undefined, { fetchCardBalances: false }]) {
+      const { factory, calls } = makeFactory();
+      const selector = makeScraperSelector(factory, {}, false, opts);
+      selector('max');
+      selector('isracard');
+      expect(calls).toHaveLength(2);
+      expect(calls.some((c) => c.fetchCardBalances === true)).toBe(false);
+    }
+  });
+
   it('a headless provider returns the default scraper, factory called once total', () => {
     const { factory, calls, scrapers } = makeFactory();
     const selector = makeScraperSelector(factory, {}, false);
@@ -400,6 +422,7 @@ describe('makeScraperSelector', () => {
       showBrowser: true,
       timeout: 600000,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
   });
 
@@ -415,6 +438,7 @@ describe('makeScraperSelector', () => {
       showBrowser: true,
       timeout: 600000,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
     expect(selector('hapoalim')).toBe(result); // one visible-browser client for every interactive provider
     expect(calls).toHaveLength(2);
@@ -452,6 +476,7 @@ describe('makeScraperSelector', () => {
       credentials: {},
       showBrowser: true,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
   });
 
@@ -464,6 +489,7 @@ describe('makeScraperSelector', () => {
       credentials: {},
       showBrowser: false,
       args: ['--remote-debugging-pipe'],
+      fetchCardBalances: false,
     });
   });
   // Puppeteer starts Chromium in a process group of its own. Over a pipe (fds 3/4) Chromium

@@ -391,6 +391,8 @@ export interface ScraperFactoryConfig {
   timeout?: number;
   /** Always `WORKER_BROWSER_ARGS`: required, so no worker scraper can launch without it. */
   args: readonly string[];
+  /** True only for a balance check: the scraper may read the Isracard/Amex card-list balance. */
+  fetchCardBalances?: boolean;
 }
 
 /**
@@ -413,9 +415,17 @@ export interface ScraperFactoryConfig {
 export function makeScraperSelector(
   makeScraper: (cfg: ScraperFactoryConfig) => ScraperPort,
   banks: Record<string, Record<string, string>>,
-  showBrowser: boolean
+  showBrowser: boolean,
+  opts?: { fetchCardBalances?: boolean }
 ): (provider: string) => ScraperPort {
-  const scraper = makeScraper({ credentials: banks, showBrowser, args: WORKER_BROWSER_ARGS });
+  // Only a balance check asks for the card-list balance; a sync never does.
+  const fetchCardBalances = opts?.fetchCardBalances === true;
+  const scraper = makeScraper({
+    credentials: banks,
+    showBrowser,
+    args: WORKER_BROWSER_ARGS,
+    fetchCardBalances,
+  });
   let interactiveScraper: ScraperPort | null = null;
   return (provider: string): ScraperPort => {
     if (!INTERACTIVE_PROVIDERS.has(provider)) return scraper;
@@ -424,6 +434,7 @@ export function makeScraperSelector(
       showBrowser: true,
       timeout: INTERACTIVE_TIMEOUT_MS,
       args: WORKER_BROWSER_ARGS,
+      fetchCardBalances,
     });
     return interactiveScraper;
   };

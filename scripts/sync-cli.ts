@@ -150,7 +150,9 @@ async function main(): Promise<void> {
       accessToken: spec.credentials.ynabAccessToken,
       ...(baseUrl !== undefined ? { baseUrl } : {}),
     }),
-    scraperFor: makeScraperSelector(makeScraper, spec.credentials.banks, spec.showBrowser),
+    scraperFor: makeScraperSelector(makeScraper, spec.credentials.banks, spec.showBrowser, {
+      fetchCardBalances: spec.kind === 'check',
+    }),
     loadProviderRules,
     loadCategoryRules,
     loadAliasStore,

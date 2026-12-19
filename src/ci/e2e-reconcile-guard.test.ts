@@ -61,11 +61,24 @@ describe('every e2e spec that opens a page arms the reconcile stubs', () => {
     expect(reconcileGuardProblem(name, source)).toBeNull();
   });
 
-  it('the shared realsync setup arms blockRealSync, which stubs both reconcile routes', () => {
+  it('the shared realsync setup arms blockRealSync, which stubs every reconcile route', () => {
     const fixtures = fs.readFileSync(path.join(E2E_DIR, 'realsync-fixtures.ts'), 'utf8');
     expect(fixtures).toMatch(/seedRealSyncAccounts[\s\S]*?await blockRealSync\(page\)/);
     const block = fs.readFileSync(path.join(E2E_DIR, 'block-real-sync.ts'), 'utf8');
     expect(block).toContain('/\\/api\\/reconcile\\/check(\\?|$)/');
     expect(block).toContain('/\\/api\\/reconcile(\\?|$)/');
+  });
+
+  it('stubs every POST under /api/reconcile/ with a 503, registered before the check stub', () => {
+    const block = fs.readFileSync(path.join(E2E_DIR, 'block-real-sync.ts'), 'utf8');
+    const writes = block.indexOf("'**/api/reconcile/**'");
+    const check = block.indexOf('/\\/api\\/reconcile\\/check(\\?|$)/');
+    expect(writes).toBeGreaterThan(-1);
+    // Playwright runs the route registered last first: the check stub must come after.
+    expect(check).toBeGreaterThan(writes);
+    const stub = block.slice(writes, check);
+    expect(stub).toContain("method() !== 'POST'");
+    expect(stub).toContain('route.fallback()');
+    expect(stub).toContain('status: 503');
   });
 });

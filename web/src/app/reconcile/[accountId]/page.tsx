@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ReconcileAccount } from '@/components/reconcile/reconcile-account';
@@ -14,7 +14,8 @@ type Loaded =
 
 /**
  * /reconcile/<accountId>: one account's balance check. Loaded client-side from
- * `GET /api/reconcile`, the way the dashboard loads its own data. A broken `config/accounts.json`
+ * `GET /api/reconcile`, the way the dashboard loads its own data; Reconcile and the row actions
+ * post to the two reconcile routes and read it again. A broken `config/accounts.json`
  * answers 409 with its message, which is shown in place of the account.
  */
 export default function ReconcilePage() {
@@ -37,6 +38,14 @@ export default function ReconcilePage() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // After a change the view is read again in place: the account stays mounted, so the rows it
+  // changed during this visit are kept. A failed refetch leaves the screen as it was.
+  const refetch = useCallback(() => {
+    void loadReconcile().then((result) => {
+      if (result.ok) setLoaded({ kind: 'ready', accounts: result.accounts });
+    });
   }, []);
 
   if (loaded.kind === 'loading') {
@@ -77,5 +86,5 @@ export default function ReconcilePage() {
       </div>
     );
   }
-  return <ReconcileAccount account={account} />;
+  return <ReconcileAccount account={account} onChanged={refetch} />;
 }

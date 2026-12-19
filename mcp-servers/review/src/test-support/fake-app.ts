@@ -166,6 +166,7 @@ export function reconcileAccount(overrides: Partial<ReconcileAccount> = {}): Rec
     differenceMilli: 0,
     liveClearedMilli: -250_000,
     lastReconciledAt: null,
+    reconciledAt: null,
     check: {
       checkedAt: '2026-06-01T09:30:00.000Z',
       providerBalanceMilli: -250_000,

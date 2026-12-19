@@ -602,9 +602,28 @@ sync, reads each account's provider balance and a short window of rows, and comp
 the same account in YNAB (`src/sync/reconcile-check.ts`, exact match tiers only). It writes one
 result file per account and nothing else: no session, and nothing to YNAB. `GET /api/reconcile`
 turns the files and YNAB's cleared balance now into a state per account: matches, mismatch,
-no balance, stale (older than an hour) or not checked. The gate is exact, in milliunits, with no
-adjustment row. An account whose review still has pending rows is refused before any sign-in.
-Marking rows reconciled is not part of it. [155][d155]
+no balance, stale (older than an hour), not checked, or reconciled. The gate is exact, in
+milliunits, with no adjustment row. An account whose review still has pending rows is refused
+before any sign-in. [155][d155]
+
+### Reconciling an account
+
+A matching account is reconciled by a person's click. `POST /api/reconcile/[accountId]`
+(`web/src/lib/reconcile-commit.ts`, the rules in `src/sync/reconcile-commit.ts`) runs under one
+lock per account. It refuses, in a fixed order and before anything is sent, a running job, a
+waiting review session, a missing, changed or stale check, a missing or different balance and
+a YNAB balance that moved since the check. It then reads the account once and requires four
+numbers to be equal: the check's provider balance, the balance the page showed, YNAB's cleared
+balance and the sum of the `cleared` and `reconciled` rows. The write is a bulk
+`PATCH /transactions` of `{ id, cleared: 'reconciled' }` only, in chunks of 200, and each answer
+is verified: every sent id must come back `reconciled`. A chunk that is not confirmed, or that
+failed, stops the run and the account is read back; only a read-back that finds every row
+reconciled turns it into a success, and otherwise the answer is a 502 with the counts. A success
+writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconcile` say
+`reconciled` while it is newer than the check and YNAB's balance has not moved.
+`POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
+`cleared`, for at most 200 ids from the stored check. The app never changes a `reconciled` row
+and has no un-reconcile. [157][d157]
 
 ## 7. State models
 
@@ -674,6 +693,8 @@ has both. [68][d68]
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
 | GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance | nothing |
 | POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
+| POST | `/api/reconcile/[accountId]` | Marks the account's cleared YNAB rows reconciled, when its check is fresh and the balances agree | YNAB, reconcile record |
+| POST | `/api/reconcile/[accountId]/cleared` | Marks listed rows uncleared or cleared so the balance can match | YNAB |
 | POST | `/api/onezero/otp/request` | Asks OneZero to phone a code through | OneZero, memory |
 | POST | `/api/onezero/otp/verify` | Checks the code and stores the new token | OneZero, 1Password |
 | GET | `/api/ynab/accounts` | YNAB accounts, for the transfer picker | nothing |
@@ -737,6 +758,7 @@ is ignored by git.
 | `data/sessions/` | One file per account per sync: the rows to review, the suggestions, and a copy of the categories and payees at sync time | The worker creates; the server updates, and removes old finished ones | Server, worker | Sync again. Edits not yet imported are gone |
 | `data/sync-decisions.json` | The ledger: reconciliations and ignores | Server | Server, worker | Reconciled rows are offered once more. **Ignored rows all come back**. Restore from `data/backups/` |
 | `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window and the row differences) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
+| `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
 | `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
 | `config/accounts.json` | Which YNAB account maps to which provider and card | The user, by hand | Server | No account can be synced |
@@ -1059,6 +1081,7 @@ account.
 [d130]: decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md
 [d131]: decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md
 [d155]: decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md
+[d157]: decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md
 [d132]: decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md
 [d133]: decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md
 [d134]: decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md

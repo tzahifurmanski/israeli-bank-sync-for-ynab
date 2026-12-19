@@ -221,6 +221,8 @@ export interface ReconcileView {
   /** YNAB's cleared balance, read when the app answered. */
   liveClearedMilli: number;
   checkedAt: string | null;
+  /** When the app's own Reconcile ran (state `reconciled`); null when it never did. */
+  reconciledAt: string | null;
 }
 
 export function reconcileView(account: ReconcileAccount): ReconcileView {
@@ -232,5 +234,6 @@ export function reconcileView(account: ReconcileAccount): ReconcileView {
     providerBalanceMilli: account.check?.providerBalanceMilli ?? null,
     liveClearedMilli: account.liveClearedMilli,
     checkedAt: account.check?.checkedAt ?? null,
+    reconciledAt: account.reconciledAt,
   };
 }

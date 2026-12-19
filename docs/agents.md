@@ -334,8 +334,10 @@ Error: proposals[0] has a field review_propose does not take (reviewStatus). It 
 ```
 
 `review_reconcile_status` (no input) reads each account's balance check from the app: the state,
-the difference, the provider's balance and YNAB's cleared balance, never a row. A person starts a
-check in the app; the tool cannot.
+the difference, the provider's balance, YNAB's cleared balance and, once a person has reconciled
+the account, when, never a row. A person starts a check and a reconcile in the app; the tool
+cannot. An agent can read reconcile state but cannot reconcile an account or change a row's
+cleared status: only a person clicking Reconcile in the app commits.
 
 ### 5. A person reviews
 

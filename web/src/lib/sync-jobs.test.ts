@@ -62,6 +62,7 @@ import {
   killRunningJobs,
   pruneJobs,
   SyncAlreadyRunningError,
+  runningJobKind,
   JOB_TTL_MS,
   MAX_STAGGER_MS,
   __resetJobsForTests,
@@ -2948,6 +2949,22 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     expect(spec).not.toHaveProperty('kind');
     expect(spec).not.toHaveProperty('checksDir');
     expect(mocks.listSessions).not.toHaveBeenCalled();
+  });
+
+  it('runningJobKind names the running job, a check or a sync, and null when none runs', async () => {
+    expect(runningJobKind()).toBeNull();
+    seed([MAPPING_HAPOALIM]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+
+    await startSyncJob(['acct-1'], { kind: 'check' });
+    expect(runningJobKind()).toBe('check');
+
+    __resetJobsForTests();
+    expect(runningJobKind()).toBeNull();
+    seed([MAPPING_HAPOALIM]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+    await startSyncJob(['acct-1']);
+    expect(runningJobKind()).toBe('sync');
   });
 
   it('a check refuses an account with a waiting session before any spawn', async () => {

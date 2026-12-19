@@ -12,6 +12,8 @@
  *   GET  /v1/budgets/{b}/transactions/{id}            one transaction; 404 once deleted
  *   POST /v1/budgets/{b}/transactions                 create; a reserved import id comes back in
  *                                                     `duplicate_import_ids` and is not created
+ *   PATCH /v1/budgets/{b}/transactions                set several rows' `cleared` status (the
+ *                                                     reconcile step, decision 0157); all or none
  *   PUT  /v1/budgets/{b}/transactions/{id}            update; never changes an import id, and a
  *                                                     split's date and amount stay as they were
  *
@@ -23,7 +25,7 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { SaveTransaction } from '../ynab/types.js';
+import type { ClearedPatch, SaveTransaction } from '../ynab/types.js';
 import { YMD_RE } from '../sync/calendar.js';
 import type { YnabModel } from './ynab-model.js';
 
@@ -164,6 +166,13 @@ async function route(
         return tx ? [tx] : [];
       });
       return ok({ ...result, transactions }, 201);
+    }
+    if (method === 'PATCH') {
+      const body = (await readBody(req)) as { transactions?: unknown } | null;
+      if (!body || !Array.isArray(body.transactions)) {
+        throw new HttpError(400, 'transactions must be an array');
+      }
+      return ok(await model.updateTransactions(budget, body.transactions as ClearedPatch[]));
     }
     throw new HttpError(405, 'Method not allowed');
   }

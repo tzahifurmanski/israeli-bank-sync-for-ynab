@@ -101,6 +101,8 @@ export interface ReconcileAccount {
   differenceMilli: number | null;
   liveClearedMilli: number;
   lastReconciledAt: string | null;
+  /** When the app's own Reconcile last ran on the account; null when it never did. */
+  reconciledAt: string | null;
   check: {
     checkedAt: string;
     providerBalanceMilli: number | null;

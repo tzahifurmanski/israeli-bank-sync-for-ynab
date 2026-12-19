@@ -9,12 +9,20 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { addDaysYmd, israelYmd } from './calendar.js';
-import { isReconcileCheck, type ReconcileCheck } from './reconcile-check.js';
+import {
+  isReconcileCheck,
+  isReconcileRecord,
+  type ReconcileCheck,
+  type ReconcileRecord,
+} from './reconcile-check.js';
 import { syncLookbackStart } from './sync-windows.js';
 import { writeJsonAtomic } from './write-json-atomic.js';
 
 /** Where the results live, relative to the project root. */
 export const CHECKS_DIR = ['data', 'reconcile', 'checks'] as const;
+
+/** Where the reconcile records live, relative to the project root (DECISIONS #157). */
+export const RECONCILED_DIR = ['data', 'reconcile', 'reconciled'] as const;
 
 /** Days before the newest reconciliation the window starts, so the rows around it are seen. */
 const WINDOW_BACK_DAYS = 7;
@@ -24,10 +32,18 @@ const WINDOW_MIN_DAYS = 30;
 /** A YNAB account id is a UUID; anything that could leave the directory is refused. */
 const SAFE_ID = /^[\w-]+$/;
 
-function checkFile(checksDir: string, ynabAccountId: string): string {
-  if (!SAFE_ID.test(ynabAccountId)) throw new Error('invalid account id for a check file');
-  return path.join(checksDir, `${ynabAccountId}.json`);
+/** True for an id safe to use as a file name (the module's own rule). */
+export function isSafeAccountId(id: string): boolean {
+  return SAFE_ID.test(id);
 }
+
+function accountFile(dir: string, ynabAccountId: string, what: string): string {
+  if (!SAFE_ID.test(ynabAccountId)) throw new Error(`invalid account id for ${what}`);
+  return path.join(dir, `${ynabAccountId}.json`);
+}
+
+const checkFile = (dir: string, id: string): string => accountFile(dir, id, 'a check file');
+const recordFile = (dir: string, id: string): string => accountFile(dir, id, 'a reconcile record');
 
 /** Replaces the account's stored check (atomically). */
 export async function writeReconcileCheck(check: ReconcileCheck, checksDir: string): Promise<void> {
@@ -49,6 +65,32 @@ export async function readReconcileCheck(
   try {
     const parsed: unknown = JSON.parse(text);
     return isReconcileCheck(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Replaces the account's reconcile record (atomically). */
+export async function writeReconcileRecord(record: ReconcileRecord, dir: string): Promise<void> {
+  await writeJsonAtomic(recordFile(dir, record.ynabAccountId), record);
+}
+
+/** The account's reconcile record; null when there is none, it is not one this version wrote, or it names another account. */
+export async function readReconcileRecord(
+  dir: string,
+  ynabAccountId: string
+): Promise<ReconcileRecord | null> {
+  if (!SAFE_ID.test(ynabAccountId)) return null;
+  let text: string;
+  try {
+    text = await readFile(recordFile(dir, ynabAccountId), 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    // A file that names another account (copied or renamed by hand) is not this account's record.
+    return isReconcileRecord(parsed) && parsed.ynabAccountId === ynabAccountId ? parsed : null;
   } catch {
     return null;
   }

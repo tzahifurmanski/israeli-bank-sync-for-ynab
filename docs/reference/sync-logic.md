@@ -802,7 +802,9 @@ YNAB.
   disables the card list). A provider with none is `noBalance`.
 - **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now:
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
-  `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file.
+  `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file, and `reconciled` while the app's
+  reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
+  and still equals the live balance (DECISIONS #157).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
   Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
@@ -813,6 +815,21 @@ YNAB.
   ceiling), so a login signs in once. A login's accounts share the earliest start.
 - **Refused.** An account whose `BALANCE_BASIS` is `cardList` is refused as `config` before any
   credential, token or spawn; the dashboard sends none.
+- **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
+  (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
+  `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or
+  `sumMismatch`), each a 409 before any write. The gate is the check's balance, the request's
+  balance, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled`
+  rows, all equal (`planReconcile`). The write is `PATCH /transactions` of `{ id, cleared }` only,
+  `RECONCILE_PATCH_CHUNK` (200) rows at a time; every sent id must be in the answer with the
+  target value, or the account is read back (an unknown outcome, DECISIONS #128): all rows done
+  is a success, else a 502 with `{ reconciled, remaining }` and no record. The first unverified
+  chunk (an id missing or different, or a thrown error) stops the run: no later chunk is sent, and
+  a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is `isCheckFresh` in
+  `src/sync/reconcile-check.ts` (60 minutes plus the clock-skew bound), used by the status view
+  and both routes; `readReconcileRecord` rejects a file naming another account. The cleared route
+  (which refuses a running job but not a waiting session; `planClearedChange`) accepts at most `MAX_CLEARED_IDS` (200) ids the stored check lists and
+  that are still in the expected state; a `reconciled`, deleted or unlisted row refuses all.
 - **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both
   folders.
 

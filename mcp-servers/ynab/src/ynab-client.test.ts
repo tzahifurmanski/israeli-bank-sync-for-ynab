@@ -325,6 +325,37 @@ describe('YnabClient', () => {
     });
   });
 
+  describe('updateTransactions (bulk cleared PATCH)', () => {
+    it('PATCHes the collection with a { transactions } body', async () => {
+      mockFetch.mockResolvedValueOnce(
+        jsonResponse({ data: { transaction_ids: ['t1'], duplicate_import_ids: [] } })
+      );
+
+      const result = await client.updateTransactions('b1', [{ id: 't1', cleared: 'reconciled' }]);
+
+      expect(result.transaction_ids).toEqual(['t1']);
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://api.ynab.com/v1/budgets/b1/transactions',
+        expect.objectContaining({
+          method: 'PATCH',
+          body: JSON.stringify({ transactions: [{ id: 't1', cleared: 'reconciled' }] }),
+        })
+      );
+    });
+
+    it('rejects a 400 as a refusal, so nothing is assumed written', async () => {
+      mockFetch.mockResolvedValueOnce(textResponse('{"error":{"detail":"bad"}}', { status: 400 }));
+      const error = await client
+        .updateTransactions('b1', [{ id: 't1', cleared: 'reconciled' }])
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      expect(error).toBeInstanceOf(Error);
+      expect(isYnabRefusal(error)).toBe(true);
+    });
+  });
+
   describe('getCategories', () => {
     it('should fetch categories for a budget', async () => {
       const mockCategories: CategoryGroup[] = [

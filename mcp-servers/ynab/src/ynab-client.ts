@@ -13,6 +13,7 @@ import type {
   AccountsResponse,
   TransactionsResponse,
   CategoriesResponse,
+  ClearedPatch,
   SaveTransaction,
   SaveTransactionsResponse,
   SingleTransactionResponse,
@@ -208,7 +209,7 @@ export class YnabClient {
    * Make an authenticated request to the YNAB API.
    */
   private async request<T>(
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown
   ): Promise<T> {
@@ -380,6 +381,25 @@ export class YnabClient {
       'PUT',
       `/budgets/${seg(budgetId)}/transactions/${seg(transactionId)}`,
       { transaction }
+    );
+  }
+
+  /**
+   * Set the `cleared` status of several existing transactions in one request (`PATCH
+   * /budgets/{b}/transactions`, decision 0156). YNAB may silently leave a row unchanged (a split,
+   * a transfer side): the answer's `transactions` lists what changed, and callers verify it.
+   *
+   * @param budgetId - The budget ID
+   * @param transactions - Each row's id and its new cleared status
+   */
+  async updateTransactions(
+    budgetId: string,
+    transactions: readonly ClearedPatch[]
+  ): Promise<SaveTransactionsResponse> {
+    return this.request<SaveTransactionsResponse>(
+      'PATCH',
+      `/budgets/${seg(budgetId)}/transactions`,
+      { transactions }
     );
   }
 

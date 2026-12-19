@@ -45,10 +45,13 @@ export function ReconcileChip({
   state,
   differenceMilli,
   href,
+  accountName,
 }: {
   state: ReconcileState;
   differenceMilli: number | null;
   href?: string;
+  /** Names the account in a link's accessible name, so a screen reader can tell the chips apart. */
+  accountName?: string;
 }) {
   const { text, tone } = reconcileChipFor(state, differenceMilli);
   const className = cn(
@@ -57,7 +60,12 @@ export function ReconcileChip({
     href && 'transition hover:brightness-95'
   );
   return href ? (
-    <Link href={href} dir="ltr" className={className}>
+    <Link
+      href={href}
+      dir="ltr"
+      className={className}
+      {...(accountName ? { 'aria-label': `${accountName}: ${text}` } : {})}
+    >
       {text}
     </Link>
   ) : (

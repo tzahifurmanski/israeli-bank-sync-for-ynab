@@ -119,6 +119,20 @@ describe('ReconcileAccount', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('shows "—" for the difference when there is none to show', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          state: 'noBalance',
+          differenceMilli: null,
+          check: reconcileCheck({ providerBalanceMilli: null }),
+        })}
+      />
+    );
+    const difference = screen.getByText('Difference').parentElement as HTMLElement;
+    expect(within(difference).getByText('—')).toBeInTheDocument();
+  });
+
   it('says a check is needed when the account was never checked', () => {
     render(
       <ReconcileAccount
@@ -152,6 +166,12 @@ describe('Reconcile page', () => {
   it('shows a plain not-found state for an unknown account id', async () => {
     nav.accountId = 'nope';
     stubFetch(200, { accounts: [view()] });
+    render(<ReconcilePage />);
+    expect(await screen.findByText('Account not found')).toBeInTheDocument();
+  });
+
+  it('drops a view whose check has the wrong shape, so the account is not found', async () => {
+    stubFetch(200, { accounts: [view({ check: { checkedAt: 5 } as never })] });
     render(<ReconcilePage />);
     expect(await screen.findByText('Account not found')).toBeInTheDocument();
   });

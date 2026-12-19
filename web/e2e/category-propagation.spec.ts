@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { SESSIONS_DIR, sessionFile } from './e2e-root';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 /* Categorize one row of a repeated merchant + Approve → the other still-uncategorized rows
    for the same expense are filled in, stay pending, and can be undone from the toast. */

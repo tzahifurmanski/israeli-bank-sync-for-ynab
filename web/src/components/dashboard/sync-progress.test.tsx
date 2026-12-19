@@ -1351,6 +1351,38 @@ describe('SyncProgress — a balance check (kind: check)', () => {
     expect(screen.getByRole('button', { name: /cancel check/i })).toBeInTheDocument();
   });
 
+  it('uses check wording, not sync wording, for the hero and a row with no message', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item()]}
+        kind="check"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({ statuses: [{ ...NO_BANK }], overall: 100 });
+      itemAt(starts, 0).handlers.onDone();
+    });
+    expect(screen.getByText('Check failed', { selector: '[title]' })).toBeInTheDocument();
+    expect(screen.queryByText(/sync/i)).toBeNull();
+  });
+
+  it('says "Check complete" in the hero once a check finishes', () => {
+    render(
+      <SyncProgress
+        plan={[item()]}
+        kind="check"
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={doneRunner}
+      />
+    );
+    expect(screen.getAllByText('Check complete')).toHaveLength(2); // the hero label and the line
+  });
+
   it('links a finished row to its reconcile page, never to Review', () => {
     const onComplete = vi.fn();
     render(

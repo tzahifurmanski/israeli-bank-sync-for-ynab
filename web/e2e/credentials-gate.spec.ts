@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 /**
  * Hermetic-boot smoke test for YNAB_SYNC_FAKE_CREDENTIALS (see

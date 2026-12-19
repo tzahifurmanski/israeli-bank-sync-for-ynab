@@ -310,7 +310,12 @@ describe('Dashboard — balance checks', () => {
 
   it('links a chip to the account reconcile page', () => {
     renderChecked([view({ ynabAccountId: 'r' })]);
-    expect(screen.getByRole('link', { name: 'Matches' })).toHaveAttribute('href', '/reconcile/r');
+    // The link's name carries the account, so chips on a screen reader's link list differ.
+    expect(screen.getByRole('link', { name: 'Visa Review: Matches' })).toHaveAttribute(
+      'href',
+      '/reconcile/r'
+    );
+    expect(screen.getByText('Matches')).toBeInTheDocument();
   });
 
   it('shows no chip for an account the view does not carry', () => {

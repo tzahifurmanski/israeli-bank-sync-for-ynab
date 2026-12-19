@@ -4,21 +4,13 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ReconcileAccount } from '@/components/reconcile/reconcile-account';
+import { loadReconcile } from '@/lib/reconcile-client';
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
 
 type Loaded =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'ready'; accounts: ReconcileAccountView[] };
-
-/** The message in an error body (`{ error }`), or a fixed fallback; never anything else. */
-function messageOf(body: unknown, status: number): string {
-  if (typeof body === 'object' && body !== null && 'error' in body) {
-    const { error } = body;
-    if (typeof error === 'string' && error !== '') return error;
-  }
-  return `Failed to load balance checks (HTTP ${status})`;
-}
 
 /**
  * /reconcile/<accountId>: one account's balance check. Loaded client-side from
@@ -31,24 +23,17 @@ export default function ReconcilePage() {
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch('/api/reconcile');
-        const body: unknown = await res.json().catch(() => null);
-        if (cancelled) return;
-        if (!res.ok) {
-          setLoaded({ kind: 'error', message: messageOf(body, res.status) });
-          return;
-        }
-        const accounts =
-          typeof body === 'object' && body !== null && 'accounts' in body
-            ? (body as { accounts: ReconcileAccountView[] }).accounts
-            : [];
-        setLoaded({ kind: 'ready', accounts: Array.isArray(accounts) ? accounts : [] });
-      } catch {
-        if (!cancelled) setLoaded({ kind: 'error', message: 'Failed to load balance checks' });
-      }
-    })();
+    void loadReconcile().then((result) => {
+      if (cancelled) return;
+      setLoaded(
+        result.ok
+          ? { kind: 'ready', accounts: result.accounts }
+          : {
+              kind: 'error',
+              message: result.message ?? 'Failed to load balance checks',
+            }
+      );
+    });
     return () => {
       cancelled = true;
     };

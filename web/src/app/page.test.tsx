@@ -229,6 +229,18 @@ describe('dashboard page — balance checks', () => {
     budgetName: 'YNAB',
   };
 
+  const view = (over: Record<string, unknown> = {}) => ({
+    ynabAccountId: 'acct-1',
+    ynabAccountName: 'Max',
+    provider: 'max',
+    state: 'matches',
+    differenceMilli: 0,
+    liveClearedMilli: 0,
+    lastReconciledAt: null,
+    check: null,
+    ...over,
+  });
+
   /** One fetch stub that answers each URL: the dashboard and the reconcile route. */
   const stubRoutes = (reconcile: { status: number; body: unknown }) =>
     vi.stubGlobal(
@@ -254,7 +266,7 @@ describe('dashboard page — balance checks', () => {
     stubRoutes({
       status: 200,
       body: {
-        accounts: [{ ynabAccountId: 'acct-1', state: 'mismatch', differenceMilli: 412_360 }],
+        accounts: [view({ state: 'mismatch', differenceMilli: 412_360 })],
       },
     });
     render(<Home />);
@@ -270,20 +282,40 @@ describe('dashboard page — balance checks', () => {
   });
 
   it('a 409 shows its message and no chips, and the dashboard still loads', async () => {
-    stubRoutes({ status: 409, body: { error: 'config/accounts.json cannot be used: fix it' } });
+    // The body carries a chip too: a refusal's accounts are never shown.
+    stubRoutes({
+      status: 409,
+      body: {
+        error: 'config/accounts.json cannot be used: fix it',
+        accounts: [view({ state: 'mismatch', differenceMilli: 5_000 })],
+      },
+    });
     render(<Home />);
     expect(
       await screen.findByText(/config\/accounts\.json cannot be used: fix it/)
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check balances' })).toBeInTheDocument();
-    expect(screen.queryByText('Not checked')).toBeNull();
+    expect(screen.queryByText(/^Off by/)).toBeNull();
   });
 
   it('any other failure of the reconcile route leaves the dashboard without chips and without noise', async () => {
-    stubRoutes({ status: 500, body: { error: 'boom' } });
+    stubRoutes({
+      status: 500,
+      body: { error: 'boom', accounts: [view({ state: 'mismatch', differenceMilli: 5_000 })] },
+    });
     render(<Home />);
     expect(await screen.findByRole('button', { name: 'Check balances' })).toBeInTheDocument();
     expect(screen.queryByText('boom')).toBeNull();
-    expect(screen.queryByText('Not checked')).toBeNull();
+    expect(screen.queryByText(/^Off by/)).toBeNull();
+  });
+
+  it('drops a view of the wrong shape instead of showing a chip for it', async () => {
+    stubRoutes({
+      status: 200,
+      body: { accounts: [view({ state: 'bogus' }), view({ ynabAccountId: 7 })] },
+    });
+    render(<Home />);
+    expect(await screen.findByRole('button', { name: 'Check balances' })).toBeInTheDocument();
+    expect(screen.queryByText('Matches')).toBeNull();
   });
 });

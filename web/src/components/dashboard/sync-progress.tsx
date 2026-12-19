@@ -130,6 +130,9 @@ const COPY = {
       'Accounts still syncing will stop and nothing from them is imported. Accounts that already finished keep their results — you can review them from the dashboard.',
     keep: 'Keep syncing',
     stop: 'Stop sync',
+    done: 'Done',
+    failedLabel: 'Failed',
+    rowFailed: 'Sync failed',
   },
   check: {
     running: 'Checking balances',
@@ -151,6 +154,9 @@ const COPY = {
       'Accounts still being checked will stop. Accounts that already finished keep their results. Nothing is written to YNAB either way.',
     keep: 'Keep checking',
     stop: 'Stop check',
+    done: 'Check complete',
+    failedLabel: 'Check failed',
+    rowFailed: 'Check failed',
   },
 } as const satisfies Record<JobKind, unknown>;
 
@@ -358,7 +364,10 @@ export function SyncProgress({
   // row in HERO, not seven scattered ternaries. `failure` and an all-failed finish both win
   // over `allDone` by construction.
   const mode: HeroMode = failure || everyAccountFailed ? 'failed' : allDone ? 'done' : 'running';
-  const hero = mode === 'running' ? { ...HERO.running, label: copy.running } : HERO[mode];
+  const hero = {
+    ...HERO[mode],
+    label: { running: copy.running, done: copy.done, failed: copy.failedLabel }[mode],
+  };
   // The clock behind the running time and every pause's countdown; it stops once the job ends.
   const now = useNow(mode === 'running' ? TICK_MS : null);
   // The banks pausing between two sign-ins (DECISIONS #103), in plan order, once each, with the
@@ -646,9 +655,9 @@ export function SyncProgress({
                     )}
                     <span
                       className="max-w-[260px] truncate rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]"
-                      title={s.error ?? 'Sync failed'}
+                      title={s.error ?? copy.rowFailed}
                     >
-                      {(s.errorType && ERROR_CHIP_LABEL[s.errorType]) ?? s.error ?? 'Sync failed'}
+                      {(s.errorType && ERROR_CHIP_LABEL[s.errorType]) ?? s.error ?? copy.rowFailed}
                     </span>
                     <AccountDuration ms={s.durationMs} />
                     <span className="grid size-5 place-items-center rounded-full bg-error text-white">

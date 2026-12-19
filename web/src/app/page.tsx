@@ -8,6 +8,7 @@ import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/conf
 import { ReviewNotices } from '@/components/review/review-notices';
 import type { DashAccount } from '@sync/dashboard-view';
 import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import { loadReconcile } from '@/lib/reconcile-client';
 import type { ConfigFileReport, ConfigFileStatus } from '@sync/config-files';
 import { planItemFor, type SyncPlanItem } from '@sync/sync-plan';
 import { useJourneyStore } from '@/stores/journey-store';
@@ -28,34 +29,6 @@ interface ReconcileData {
   chips: ReconcileChipData[];
   /** A configuration message (the route's 409), shown instead of chips. */
   error?: string;
-}
-
-const RECONCILE_STATES: ReadonlySet<string> = new Set([
-  'matches',
-  'mismatch',
-  'noBalance',
-  'stale',
-  'notChecked',
-]);
-
-/** The chip data in a `GET /api/reconcile` body; an entry of any other shape is dropped. */
-function chipsOf(body: unknown): ReconcileChipData[] {
-  if (typeof body !== 'object' || body === null || !('accounts' in body)) return [];
-  const { accounts } = body;
-  if (!Array.isArray(accounts)) return [];
-  const chips: ReconcileChipData[] = [];
-  for (const entry of accounts as unknown[]) {
-    if (typeof entry !== 'object' || entry === null) continue;
-    const { ynabAccountId, state, differenceMilli } = entry as Record<string, unknown>;
-    if (typeof ynabAccountId !== 'string' || typeof state !== 'string') continue;
-    if (!RECONCILE_STATES.has(state)) continue;
-    chips.push({
-      ynabAccountId,
-      state: state as ReconcileChipData['state'],
-      differenceMilli: typeof differenceMilli === 'number' ? differenceMilli : null,
-    });
-  }
-  return chips;
 }
 
 /** The fallback when the server sent no accounts report (never, from this build's route). */
@@ -130,22 +103,11 @@ export default function Home() {
   // accounts file) shows its message; any other failure just leaves the chips out.
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      try {
-        const res = await fetch('/api/reconcile');
-        const body: unknown = await res.json().catch(() => null);
-        if (cancelled) return;
-        if (res.ok) setReconcile({ chips: chipsOf(body) });
-        else if (res.status === 409 && typeof body === 'object' && body !== null) {
-          const { error: message } = body as { error?: unknown };
-          if (typeof message === 'string' && message !== '') {
-            setReconcile({ chips: [], error: message });
-          }
-        }
-      } catch {
-        /* no chips */
-      }
-    })();
+    void loadReconcile().then((result) => {
+      if (cancelled) return;
+      if (result.ok) setReconcile({ chips: result.accounts });
+      else if (result.message !== null) setReconcile({ chips: [], error: result.message });
+    });
     return () => {
       cancelled = true;
     };

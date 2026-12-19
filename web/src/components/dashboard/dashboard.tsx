@@ -203,6 +203,7 @@ function AcctRow({
           <ReconcileChip
             state={reconcile.state}
             differenceMilli={reconcile.differenceMilli}
+            accountName={a.name}
             href={`/reconcile/${encodeURIComponent(a.id)}`}
           />
         )}

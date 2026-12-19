@@ -25,7 +25,7 @@ import { APP_URL_ENV, resolveAppUrl } from '../../mcp-servers/review/src/app-url
  *      is needed. The README's Claude Code block is `.mcp.json.example`, and no agent document
  *      points at a Claude Code settings file for the servers (Claude Code reads none there).
  *   3. No snippet registers a YNAB server of this repository's, and no document names the
- *      switches the removed one read: YNAB runs its own (DECISIONS #155). Every agent document
+ *      switches the removed one read: YNAB runs its own (DECISIONS #156). Every agent document
  *      and `llms.txt` points at YNAB's server instead. Every review server address is one
  *      `resolveAppUrl` accepts.
  *   4. The walkthrough names only tools the servers have, names every review tool, and shows a
@@ -248,7 +248,7 @@ function bankToolNames(): string[] {
   ].flatMap((match) => match[1] ?? []);
 }
 
-/** YNAB's own MCP server, which the agent documents point at (DECISIONS #155). */
+/** YNAB's own MCP server, which the agent documents point at (DECISIONS #156). */
 const YNAB_OFFICIAL_MCP = 'https://api.ynab.com/mcp';
 
 describe('llms.txt', () => {
@@ -335,7 +335,7 @@ describe('MCP snippets in the agent documents', () => {
     }
   });
 
-  it('registers no YNAB server of its own: YNAB runs one (DECISIONS #155)', () => {
+  it('registers no YNAB server of its own: YNAB runs one (DECISIONS #156)', () => {
     // Vacuity guard: the snippets are read at all.
     expect(serverEntries().length).toBeGreaterThan(0);
     expect(
@@ -430,7 +430,7 @@ describe('the walkthrough (docs/agents.md)', () => {
   /** Backticked tool-shaped names in the agent documents and llms.txt. */
   function toolMentions(): string[] {
     const text = [...agentDocs().values(), read(LLMS_FILE)].join('\n');
-    // `ynab_` names the removed server's tools: none may stay (DECISIONS #155).
+    // `ynab_` names the removed server's tools: none may stay (DECISIONS #156).
     const pattern = /`((?:review|ynab|israeli_banks)_[a-z_]+)`/g;
     return [...new Set([...text.matchAll(pattern)].flatMap((match) => match[1] ?? []))];
   }

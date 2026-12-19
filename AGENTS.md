@@ -78,7 +78,7 @@ Node 22 or newer; `.nvmrc` pins the version CI tests. `npm install` applies the 
 npm install                                    # also applies the scraper patch
 npm run build                                  # all workspaces (--workspace=web for one)
 npx tsx <script.ts>                            # a one-shot script; long-running ones run as node --import tsx
-npm test                                       # four workspace suites, then the sync suite
+npm test                                       # three workspace suites, then the sync suite
 npm run test:coverage && npm run coverage:drift   # the coverage gates
 npm run test:sync -- src/sync/matcher.test.ts  # one sync test file (-t "name" for one test)
 npm run test --workspace=web                   # web Vitest
@@ -168,7 +168,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in the bank MCP server and `src/ynab/ynab-client.ts`) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
 - The israeli-banks server runs `op` by argv `execFileSync` and validates `itemName` against `OP_NAME_PATTERN`.
 - A test runs a stub `op` by absolute path, never the bare name: under Jest a PATH set in a test does not reach the child, and the real 1Password CLI runs.
-- Do not delete the per-item 1Password entries: the MCP servers, fallback scripts and `scripts/migrate-credentials-to-note.ts` read them.
+- Do not delete the per-item 1Password entries: the bank MCP server, fallback scripts and `scripts/migrate-credentials-to-note.ts` read them.
 - The repository holds no OneZero certificate or key, tests included (`src/ci/key-material.test.ts`, DECISIONS #119). The user supplies `config/onezero-client.pem`; tests make a throwaway pair (`throwaway-client-pem.ts`). The app warns once on a key file readable by others, never refuses it.
 - `YNAB_SYNC_FAKE_CREDENTIALS=1` (Playwright only) never calls `op`.
 - `YNAB_SYNC_TEST_YNAB_BASE_URL` is test-only and loopback-only; the worker sends the YNAB token there, so never widen `src/sync/ynab-base-url.ts` (DECISIONS #73).

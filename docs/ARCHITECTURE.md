@@ -699,9 +699,9 @@ does not compare the shapes with the code. [127][d127]
 | Sync core | `src/sync/` | nothing outside itself, except provider types from the banks server and the OneZero certificate from the scraper library |
 | Credentials | `src/credentials/` | the `op` command |
 | Launcher logic | `src/launcher/` | nothing |
-| Entry points | `scripts/` | all of the above, and both MCP server clients |
-| Web server and UI | `web/` | sync core, credentials, the YNAB client |
 | YNAB client | `src/ynab/` | the YNAB API, the `op` command |
+| Entry points | `scripts/` | all of the above, and the bank MCP server's client |
+| Web server and UI | `web/` | sync core, credentials, the YNAB client |
 | Banks server | `mcp-servers/israeli-banks/` | `israeli-bank-scrapers` |
 
 The full list of modules is in the [module map](reference/module-map.md).

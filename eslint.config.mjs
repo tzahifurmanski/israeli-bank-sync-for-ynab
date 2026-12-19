@@ -206,7 +206,7 @@ export default tseslint.config(
       // import src/credentials); documented in docs/reference/setup-and-integrations.md.
       'mcp-servers/israeli-banks/src/scraper-client.ts',
       // The YNAB API client keeps its own bounded `op read` of the token, as it had when it lived
-      // in the YNAB MCP server's package (DECISIONS #155); its tests mock child_process before
+      // in the YNAB MCP server's package (DECISIONS #156); its tests mock child_process before
       // importing it.
       'src/ynab/ynab-client.ts',
       // The stand-in launcher src/ci/launcher-signals.test.ts runs: spawns a stand-in server.

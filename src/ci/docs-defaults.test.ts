@@ -119,7 +119,7 @@ describe('documented defaults match the code', () => {
       expect(example.mcpServers.review?.env.YNAB_SYNC_APP_URL).toBe(APP_URL);
     });
 
-    it('registers no local YNAB server: YNAB runs its own (DECISIONS #155)', () => {
+    it('registers no local YNAB server: YNAB runs its own (DECISIONS #156)', () => {
       expect(Object.keys(example.mcpServers).sort()).toEqual(['israeli-banks', 'review']);
     });
 

@@ -470,9 +470,9 @@ imports, closes or syncs, and has no tool that could.
   connection to YNAB's server with write access (connect it read-only) or a shell: the app's routes accept any program on this machine, so an
   agent with a shell can approve and import. [agents.md](../agents.md) shows how to limit a Claude
   Code session (`--no-chrome --strict-mcp-config --mcp-config`, `--tools ""`, then `/mcp` must
-  list only `review`) or Claude Desktop (computer use, the browser extension and web-reaching
-  connectors off in the review chat) to the review server and a read-only connection to YNAB's
-  server.
+  list only `review`, so YNAB's server is not in that session) or Claude Desktop (computer use,
+  the browser extension and web-reaching connectors off in the review chat) to the review
+  server, and in Claude Desktop a read-only connection to YNAB's server.
 - It is registered like the others (`.mcp.json.example`, or the README's per-client snippets).
   After pulling a change, rebuild the server AND the app (`npm run app -- --build`).
 
@@ -902,8 +902,8 @@ a child that ignores it, and `execFileSync` waits for the child to exit.
   reader lists the vault once (1Password is unlocked then, so there is no second prompt) and names
   what it finds: the copy an interrupted save left and how to rename it back, or the two notes and
   which to keep. It never reads the credentials from a copy.
-- The MCP servers' own `op read` (`scraper-client.ts`, `ynab-client.ts`) have the same 120 s
-  bound, `OP_READ_TIMEOUT_MS`.
+- The bank MCP server's own `op read` (`scraper-client.ts`) and the YNAB client's
+  (`src/ynab/ynab-client.ts`) have the same 120 s bound, `OP_READ_TIMEOUT_MS`.
 
 ### The gate
 

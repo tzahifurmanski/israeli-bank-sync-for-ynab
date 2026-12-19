@@ -393,9 +393,10 @@ claude --no-chrome --strict-mcp-config --mcp-config review-agent.mcp.json --tool
   `claude-in-chrome` (the browser extension) or `computer-use` (computer use, which Claude Code
   also lists there), turn it off in that panel, or quit and start again without it, before you
   ask the agent anything.
-- Use the demo's address while you try it, and `http://127.0.0.1:3141` for the real app. To let
-  the agent read your budget's history too, connect YNAB's own server read-only (see
-  [above](#the-two-servers-and-ynabs-own)); `/mcp` then lists it beside `review`.
+- Use the demo's address while you try it, and `http://127.0.0.1:3141` for the real app. This
+  session loads only the servers in `review-agent.mcp.json`, so YNAB's own server, which you
+  connect through YNAB's setup guide, is not in it. Look the budget up in another session,
+  with YNAB's server connected read-only (see [above](#the-two-servers-and-ynabs-own)).
 
 The flags, tool names and server names are from Claude Code's
 [CLI reference](https://code.claude.com/docs/en/cli-reference),

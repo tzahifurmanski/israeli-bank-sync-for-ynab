@@ -1056,7 +1056,8 @@ components:
           format: uuid
           description: The running job. Follow it with `GET /api/sync/status`.
         kind:
-          $ref: '#/components/schemas/JobKind'
+          allOf:
+            - $ref: '#/components/schemas/JobKind'
           description: What the running job is, so the caller follows it as that.
 
     ImportNotSavedError:

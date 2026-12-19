@@ -16,7 +16,7 @@ import { buildReconcileCheck } from './reconcile-check.js';
 import { checkWindowStart, clampToOneWindow } from './reconcile-check-io.js';
 import { providerBalance } from './provider-balance.js';
 import { isSyncProvider } from './sync-providers.js';
-import { classifyError, dedupeAcrossWindows, type AccountSyncInput } from './run-account-sync.js';
+import { classifyError, type AccountSyncInput } from './run-account-sync.js';
 import { isConfigFileError } from './config-files.js';
 import { buildSetupFailureEvents, jobErrorEvent } from './sync-events.js';
 import type { JobSpec, SyncEvent, SyncErrorType } from './sync-events.js';
@@ -196,31 +196,19 @@ export async function runCheckBody(
     const start = startOf(acct);
     if (start === undefined) throw classified('unknown', 'No check window for this account.');
     const maxMonths = acct.maxMonths ?? 4;
+    // `start` is already clamped to one fetch window (`clampToOneWindow`), so this is one window
+    // ending today, or none when the start is in the future.
     const windows = splitDateRange(start, undefined, maxMonths, now);
     deps.logDiag(formatWindowLog(acct.provider, windows, maxMonths));
-    const firstWindow = windows[0];
-    const lastWindow = windows[windows.length - 1];
+    const win = windows[0];
     // Nothing in range (a start in the future): nothing to compare, so nothing is stored.
-    if (!firstWindow || !lastWindow) return 0;
+    if (!win) return 0;
 
     say({ type: 'phase', phase: 'fetch' });
-    const fetchedRows: ProviderTransaction[] = [];
-    let last: ScrapedWindow = { rows: [] };
-    for (const [i, w] of windows.entries()) {
-      if (i > 0) await ctx.betweenWindows?.();
-      last = await ctx.fetchWindow(acct, w.start, w.end);
-      fetchedRows.push(...last.rows);
-      say({ type: 'counts', fetched: fetchedRows.length });
-    }
-    // `last` is the LAST window's: it ends today, so its balance is the balance as of now.
-    const { rows: providerRows, dropped } = dedupeAcrossWindows(fetchedRows);
-    if (dropped > 0) {
-      deps.logDiag(
-        redact(
-          `[check] ${acct.provider}/${acct.ynabAccountId}: dropped ${dropped} duplicate row(s) repeated across fetch windows`
-        )
-      );
-    }
+    const fetched: ScrapedWindow = await ctx.fetchWindow(acct, win.start, win.end);
+    say({ type: 'counts', fetched: fetched.rows.length });
+    // One window ends today, so its balance is the balance as of now.
+    const providerRows = fetched.rows;
     const resolved = classifyRows(acct.provider, providerRows);
     const directives = new Map<ProviderTransaction, ResolvedRowDirective>(
       providerRows.map((tx, i) => [tx, resolved[i] ?? { kind: 'regular' }])
@@ -236,8 +224,8 @@ export async function runCheckBody(
         ynabAccountId: acct.ynabAccountId,
         provider: acct.provider,
         now,
-        window: { start: firstWindow.start, end: lastWindow.end },
-        balance: providerBalance(acct.provider, last),
+        window: { start: win.start, end: win.end },
+        balance: providerBalance(acct.provider, fetched),
         ynabClearedMilli: ynabAccount.cleared_balance,
         providerRows,
         ynabRows: side.rows,

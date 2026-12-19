@@ -1,9 +1,10 @@
 # 155. An account is reconciled when the provider's fresh balance equals YNAB's cleared balance
 
-- **Status:** Active
+- **Status:** Amended by [#156](0156-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)
 - **Date:** 2026-12-19
 - **Area:** Worker and jobs
 - **Amends:** [#62](0062-create-new-rows-cleared-and-unapproved.md), [#131](0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md)
+- **Since then:** A person's Reconcile click now marks the matching account's `cleared` rows `reconciled`, and a mismatch can be worked down by marking rows uncleared or cleared; the app still never un-reconciles ([#156](0156-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)).
 
 **Context.** Every row the app imports is `cleared` and unapproved, and "reconciling stays a manual step" ([#62](0062-create-new-rows-cleared-and-unapproved.md)). A person reconciles in YNAB by comparing the bank's balance with YNAB's cleared balance and chasing any difference by hand. The app had already fetched the rows and often the balance, and threw the balance away. The wish is to reconcile from the app, with a person's click and no adjustment row. That is too much for one change: it needs a trustworthy comparison first. This decision is that first part, the balance check. It writes nothing to YNAB.
 

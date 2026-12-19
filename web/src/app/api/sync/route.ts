@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
  * POST /api/sync  { accountIds: string[], months?: number }
  * Starts a real bank-sync job over the given YNAB account ids and returns its id.
  * Poll GET /api/sync/status?job=<id> for live per-account progress.
- * 409s `{ error, jobId }` when a job is already running — the real runner
+ * 409s `{ error, jobId, kind }` when a job is already running (`kind` is the running job's: 'sync' or 'check') — the real runner
  * (sync-runner.ts) ATTACHES to that jobId instead of failing, so a double-click,
  * a React Strict-Mode remount, or a second tab never puts two scrapers on the same bank.
  */
@@ -42,7 +42,7 @@ export async function POST(request: Request) {
       // The runner ATTACHES to this job (sync-runner.ts) — the body must carry its id.
       // A fixed text, not the error's own message: the body is a deliberate, test-pinned shape.
       return errorResponse(
-        new ApiError(409, 'A sync is already running', { jobId: error.jobId }),
+        new ApiError(409, 'A sync is already running', { jobId: error.jobId, kind: error.kind }),
         'Failed to start sync'
       );
     }

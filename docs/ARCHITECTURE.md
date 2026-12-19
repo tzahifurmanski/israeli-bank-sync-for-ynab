@@ -660,6 +660,8 @@ has both. [68][d68]
 | POST | `/api/sync` | Starts a sync job | spawns the worker |
 | GET | `/api/sync/status` | The job's state | nothing |
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
+| GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance | nothing |
+| POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
 | POST | `/api/onezero/otp/request` | Asks OneZero to phone a code through | OneZero, memory |
 | POST | `/api/onezero/otp/verify` | Checks the code and stores the new token | OneZero, 1Password |
 | GET | `/api/ynab/accounts` | YNAB accounts, for the transfer picker | nothing |

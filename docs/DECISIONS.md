@@ -204,11 +204,12 @@ describes.
 | [93](decisions/0093-a-changed-patch-invalidates-the-web-build-cache.md) | A changed patch invalidates the web build cache | 2026-11-14 | Amended by [#140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) |
 | [94](decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md) | Store and reuse OneZero's long-lived idToken, not the single-use OTP token | 2026-11-14 | Amended by [#100](decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md) |
 | [96](decisions/0096-retry-a-rejected-cal-sign-in-once-when-its-last-sign-in-succeeded.md) | Retry a rejected Cal sign-in once when its last sign-in succeeded | 2026-11-15 | Amended by [#106](decisions/0106-retry-a-cal-dashboard-that-never-loaded-and-say-so.md) |
-| [97](decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md) | Move the scraper to 6.13.0 and skip Isracard/Amex card balances | 2026-11-15 | Active |
+| [97](decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md) | Move the scraper to 6.13.0 and skip Isracard/Amex card balances | 2026-11-15 | Amended by [#159](decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md) |
 | [100](decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md) | Accept OneZero's one phone sign-in per account, and say so | 2026-11-15 | Active |
 | [106](decisions/0106-retry-a-cal-dashboard-that-never-loaded-and-say-so.md) | Retry a Cal dashboard that never loaded, and say so | 2026-11-16 | Active |
 | [119](decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md) | Load OneZero's client certificate from a local file, not the patch | 2026-11-27 | Amended by [#122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md), [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) | The app syncs six providers, Amex first-class; any other is a config error | 2026-11-29 | Active |
+| [159](decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md) | Move the scraper to 6.13.3 with the patch unchanged | 2026-12-21 | Active |
 
 ### CI and process
 

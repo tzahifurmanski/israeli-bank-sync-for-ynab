@@ -358,7 +358,7 @@ describe('classifyScraperError', () => {
     // page, node-fetch's parse error on Node >= 20).
     const LIVE_NODE_FETCH =
       'invalid json response body at https://identity.tfd-bank.com/v1//getIdToken reason: Unexpected token \'<\', "<!DOCTYPE "... is not valid JSON';
-    // The patched library's own wording (patches/israeli-bank-scrapers+6.13.0.patch, fetch.js).
+    // The patched library's own wording (patches/israeli-bank-scrapers+6.13.3.patch, fetch.js).
     const PATCHED_FETCH_POST =
       'sending a request to the institute server returned with status code 403 and a non-JSON body';
 

@@ -4,7 +4,7 @@ This directory contains documentation for patches applied to third-party librari
 
 ## israeli-bank-scrapers endDate Patch
 
-We maintain one patch for `israeli-bank-scrapers` v6.13.0, the exact version `mcp-servers/israeli-banks/package.json` pins (DECISIONS #97). It started as an optional `endDate` parameter that reduces unnecessary API calls, and the same file now carries seven hunks:
+We maintain one patch for `israeli-bank-scrapers` v6.13.3, the exact version `mcp-servers/israeli-banks/package.json` pins (DECISIONS #97, #159). It started as an optional `endDate` parameter that reduces unnecessary API calls, and the same file now carries seven hunks:
 
 1. `lib/helpers/dates.js`: the `endDate` parameter.
 2. `lib/scrapers/base-isracard-amex.js`: pass `endDate` through.
@@ -48,7 +48,7 @@ If you're interested in contributing this patch to the upstream `israeli-bank-sc
 
 1. **Review:** Read the [technical documentation](./israeli-bank-scrapers-enddate.md) to understand the implementation
 2. **Discuss:** Open an issue upstream first to gauge the maintainers' interest, and check [UPSTREAM.md](./UPSTREAM.md) for a pull request that already covers the change
-3. **Prepare:** Fork the repository and apply the changes (reference the patch file at `/patches/israeli-bank-scrapers+6.13.0.patch`)
+3. **Prepare:** Fork the repository and apply the changes (reference the patch file at `/patches/israeli-bank-scrapers+6.13.3.patch`)
 4. **Submit:** Open the pull request against upstream's source, not its compiled `lib/`
 5. **Follow up:** Be responsive to feedback and open to API design changes
 
@@ -63,7 +63,7 @@ If you're maintaining this project and need to work with the patch:
 
 ### Patch Location
 
-- **Patch file:** `/patches/israeli-bank-scrapers+6.13.0.patch`
+- **Patch file:** `/patches/israeli-bank-scrapers+6.13.3.patch`
 - **Implementation:** `/mcp-servers/israeli-banks/src/scraper-client.ts` (client-side integration)
 - **Tests:** `/mcp-servers/israeli-banks/src/scraper-client.test.ts` (endDate filtering test)
 

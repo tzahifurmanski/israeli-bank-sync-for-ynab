@@ -8,6 +8,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- YNAB's notice: if the app does not answer while it checks the notice, or after
+  "I understand", the screen now says it could not reach the app and offers "Try again" after
+  15 seconds, instead of staying blank or leaving the button greyed out.
 - Reconcile: an account with more than a year of history can be reconciled. The app summed
   only the rows YNAB lists by default, about the last year, so the total fell short of YNAB's
   cleared balance and Reconcile was refused with a message about the balance. It now reads the

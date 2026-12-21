@@ -1,5 +1,6 @@
 import type { SyncPlanItem } from '@sync/sync-plan';
 import type { JobState, SyncErrorType } from '@sync/sync-events';
+import { withTimeout } from './with-timeout';
 
 /* ============================================================
    SyncRunner — the seam between the Sync screen and what drives it.
@@ -335,27 +336,6 @@ export const CANCEL_REQUEST_TIMEOUT_MS = 15_000;
  * `sync-jobs.ts`), and account/credential resolution comes on top.
  */
 export const START_REQUEST_TIMEOUT_MS = 30_000;
-
-/**
- * Run one request under a deadline. At the deadline the request's `AbortSignal` fires (a real
- * `fetch` is cut off) AND the result rejects — an injected fetcher that ignores the signal
- * still cannot hang the caller. The timer is always cleared.
- */
-async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error(`request timed out after ${ms}ms`));
-    }, ms);
-  });
-  try {
-    return await Promise.race([run(controller.signal), timedOut]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /**
  * The real runner: starts a server job, polls its status, and feeds the

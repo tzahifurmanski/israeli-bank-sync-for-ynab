@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
-import { YnabAcknowledgementGate } from './ynab-acknowledgement-gate';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/react';
+import {
+  YnabAcknowledgementGate,
+  ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS,
+} from './ynab-acknowledgement-gate';
 import { DemoModeProvider } from '@/lib/demo-context';
 import { YNAB_THIRD_PARTY_ACKNOWLEDGEMENT, YNAB_TERMS_URL } from '@sync/product';
 
@@ -42,9 +45,40 @@ function renderGate(demo = false) {
   );
 }
 
+/**
+ * Stubs fetch so the given method never answers (the other GET answers "needed"). Returns the
+ * signals each hanging request was given, to prove the gate aborts it.
+ */
+function stubHangingFetch(hangs: 'GET' | 'POST') {
+  const signals: AbortSignal[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_input: unknown, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      if (method === hangs) {
+        if (init?.signal) signals.push(init.signal);
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ acknowledged: false, textSha256: HASH }),
+      } as unknown as Response);
+    })
+  );
+  return signals;
+}
+
+/** Runs the fake clock forward and lets React settle what that resolved. */
+async function advance(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("YnabAcknowledgementGate: YNAB's third-party notice (DECISIONS #158)", () => {
@@ -109,6 +143,64 @@ describe("YnabAcknowledgementGate: YNAB's third-party notice (DECISIONS #158)", 
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('the app');
+  });
+
+  it('a check that never answers ends on the failure text and its retry, not a blank page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const signals = stubHangingFetch('GET');
+    renderGate();
+
+    await advance(ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS - 1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await advance(1);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Could not reach the app to check this. Try again.'
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.queryByText('the app')).toBeNull();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
+  it('a check whose body never arrives ends on the failure text too, not a blank page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: unknown, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        // The headers arrive; the body never does.
+        return Promise.resolve({
+          ok: true,
+          json: () => new Promise<unknown>(() => {}),
+        } as unknown as Response);
+      })
+    );
+    renderGate();
+
+    await advance(ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Could not reach the app to check this. Try again.'
+    );
+    expect(screen.queryByText('the app')).toBeNull();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
+  it('an "I understand" that never answers ends on the failure text, not a disabled button', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const signals = stubHangingFetch('POST');
+    renderGate();
+    await advance(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'I understand' }));
+    await advance(ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS);
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Could not reach the app to check this. Try again.'
+    );
+    expect(screen.queryByRole('button', { name: 'I understand' })).toBeNull();
+    expect(screen.queryByText('the app')).toBeNull();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
   });
 
   it('demo mode renders the app and fetches nothing', () => {

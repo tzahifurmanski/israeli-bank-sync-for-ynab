@@ -15,6 +15,10 @@
 
    Demo mode renders its children at once and fetches nothing: the demo never talks to YNAB's
    API, and the server says "acknowledged" there anyway.
+
+   Each request is bounded (`ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS`, through `withTimeout`): one
+   that never answers ends on the fixed failure text and its "Try again", never on a blank
+   page or a button left disabled.
    ============================================================ */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -22,6 +26,7 @@ import { ExternalLink, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useDemoMode } from '@/lib/demo-context';
 import { isPlainObject } from '@/lib/sanitize-row-update';
+import { withTimeout } from '@/lib/with-timeout';
 import {
   YNAB_ACKNOWLEDGEMENT_CONTEXT,
   YNAB_TERMS_URL,
@@ -41,10 +46,18 @@ type GateState =
 /** Fixed texts: an error screen never shows a server's message. */
 const FAILED_TEXT = 'Could not reach the app to check this. Try again.';
 
+/** How long one request to `/api/acknowledgement` may take before the gate shows the failure. */
+export const ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS = 15_000;
+
 async function fetchAcknowledgement(): Promise<GateState> {
-  const res = await fetch('/api/acknowledgement');
-  if (!res.ok) return { kind: 'failed' };
-  const body: unknown = await res.json();
+  // The body is read inside the deadline too: a reply whose body never arrives is no answer.
+  const body = await withTimeout(
+    ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS,
+    async (signal): Promise<unknown> => {
+      const res = await fetch('/api/acknowledgement', { signal });
+      return res.ok ? await res.json() : undefined;
+    }
+  );
   if (!isPlainObject(body)) return { kind: 'failed' };
   if (body.acknowledged === true) return { kind: 'acknowledged' };
   if (body.acknowledged === false && typeof body.textSha256 === 'string') {
@@ -74,11 +87,14 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
     async (textSha256: string) => {
       setSending(true);
       try {
-        const res = await fetch('/api/acknowledgement', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ textSha256 }),
-        });
+        const res = await withTimeout(ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS, (signal) =>
+          fetch('/api/acknowledgement', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ textSha256 }),
+            signal,
+          })
+        );
         if (res.ok) {
           setState({ kind: 'acknowledged' });
         } else {
@@ -96,7 +112,8 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
   );
 
   if (demo || state.kind === 'acknowledged') return <>{children}</>;
-  // A moment at most: the credentials gate has just shown its own overlay.
+  // A moment at most, and never past ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS: the credentials gate
+  // has just shown its own overlay.
   if (state.kind === 'checking') return null;
 
   return (

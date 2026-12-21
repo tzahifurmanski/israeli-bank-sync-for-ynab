@@ -84,8 +84,10 @@ credentials note is loaded. Inside it, `YnabAcknowledgementGate` shows YNAB's th
 notice (the text YNAB's terms ask every program using its API to show once and have
 acknowledged) until the person clicks "I understand", once per notice: `GET`/`POST
 /api/acknowledgement`, recorded in `data/ynab-acknowledgement.json`. The server holds the same
-rule without the screen: `getYnabToken()` and `startSyncJob()` answer 428 before it. Demo mode
-renders neither the notice nor the check (DECISIONS #158).
+rule without the screen: `getYnabToken()` and `startSyncJob()` answer 428 before it. Each of
+the gate's requests gives up after `ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS` (15 s) and shows its
+fixed failure text with "Try again", so a server that never answers leaves no blank page. Demo
+mode renders neither the notice nor the check (DECISIONS #158).
 
 ## Error screens
 

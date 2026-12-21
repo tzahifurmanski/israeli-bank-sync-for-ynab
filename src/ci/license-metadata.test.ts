@@ -21,7 +21,7 @@ import path from 'node:path';
 
 const ROOT = process.cwd();
 const LICENSE_ID = 'AGPL-3.0-only';
-const MCP_PACKAGES = ['mcp-servers/israeli-banks', 'mcp-servers/review', 'mcp-servers/ynab'];
+const MCP_PACKAGES = ['mcp-servers/israeli-banks', 'mcp-servers/review'];
 const FONTS_DIR = 'web/src/app/fonts';
 /** The repository's name (DECISIONS #137); its owner is read from the root manifest. */
 const REPOSITORY_NAME = 'israeli-bank-sync-for-ynab';

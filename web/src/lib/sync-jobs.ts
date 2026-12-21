@@ -131,8 +131,14 @@ import {
   isWorkerChildReport,
   jobErrorEvent,
 } from '@sync/sync-events';
+import { BALANCE_BASIS } from '@sync/provider-balance';
+import { isSyncProvider } from '@sync/sync-providers';
 import { maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
+import { CHECKS_DIR } from '@sync/reconcile-check-io';
+import { listSessions } from './session-store';
+import { hasWaitingRows } from './waiting-rows';
+import type { JobKind } from './sync-runner';
 import type {
   JobState,
   SyncEvent,
@@ -151,6 +157,7 @@ import {
   pinOneZeroClientPemPath,
 } from '@sync/onezero-client-pem';
 import { prepareOneZeroClientCert } from './onezero-client-cert';
+import { requireYnabAcknowledged } from './ynab-acknowledgement';
 
 interface JobEntry {
   state: JobState;
@@ -257,7 +264,11 @@ export const MAX_STAGGER_MS = 10 * 60_000;
  * Isracard IP block lasts days).
  */
 export class SyncAlreadyRunningError extends Error {
-  constructor(readonly jobId: string) {
+  /** `kind` is the RUNNING job's, so the screen attaches to it as what it is. */
+  constructor(
+    readonly jobId: string,
+    readonly kind: 'sync' | 'check' = 'sync'
+  ) {
     super('A sync is already running');
     this.name = 'SyncAlreadyRunningError';
   }
@@ -389,6 +400,17 @@ function findRunningJob(): JobEntry | undefined {
     if (entry.state.status === 'running') return entry;
   }
   return undefined;
+}
+
+/**
+ * The kind of the job running now (a sync or a balance check), or null when none runs. Prunes
+ * first, as a start does, so an aged-out entry cannot look running. A reconcile commit asks it:
+ * it must not write YNAB rows while a worker reads or writes them.
+ */
+export function runningJobKind(): JobKind | null {
+  pruneJobs();
+  const running = findRunningJob();
+  return running ? (running.state.kind ?? 'sync') : null;
 }
 
 /** Drop every job that has been terminal for `JOB_TTL_MS` or longer. A running job is never touched.
@@ -687,6 +709,21 @@ function jobErrorState(jobId: string, errorType: SyncErrorType, message: string)
 }
 
 /**
+ * Shown on a check's account whose waiting review session still has rows: refused before any
+ * sign-in, as `config` (a person's step, never a bank's text).
+ */
+export const WAITING_SESSION_REFUSAL =
+  "Finish reviewing this account's waiting sync first: the balance cannot match while its rows are not in YNAB.";
+
+/**
+ * Shown on a check's account whose provider cannot report a balance yet (its `BALANCE_BASIS` is
+ * `cardList`): refused before any credential, token or spawn, so a check never signs in just to
+ * find no balance. Changing the basis map lifts the refusal.
+ */
+export const NO_BALANCE_PROVIDER_REFUSAL =
+  'Isracard and Amex do not report a balance yet, so they are not checked.';
+
+/**
  * Shown on a requested account that `config/accounts.json` does not contain, while the others
  * in the job sync (DECISIONS #122). Until then it was dropped from the job, and `/sync` left
  * its row "queued" forever. Names the id: the account has no name the job could know.
@@ -774,22 +811,32 @@ function workerExitJobState(
  */
 export async function startSyncJob(
   accountIds: string[],
-  /** `months` absent or `undefined`: the server's default lookback. */
-  opts: { months?: number | undefined } = {}
+  /**
+   * `months` absent or `undefined`: the server's default lookback. `kind: 'check'` reads each
+   * account's balance and rows and writes nothing to YNAB or to a session; it always looks back
+   * the full 12 months (the worker narrows the window per account) and ignores `months`.
+   */
+  opts: { months?: number | undefined; kind?: 'sync' | 'check' } = {}
 ): Promise<{ jobId: string }> {
+  // Before anything else (DECISIONS #158): a refusal here is a 428 the route shows as is; past
+  // this point a missing acknowledgement would surface as an `auth` job error from getYnabToken.
+  requireYnabAcknowledged();
   pruneJobs();
   const running = findRunningJob();
-  if (running) throw new SyncAlreadyRunningError(running.state.jobId);
+  if (running) throw new SyncAlreadyRunningError(running.state.jobId, running.state.kind ?? 'sync');
+  const isCheck = opts.kind === 'check';
+  // A sync's state carries no kind (absent means a sync), so a sync start is unchanged.
+  const withKind = (state: JobState): JobState => (isCheck ? { ...state, kind: 'check' } : state);
 
   // Reserve the slot NOW — before the first await — so a second request arriving while
   // accounts/credentials resolve sees this job as running. Checking and then registering
   // after an await left a window in which two clicks spawned two scrapers.
   const jobId = randomUUID();
-  const entry = newJobEntry(initJobState(jobId, []));
+  const entry = newJobEntry(withKind(initJobState(jobId, [])));
   jobs.set(jobId, entry);
   // Every "terminal without a spawn" exit: commit the final state, hand back the pollable id.
   const terminal = (state: JobState): { jobId: string } => {
-    commit(entry, state);
+    commit(entry, withKind(state));
     return { jobId };
   };
 
@@ -800,9 +847,10 @@ export async function startSyncJob(
   const abandoned = (): boolean => entry.cancelRequested || entry.state.status !== 'running';
 
   try {
-    const months =
-      opts.months ??
-      envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX });
+    const months = isCheck
+      ? SYNC_MONTHS_MAX
+      : (opts.months ??
+        envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX }));
     const loaded = await loadSyncAccounts();
     if (abandoned()) return { jobId };
     if (!loaded.ok) {
@@ -841,14 +889,16 @@ export async function startSyncJob(
     // screen (a second tab attaching to this job included) shows it "queued" (DECISIONS #122).
     const configured = new Set(mappings.map((m) => m.ynabAccountId));
     const notConfigured = [...new Set(accountIds)].filter((id) => !configured.has(id));
-    const state = initJobState(jobId, [
-      ...accounts.map((a) => ({
-        accountId: a.ynabAccountId,
-        name: a.ynabAccountName,
-        provider: a.provider,
-      })),
-      ...notConfigured.map((accountId) => ({ accountId })),
-    ]);
+    const state = withKind(
+      initJobState(jobId, [
+        ...accounts.map((a) => ({
+          accountId: a.ynabAccountId,
+          name: a.ynabAccountName,
+          provider: a.provider,
+        })),
+        ...notConfigured.map((accountId) => ({ accountId })),
+      ])
+    );
     commit(
       entry,
       notConfigured.reduce(
@@ -864,6 +914,45 @@ export async function startSyncJob(
       )
     );
 
+    // A check compares the provider's balance with YNAB's cleared balance, which cannot match
+    // while a waiting session's rows are not in YNAB. Such an account is refused here, before any
+    // credential, token or spawn, while the other accounts are checked (a waiting session with no
+    // rows left is not refused).
+    // An account of a provider with no balance (`cardList`) is refused the same way, first.
+    let checkable = accounts;
+    if (isCheck) {
+      const summaries = await listSessions();
+      if (abandoned()) return { jobId };
+      const refused = new Map<string, string>();
+      for (const a of accounts) {
+        if (isSyncProvider(a.provider) && BALANCE_BASIS[a.provider] === 'cardList') {
+          refused.set(a.ynabAccountId, NO_BALANCE_PROVIDER_REFUSAL);
+          continue;
+        }
+        if (hasWaitingRows(summaries, a.ynabAccountId)) {
+          refused.set(a.ynabAccountId, WAITING_SESSION_REFUSAL);
+        }
+      }
+      if (refused.size > 0) {
+        checkable = accounts.filter((a) => !refused.has(a.ynabAccountId));
+        commit(
+          entry,
+          [...refused].reduce(
+            (acc, [accountId, message]) =>
+              applyEvent(acc, {
+                v: 1,
+                accountId,
+                type: 'account-error',
+                errorType: 'config',
+                message,
+              }),
+            entry.state
+          )
+        );
+        if (checkable.length === 0) return terminal(entry.state);
+      }
+    }
+
     // Resolve credentials BEFORE spawning — a detached child can't prompt for a
     // locked 1Password vault, so if the in-memory bundle isn't ready (thrown as
     // CredentialsNotLoadedError) or is missing an item this job needs (thrown by
@@ -874,7 +963,7 @@ export async function startSyncJob(
     try {
       ynabToken = getYnabToken();
       bankMap = getBankCredentialsMap();
-      buildJobCredentials(accounts, ynabToken, bankMap); // validate EVERY account first
+      buildJobCredentials(checkable, ynabToken, bankMap); // validate EVERY account first
     } catch (error) {
       // Credentials are their own kind of failure (`auth`), never a config one.
       return terminal(jobErrorState(jobId, 'auth', describeError(error)));
@@ -886,13 +975,13 @@ export async function startSyncJob(
     // would count as spent (DECISIONS #76) and the next sync would cost a phone call. Checked
     // here instead, before any token is taken: those accounts fail with the setup text, and
     // their tokens are left as they were.
-    const certificateProblem = oneZeroCertificateProblem(accounts);
+    const certificateProblem = oneZeroCertificateProblem(checkable);
     const signable = certificateProblem
-      ? accounts.filter((a) => a.provider !== 'oneZero')
-      : accounts;
+      ? checkable.filter((a) => a.provider !== 'oneZero')
+      : checkable;
     if (certificateProblem !== undefined) {
       const certificateErrors = buildSetupFailureEvents(
-        accounts.filter((a) => a.provider === 'oneZero').map((a) => a.ynabAccountId),
+        checkable.filter((a) => a.provider === 'oneZero').map((a) => a.ynabAccountId),
         certificateProblem,
         'config' // a local setup file, like the config/ ones (DECISIONS #122)
       ).filter((e) => e.type !== 'all-done'); // the reducer reaches 'done' once all are terminal
@@ -959,6 +1048,10 @@ export async function startSyncJob(
       jobId,
       requestedAt: entry.startedAt,
       timingsDir: path.join(projectRoot, ...TIMINGS_DIR),
+      // A check job says so and says where each account's result goes; a sync's spec has neither.
+      ...(isCheck
+        ? { kind: 'check' as const, checksDir: path.join(projectRoot, ...CHECKS_DIR) }
+        : {}),
     };
 
     ensureExitHook();

@@ -27,7 +27,7 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { YnabClient } from '../mcp-servers/ynab/src/ynab-client.js';
+import { YnabClient } from '../src/ynab/ynab-client.js';
 import {
   prepareJobSpec,
   makeEmitter,
@@ -44,6 +44,7 @@ import { loadCategoryRules } from '../src/sync/category-rules-io.js';
 import { loadAliasStore } from '../src/sync/payee-aliases.js';
 import { loadDecisionLookup } from '../src/sync/sync-decisions-io.js';
 import { writeSyncSession } from '../src/sync/session-writer.js';
+import { writeReconcileCheck } from '../src/sync/reconcile-check-io.js';
 import { redact } from '../src/sync/redact.js';
 import { resolveYnabBaseUrl, YNAB_BASE_URL_ENV } from '../src/sync/ynab-base-url.js';
 import {
@@ -155,6 +156,7 @@ async function main(): Promise<void> {
     loadAliasStore,
     loadDecisionLookup,
     writeSession: writeSyncSession,
+    writeCheck: writeReconcileCheck,
     // The rejected-sign-in retry guard reads each login's last attempt from the run reports.
     loadLoginOutcomes: () => loadLoginOutcomes(spec.timingsDir),
     // Diagnostic only → stderr, so it never corrupts the NDJSON event stream on stdout.
@@ -169,6 +171,8 @@ async function main(): Promise<void> {
   };
 
   await runSyncJob(spec, deps, (event) => guards.emit(event));
+  // A check's report lands in the timings folder's `checks/`: the retry guard reads it, no sync
+  // baseline does.
   await recordRunTimings(spec, timer, (line) => deps.logDiag(line));
   guards.finished();
   // The run, its sessions and its timing report are done: end here, once every line has left,

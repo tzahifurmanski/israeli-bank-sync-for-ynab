@@ -124,6 +124,10 @@ const LIVE_PATHS = new Set([
   'data/sync-decisions.json',
   // One timing report per sync run, and the baseline built from them (src/sync/sync-timings-io.ts).
   'data/sync-timings/',
+  // One stored balance check per YNAB account (src/sync/reconcile-check-io.ts, DECISIONS #155).
+  'data/reconcile/checks/',
+  // One reconcile record per YNAB account (src/sync/reconcile-check-io.ts, DECISIONS #157).
+  'data/reconcile/reconciled/',
   // Created by the first rewrite of the alias file and of the ledger (src/sync/store-file.ts).
   'config/backups/',
   'data/backups/',
@@ -156,13 +160,13 @@ const MAPPED_DIRS = [
   'src/credentials',
   'src/launcher',
   'src/demo',
+  'src/ynab',
   'web/src/lib',
   'web/src/lib/import',
   'web/src/stores',
   'scripts',
   'mcp-servers/israeli-banks/src',
   'mcp-servers/review/src',
-  'mcp-servers/ynab/src',
 ];
 
 /**

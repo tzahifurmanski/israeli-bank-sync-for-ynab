@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { seedAccounts, clearAccounts, seedSession, removeSession } from './e2e-root';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 /**
  * RTL / bidi correctness on the MULTI-account surfaces that the

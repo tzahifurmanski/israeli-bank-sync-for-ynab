@@ -14,7 +14,7 @@ import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
 import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
-import { providerTile } from '@sync/session-card-view';
+import { RowAccountTile } from './row-account-tile';
 import {
   expectedTotalMilliunits,
   rowIsApprovable,
@@ -57,6 +57,8 @@ interface PendingUpdateRowProps {
   gid?: string | undefined;
   /** Bank provider id for the row's monogram tile (falls back to the session). */
   provider?: string | undefined;
+  /** The row's YNAB account name, shown on hovering the monogram tile (falls back to the session). */
+  accountName?: string | undefined;
   /**
    * Row data sources (mirror TransactionRow). Omitted on the single-session path
    * → fall back to `activeSession`; the multi-account table passes them per row so
@@ -83,6 +85,9 @@ interface PendingUpdateRowProps {
   onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
+  /** A category was picked on this row and saved: the screen spreads it to the other rows of
+   *  the same expense (`useCategoryPropagation`). Addressed by session + bare rowId. */
+  onCategoryPicked?: ((sessionId: string, rowId: string) => void) | undefined;
   /** As on `TransactionRow`: the review is finished, so nothing on the row can change
    * . An imported row is read-only without it. */
   readOnly?: boolean | undefined;
@@ -94,6 +99,7 @@ export function PendingUpdateRow({
   sessionId,
   gid,
   provider: providerProp,
+  accountName: accountNameProp,
   categories: categoriesProp,
   existingPayees: existingPayeesProp,
   payeeCategoryMap: payeeCategoryMapProp,
@@ -103,6 +109,7 @@ export function PendingUpdateRow({
   allowSplitConversion,
   onToggleApprove,
   onToggleSkip,
+  onCategoryPicked,
   readOnly = false,
 }: PendingUpdateRowProps) {
   // Widened from a plain boolean so only ONE sub-row (the "Updating existing…" detail row, or
@@ -131,12 +138,12 @@ export function PendingUpdateRow({
   const frozen = rowIsReadOnly(row.reviewStatus, readOnly);
 
   const provider = providerProp ?? activeSession?.provider ?? '';
+  const accountName = accountNameProp ?? activeSession?.ynabAccountName;
   const categories = categoriesProp ?? activeSession?.categories;
   const existingPayees = existingPayeesProp ?? activeSession?.existingPayees;
   const payeeCategoryMap = payeeCategoryMapProp ?? activeSession?.payeeCategoryMap;
   const currentAccountId = currentAccountIdProp ?? activeSession?.ynabAccountId;
   const isTransfer = !!row.transferPayeeId;
-  const tile = providerTile(provider);
   const amount = formatAmount(toMilliunits(row.provider.amount));
   const existing = formatAmount(row.ynabTransaction.amount);
   const descDiffers = row.provider.description !== row.payeeName;
@@ -214,13 +221,7 @@ export function PendingUpdateRow({
 
         {/* Provider tile */}
         <td className="p-2">
-          <div
-            className={cn('mono-tile', tile.cls)}
-            style={{ width: 28, height: 28, fontSize: 10 }}
-            aria-hidden="true"
-          >
-            {tile.mono}
-          </div>
+          <RowAccountTile provider={provider} accountName={accountName} />
         </td>
 
         {/* Date (MM-DD) */}
@@ -320,7 +321,14 @@ export function PendingUpdateRow({
                 onRemoveSplit={() =>
                   void updateTransaction(sessionId, row.rowId, { ...CLEAR_SPLIT })
                 }
-                onUpdate={(updates) => updateTransaction(sessionId, row.rowId, updates)}
+                // CategoryCell calls this only for a picked category: once it is saved, spread it
+                // to the other rows of the same expense (`@sync/category-propagation`). Not after
+                // a refused save: the row is back on its old category, which must not spread.
+                onUpdate={(updates) =>
+                  void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
+                    if (saved) onCategoryPicked?.(sessionId, row.rowId);
+                  })
+                }
                 fallback={
                   <span className="text-sm break-words" dir="auto">
                     {row.categoryName ?? (

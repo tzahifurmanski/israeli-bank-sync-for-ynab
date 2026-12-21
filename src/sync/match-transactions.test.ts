@@ -121,7 +121,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     expect(result.pendingMatches).toEqual([{ provider: bank, ynab: placeholder }]);
   });
 
-  it('takes a same-payee row at the exact amount (4) before one within ±5 ILS (5)', () => {
+  it('takes a same-payee row at the exact amount (4) before one within ±400 ILS (5)', () => {
     const bank = providerTx({ date: '2026-08-10', amount: -100, description: 'Streaming Co' });
     const near = ynabTx({
       id: 'y-near',
@@ -143,7 +143,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     expect(result.pendingMatches).toEqual([{ provider: bank, ynab: exact }]);
   });
 
-  it('takes a same-payee row within ±5 ILS (5) before a schedule-merged row (5.5)', () => {
+  it('takes a same-payee row within ±400 ILS (5) before a schedule-merged row (5.5)', () => {
     const bank = providerTx({ date: '2026-08-10', amount: -100, description: 'Music Co' });
     const merged = ynabTx({
       id: 'y-merged',
@@ -165,5 +165,32 @@ describe('matchTransactions — the tiers run in their documented order', () => 
 
     expect(result.pendingMatches).toEqual([{ provider: bank, ynab: near }]);
     expect(result.matchedTransactions).toEqual([]);
+  });
+});
+
+describe('matchTransactions — exactOnly', () => {
+  const OPTS = { provider: 'hapoalim' } as const;
+  const bank = providerTx({ date: '2026-08-10', amount: -100, description: 'Streaming Co' });
+  const near = ynabTx({
+    id: 'y-near',
+    date: '2026-08-10',
+    amount: -102000,
+    payee_name: 'Streaming Co',
+    cleared: 'uncleared',
+  });
+
+  it('exactOnly leaves a weak-tier row new', () => {
+    const result = matchTransactions([bank], [near], { ...OPTS, exactOnly: true });
+
+    expect(result.newTransactions).toEqual([bank]);
+    expect(result.pendingMatches).toEqual([]);
+    expect(result.matchedTransactions).toEqual([]);
+  });
+
+  it('claims the same row as a pending match without it', () => {
+    const result = matchTransactions([bank], [near], OPTS);
+
+    expect(result.pendingMatches).toEqual([{ provider: bank, ynab: near }]);
+    expect(result.newTransactions).toEqual([]);
   });
 });

@@ -30,7 +30,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `build-stamp.ts` | The web build's identity (DECISIONS #140): the stamp (a commit and a time, or a dev server), `makeBuildStamp`, `parseBuildStamp` (narrowed, safe to print), `isCommitId`, and the `DefinePlugin` definition of the `__YNAB_SYNC_BUILD_STAMP__` global. Imports nothing: `web/next.config.ts` loads it | none | no |
 | `calendar.ts` | Calendar-day arithmetic and Israel wall-clock conversion: `israelYmd`, `israelDayStartMs`, `israelDayEndMs` | none | yes |
 | `category-policy.ts` | The income-only and never-assignable category rule, and the read-time session sanitiser | none | yes |
-| `category-propagation.ts` | Filling an approved row's category into its uncategorised sibling rows, in the review only | none | yes |
+| `category-propagation.ts` | Filling a picked or approved row's category into its sibling rows, and which selected rows a bulk "Set category" can set, in the review only | none | yes |
 | `category-rules.ts` | Ordered category-convention rules and `findCategoryByName` | none | no |
 | `category-rules-io.ts` | Reads the category rules from the live file (the example is never read): the schema check, then every rule compiled. The worker loads them through it, and the dashboard reads the file's state | files | no |
 | `config-files.ts` | The one config validator (DECISIONS #122): reads a live `config/<kind>.json`, checks it against its committed schema (ajv, compiled once), and words what is wrong by file, path and fix, never by value. A missing file is a state; an unknown key is a warning; anything else is a `ConfigFileError`. Also the dashboard's per-file report | files | no |
@@ -41,7 +41,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `job-state.ts` | Reducer that folds worker events into a `JobState`, the job-level error (`job-error`) included | none | no |
 | `log-file.ts` | The one writer of `data/logs/ynab-sync.log`: `logServer` and `logWorkerLine` print as before and append, redacted at the queue and the write, controls escaped, rotated 5 × 1 MB, owner-only, no symbolic links, never throwing, the queue written at exit, and `logServerAtExit` for an exit listener (a synchronous print and append); only a process that configured it (the server) writes, and `activeLogFile` says whether it does (DECISIONS #125) | files, in a configured process | no |
 | `log-path.ts` | Where the log file is, relative to the project root, for the server and the screens | none | yes |
-| `match-criteria.ts` | What the match tiers compare: the day windows (`MATCH_LOOKBACK_DAYS`, `SCHEDULE_MATCH_DRIFT_DAYS`, `HISTORY_LOOKBACK_DAYS`), what a pending YNAB row is, a bank row's ledger key (`providerKey`), and the pairwise date+amount tests | none | yes |
+| `match-criteria.ts` | What the match tiers compare: the day windows (`MATCH_LOOKBACK_DAYS`, `SCHEDULE_MATCH_DRIFT_DAYS`, `HISTORY_LOOKBACK_DAYS`), what a pending YNAB row is, a bank row's ledger key (`providerKey`), whether the user ignored a bank row (`isIgnoredBankRow`), and the pairwise date+amount tests | none | yes |
 | `match-tiers.ts` | One function per match tier (import id, ledger, cleared and pending date+amount, restatement repair, legacy id, transfer placeholder, pending payee, fuzzy payee, schedule-merged): each reads one bank row and the run's state and returns the YNAB row it claims, or nothing; none writes the claimed set | none | yes |
 | `match-transactions.ts` | `matchTransactions`: the order of the tiers (two passes, in one screen), the indexes it builds, and the reservation of every exact import id before any tier runs (DECISIONS #70); it alone places a claim | none | yes |
 | `matcher.ts` | A re-export of the modules that hold the matching, import-id, payee, payload and approval code, so existing importers keep their path; it holds no code of its own (DECISIONS #133) | none | yes |
@@ -49,13 +49,17 @@ The shared logic. The worker, the web server and the browser all import from her
 | `money-format.ts` | The one module that makes an amount's text (DECISIONS #136): `formatAmount` (signed display text, its magnitude, sign and tone: `−₪1,234.50`), `formatShekels` (size only: `₪412.36`), `formatAmountForInput` (the amount box's `-1234.50`), `parseAmountText` (typed or pasted text back to milliunits) and `roundToAgora`, all from milliunits with exact whole-agora arithmetic, half away from zero | none | yes |
 | `onezero-client-pem.ts` | The app's side of OneZero's client certificate file: the path pin (re-exported from the israeli-banks workspace), a load that registers the key with `redact()`, `isOneZeroClientCertError` (DECISIONS #119), and the check for a file open to other users, by its mode only (DECISIONS #130) | files, at a OneZero call only | no |
 | `onezero-mtls-fetch.ts` | HTTPS POST that presents the OneZero client certificate, loaded from the user's PEM file before any socket opens | network | no |
-| `onezero-otp.ts` | The OneZero one-time-code request and verify calls, the exchange for the long-lived `idToken`, and `isOneZeroIdToken` | network | no |
+| `onezero-otp.ts` | The OneZero one-time-code request and verify calls, the exchange for the long-lived `idToken`, `isOneZeroIdToken` and `oneZeroIdTokenIssuedAt` | network | no |
 | `payee-aliases.ts` | Learned payee aliases: lookup, upsert, a load that only looks, and an update of the live file | files | no |
 | `payee-history.ts` | What YNAB history says about a payee: its usual category overall and per direction (`buildPayeeCategoryMap`, `findPayeeCategory`, sign-aware) and its usual split shape (`buildSplitShapeMap`, `findSplitShape`); transfer-shaped rows are never learned | none | yes |
 | `payee-names.ts` | Payee names: normalisation, the substring match and its minimum length (`payeeNamesMatch`, `findMatchingPayee`), and the transfer-payee label's parser and one producer (`isTransferPayeeName`, `transferPayeeLabel`) | none | yes |
 | `product.ts` | The product display name and tagline (`PRODUCT_NAME`, `PRODUCT_TAGLINE`): the one place a user-visible string in code takes the name from; `src/ci/product-name.test.ts` enforces it | none | yes |
+| `provider-balance.ts` | What a provider's reported balance means: its basis per provider (`BALANCE_BASIS`) and `providerBalance`, the balance in milliunits (or none) with its Israel date | none | yes |
 | `provider-rules.ts` | Provider-rules classifier, transfer-target resolver, and the rules loader (the schema check through `config-files.ts`, then every rule compiled) | files, in the loader only | no |
 | `provider-transaction.ts` | A scraper's raw row as a `ProviderTransaction`: its Israel calendar date (`parseProviderDate`) and the normalised shape (`normalizeProviderTransaction`) | none | yes |
+| `reconcile-check.ts` | The reconciliation check, pure: `buildReconcileCheck` (the exact-match row diff between a fetched window and the account in YNAB, with its edge margin) and `reconcileState` (not checked, stale, no balance, matches, mismatch or reconciled, from a stored check, the reconcile record and the live cleared balance); `isReconcileCheck` refuses another schema version | none | yes |
+| `reconcile-commit.ts` | The pure rules of a reconcile commit (DECISIONS #157): `planReconcile` (the exact gate: the provider balance, YNAB's cleared balance and the row sum must agree, then which `cleared` ids to reconcile), `planClearedChange` (which ids may be marked uncleared or cleared) and `chunk` | none | yes |
+| `reconcile-check-io.ts` | File I/O for the reconciliation check results: `writeReconcileCheck` and `readReconcileCheck` under `data/reconcile/checks/<ynabAccountId>.json`, the reconcile record (`writeReconcileRecord`, `readReconcileRecord` under `data/reconcile/reconciled/`) and `checkWindowStart`, the first day a check fetches | files | no |
 | `redact.ts` | Secret redaction, and the per-process registry of secret values (on `globalThis`, shared by every bundled copy) | none, holds process state | no |
 | `review-merge.ts` | Merging several sessions into one review: `gid`, filter, sort, un-ignore; and `getSessionView`, the same filter and sort on one session's rows (the single-session screen) | none | yes |
 | `review-notices.ts` | The words of the review notices (DECISIONS #134): what an import or a close said about the ledger or the learned aliases (a capture that failed, a file kept aside), in parts with the paths as code | none | yes |
@@ -63,12 +67,13 @@ The shared logic. The worker, the web server and the browser all import from her
 | `row-approval.ts` | When a review row is approvable (`rowIsApprovable`, `isAutoApprovable`, `expectedTotalMilliunits`) and the row-patch transforms, in their one composition (`composeRowUpdate`: `healStaleTransferPayee`, then `withApprovalDemotion`) | none | yes |
 | `rule-target-check.ts` | The pure half of `scripts/check-provider-rule-targets.ts`: how each transfer target meets the budget's accounts, and the lines it prints (names and rule locations only) | none | no |
 | `rule-pattern.ts` | The fail-loud regex compiler both rule engines use; its errors name the rule's place, never the pattern | none | no |
+| `run-account-check.ts` | The body of a check job (`runCheckBody`): per account, the provider's balance and rows against the same YNAB account, one stored `ReconcileCheck`; one window start per login so shared sign-ins hold; writes nothing to YNAB and no session | injected | no |
 | `run-account-sync.ts` | The pipeline for one account, from fetch to session file | injected | no |
 | `session-card-view.ts` | Provider tile and session badge | none | yes |
 | `session-retention.ts` | The opt-in retention rule for finished sessions (which may go, and after how many days), judged by file name, and `YNAB_SYNC_SESSION_RETENTION_DAYS` (DECISIONS #125) | none | no |
 | `session-writer.ts` | Payee and category resolution, `createSyncSession`, and session read, write, list and remove; the directory read with file names and its signature for retention; the session schema version is written, and a newer one refused (DECISIONS #125) | files | no |
 | `splits.ts` | Split detection, validation, suggestion and conversion | none | yes |
-| `sync-cli-core.ts` | Worker orchestrator: `runSyncJob`, `pickAccount`, fetch windows, job-spec parsing, and the one repeat of a failed Visa Cal sign-in (`fetchWindowWithRetry`, DECISIONS #96, #106) | injected | no |
+| `sync-cli-core.ts` | Worker orchestrator: `runSyncJob` (routes a sync, or a `check` job to `run-account-check.ts`), the shared lane loop `runInLanes`, `pickAccount`, fetch windows, job-spec parsing, and the one repeat of a failed Visa Cal sign-in (`fetchWindowWithRetry`, DECISIONS #96, #106) | injected | no |
 | `sync-decisions.ts` | Ledger types and the pure folds and lookups over them | none | yes |
 | `store-file.ts` | The two doors to a one-document store file: look (never throws, never touches it) and update (load, change, write). A write keeps what was on disk first: an unusable file is moved aside, a partly usable one copied (and the caller is told where, `KeptCopy`), and the day's first write takes a snapshot | files | no |
 | `sync-decisions-io.ts` | The ledger file: a load that only looks, and an update. Decides which documents are a usable ledger | files | no |
@@ -150,6 +155,15 @@ only by the demo launcher, the worker in demo mode, and tests.
 | `ynab-model.ts` | An in-memory model of the YNAB API with the behaviours the app depends on, shared by the scenario suite and the stand-in | none |
 | `ynab-stand-in.ts` | The stand-in YNAB: the model over HTTP on 127.0.0.1, exactly the endpoints the app calls, demo token only | network (loopback listen) |
 
+### `src/ynab/`
+
+| Module | What it does |
+|---|---|
+| `types.ts` | YNAB API types |
+| `ynab-client.ts` | `YnabClient`: the YNAB HTTP client, with a 30 second timeout and one retry on a 429; reads the token with its own bounded `op read` when none is given. The web app (as `@ynab-client`), the worker, the demo and the scripts use it |
+
+`src/ynab/test-support/fake-response.ts` builds real `Response` objects for the client's tests.
+
 `src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`) and the pure half of the accepted-advisory check (`audit-accepted.ts`).
 
 ## Entry points
@@ -212,15 +226,20 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `sanitize-row-update.ts` | Narrows a request body to a valid `RowUpdate`, naming the bad fields, and holds the text-size limits | server |
 | `server-boot.ts` | What the boot hook runs: demo mode's boot step (when on), configure the log file, load credentials once, start the session prune in the background; and `logRequestError`, the one log line for a request that failed on the server (the route's pattern, where, Next's digest) | server |
 | `server-boot.edge-stub.ts` | A throwing stand-in for `server-boot.ts`, used only when `next dev`'s edge compiler bundles the boot hook (the production build has no edge part, DECISIONS #117) | build only |
+| `reconcile-client.ts` | `loadReconcile`: the browser's one reader of `GET /api/reconcile` for the dashboard chips and the reconcile page; tells a 409's message from any other failure and drops a view of the wrong shape. Also the browser's one caller of the two reconcile POST routes (`postReconcile`, `postClearedChange`) and `differingRows`, the count of listed rows that still differ from the bank | client |
+| `reconcile-commit.ts` | The two YNAB writes behind `POST /api/reconcile/[accountId]` and its `/cleared` (DECISIONS #157): `commitReconcile` (refusals in a fixed order under one lock per account, one read, the chunked `PATCH` of `{ id, cleared }` with every answer verified, a read-back on an unknown outcome, then the reconcile record) and `changeCleared` | server |
+| `reconcile-status.ts` | `buildReconcileView`, behind `GET /api/reconcile`: each configured account's stored balance check and reconcile record, read from their results directories, with its state against YNAB's cleared balance now; read-only | server |
 | `session-store.ts` | Session access for routes: validate the id, heal on read (refusing a newer schema with a 409), `mutateSession`, the read-change-write lock, and the retention prune under that lock (`pruneFinishedSessions`, `scheduleSessionPrune`) | server |
 | `store-notices.ts` | `captureWithNotices`: runs one best-effort capture for the import and close routes and turns a failure, or a copy the write kept aside (named from the project root), into a `StoreNotice` for the answer (DECISIONS #134) | server |
 | `sync-decisions-store.ts` | Writes reconciliations and ignores to the ledger, and removes an ignore, under a lock | server |
-| `sync-jobs.ts` | The job registry: start a job, spawn the worker, fold its events, cancel, clean up | server |
+| `sync-jobs.ts` | The job registry: start a job, spawn the worker, fold its events, cancel, clean up; `runningJobKind` says what is running now | server |
 | `sync-months.ts` | The months-to-sync range and its wording, shared by the dropdown and the route | both |
 | `sync-runner.ts` | What the sync screen drives: the real runner that posts and polls, and the simulated one | browser |
 | `utils.ts` | `cn` for class names, and a key-event helper for row buttons | browser |
+| `waiting-rows.ts` | `hasWaitingRows` / `accountHasWaitingRows`: whether an account's waiting review session still holds rows, the one rule the balance check and a reconcile commit both refuse on | server |
 | `write-lock.ts` | A promise-chain lock for a store that is one file, kept once per store name for the whole process | server |
 | `ynab.ts` | Builds the YNAB client from the loaded token; in demo mode, aimed at the stand-in | server |
+| `ynab-acknowledgement.ts` | YNAB's third-party notice, acknowledged once: `isYnabAcknowledged` (the file under `data/`, matched to the notice's hash; always true in demo mode), `recordYnabAcknowledgement`, and `requireYnabAcknowledged`, the 428 `getYnabToken` and `startSyncJob` throw before it (DECISIONS #158) | server |
 
 ### `web/src/lib/import/`
 
@@ -250,10 +269,11 @@ Not enforced by the guard test. Listed so the map is complete.
 
 | Path | What is in it |
 |---|---|
-| `web/src/app/` | Pages: dashboard at the root, `sync`, `review`, `sessions`, and the single-session `session/[id]`. The app's own error screens: `error.tsx` (a page failed to render), `global-error.tsx` (the root layout failed; its own document) and `not-found.tsx` (an address with no page), all through `components/error-screen.tsx`. API routes under `api/`, listed in [ARCHITECTURE.md](../ARCHITECTURE.md#8-api-routes). The fonts: `fonts.css` declares the committed files under `fonts/`, one folder per family with its licence, and sets the `--font-*` variables `globals.css` consumes (DECISIONS #88) |
+| `web/src/app/` | Pages: dashboard at the root, `sync` (`?kind=check` follows a balance check), `review`, `sessions`, the single-session `session/[id]`, and `reconcile/[accountId]` (one account's balance check, with Reconcile). The app's own error screens: `error.tsx` (a page failed to render), `global-error.tsx` (the root layout failed; its own document) and `not-found.tsx` (an address with no page), all through `components/error-screen.tsx`. API routes under `api/`, listed in [ARCHITECTURE.md](../ARCHITECTURE.md#8-api-routes). The fonts: `fonts.css` declares the committed files under `fonts/`, one folder per family with its licence, and sets the `--font-*` variables `globals.css` consumes (DECISIONS #88) |
 | `web/src/instrumentation.ts` | The boot hook: hands over to `server-boot.ts` in the Node runtime, and its `onRequestError` writes a request that failed on the server to the log (`logRequestError`) |
 | `web/src/proxy.ts` | Next 16's proxy (the renamed middleware, Node.js runtime; DECISIONS #117). Runs before a page, a route or a static file is served: refuses a `Host` that is not a loopback name, and any request from another site except the owner opening a page by a link |
-| `web/src/components/dashboard/` | The dashboard, its configuration notice, and the sync progress screen |
+| `web/src/components/dashboard/` | The dashboard (with each account's balance chip, "Check balances" and "Reconcile all matching" in `reconcile-all.tsx`), its configuration notice, and the sync progress screen |
+| `web/src/components/reconcile/` | The balance chip (`reconcile-chip.tsx`) and one account's balance-check page (`reconcile-account.tsx`: Reconcile, and a cleared-status button on a listed row) |
 | `web/src/components/review/` | Review tables, rows, the category cell, the split editor, headers, toolbars, dialogs, and the review notices (also shown on the dashboard) |
 | `web/src/components/import/` | The import dialog |
 | `web/src/components/pickers/` | Category picker and payee autocomplete |
@@ -261,6 +281,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/session/`, `shared/`, `empty-states/` | Session card, provider tile, empty state |
 | `web/src/components/ui/` | shadcn primitives, vendored |
 | `web/src/components/credentials-gate.tsx` | The overlay that blocks the app until credentials are loaded |
+| `web/src/components/ynab-acknowledgement-gate.tsx` | YNAB's third-party notice over every page until it is acknowledged, once; none in demo mode (DECISIONS #158) |
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and Next's reference (`errorReference`), never an error's message |
 | `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |
@@ -291,21 +312,12 @@ Optional. See [the MCP section](../ARCHITECTURE.md#13-the-optional-mcp-servers).
 
 | Module | What it does |
 |---|---|
-| `app-client.ts` | `ReviewAppClient`: the server's only way to the app, three requests on loopback (the waiting list, one session, one row PATCH marked `agentProposal`), redirects refused, ids checked first, the app's refusals surfaced as text, and "the app is not running" said plainly (DECISIONS #131) |
+| `app-client.ts` | `ReviewAppClient`: the server's only way to the app, four requests on loopback (the waiting list, one session, one row PATCH marked `agentProposal`, the balance-check status read), redirects refused, ids checked first, the app's refusals surfaced as text, and "the app is not running" said plainly (DECISIONS #131) |
 | `app-types.ts` | The subset of the app's session JSON this server reads (it cannot import `src/sync`) |
 | `app-url.ts` | `resolveAppUrl`: `YNAB_SYNC_APP_URL`, default `http://127.0.0.1:3141`, held to a loopback `http` URL; mirrors `src/sync/ynab-base-url.ts` |
 | `index.ts` | Standard-input bootstrap for the server |
 | `product.ts` | The server's copy of the product's display name, held equal to `src/sync/product.ts` by `src/ci/product-name.test.ts` |
 | `review-view.ts` | What the tools show: the session list, a page of rows with what may be proposed on each, the category list |
-| `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row) |
+| `tools.ts` | Tool schemas and dispatch: `review_list_sessions`, `review_get_rows`, `review_propose` (at most 25 rows, strict input: no blank payee or memo, no control or direction-override characters; refused rows reported per row), `review_reconcile_status` (states and balances, no rows) |
 
 `mcp-servers/review/src/test-support/fake-app.ts` is a real loopback HTTP server that records every request, plus JSON builders; `guards.test.ts` reads the source for any other route or request.
-
-### `mcp-servers/ynab/src/`
-
-| Module | What it does |
-|---|---|
-| `index.ts` | Standard-input bootstrap for the server |
-| `tools.ts` | Tool schemas and dispatch, and the allow-list of fields an update may set |
-| `types.ts` | YNAB API types |
-| `ynab-client.ts` | `YnabClient`: the YNAB HTTP client, with a 30 second timeout and one retry on a 429. The web app and the worker use this class too |

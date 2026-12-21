@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { SESSIONS_DIR, sessionFile } from './e2e-root';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 /**
  * Skip = Ignore (2026-09-30): a row the user Skipped in a finished review is held in the next

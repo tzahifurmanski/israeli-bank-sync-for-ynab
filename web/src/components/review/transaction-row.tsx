@@ -13,7 +13,7 @@ import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
 import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
-import { providerTile } from '@sync/session-card-view';
+import { RowAccountTile } from './row-account-tile';
 import { rowIsApprovable, expectedTotalMilliunits, generateImportId } from '@sync/matcher';
 import { CLEAR_CATEGORY, CLEAR_TRANSFER, CLEAR_SPLIT } from '@sync/splits';
 import { formatAmount } from '@sync/money-format';
@@ -66,6 +66,8 @@ interface TransactionRowProps {
   gid?: string | undefined;
   /** Bank provider id for the row's monogram tile (falls back to the session). */
   provider?: string | undefined;
+  /** The row's YNAB account name, shown on hovering the monogram tile (falls back to the session). */
+  accountName?: string | undefined;
   /**
    * Row data sources. When omitted (the single-session `/session/[id]` path)
    * they fall back to `activeSession` from the store, keeping that screen
@@ -90,6 +92,9 @@ interface TransactionRowProps {
   onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
+  /** A category was picked on this row and saved: the screen spreads it to the other rows of
+   *  the same expense (`useCategoryPropagation`). Addressed by session + bare rowId. */
+  onCategoryPicked?: ((sessionId: string, rowId: string) => void) | undefined;
   /**
    * The row's review is finished (`isSessionDone`): nothing on the row can change. An
    * imported row is read-only without it. Either way the row offers no editor, no Approve or
@@ -104,6 +109,7 @@ export function TransactionRow({
   sessionId,
   gid,
   provider: providerProp,
+  accountName: accountNameProp,
   categories: categoriesProp,
   existingPayees: existingPayeesProp,
   payeeCategoryMap: payeeCategoryMapProp,
@@ -112,6 +118,7 @@ export function TransactionRow({
   onEditorConsumed,
   onToggleApprove,
   onToggleSkip,
+  onCategoryPicked,
   readOnly = false,
 }: TransactionRowProps) {
   // Globally-unique key for selection / focus / DOM hooks; bare rowId on the
@@ -164,6 +171,7 @@ export function TransactionRow({
   const existingPayees = existingPayeesProp ?? activeSession?.existingPayees;
   const payeeCategoryMap = payeeCategoryMapProp ?? activeSession?.payeeCategoryMap;
   const provider = providerProp ?? activeSession?.provider ?? '';
+  const accountName = accountNameProp ?? activeSession?.ynabAccountName;
   const currentAccountId = currentAccountIdProp ?? activeSession?.ynabAccountId;
   const isTransfer = !!row.transferPayeeId;
   const isSplit = !!splitLines?.length;
@@ -171,7 +179,6 @@ export function TransactionRow({
   const isApproved = row.reviewStatus === 'approved';
   const isSkipped = row.reviewStatus === 'skipped';
 
-  const tile = providerTile(provider);
   const amount = formatAmount(toMilliunits(row.provider.amount));
   const outcomeNote = importOutcomeNote({
     reviewStatus: row.reviewStatus,
@@ -221,13 +228,7 @@ export function TransactionRow({
 
         {/* Provider tile */}
         <td className="p-2">
-          <div
-            className={cn('mono-tile', tile.cls)}
-            style={{ width: 28, height: 28, fontSize: 10 }}
-            aria-hidden="true"
-          >
-            {tile.mono}
-          </div>
+          <RowAccountTile provider={provider} accountName={accountName} />
         </td>
 
         {/* Date (MM-DD) */}
@@ -298,7 +299,14 @@ export function TransactionRow({
                 onRemoveSplit={() =>
                   void updateTransaction(sessionId, row.rowId, { ...CLEAR_SPLIT })
                 }
-                onUpdate={(updates) => updateTransaction(sessionId, row.rowId, updates)}
+                // CategoryCell calls this only for a picked category: once it is saved, spread it
+                // to the other rows of the same expense (`@sync/category-propagation`). Not after
+                // a refused save: the row is back on its old category, which must not spread.
+                onUpdate={(updates) =>
+                  void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
+                    if (saved) onCategoryPicked?.(sessionId, row.rowId);
+                  })
+                }
                 fallback={<span className="text-sm text-text-muted italic">No category</span>}
               />
             )}

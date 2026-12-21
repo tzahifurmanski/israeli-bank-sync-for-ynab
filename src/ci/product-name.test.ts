@@ -9,6 +9,8 @@ import {
   PRODUCT_TAGLINE,
   REPOSITORY_URL,
   YNAB_NON_AFFILIATION,
+  YNAB_TERMS_URL,
+  YNAB_THIRD_PARTY_ACKNOWLEDGEMENT,
 } from '../sync/product.js';
 import { PRODUCT_NAME as REVIEW_SERVER_PRODUCT_NAME } from '../../mcp-servers/review/src/product.js';
 
@@ -25,8 +27,8 @@ import { PRODUCT_NAME as REVIEW_SERVER_PRODUCT_NAME } from '../../mcp-servers/re
  * Limit: comments are removed by regex, so a string that contains `//` (outside a `://` URL)
  * is read as a comment from there to the line's end, and a name after it is missed.
  *
- * The MCP servers cannot import root `src/`. The bank and YNAB servers carry no product name
- * (their `Server` names are `israeli-bank-sync-ynab` and `israeli-bank-sync-banks`). The review server's
+ * The MCP servers cannot import root `src/`. The bank server carries no product name
+ * (its `Server` name is `israeli-bank-sync-banks`). The review server's
  * messages do ("The Israeli Bank Sync for YNAB app is not running at …"), so it has its own constant,
  * `mcp-servers/review/src/product.ts`, the one other file allowed to spell the name, held equal to
  * PRODUCT_NAME below (DECISIONS #131). A server that starts naming the product does the same.
@@ -141,6 +143,21 @@ describe('the notice the app shows on every page', () => {
     expect(LICENCE_NOTICE).toContain('AGPL-3.0-only');
     expect(LICENCE_NOTICE).toContain('no warranty');
     expect(BANKS_NON_AFFILIATION).toMatch(/not affiliated/i);
+  });
+
+  it("holds YNAB's third-party notice word for word, as its Terms of Service give it (DECISIONS #158)", () => {
+    // Copied from https://www.ynab.com/terms, "Third-Party Applications" (last modified April 9,
+    // 2026). A change here is a change to YNAB's text: read their page again, never paraphrase.
+    expect(YNAB_THIRD_PARTY_ACKNOWLEDGEMENT).toBe(
+      'Such OAuth Apps are not officially supported by YNAB in any way. ' +
+        'Use of these OAuth Apps could introduce problems with YNAB, through its official ' +
+        'support channels, will not be able to troubleshoot or fix. Please use at your own risk!'
+    );
+    expect(YNAB_TERMS_URL).toBe('https://www.ynab.com/terms');
+  });
+
+  it('shows the third-party notice in a gate inside the root layout', () => {
+    expect(read('web/src/app/layout.tsx')).toContain('<YnabAcknowledgementGate>');
   });
 
   it('is rendered by the root layout and by the global error screen', () => {
@@ -261,7 +278,7 @@ describe('the old working name', () => {
       expect(name).toBeDefined();
       names.push(name ?? '');
     }
-    expect(names).toHaveLength(3);
+    expect(names).toHaveLength(2);
     for (const name of names) {
       expect(name).toMatch(/^israeli-bank-sync-[a-z]+$/);
       expect(name).not.toMatch(/^ynab/i);

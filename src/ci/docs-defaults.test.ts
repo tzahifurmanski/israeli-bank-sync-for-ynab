@@ -46,10 +46,7 @@ const SCRIPT_VAULT = fromSource(
   'scripts/fetch-hapoalim.ts',
   /process\.env\.ISRAELI_BANKS_VAULT \?\? '([^']+)'/
 );
-const TOKEN_REF = fromSource(
-  'mcp-servers/ynab/src/ynab-client.ts',
-  /accessTokenRef \?\? '(op:\/\/[^']+)'/
-);
+const TOKEN_REF = fromSource('src/ynab/ynab-client.ts', /accessTokenRef \?\? '(op:\/\/[^']+)'/);
 const APP_URL = fromSource(
   'mcp-servers/review/src/app-url.ts',
   /export const DEFAULT_APP_URL = '([^']+)'/
@@ -101,31 +98,29 @@ describe('documented defaults match the code', () => {
     }
   });
 
-  it.each([
-    'mcp-servers/israeli-banks/README.md',
-    'mcp-servers/ynab/README.md',
-    'mcp-servers/review/README.md',
-  ])('%s names the vault, token or app URL defaults of its server', (file) => {
-    const text = read(file);
-    const wanted = file.includes('israeli-banks')
-      ? [MCP_VAULT, 'ISRAELI_BANKS_VAULT']
-      : file.includes('review')
-        ? [APP_URL, 'YNAB_SYNC_APP_URL']
-        : [TOKEN_REF, 'YNAB_TOKEN_REF', 'YNAB_MCP_ALLOW_WRITES', 'YNAB_MCP_READ_ONLY'];
-    const missing = wanted.filter((value) => !text.includes(`\`${value}\``));
-    expect(missing).toEqual([]);
-  });
+  it.each(['mcp-servers/israeli-banks/README.md', 'mcp-servers/review/README.md'])(
+    '%s names the vault or app URL defaults of its server',
+    (file) => {
+      const text = read(file);
+      const wanted = file.includes('israeli-banks')
+        ? [MCP_VAULT, 'ISRAELI_BANKS_VAULT']
+        : [APP_URL, 'YNAB_SYNC_APP_URL'];
+      const missing = wanted.filter((value) => !text.includes(`\`${value}\``));
+      expect(missing).toEqual([]);
+    }
+  );
 
   describe('.mcp.json.example', () => {
     const example = JSON.parse(read('.mcp.json.example')) as {
       mcpServers: Record<string, { command: string; args: string[]; env: Record<string, string> }>;
     };
 
-    it('uses the code defaults for the token and the app URL, and locks the YNAB writes off', () => {
-      expect(example.mcpServers.ynab?.env.YNAB_TOKEN_REF).toBe(TOKEN_REF);
-      expect(example.mcpServers.ynab?.env.YNAB_MCP_READ_ONLY).toBe('1');
-      expect(example.mcpServers.ynab?.env).not.toHaveProperty('YNAB_MCP_ALLOW_WRITES');
+    it('uses the code default for the app URL', () => {
       expect(example.mcpServers.review?.env.YNAB_SYNC_APP_URL).toBe(APP_URL);
+    });
+
+    it('registers no local YNAB server: YNAB runs its own (DECISIONS #156)', () => {
+      expect(Object.keys(example.mcpServers).sort()).toEqual(['israeli-banks', 'review']);
     });
 
     it("sets the bank vault to the web app's vault, not the MCP code default", () => {

@@ -13,7 +13,7 @@ export default defineConfig({
       '@': resolve(dir, 'src'),
       '@sync': resolve(dir, '../src/sync'),
       '@credentials': resolve(dir, '../src/credentials'),
-      '@ynab-client': resolve(dir, '../mcp-servers/ynab/src/ynab-client'),
+      '@ynab-client': resolve(dir, '../src/ynab/ynab-client'),
       // The review MCP server's client and tools, for the cross-layer scenario that runs them
       // against the real routes (DECISIONS #131). Tests only: no app code imports it.
       '@review-mcp': resolve(dir, '../mcp-servers/review/src'),
@@ -57,7 +57,7 @@ export default defineConfig({
       thresholds: {
         statements: 95,
         branches: 91,
-        functions: 92,
+        functions: 93,
         lines: 96,
       },
     },

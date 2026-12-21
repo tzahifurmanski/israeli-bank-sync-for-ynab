@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { writeJsonAtomic } from '@sync/write-json-atomic';
 import { whenSessionPruneSettled } from '@/lib/session-store';
+import { recordYnabAcknowledgement } from '@/lib/ynab-acknowledgement';
 import type { SyncSession } from '@sync/types';
 import type { JobSpec } from '@sync/sync-events';
 import { pinClock, unpinClock } from './clock';
@@ -93,6 +94,9 @@ export async function makeScenario(
   if (opts.accountsJson) {
     await writeJsonAtomic(path.join(configDir, 'accounts.json'), opts.accountsJson);
   }
+  // The person has acknowledged YNAB's third-party notice (DECISIONS #158), as on any machine
+  // past its first start; a scenario about the notice itself removes the file.
+  await recordYnabAcknowledgement(new Date(), root);
 
   const ynab = new FakeYnab(makeBudget(), opts.ynabOptions);
   const scraper = new FakeScraper();

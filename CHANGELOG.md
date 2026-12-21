@@ -6,10 +6,66 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- YNAB's notice, once. YNAB's terms ask every program that uses its API to show that it is not
+  officially supported by YNAB, and to have you acknowledge that before it works. The app now
+  shows that notice the first time it starts, after 1Password, and works once you click
+  "I understand"; until then nothing reaches YNAB. It asks again only if YNAB changes the text.
+  The demo does not show it. The README's Disclaimer and SECURITY.md now also say what YNAB's API
+  terms say about bank credentials, and what the app does with yours.
+- Reconcile a matching account; mark a listed row uncleared or cleared. When an account's fresh
+  check matches YNAB's cleared balance to the milliunit, a Reconcile button (and "Reconcile all
+  matching" on the dashboard) marks its `cleared` YNAB rows `reconciled` after a confirm
+  dialog, with no adjustment row. A listed row can be marked uncleared, or a done row cleared, so
+  a balance can be made to match. The app never changes a `reconciled` row. The review MCP
+  server's status tool now shows `reconciled`.
+- Balance check: "Check balances" on the dashboard signs in once to each bank login that can report a balance, reads each
+  provider's balance and a short window of rows, and shows whether it equals YNAB's cleared
+  balance to the agora, with a chip per account and a read-only page listing the row
+  differences. Nothing is written to YNAB, and an account with rows still waiting for review
+  is not checked. Isracard and Amex give no balance yet, so they are left out. The review MCP server has a fourth,
+  read-only tool, `review_reconcile_status`.
+- Sync: an account that failed can be synced again from the sync screen once the sync is over.
+  Its row has a Retry button, and "Retry failed (N)" retries several at once. Only those
+  accounts sign in again; the others keep their results. A blocked bank, a configuration error
+  and an expired OneZero code get no Retry: waiting, fixing the file or refreshing the code is
+  the fix.
+- On the review screen, hovering a row's bank or card badge shows the full name of the account
+  the row came from, so rows from two cards of one provider can be told apart.
+- Review: picking a category on a row now fills it into the other uncategorised rows of the same
+  payee, as approving did; changing the pick moves those fills with it, and a category you set
+  yourself is never replaced.
+- Review: "Set category" in the selection bar gives every selected row one category at once.
+  Transfers, splits and rows the category does not fit are skipped and counted; the rows stay
+  selected, so Approve Selected can follow.
+
+### Changed
+
+- A bank row now updates a pending YNAB row with the same payee up to 3 days and 400 ILS
+  apart (it was 5 ILS), so a scheduled monthly payment whose amount has changed is offered as
+  an update instead of a new row. A refund never pairs with a charge, and when two rows could
+  pair either way, both go to review as new.
+
+### Removed
+
+- The optional YNAB MCP server (`mcp-servers/ynab`, `israeli-bank-sync-ynab`) and its
+  `YNAB_MCP_ALLOW_WRITES` and `YNAB_MCP_READ_ONLY` switches. For the budget, connect an agent
+  to YNAB's own MCP server, `https://api.ynab.com/mcp`, read-only if the same agent has the
+  review server. Remove a `ynab` entry from your MCP client's configuration. The app is
+  unchanged; its YNAB client moved to `src/ynab/`, so a script of your own that imported
+  `mcp-servers/ynab/src/ynab-client.ts` imports `src/ynab/ynab-client.ts` instead.
+
 ### Fixed
 
 - After an import from the review screen, the "All set!" step no longer disappears when the
   window regains focus, and leaving it returns to the dashboard as before.
+- Rebuilding the credentials note (`npm run setup:credentials -- --force`) keeps the OneZero
+  token that Refresh token saved, instead of replacing it with the older one in the per-item
+  1Password entry. OneZero no longer needs a new code after a rebuild.
+- Review: picking a category and clicking Approve straight after it now gives one "Applied …"
+  toast that counts every row it filled, and its Undo puts them all back. On a slow connection the
+  two could each fill part of the rows, with two toasts that each undid only half.
 
 ## [1.0.0] - 2026-11-30
 

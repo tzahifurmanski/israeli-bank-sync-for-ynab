@@ -202,10 +202,13 @@ export default tseslint.config(
       'scripts/app.ts',
       // The demo launcher (DECISIONS #129): builds, spawns `next start`, reads `ps`, opens the browser.
       'scripts/demo.ts',
-      // Separate npm packages with their own per-field `op read` (the MCP servers cannot
+      // A separate npm package with its own per-field `op read` (the MCP server cannot
       // import src/credentials); documented in docs/reference/setup-and-integrations.md.
       'mcp-servers/israeli-banks/src/scraper-client.ts',
-      'mcp-servers/ynab/src/ynab-client.ts',
+      // The YNAB API client keeps its own bounded `op read` of the token, as it had when it lived
+      // in the YNAB MCP server's package (DECISIONS #156); its tests mock child_process before
+      // importing it.
+      'src/ynab/ynab-client.ts',
       // The stand-in launcher src/ci/launcher-signals.test.ts runs: spawns a stand-in server.
       'src/launcher/test-support/signal-fixture.ts',
       // The stand-in demo launcher src/ci/demo-launcher.test.ts runs: a stand-in server, and ps.

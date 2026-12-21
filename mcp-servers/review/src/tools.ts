@@ -1,9 +1,10 @@
 /**
  * Review MCP Server — tool definitions and CallTool dispatch (DECISIONS #131).
  *
- * Three tools, and only three: two that read the app's waiting review sessions and one that
- * PROPOSES a payee, a category and/or a memo on rows still pending review. There is no tool to
- * approve, skip, un-ignore, import, close, sync or reach credentials, and `review_propose` sends
+ * Four tools, and only four: two that read the app's waiting review sessions, one that
+ * PROPOSES a payee, a category and/or a memo on rows still pending review, and one that reads
+ * each account's balance check (states and balances, never rows). There is no tool to
+ * approve, skip, un-ignore, import, close, sync, start a check or reach credentials, and `review_propose` sends
  * no review status: a person approves every row in the app. `src/guards.test.ts` pins the tool
  * list and reads the source for any request to another route.
  *
@@ -23,6 +24,7 @@ import type { ReviewRow, SessionSummary } from './app-types.js';
 import { PRODUCT_NAME } from './product.js';
 import {
   categoryList,
+  reconcileView,
   type CategoryView,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
@@ -161,12 +163,22 @@ export const TOOLS: Tool[] = [
       required: ['sessionId', 'proposals'],
     },
   },
+  {
+    name: 'review_reconcile_status',
+    annotations: {
+      title: 'Read each account’s balance check',
+      readOnlyHint: true,
+      openWorldHint: false,
+    },
+    description: `Read, per account, whether the provider's balance matched YNAB's cleared balance at the last balance check in the running ${PRODUCT_NAME} app: the state (matches, mismatch, noBalance, stale, notChecked or reconciled), the difference, the provider's balance, YNAB's cleared balance now, when the check ran and, for a reconciled account, when a person reconciled it, all in milliunits (1000 = one shekel). It returns no transaction rows. Reads only: a person starts a check and a reconcile in the app, and this tool cannot start either or change anything.`,
+    inputSchema: { type: 'object', properties: {}, required: [] },
+  },
 ];
 
 /** The minimum `handleToolCall` needs, so a test can hand it a stub. */
 export type ReviewToolClient = Pick<
   ReviewAppClient,
-  'baseUrl' | 'listWaitingSessions' | 'getSession' | 'proposeRow'
+  'baseUrl' | 'listWaitingSessions' | 'getSession' | 'proposeRow' | 'getReconcileStatus'
 >;
 
 /** A tool-level refusal: the input or the session, before any row is touched. */
@@ -472,6 +484,10 @@ export async function handleToolCall(
       case 'review_list_sessions': {
         const waiting = await client.listWaitingSessions();
         return text({ app: client.baseUrl, sessions: waiting.map(sessionView) });
+      }
+      case 'review_reconcile_status': {
+        const accounts = await client.getReconcileStatus();
+        return text({ app: client.baseUrl, accounts: accounts.map(reconcileView) });
       }
       case 'review_get_rows':
         return text(await getRows(client, input));

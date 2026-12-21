@@ -4,13 +4,14 @@
  * set from "today". The launcher serves it over loopback (`ynab-stand-in.ts`); the dataset test
  * and the demo scenario use it in-process.
  */
-import type { Account, Category, CategoryGroup, Payee } from '../../mcp-servers/ynab/src/types.js';
+import type { Account, Category, CategoryGroup, Payee } from '../ynab/types.js';
 import { addDaysYmd } from '../sync/calendar.js';
 import { toMilliunits } from '../sync/matcher.js';
 import {
   DEMO_ACCOUNTS,
   DEMO_CATEGORY_GROUPS,
   DEMO_PAYEES,
+  DEMO_RECONCILE_EXTRA_ROW,
   DEMO_YNAB_TRANSACTIONS,
   type DemoAccountKey,
 } from './demo-dataset.js';
@@ -82,7 +83,7 @@ export function createDemoYnabModel(today: string): YnabModel {
     }
     return null;
   };
-  for (const tx of DEMO_YNAB_TRANSACTIONS) {
+  for (const tx of [...DEMO_YNAB_TRANSACTIONS, DEMO_RECONCILE_EXTRA_ROW]) {
     model.seed({
       id: tx.id,
       account_id: accountId(tx.account),

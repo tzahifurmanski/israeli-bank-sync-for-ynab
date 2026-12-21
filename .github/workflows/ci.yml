@@ -113,13 +113,12 @@ jobs:
       # src/ci/ci-gates.test.ts fails when a server under mcp-servers/ is missing here.
       - name: Smoke — built MCP servers boot
         run: |
-          printf '' | timeout 20 node mcp-servers/ynab/dist/index.js
           printf '' | timeout 20 node mcp-servers/israeli-banks/dist/index.js
           printf '' | timeout 20 node mcp-servers/review/dist/index.js
 
   # UTC leg: every suite again without coverage, off Israel time. Measured green under UTC and
   # America/Los_Angeles; this keeps a host-local date assumption from creeping into a test.
-  # `npm test` = the four workspace suites, then the sync suite.
+  # `npm test` = the three workspace suites, then the sync suite.
   #
   # Its own job, so it runs alongside unit-gates instead of after it: no job here declares
   # `needs:`, and a PR waits for the slowest job, not for the sum (DECISIONS #95).
@@ -204,7 +203,6 @@ jobs:
       # macOS has no `timeout`; perl's alarm survives the exec and ends a hung server.
       - name: Smoke — built MCP servers boot
         run: |
-          printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/ynab/dist/index.js
           printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/israeli-banks/dist/index.js
           printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/review/dist/index.js
 

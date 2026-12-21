@@ -10,6 +10,7 @@ import {
   runTimingsCommand,
   loadLoginOutcomes,
   BASELINE_FILE,
+  CHECK_TIMINGS_SUBDIR,
 } from './sync-timings-io.js';
 import {
   buildTimingReport,
@@ -158,6 +159,14 @@ describe('recordRunTimings', () => {
     expect(lines.join('\n')).toMatch(/Whole sync\s+1m 30\.0s/);
   });
 
+  it("saves a check job's report in checks/, where no sync run list sees it", async () => {
+    const spec = jobSpec({ kind: 'check', jobId: 'cafe0001-0000', timingsDir: dir });
+    await recordRunTimings(spec, timedRun(), () => {});
+
+    expect(await listRunFiles(dir)).toEqual([]);
+    expect(await listRunFiles(path.join(dir, CHECK_TIMINGS_SUBDIR))).toHaveLength(1);
+  });
+
   it('logs one line and carries on when the report cannot be written', async () => {
     const lines: string[] = [];
     const spec = jobSpec({ timingsDir: dir });
@@ -177,6 +186,14 @@ describe('runTimingsCommand', () => {
     const code = await runTimingsCommand(argv, { dir, print: (l) => out.push(l) });
     return { code, out: out.join('\n') };
   }
+
+  it('does not list, show or compare a check run saved in checks/', async () => {
+    await saveTimingReport(dir, report(1000, 0, 'sync'));
+    await saveTimingReport(path.join(dir, CHECK_TIMINGS_SUBDIR), report(9000, 60_000, 'check'));
+
+    expect((await run(['list'])).out).toBe('2026-11-14T10-00-00_sync.json');
+    expect((await run(['show'])).out).toContain('_sync.json');
+  });
 
   it('lists the run files', async () => {
     await saveTimingReport(dir, report(1000));
@@ -303,6 +320,18 @@ describe('loadLoginOutcomes', () => {
         ['Visa-A', 'error'],
       ])
     );
+  });
+
+  it('counts a check run in checks/ as a login attempt, by when it finished', async () => {
+    const checks = path.join(dir, CHECK_TIMINGS_SUBDIR);
+    // A failed check sign-in after a good sync turns the last outcome to error...
+    await saveTimingReport(dir, runWith(2, 'Visa-A', 'ok'));
+    await saveTimingReport(checks, runWith(3, 'Visa-A', 'error'));
+    expect(await loadLoginOutcomes(dir)).toEqual(new Map([['Visa-A', 'error']]));
+
+    // ...and a good sync after that failed check turns it back.
+    await saveTimingReport(dir, runWith(4, 'Visa-A', 'ok'));
+    expect(await loadLoginOutcomes(dir)).toEqual(new Map([['Visa-A', 'ok']]));
   });
 
   it('skips a run file it cannot read or parse, and never throws', async () => {

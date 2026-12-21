@@ -162,8 +162,8 @@ function readPreviousBanks(
   }
   if (!banks) {
     deps.warn(
-      '⚠ could not read the existing note, so the fields only it held (e.g. the OneZero phone) ' +
-        'are not kept; the token-refresh dialog will ask for the phone once more.'
+      '⚠ could not read the existing note, so what only it held (the OneZero phone and the ' +
+        'token a Refresh token saved) is not kept; OneZero may need a Refresh token once more.'
     );
   }
   return banks;

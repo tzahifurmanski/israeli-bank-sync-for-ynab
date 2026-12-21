@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { SESSIONS_DIR, sessionFile } from './e2e-root';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 /**
  * GREEN regression spec for the mode-switch heal (`healStaleTransferPayee`, wired into

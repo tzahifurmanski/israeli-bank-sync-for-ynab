@@ -10,6 +10,7 @@
 
 import type {
   CategoryGroup,
+  ReconcileAccount,
   FieldProposal,
   ReviewRow,
   ReviewSession,
@@ -207,4 +208,32 @@ export function categoryList(groups: CategoryGroup[]): CategoryView[] {
   return groups.flatMap((group) =>
     group.categories.map((cat) => ({ id: cat.id, name: cat.fullName, group: group.groupName }))
   );
+}
+
+/** One account's balance check as the status tool shows it: states and balances, no rows. */
+export interface ReconcileView {
+  ynabAccountName: string;
+  provider: string;
+  state: string;
+  differenceMilli: number | null;
+  /** What the provider reported at the last check; null when it gave none or none was run. */
+  providerBalanceMilli: number | null;
+  /** YNAB's cleared balance, read when the app answered. */
+  liveClearedMilli: number;
+  checkedAt: string | null;
+  /** When the app's own Reconcile ran (state `reconciled`); null when it never did. */
+  reconciledAt: string | null;
+}
+
+export function reconcileView(account: ReconcileAccount): ReconcileView {
+  return {
+    ynabAccountName: account.ynabAccountName,
+    provider: account.provider,
+    state: account.state,
+    differenceMilli: account.differenceMilli,
+    providerBalanceMilli: account.check?.providerBalanceMilli ?? null,
+    liveClearedMilli: account.liveClearedMilli,
+    checkedAt: account.check?.checkedAt ?? null,
+    reconciledAt: account.reconciledAt,
+  };
 }

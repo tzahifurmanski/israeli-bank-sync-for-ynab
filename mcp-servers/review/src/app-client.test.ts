@@ -13,6 +13,7 @@ import {
 import {
   closedPortUrl,
   newRow,
+  reconcileAccount,
   reviewSession,
   startFakeApp,
   summary,
@@ -52,6 +53,28 @@ describe('the same-origin guard: what a request carries', () => {
     expect(req?.headers.host).toMatch(/^127\.0\.0\.1:\d+$/);
     expect(req?.headers['sec-fetch-site']).toBeUndefined();
     expect(req?.headers.origin).toBeUndefined();
+  });
+});
+
+describe('getReconcileStatus', () => {
+  it('reads GET /api/reconcile and returns its accounts', async () => {
+    const accounts = [reconcileAccount()];
+    app.setHandler(() => ({ json: { accounts } }));
+    expect(await client.getReconcileStatus()).toEqual(accounts);
+    expect(app.requests.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /api/reconcile']);
+  });
+
+  it('passes the app’s refusal on as its own text', async () => {
+    app.setHandler(() => ({ status: 409, json: { error: 'Fix the accounts file.' } }));
+    const error = await thrown(() => client.getReconcileStatus());
+    expect(error).toBeInstanceOf(AppRequestError);
+    expect(error.message).toBe('Fix the accounts file.');
+  });
+
+  it('refuses an answer that is not the account list', async () => {
+    app.setHandler(() => ({ json: { waiting: [] } }));
+    const error = await thrown(() => client.getReconcileStatus());
+    expect(error).toMatchObject({ status: 502 });
   });
 });
 

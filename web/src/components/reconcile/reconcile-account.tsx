@@ -1,0 +1,426 @@
+'use client';
+
+import { useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
+import { MonoTile, PROVIDERS } from '@/components/shared/provider-tile';
+import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { ReconcileChip } from '@/components/reconcile/reconcile-chip';
+import { differingRows, postClearedChange, postReconcile } from '@/lib/reconcile-client';
+import type { ReconcileAccountView } from '@/lib/reconcile-status';
+import { toProviderKey } from '@sync/dashboard-view';
+import { formatAmount } from '@sync/money-format';
+import type { BalanceBasis } from '@sync/provider-balance';
+import type { CheckRow, ReconcileCheck } from '@sync/reconcile-check';
+
+/** What the provider's balance means, one line per basis (`BALANCE_BASIS`). */
+const BASIS_LINE: Record<BalanceBasis, string> = {
+  bankBalance: "The bank's current balance.",
+  nextCharge: "The card's next charge.",
+  creditUsed: 'The credit used on the card.',
+  cardList: 'The amount on the card list.',
+};
+
+/** The sentence both confirm dialogs (this page's and the dashboard's) end on. */
+export const RECONCILE_LOCK_SENTENCE =
+  'Reconciled rows lock in YNAB, and this app never un-reconciles them.';
+
+/** A count with its noun: `1 row`, `3 rows`. */
+export const countOf = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+type ClearedTarget = 'uncleared' | 'cleared';
+
+/** What a list offers on a row that has a `ynabId`; absent → the list has no row action. */
+interface RowAction {
+  target: ClearedTarget;
+  button: string;
+  done: string;
+}
+
+const MARK_UNCLEARED: RowAction = {
+  target: 'uncleared',
+  button: 'Mark uncleared',
+  done: 'Marked uncleared',
+};
+const MARK_CLEARED: RowAction = {
+  target: 'cleared',
+  button: 'Mark cleared',
+  done: 'Marked cleared',
+};
+
+const ROW_LABEL: Record<NonNullable<CheckRow['label']>, string> = {
+  ignored: 'Ignored',
+  skippedByRule: 'Skipped by rule',
+};
+
+/** An amount, always left-to-right so its sign and shekel sign keep their place in Hebrew pages. */
+function Amount({ milli }: { milli: number }) {
+  const { text, tone } = formatAmount(milli);
+  return (
+    <span
+      dir="ltr"
+      className={
+        tone === 'in'
+          ? 'font-mono tabular-nums text-[color:var(--pos-ink)]'
+          : 'font-mono tabular-nums'
+      }
+    >
+      {text}
+    </span>
+  );
+}
+
+function Balance({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-xl bg-surface-raised px-4 py-3">
+      <span className="text-xs font-semibold uppercase tracking-[0.06em] text-text-muted">
+        {label}
+      </span>
+      <span className="text-xl font-bold">{children}</span>
+    </div>
+  );
+}
+
+function RowList({
+  title,
+  rows,
+  note,
+  action,
+  changed,
+  busy,
+  onAct,
+}: {
+  title: string;
+  rows: readonly CheckRow[];
+  note?: ReactNode;
+  action?: RowAction | undefined;
+  /** The rows changed during this visit, by YNAB id. */
+  changed?: ReadonlyMap<string, ClearedTarget>;
+  busy?: boolean;
+  onAct?: (ynabId: string, target: ClearedTarget) => void;
+}) {
+  return (
+    <section className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-base font-bold tracking-tight">{title}</h2>
+        <span className="text-sm font-semibold text-text-muted">{rows.length}</span>
+      </div>
+      {note}
+      {rows.length === 0 ? (
+        <p className="mt-2 text-sm text-text-muted">None</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-border">
+          {rows.map((r, i) => (
+            <li
+              key={`${r.ynabId ?? 'bank'}-${r.date}-${r.amountMilli}-${i}`}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm"
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span dir="ltr" className="shrink-0 font-mono tabular-nums text-text-secondary">
+                  {r.date}
+                </span>
+                <span dir="auto" className="min-w-0 break-words">
+                  {r.payee}
+                </span>
+                {r.label && (
+                  <span className="shrink-0 rounded-full bg-warning/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--warn-ink)]">
+                    {ROW_LABEL[r.label]}
+                  </span>
+                )}
+              </span>
+              <span className="flex items-center gap-3">
+                {action && r.ynabId !== undefined && (
+                  <RowActionControl
+                    action={action}
+                    row={r.ynabId}
+                    changed={changed}
+                    busy={busy === true}
+                    onAct={onAct}
+                  />
+                )}
+                <Amount milli={r.amountMilli} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function RowActionControl({
+  action,
+  row,
+  changed,
+  busy,
+  onAct,
+}: {
+  action: RowAction;
+  row: string;
+  changed: ReadonlyMap<string, ClearedTarget> | undefined;
+  busy: boolean;
+  onAct: ((ynabId: string, target: ClearedTarget) => void) | undefined;
+}) {
+  const done = changed?.get(row);
+  if (done !== undefined) {
+    return (
+      <span className="text-xs font-semibold text-text-muted">
+        {done === 'uncleared' ? MARK_UNCLEARED.done : MARK_CLEARED.done}
+      </span>
+    );
+  }
+  return (
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct?.(row, action.target)}>
+      {action.button}
+    </Button>
+  );
+}
+
+/** When the check ran and what it covered, in Israel time. */
+function checkedLine(check: ReconcileCheck): string {
+  const at = new Date(check.checkedAt);
+  const when = Number.isNaN(at.getTime())
+    ? check.checkedAt
+    : `${at.toLocaleDateString('en-GB', { timeZone: 'Asia/Jerusalem' })} ${at.toLocaleTimeString(
+        'en-GB',
+        { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }
+      )}`;
+  return `Checked ${when} · rows from ${check.window.start} to ${check.window.end}`;
+}
+
+/**
+ * One account's balance check: the provider's balance against YNAB's cleared balance, then the
+ * rows that explain the difference. A matching account has Reconcile; a listed row has a
+ * cleared-status button (DECISIONS #157). The stored check is never rewritten here, so the rows
+ * changed during this visit are kept in state and shown as changed until the next check.
+ * `onChanged` refetches the view; this component stays mounted across it.
+ */
+export function ReconcileAccount({
+  account,
+  onChanged,
+}: {
+  account: ReconcileAccountView;
+  onChanged?: () => void;
+}) {
+  const { check } = account;
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [changed, setChanged] = useState<ReadonlyMap<string, ClearedTarget>>(new Map());
+
+  const providerBalance = check?.providerBalanceMilli ?? null;
+  const canReconcile = account.state === 'matches' && check !== null && providerBalance !== null;
+  const differ = check ? differingRows(check, new Set(changed.keys())) : 0;
+
+  const reconcile = async () => {
+    if (!check || providerBalance === null) return;
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    const result = await postReconcile(account.ynabAccountId, providerBalance, check.checkedAt);
+    setBusy(false);
+    if (result.ok) {
+      setDone(`Reconciled ${countOf(result.reconciled, 'row')}.`);
+      onChanged?.();
+    } else {
+      setError(result.error);
+      // A 502 means the change may have landed in part: show it.
+      if (result.status === 502) onChanged?.();
+    }
+  };
+
+  const changeRow = async (ynabId: string, target: ClearedTarget) => {
+    if (!check) return;
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    const result = await postClearedChange(
+      account.ynabAccountId,
+      [ynabId],
+      target,
+      check.checkedAt
+    );
+    setBusy(false);
+    if (result.ok) {
+      setChanged((prev) => new Map(prev).set(ynabId, target));
+      onChanged?.();
+    } else {
+      setError(result.error);
+      // A 502 means the change may have landed in part: show it.
+      if (result.status === 502) onChanged?.();
+    }
+  };
+
+  const rowActionsOn = account.state !== 'reconciled';
+  const providerKey = toProviderKey(account.provider);
+  // A left-out row of ₪0 does not keep the balance from matching, so it earns no note.
+  const labelled =
+    check?.atSourceNotInYnab.some((r) => r.label !== undefined && r.amountMilli !== 0) ?? false;
+
+  return (
+    <div className="mx-auto flex max-w-[880px] flex-col gap-5 px-7 pb-14 pt-7">
+      <Link
+        href="/"
+        className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+      >
+        <ArrowLeft className="size-4" /> Dashboard
+      </Link>
+
+      <div className="flex flex-wrap items-center gap-4">
+        {providerKey && <MonoTile provider={providerKey} />}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h1 className="text-2xl font-extrabold tracking-tight">{account.ynabAccountName}</h1>
+          {providerKey && (
+            <span className="text-sm text-text-secondary">{PROVIDERS[providerKey].label}</span>
+          )}
+        </div>
+        <ReconcileChip
+          state={account.state}
+          differenceMilli={account.differenceMilli}
+          reconciledAt={account.reconciledAt}
+        />
+        {canReconcile && (
+          <Button disabled={busy} onClick={() => setConfirm(true)}>
+            Reconcile
+          </Button>
+        )}
+      </div>
+
+      {done && (
+        <p role="status" className="text-sm font-semibold text-[color:var(--pos-ink)]">
+          {done}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="break-words text-sm text-[color:var(--warn-ink)]">
+          {error}
+        </p>
+      )}
+      {canReconcile && providerBalance !== null && (
+        <AlertDialog open={confirm} onOpenChange={setConfirm}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Reconcile {account.ynabAccountName}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Marks every cleared row of this account in YNAB as reconciled, at a cleared balance
+                of <Amount milli={providerBalance} />. {RECONCILE_LOCK_SENTENCE}
+              </AlertDialogDescription>
+              {differ > 0 && (
+                <p className="text-sm font-semibold text-[color:var(--warn-ink)]">
+                  The balance matches, but {countOf(differ, 'row')} above{' '}
+                  {differ === 1 ? 'differs' : 'differ'} from the bank.
+                </p>
+              )}
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+              <AlertDialogAction disabled={busy} onClick={() => void reconcile()}>
+                Reconcile
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+
+      {check === null ? (
+        <p className="rounded-2xl border border-border bg-surface p-5 text-sm text-text-secondary shadow-[var(--sh-1)]">
+          This account has not been checked yet. Use Check balances on the dashboard to read its
+          balance.
+        </p>
+      ) : (
+        <>
+          <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Balance label="Provider balance">
+                {check.providerBalanceMilli === null ? (
+                  <span className="text-base text-text-secondary">No balance from provider</span>
+                ) : (
+                  <Amount milli={check.providerBalanceMilli} />
+                )}
+              </Balance>
+              <Balance label="YNAB cleared balance">
+                <Amount milli={account.liveClearedMilli} />
+              </Balance>
+              <Balance label="Difference">
+                {account.differenceMilli === null ? (
+                  <span className="text-text-muted">—</span>
+                ) : (
+                  <Amount milli={account.differenceMilli} />
+                )}
+              </Balance>
+            </div>
+            <p className="mt-3 text-sm text-text-secondary">{BASIS_LINE[check.basis]}</p>
+            <p className="mt-1 text-xs text-text-muted">{checkedLine(check)}</p>
+            {account.liveClearedMilli !== check.ynabClearedAtCheck && (
+              <p className="mt-1 text-xs text-text-muted">YNAB has changed since this check.</p>
+            )}
+            {account.state === 'stale' && (
+              <p className="mt-1 text-xs text-text-muted">
+                This check is over an hour old, so YNAB may have changed since.
+              </p>
+            )}
+          </div>
+
+          {changed.size > 0 && (
+            <p className="text-sm text-text-secondary">
+              Rows changed here stay listed until the next check. Check the balance again to refresh
+              the lists.
+            </p>
+          )}
+          <RowList
+            title="At the bank, not in YNAB"
+            rows={check.atSourceNotInYnab}
+            note={
+              labelled ? (
+                <p className="mt-2 text-sm text-text-secondary">
+                  Rows marked Ignored or Skipped by rule were left out of YNAB on purpose. The
+                  account cannot match while they are left out.
+                </p>
+              ) : undefined
+            }
+          />
+          <RowList
+            title="Cleared in YNAB, not at the bank"
+            rows={check.clearedInYnabNotAtSource}
+            action={rowActionsOn ? MARK_UNCLEARED : undefined}
+            changed={changed}
+            busy={busy}
+            onAct={(id, target) => void changeRow(id, target)}
+          />
+          <RowList
+            title="Pending at the bank, cleared in YNAB"
+            rows={check.pendingAtSource}
+            action={rowActionsOn ? MARK_UNCLEARED : undefined}
+            changed={changed}
+            busy={busy}
+            onAct={(id, target) => void changeRow(id, target)}
+          />
+          <RowList
+            title="Done at the bank, uncleared in YNAB"
+            rows={check.completedAtSourceUnclearedInYnab}
+            action={rowActionsOn ? MARK_CLEARED : undefined}
+            changed={changed}
+            busy={busy}
+            onAct={(id, target) => void changeRow(id, target)}
+          />
+
+          <p className="text-sm text-text-muted">
+            {check.transfersNotChecked} {check.transfersNotChecked === 1 ? 'transfer' : 'transfers'}{' '}
+            not checked
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

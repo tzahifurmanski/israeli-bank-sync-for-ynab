@@ -18,7 +18,7 @@
       "@/*": ["./src/*"],
       "@sync/*": ["../src/sync/*"],
       "@credentials/*": ["../src/credentials/*"],
-      "@ynab-client": ["../mcp-servers/ynab/src/ynab-client"],
+      "@ynab-client": ["../src/ynab/ynab-client"],
       "@review-mcp/*": ["../mcp-servers/review/src/*"]
     }
   },

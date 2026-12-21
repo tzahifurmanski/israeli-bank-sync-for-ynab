@@ -797,10 +797,26 @@ writes `data/reconcile/checks/<ynabAccountId>.json`; it never creates a session 
 YNAB.
 
 - **Balance.** `providerBalance` (`src/sync/provider-balance.ts`) gives milliunits through
-  `toMilliunits`, with a basis per provider: `bankBalance` (Hapoalim, OneZero), `nextCharge`
-  (Visa Cal), `creditUsed` (Max), `cardList` (Isracard, Amex: no balance while patch hunk 7
-  disables the card list). A provider with none is `noBalance`.
-- **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now:
+  `toMilliunits`, with a basis per provider: `bankBalance` (Hapoalim, OneZero), `bill`
+  (Isracard, Amex, Visa Cal: reconciled by the card's bill, decision 0163) and `creditUsed`
+  (Max). A provider with none is `noBalance`. A bill-basis card's check keeps every row the bank
+  returns (`keepAllRows`, which also turns off the scraper client's drop of rows dated after
+  today), starts on the first of the previous month (`billCheckStart`) and carries each row's
+  `billingDate`, the bills and (Isracard, Amex) the off-cycle debits (`provider-bills.ts`); a
+  sync carries none of them, and the shared sign-in cache keys on the option.
+- **Bill check** (decision 0163). The stored check is schema 2: for a `bill` basis it holds the
+  chosen `bill` (`billingDate`, `amountMilli`, `upToMilli`), every `billCandidates` entry,
+  `reconcileIds` (the `cleared` rows up to the bill, with their amounts), `laterBillReconciledIds`,
+  `laterBillCleared` and `paymentsNotCleared` from `evaluateBills`, which gets only the checked
+  card's fetched rows, its bills and off-cycle debits, today's Israel date and the window start;
+  `providerBalanceMilli` is `-bill.amountMilli`. No bill is `bill: null` and `noBalance`. The
+  account's YNAB rows are read from `YNAB_FULL_HISTORY_SINCE` for a bill check, from its own
+  start for a bank or Max one. `readReconcileCheck` reads a version 1 file of `bankBalance` or
+  `creditUsed` with empty bill fields and refuses any other (`cardList`, `nextCharge`, `bill`):
+  it is no check, never upgraded. A `ReconcileRecord` may carry `billingDate`.
+- **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now
+  (a `bill` check instead compares the stored `bill.upToMilli` with `bill.amountMilli`, never the
+  live balance, and a record counts as `reconciled` only with a `billingDate`):
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
   `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file, and `reconciled` while the app's
   reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
@@ -811,17 +827,19 @@ YNAB.
   keeps the rows it compared and their directives (`source`); `rematchCheck` matches them again
   against YNAB's rows read now, which `GET /api/reconcile` does for a fresh check that lists rows
   or whose cleared balance has moved, so a row imported after the check drops off (DECISIONS
-  #161).
+  #161). A bill check is never matched again: it keeps rows from before its window, which YNAB's
+  rows read from the window start would not hold, so its stored lists stand (decision 0163).
 - **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
   `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
   start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
   `syncLookbackStart(maxMonths)` for the provider's cap, which wins over the today minus 30
   ceiling), so a login signs in once. A login's accounts share the earliest start.
-- **Refused.** An account whose `BALANCE_BASIS` is `cardList` is refused as `config` before any
-  credential, token or spawn; the dashboard sends none.
+- **Refused.** An account with a waiting review session that still has pending rows is refused as
+  `config` before any credential, token or spawn. Isracard and Amex are checked like any provider.
 - **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
   (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
-  `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or
+  `noCheck`, `checkChanged`, `stale`, `billCommitUnavailable` (a bill check, refused before any
+  YNAB read until the bill commit exists), `noBalance`, `expectedMismatch`, `balanceMismatch` or
   `sumMismatch`), each a 409 before any write, `sumMismatch` with its own text. The gate is the
   check's balance, the request's balance, YNAB's `cleared_balance` and the sum of the non-deleted
   `cleared` and `reconciled` rows, all equal (`planReconcile`). Every account read here passes

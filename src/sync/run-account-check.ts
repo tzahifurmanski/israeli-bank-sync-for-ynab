@@ -13,8 +13,9 @@ import { addDaysYmd, israelYmd } from './calendar.js';
 import { splitDateRange, formatWindowLog } from './sync-windows.js';
 import { HISTORY_LOOKBACK_DAYS } from './match-criteria.js';
 import { buildReconcileCheck } from './reconcile-check.js';
-import { checkWindowStart, clampToOneWindow } from './reconcile-check-io.js';
-import { providerBalance } from './provider-balance.js';
+import { YNAB_FULL_HISTORY_SINCE } from './reconcile-commit.js';
+import { billCheckStart, checkWindowStart, clampToOneWindow } from './reconcile-check-io.js';
+import { BALANCE_BASIS, providerBalance } from './provider-balance.js';
 import { isSyncProvider } from './sync-providers.js';
 import { classifyError, type AccountSyncInput } from './run-account-sync.js';
 import { isConfigFileError } from './config-files.js';
@@ -47,6 +48,10 @@ export interface CheckHost {
     targets: TargetIndex
   ): (provider: string, rows: ProviderTransaction[]) => ResolvedRowDirective[];
 }
+
+/** Whether the card is reconciled by its bill, so its check keeps every row (decision 0163). */
+const isBillBasis = (provider: string): boolean =>
+  isSyncProvider(provider) && BALANCE_BASIS[provider] === 'bill';
 
 /** A failure the worker classifies by its attached type, as `classifyError` reads it. */
 const classified = (type: SyncErrorType, message: string): Error =>
@@ -102,7 +107,11 @@ export async function runCheckBody(
           const resp = await timed(setup, 'setup.ynab.history', () =>
             deps.ynab.getTransactions(spec.budgetId, {
               accountId: acct.ynabAccountId,
-              sinceDate: addDaysYmd(acct.startDate, -HISTORY_LOOKBACK_DAYS),
+              // A bill-basis card needs the whole history (rows older than a year may be up to
+              // the bill); a bank or Max check reads from its own start, as it always did.
+              sinceDate: isBillBasis(acct.provider)
+                ? YNAB_FULL_HISTORY_SINCE
+                : addDaysYmd(acct.startDate, -HISTORY_LOOKBACK_DAYS),
             })
           );
           ynabSide.set(acct.ynabAccountId, { rows: mapYnabTransactions(resp.transactions) });
@@ -146,14 +155,20 @@ export async function runCheckBody(
       acct.ynabAccountId,
       // Clamped to one fetch window, so a login signs in once whatever its reconcile dates.
       clampToOneWindow(
-        checkWindowStart({
-          jobStart: acct.startDate,
-          today: israelYmd(now),
-          lastReconciledAt: ynabAccountOf(acct.ynabAccountId)?.last_reconciled_at ?? null,
-          newestReconciledDate: side.rows
-            .filter((t) => t.cleared === 'reconciled')
-            .reduce<string | null>((max, t) => (max === null || t.date > max ? t.date : max), null),
-        }),
+        // A bill-basis card always starts on the first of the previous month (decision 0163).
+        isBillBasis(acct.provider)
+          ? billCheckStart(israelYmd(now))
+          : checkWindowStart({
+              jobStart: acct.startDate,
+              today: israelYmd(now),
+              lastReconciledAt: ynabAccountOf(acct.ynabAccountId)?.last_reconciled_at ?? null,
+              newestReconciledDate: side.rows
+                .filter((t) => t.cleared === 'reconciled')
+                .reduce<string | null>(
+                  (max, t) => (max === null || t.date > max ? t.date : max),
+                  null
+                ),
+            }),
         acct.maxMonths ?? 4,
         now
       )
@@ -205,7 +220,11 @@ export async function runCheckBody(
     if (!win) return 0;
 
     say({ type: 'phase', phase: 'fetch' });
-    const fetched: ScrapedWindow = await ctx.fetchWindow(acct, win.start, win.end);
+    // A bill-basis card keeps every row the bank returns: its upcoming bill can hold rows dated
+    // after today. Other providers fetch as a check always did.
+    const fetched: ScrapedWindow = isBillBasis(acct.provider)
+      ? await ctx.fetchWindow(acct, win.start, win.end, { keepAllRows: true })
+      : await ctx.fetchWindow(acct, win.start, win.end);
     say({ type: 'counts', fetched: fetched.rows.length });
     // One window ends today, so its balance is the balance as of now.
     const providerRows = fetched.rows;
@@ -231,6 +250,10 @@ export async function runCheckBody(
         ynabRows: side.rows,
         decisions,
         directives,
+        // `fetched` is the one card the account maps to, so `providerRows` is this card's only.
+        ...(fetched.bills !== undefined ? { bills: fetched.bills } : {}),
+        ...(fetched.offCycleDebits !== undefined ? { offCycleDebits: fetched.offCycleDebits } : {}),
+        today: israelYmd(now),
       })
     );
     return providerRows.length;

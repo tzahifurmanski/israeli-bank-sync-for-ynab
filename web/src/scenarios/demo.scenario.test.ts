@@ -91,13 +91,16 @@ describe('the demo, end to end through the real routes', () => {
     // ── Sync all ──
     const first = await sync();
     const done = first.events.filter((e) => e.type === 'account-done');
-    expect(done).toHaveLength(6);
-    expect(first.sessionIds).toHaveLength(6);
+    expect(done).toHaveLength(8);
+    expect(first.sessionIds).toHaveLength(8);
     const fresh = done.reduce((n, e) => n + (e.neu ?? 0) + (e.pending ?? 0), 0);
     expect(fresh).toBe(22); // 20 new rows and 2 pending updates
 
     const board = await dashboard<{ accounts: Array<{ state: string; pending: number }> }>();
-    expect(board.body.accounts.every((a) => a.state === 'review')).toBe(true);
+    // The bank account and five cards have rows to review; the two bill cards (every
+    // row already in the budget) have nothing to review.
+    expect(board.body.accounts.filter((a) => a.state === 'review')).toHaveLength(6);
+    expect(board.body.accounts.filter((a) => a.state === 'fresh')).toHaveLength(2);
 
     // ── Review ──
     for (const id of first.sessionIds) {
@@ -146,7 +149,7 @@ describe('the demo, end to end through the real routes', () => {
 
     // ── Calm dashboard ──
     const after = await dashboard<{ accounts: Array<{ state: string }> }>();
-    expect(after.body.accounts.map((a) => a.state)).toEqual(Array(6).fill('fresh'));
+    expect(after.body.accounts.map((a) => a.state)).toEqual(Array(8).fill('fresh'));
     const sessions = await listSessions();
     expect(sessions.body.every((s) => s.status === 'imported')).toBe(true);
 
@@ -154,7 +157,7 @@ describe('the demo, end to end through the real routes', () => {
     advanceMinutes(5);
     const second = await sync();
     const again = second.events.filter((e) => e.type === 'account-done');
-    expect(again.map((e) => [e.neu, e.pending])).toEqual(Array(6).fill([0, 0]));
+    expect(again.map((e) => [e.neu, e.pending])).toEqual(Array(8).fill([0, 0]));
     // The ignored row is held out of review, listed as ignored.
     const checking = second.sessionIds
       .map(readSession)

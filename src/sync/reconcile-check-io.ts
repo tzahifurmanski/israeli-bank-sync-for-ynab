@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { addDaysYmd, israelYmd } from './calendar.js';
 import {
-  isReconcileCheck,
+  upgradeReconcileCheck,
   isReconcileRecord,
   type ReconcileCheck,
   type ReconcileRecord,
@@ -50,7 +50,10 @@ export async function writeReconcileCheck(check: ReconcileCheck, checksDir: stri
   await writeJsonAtomic(checkFile(checksDir, check.ynabAccountId), check);
 }
 
-/** The account's stored check; null when there is none or it is not one this version wrote. */
+/**
+ * The account's stored check; null when there is none or it is not one this version can read: a
+ * version 1 bank or Max check is read with the empty bill fields, any other version 1 file is none.
+ */
 export async function readReconcileCheck(
   checksDir: string,
   ynabAccountId: string
@@ -64,7 +67,7 @@ export async function readReconcileCheck(
   }
   try {
     const parsed: unknown = JSON.parse(text);
-    return isReconcileCheck(parsed) ? parsed : null;
+    return upgradeReconcileCheck(parsed);
   } catch {
     return null;
   }
@@ -134,4 +137,16 @@ export function checkWindowStart(input: {
 export function clampToOneWindow(start: string, maxMonths: number, now: number): string {
   const earliest = syncLookbackStart(maxMonths, now);
   return start < earliest ? earliest : start;
+}
+
+/**
+ * The first day a bill-basis card's check fetches: the first of the previous month, so the bill
+ * just charged and the one coming are both in the window whatever the last reconcile was
+ * (decision 0163). `today` is an Israel `YYYY-MM-DD`.
+ */
+export function billCheckStart(today: string): string {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const previous = month === 1 ? { y: year - 1, m: 12 } : { y: year, m: month - 1 };
+  return `${String(previous.y).padStart(4, '0')}-${String(previous.m).padStart(2, '0')}-01`;
 }

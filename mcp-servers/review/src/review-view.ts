@@ -223,6 +223,8 @@ export interface ReconcileView {
   checkedAt: string | null;
   /** When the app's own Reconcile ran (state `reconciled`); null when it never did. */
   reconciledAt: string | null;
+  /** The Israel date (YYYY-MM-DD) of the card bill the check compared; null for any other check. */
+  billingDate: string | null;
 }
 
 export function reconcileView(account: ReconcileAccount): ReconcileView {
@@ -235,5 +237,6 @@ export function reconcileView(account: ReconcileAccount): ReconcileView {
     liveClearedMilli: account.liveClearedMilli,
     checkedAt: account.check?.checkedAt ?? null,
     reconciledAt: account.reconciledAt,
+    billingDate: account.check?.bill?.billingDate ?? null,
   };
 }

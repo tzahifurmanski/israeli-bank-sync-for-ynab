@@ -2,15 +2,16 @@
  * What a provider's reported balance means for reconciliation. Pure.
  *
  * The scrapers' `balance` is not the same thing everywhere: a bank gives the account's current
- * balance, Visa Cal the next charge, Max the credit used, and Isracard/Amex the card-list
- * figure. The library already signs card debt negative, which matches YNAB's credit-card
- * cleared balance, so every provider maps through `toMilliunits` alone.
+ * balance and Max the credit used; Isracard, Amex and Visa Cal are reconciled by the card's bill
+ * (`bill`, decision 0163), which `provider-bills.ts` reads. The library already signs card debt
+ * negative, which matches YNAB's credit-card cleared balance, so every provider maps through
+ * `toMilliunits` alone.
  */
 import { toMilliunits } from './milliunits.js';
 import { parseProviderDate } from './provider-transaction.js';
 import type { SyncProvider } from './sync-providers.js';
 
-export type BalanceBasis = 'bankBalance' | 'nextCharge' | 'creditUsed' | 'cardList';
+export type BalanceBasis = 'bankBalance' | 'bill' | 'creditUsed';
 
 export interface ProviderBalance {
   basis: BalanceBasis;
@@ -23,10 +24,10 @@ export interface ProviderBalance {
 export const BALANCE_BASIS: Readonly<Record<SyncProvider, BalanceBasis>> = {
   hapoalim: 'bankBalance',
   oneZero: 'bankBalance',
-  visaCal: 'nextCharge',
+  visaCal: 'bill',
   max: 'creditUsed',
-  isracard: 'cardList',
-  amex: 'cardList',
+  isracard: 'bill',
+  amex: 'bill',
 };
 
 export function providerBalance(

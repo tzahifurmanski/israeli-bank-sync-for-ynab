@@ -34,6 +34,10 @@ export function normalizeProviderTransaction(raw: {
   type?: string;
   category?: string;
   status?: string;
+  /** The scraper's `processedDate` (ISO instant): the row's billing day, read when asked. */
+  processedDate?: string;
+  /** Set `billingDate` from `processedDate`; only a bill-basis card's balance check asks. */
+  billingDateFrom?: boolean;
 }): ProviderTransaction {
   // Fix corrupted Hebrew gershayim: bank scrapers often return בע?מ instead of בע"מ
   const description = raw.description.replace(/בע\?מ/g, 'בע"מ');
@@ -54,6 +58,13 @@ export function normalizeProviderTransaction(raw: {
   }
   if (raw.status === 'pending') {
     result.pending = true;
+  } else if (raw.billingDateFrom === true && raw.processedDate !== undefined) {
+    // A pending row has no billing day yet. A date that does not parse leaves the row without one.
+    try {
+      result.billingDate = parseProviderDate(raw.processedDate);
+    } catch {
+      // no billingDate: the row is simply never up to any bill
+    }
   }
   return result;
 }

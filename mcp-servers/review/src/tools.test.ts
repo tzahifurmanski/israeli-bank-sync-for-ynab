@@ -162,6 +162,7 @@ describe('review_reconcile_status', () => {
           liveClearedMilli: -250_000,
           checkedAt: '2026-06-01T09:30:00.000Z',
           reconciledAt: null,
+          billingDate: null,
         },
         {
           ynabAccountName: 'Amex - 7105 (S)',
@@ -172,6 +173,7 @@ describe('review_reconcile_status', () => {
           liveClearedMilli: -100_000,
           checkedAt: '2026-06-01T09:31:00.000Z',
           reconciledAt: null,
+          billingDate: null,
         },
         {
           ynabAccountName: 'Checking (OZ)',
@@ -182,6 +184,7 @@ describe('review_reconcile_status', () => {
           liveClearedMilli: -250_000,
           checkedAt: null,
           reconciledAt: null,
+          billingDate: null,
         },
       ],
     });
@@ -216,15 +219,55 @@ describe('review_reconcile_status', () => {
           liveClearedMilli: -250_000,
           checkedAt: '2026-12-19T12:00:00.000Z',
           reconciledAt: '2026-12-19T12:05:00.000Z',
+          billingDate: null,
         },
       ],
     });
     expect(textOf(result)).not.toContain('EXMPL ROW');
   });
 
+  it('adds the billing date of the bill a card check compared, and nothing else of it', async () => {
+    // The app's check carries more than the type names; a variable keeps those fields in.
+    const check = {
+      checkedAt: '2026-12-19T12:00:00.000Z',
+      providerBalanceMilli: null,
+      bill: { billingDate: '2026-12-12', amountMilli: 1_200_000, upToMilli: -1_200_000 },
+      billCandidates: [{ billingDate: '2026-11-12', amountMilli: 5_000 }],
+      reconcileIds: [{ id: 'row-secret-id', amountMilli: -5_000 }],
+    };
+    const { client } = stubClient({
+      reconcile: [reconcileAccount({ provider: 'isracard', check })],
+    });
+    const result = await handleToolCall(client, 'review_reconcile_status', {});
+    const accounts = (jsonOf(result) as { accounts: Record<string, unknown>[] }).accounts;
+    expect(accounts[0]).toMatchObject({ billingDate: '2026-12-12' });
+    expect(Object.keys(accounts[0] ?? {}).sort()).toEqual(
+      [
+        'billingDate',
+        'checkedAt',
+        'differenceMilli',
+        'liveClearedMilli',
+        'provider',
+        'providerBalanceMilli',
+        'reconciledAt',
+        'state',
+        'ynabAccountName',
+      ].sort()
+    );
+    expect(textOf(result)).not.toContain('row-secret-id');
+    expect(textOf(result)).not.toContain('1200000');
+  });
+
   it('names reconciled among the states in the tool description', () => {
     const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
     expect(tool?.description).toContain('reconciled');
+  });
+
+  it('says a card reconciled by its bill is compared with YNAB’s rows up to the bill', () => {
+    const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
+    expect(tool?.description).toContain(
+      "For a card reconciled by its bill, the state compares the card's bill with YNAB's rows up to it"
+    );
   });
 
   it('answers an isError with the app’s own text when it refuses', async () => {

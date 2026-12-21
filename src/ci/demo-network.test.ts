@@ -251,8 +251,8 @@ describe('a demo sync, start to finish, as a real worker process', () => {
         state = applyEvent(state, parsed as SyncEvent);
       }
       expect(state.status).toBe('done');
-      expect(state.accounts.map((a) => a.phase)).toEqual(Array(6).fill('done'));
-      expect(fs.readdirSync(path.join(root, 'data', 'sessions'))).toHaveLength(6);
+      expect(state.accounts.map((a) => a.phase)).toEqual(Array(8).fill('done'));
+      expect(fs.readdirSync(path.join(root, 'data', 'sessions'))).toHaveLength(8);
 
       // The guard's own report: every connection to the stand-in, none refused.
       const report =

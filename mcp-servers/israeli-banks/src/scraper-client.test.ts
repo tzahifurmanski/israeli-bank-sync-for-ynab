@@ -751,6 +751,90 @@ describe('ScraperClient', () => {
     });
   });
 
+  describe('keepAllRows', () => {
+    const laterRow = {
+      type: 'normal',
+      date: '2024-01-20',
+      processedDate: '2024-01-20',
+      originalAmount: -200,
+      originalCurrency: 'ILS',
+      chargedAmount: -200,
+      description: 'On the upcoming bill',
+      status: 'completed',
+    } as const;
+
+    beforeEach(() => {
+      client = new ScraperClient({
+        credentials: { Isracard: { id: 'i', card6Digits: 'c', password: 'p' } },
+      });
+      mockScrape.mockResolvedValue({
+        success: true,
+        accounts: [{ accountNumber: '7101', txns: [{ ...laterRow }] }],
+      });
+    });
+
+    it("turns off the library's own date filter", async () => {
+      await client.fetchTransactions(
+        'isracard',
+        new Date('2024-01-01'),
+        new Date('2024-01-15'),
+        undefined,
+        undefined,
+        {
+          keepAllRows: true,
+        }
+      );
+
+      expect(mockCreateScraper).toHaveBeenCalledWith(
+        expect.objectContaining({ outputData: { enableTransactionsFilterByDate: false } })
+      );
+    });
+
+    it('keeps a row dated after endDate, which the client otherwise drops', async () => {
+      const kept = await client.fetchTransactions(
+        'isracard',
+        new Date('2024-01-01'),
+        new Date('2024-01-15'),
+        undefined,
+        undefined,
+        {
+          keepAllRows: true,
+        }
+      );
+      expect(kept.success && kept.accounts[0]?.txns).toHaveLength(1);
+
+      mockScrape.mockResolvedValue({
+        success: true,
+        accounts: [{ accountNumber: '7101', txns: [{ ...laterRow }] }],
+      });
+      const dropped = await client.fetchTransactions(
+        'isracard',
+        new Date('2024-01-01'),
+        new Date('2024-01-15')
+      );
+      expect(dropped.success && dropped.accounts[0]?.txns).toHaveLength(0);
+    });
+
+    it('sets no outputData without the option, so a sync filters as before', async () => {
+      await client.fetchTransactions('isracard', new Date('2024-01-01'), new Date('2024-01-15'));
+      await client.fetchTransactions(
+        'isracard',
+        new Date('2024-01-01'),
+        undefined,
+        undefined,
+        undefined,
+        {
+          keepAllRows: false,
+        }
+      );
+
+      expect(mockCreateScraper).toHaveBeenCalledTimes(2);
+      for (const call of mockCreateScraper.mock.calls) {
+        expect(call[0]).not.toHaveProperty('outputData');
+      }
+    });
+  });
+
   describe('resolveCredentialItemName', () => {
     it('returns the custom item name when provided', () => {
       expect(resolveCredentialItemName('hapoalim', 'MyCustomItem')).toBe('MyCustomItem');

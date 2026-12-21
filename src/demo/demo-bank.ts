@@ -9,7 +9,7 @@
  * sign-in that takes a few seconds (cancel-aware: the worker's own `sleep` is injected).
  * Dates are calendar days before "today", stamped as the Israel midnight instant a scraper uses.
  */
-import type { ScraperFetchResult, ScraperPort } from '../sync/sync-cli-core.js';
+import type { FetchOptions, ScraperFetchResult, ScraperPort } from '../sync/sync-cli-core.js';
 import type {
   ProviderType,
   ScrapedAccount,
@@ -18,6 +18,7 @@ import type {
 import { addDaysYmd, israelDayStartMs, israelYmd } from '../sync/calendar.js';
 import {
   DEMO_ACCOUNTS,
+  DEMO_BANK_BILLS,
   DEMO_BANK_ROWS,
   demoAccountBalance,
   type DemoBankRow,
@@ -41,13 +42,18 @@ export interface DemoBankOptions {
   timing?: DemoBankTiming;
 }
 
+/** The Israel midnight `daysFromToday` days after `today`, as the ISO instant a scraper stamps. */
+const dayInstant = (today: string, daysFromToday: number): string =>
+  new Date(israelDayStartMs(addDaysYmd(today, daysFromToday))).toISOString();
+
 /** One dataset row as the scraper library returns it, `today` being an Israel calendar day. */
 export function demoScrapedTxn(row: DemoBankRow, today: string): ScrapedTransaction {
   const date = new Date(israelDayStartMs(addDaysYmd(today, -row.daysAgo))).toISOString();
   return {
     type: 'normal',
     date,
-    processedDate: date,
+    // A bill-basis card's row carries the day its bill is charged, as the card companies do.
+    processedDate: row.billingDay !== undefined ? dayInstant(today, row.billingDay) : date,
     originalAmount: row.amount,
     originalCurrency: 'ILS',
     chargedAmount: row.amount,
@@ -72,6 +78,17 @@ export function demoLoginAccounts(
     accountNumber: account.sync?.accountNumber ?? '',
     balance: demoAccountBalance(account.key),
     txns: (DEMO_BANK_ROWS[account.key] ?? []).map((row) => demoScrapedTxn(row, today)),
+    // A bill-basis card also reports its bills, as the card company does.
+    ...(DEMO_BANK_BILLS[account.key] !== undefined
+      ? {
+          bills: (DEMO_BANK_BILLS[account.key] ?? []).map((b) => ({
+            billingDate: dayInstant(today, b.billingDay),
+            shekel: b.shekel,
+            dollar: 0,
+            euro: 0,
+          })),
+        }
+      : {}),
   }));
 }
 
@@ -87,7 +104,8 @@ export class DemoBank implements ScraperPort {
     startDate: Date,
     endDate?: Date,
     itemName?: string,
-    onProgress?: (type: string) => void
+    onProgress?: (type: string) => void,
+    options?: FetchOptions
   ): Promise<ScraperFetchResult> {
     const progress = (type: string): void => onProgress?.(type);
     progress('START_SCRAPING');
@@ -106,14 +124,21 @@ export class DemoBank implements ScraperPort {
     }
     progress('LOGIN_SUCCESS');
     await this.opts.sleep(this.timing.fetchMs);
-    const from = startDate.getTime();
-    const to = endDate?.getTime() ?? Number.POSITIVE_INFINITY;
+    // A check that keeps every row (a bill-basis card's) gets them all, the upcoming bill's
+    // rows included; a sync's window never carries the bills.
+    const keepAll = options?.keepAllRows === true;
+    const from = keepAll ? Number.NEGATIVE_INFINITY : startDate.getTime();
+    const to = keepAll
+      ? Number.POSITIVE_INFINITY
+      : (endDate?.getTime() ?? Number.POSITIVE_INFINITY);
     progress('TERMINATING');
     progress('END_SCRAPING');
     return {
       success: true,
-      accounts: accounts.map((account) => ({
+      accounts: accounts.map(({ bills, ...account }) => ({
         ...account,
+        // Only a check that keeps every row is told the bills.
+        ...(keepAll && bills !== undefined ? { bills } : {}),
         txns: account.txns.filter((t) => {
           const at = Date.parse(t.date);
           return at >= from && at <= to;

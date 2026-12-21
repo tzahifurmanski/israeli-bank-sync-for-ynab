@@ -93,6 +93,8 @@ describe('createDemoRoot', () => {
       'max',
       'max',
       'amex',
+      'visaCal',
+      'amex',
     ]);
     expect(Object.keys((await loadProviderRules(config)).providers).sort()).toEqual([
       'max',

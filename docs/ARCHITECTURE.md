@@ -606,6 +606,13 @@ no balance, stale (older than an hour), not checked, or reconciled. The gate is 
 milliunits, with no adjustment row. An account whose review still has pending rows is refused
 before any sign-in. [155][d155]
 
+A card of Isracard, Amex or Visa Cal is checked against its bill, not its cleared balance. The
+patch keeps the bills the scraper already reads, the worker carries each row's billing date and
+the bills into the check, and `src/sync/reconcile-bill.ts` picks the newest bill that matches
+the sum of YNAB's rows up to it (the upcoming bill, else the last one charged). The check
+stores that bill and the ids that would be reconciled, and the chip names the bill. A bill
+check is read-only for now: the commit route refuses it. [163][d163]
+
 ### Reconciling an account
 
 A matching account is reconciled by a person's click. `POST /api/reconcile/[accountId]`
@@ -1095,3 +1102,4 @@ account.
 [d140]: decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md
 [d156]: decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md
 [d159]: decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md
+[d163]: decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md

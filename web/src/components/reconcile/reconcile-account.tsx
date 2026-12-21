@@ -15,20 +15,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { ReconcileChip } from '@/components/reconcile/reconcile-chip';
+import { ReconcileChip, billDayLabel } from '@/components/reconcile/reconcile-chip';
 import { differingRows, postClearedChange, postReconcile } from '@/lib/reconcile-client';
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
 import { toProviderKey } from '@sync/dashboard-view';
-import { formatAmount } from '@sync/money-format';
+import { formatAmount, formatShekels } from '@sync/money-format';
 import type { BalanceBasis } from '@sync/provider-balance';
 import type { CheckRow, ReconcileCheck } from '@sync/reconcile-check';
 
 /** What the provider's balance means, one line per basis (`BALANCE_BASIS`). */
 const BASIS_LINE: Record<BalanceBasis, string> = {
   bankBalance: "The bank's current balance.",
-  nextCharge: "The card's next charge.",
+  bill: "The card's bill.",
   creditUsed: 'The credit used on the card.',
-  cardList: 'The amount on the card list.',
 };
 
 /** The sentence both confirm dialogs (this page's and the dashboard's) end on. */
@@ -37,6 +36,9 @@ export const RECONCILE_LOCK_SENTENCE =
 
 /** A count with its noun: `1 row`, `3 rows`. */
 export const countOf = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+/** `12 Dec`, or the raw date text when it does not read as a date. */
+const billDay = (billingDate: string): string => billDayLabel(billingDate) ?? billingDate;
 
 type ClearedTarget = 'uncleared' | 'cleared';
 
@@ -88,6 +90,40 @@ function Balance({ label, children }: { label: string; children: ReactNode }) {
       </span>
       <span className="text-xl font-bold">{children}</span>
     </div>
+  );
+}
+
+/** What a bill account's check compared: the bills, each with its own difference. */
+function BillsCompared({ account }: { account: ReconcileAccountView }) {
+  return (
+    <section className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
+      <h2 className="text-base font-bold tracking-tight">Bills compared</h2>
+      <ul className="mt-2 divide-y divide-border">
+        {account.billCandidates.map((c) => {
+          const difference = c.upToMilli === null ? null : c.upToMilli + c.amountMilli;
+          return (
+            <li
+              key={c.billingDate}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm"
+            >
+              <span className="flex items-center gap-3">
+                <span dir="ltr" className="font-mono tabular-nums text-text-secondary">
+                  {billDay(c.billingDate)}
+                </span>
+                <Amount milli={-c.amountMilli} />
+              </span>
+              <span dir="ltr" className="text-text-secondary">
+                {c.skipped === 'foreignCurrency'
+                  ? 'skipped: foreign currency'
+                  : difference === 0
+                    ? 'Matches'
+                    : `Off by ${formatShekels(Math.abs(difference ?? 0))}`}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -187,7 +223,7 @@ function RowActionControl({
 }
 
 /** When the check ran and what it covered, in Israel time. */
-function checkedLine(check: ReconcileCheck): string {
+function checkedLine(check: Pick<ReconcileCheck, 'checkedAt' | 'window'>): string {
   const at = new Date(check.checkedAt);
   const when = Number.isNaN(at.getTime())
     ? check.checkedAt
@@ -221,7 +257,10 @@ export function ReconcileAccount({
   const [changed, setChanged] = useState<ReadonlyMap<string, ClearedTarget>>(new Map());
 
   const providerBalance = check?.providerBalanceMilli ?? null;
-  const canReconcile = account.state === 'matches' && check !== null && providerBalance !== null;
+  const bill = check?.basis === 'bill';
+  // A bill check is never reconciled through the balance gate; the server refuses it too.
+  const canReconcile =
+    account.state === 'matches' && check !== null && providerBalance !== null && !bill;
   const differ = check ? differingRows(check, new Set(changed.keys())) : 0;
   // The server matches the lists again after a change, so a changed row normally drops off; one
   // still listed means that could not be done (YNAB unreadable, or a check kept without its rows).
@@ -299,6 +338,7 @@ export function ReconcileAccount({
           state={account.state}
           differenceMilli={account.differenceMilli}
           reconciledAt={account.reconciledAt}
+          billingDate={account.billingDate}
         />
         {canReconcile && (
           <Button disabled={busy} onClick={() => setConfirm(true)}>
@@ -307,6 +347,11 @@ export function ReconcileAccount({
         )}
       </div>
 
+      {bill && account.state === 'matches' && (
+        <p className="text-sm text-text-secondary">
+          Reconciling a card by its bill is not available yet.
+        </p>
+      )}
       {done && (
         <p role="status" className="text-sm font-semibold text-[color:var(--pos-ink)]">
           {done}
@@ -351,25 +396,43 @@ export function ReconcileAccount({
       ) : (
         <>
           <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Balance label="Provider balance">
-                {check.providerBalanceMilli === null ? (
-                  <span className="text-base text-text-secondary">No balance from provider</span>
-                ) : (
-                  <Amount milli={check.providerBalanceMilli} />
-                )}
-              </Balance>
-              <Balance label="YNAB cleared balance">
-                <Amount milli={account.liveClearedMilli} />
-              </Balance>
-              <Balance label="Difference">
-                {account.differenceMilli === null ? (
-                  <span className="text-text-muted">—</span>
-                ) : (
-                  <Amount milli={account.differenceMilli} />
-                )}
-              </Balance>
-            </div>
+            {bill && check.bill !== null ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Balance label={`Bill of ${billDay(check.bill.billingDate)}`}>
+                  <Amount milli={-check.bill.amountMilli} />
+                </Balance>
+                <Balance label="YNAB up to that bill">
+                  <Amount milli={check.bill.upToMilli} />
+                </Balance>
+                <Balance label="Difference">
+                  {account.differenceMilli === null ? (
+                    <span className="text-text-muted">—</span>
+                  ) : (
+                    <Amount milli={account.differenceMilli} />
+                  )}
+                </Balance>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Balance label="Provider balance">
+                  {check.providerBalanceMilli === null ? (
+                    <span className="text-base text-text-secondary">No balance from provider</span>
+                  ) : (
+                    <Amount milli={check.providerBalanceMilli} />
+                  )}
+                </Balance>
+                <Balance label="YNAB cleared balance">
+                  <Amount milli={account.liveClearedMilli} />
+                </Balance>
+                <Balance label="Difference">
+                  {account.differenceMilli === null ? (
+                    <span className="text-text-muted">—</span>
+                  ) : (
+                    <Amount milli={account.differenceMilli} />
+                  )}
+                </Balance>
+              </div>
+            )}
             <p className="mt-3 text-sm text-text-secondary">{BASIS_LINE[check.basis]}</p>
             <p className="mt-1 text-xs text-text-muted">{checkedLine(check)}</p>
             {account.liveClearedMilli !== check.ynabClearedAtCheck && (
@@ -382,9 +445,34 @@ export function ReconcileAccount({
             )}
           </div>
 
+          {bill && account.billCandidates.length > 0 && <BillsCompared account={account} />}
+          {bill && account.laterBillCleared > 0 && (
+            <p className="text-sm text-text-secondary">
+              {account.laterBillCleared === 1
+                ? '1 row on a later bill stays cleared'
+                : `${account.laterBillCleared} rows on later bills stay cleared`}
+            </p>
+          )}
+          {bill && account.laterBillReconciled > 0 && (
+            <p className="text-sm text-text-secondary">
+              {account.laterBillReconciled === 1
+                ? '1 row reconciled on a later bill'
+                : `${account.laterBillReconciled} rows reconciled on a later bill`}
+            </p>
+          )}
+          {bill && account.paymentsNotCleared > 0 && (
+            <p className="text-sm text-text-secondary">
+              {account.paymentsNotCleared === 1
+                ? '1 card payment is not cleared in YNAB'
+                : `${account.paymentsNotCleared} card payments are not cleared in YNAB`}
+            </p>
+          )}
           {changedStillListed && (
             <p className="text-sm text-text-secondary">
-              A row changed here is still listed: the lists could not be matched with YNAB again.
+              {bill
+                ? // A bill check is never matched again (decision 0163): its lists are as checked.
+                  'A row changed here is still listed: a card checked by its bill keeps the lists as of the check.'
+                : 'A row changed here is still listed: the lists could not be matched with YNAB again.'}{' '}
               Check the balance again to refresh them.
             </p>
           )}
@@ -425,10 +513,14 @@ export function ReconcileAccount({
             onAct={(id, target) => void changeRow(id, target)}
           />
 
-          <p className="text-sm text-text-muted">
-            {check.transfersNotChecked} {check.transfersNotChecked === 1 ? 'transfer' : 'transfers'}{' '}
-            not checked
-          </p>
+          {/* A bill check counts the card's payments by its bill rules, so its row comparison's
+              transfer count is not shown: those transfers were checked. */}
+          {!bill && (
+            <p className="text-sm text-text-muted">
+              {check.transfersNotChecked}{' '}
+              {check.transfersNotChecked === 1 ? 'transfer' : 'transfers'} not checked
+            </p>
+          )}
         </>
       )}
     </div>

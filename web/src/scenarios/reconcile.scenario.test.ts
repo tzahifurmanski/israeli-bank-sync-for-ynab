@@ -12,6 +12,20 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { israelYmd } from '@sync/calendar';
+import { demoCredentialBundle } from '@sync/demo-mode';
+import type { JobSpec } from '@sync/sync-events';
+import { mapYnabTransactions } from '@sync/ynab-map';
+import { loadDecisionLookup } from '@sync/sync-decisions-io';
+import { DEMO_ACCOUNTS, type DemoAccountKey } from '../../../src/demo/demo-dataset';
+import { createDemoRoot, demoAccountsConfig } from '../../../src/demo/demo-root';
+import { createDemoYnabModel } from '../../../src/demo/demo-ynab';
+import { DemoBank } from '../../../src/demo/demo-bank';
+import type { YnabModel } from '../../../src/demo/ynab-model';
+import { reconcileChipFor } from '@/components/reconcile/reconcile-chip';
+import { ApiError } from '@/lib/api-errors';
+import { pinClock, unpinClock } from './harness/clock';
+import { runSync } from './harness/run-sync';
 import { itemAt, providerTx } from '@sync/test-support';
 import { buildReconcileCheck, type ReconcileCheck } from '@sync/reconcile-check';
 import {
@@ -184,5 +198,190 @@ describe('scenario: check → un-clear → re-check → reconcile', () => {
       deps
     );
     expect(again.reconciled).toBe(0);
+  });
+});
+
+describe("scenario: the demo's two cards reconciled by their bill", () => {
+  // The clock is pinned at 2026-06-01 (Israel), so the demo's bills fall on fixed days: the
+  // Visa Cal card's upcoming bill on 11 Jun, the Amex card's charged bill on 24 May and its
+  // upcoming one on 23 Jun.
+  let parent: string;
+  let demoRoot: string;
+  let ynab: YnabModel;
+
+  const accountOf = (key: DemoAccountKey) => {
+    const found = DEMO_ACCOUNTS.find((a) => a.key === key);
+    if (!found) throw new Error(`no demo account ${key}`);
+    return found;
+  };
+  const CAL = accountOf('cal7106');
+  const AMEX = accountOf('amex7107');
+
+  /** One check job over the two bill cards, through the real worker orchestrator. */
+  async function runBillChecks() {
+    const today = israelYmd(Date.now());
+    const mappings = demoAccountsConfig().mappings.filter((m) =>
+      [CAL.id, AMEX.id].includes(m.ynabAccountId ?? '')
+    );
+    const spec: JobSpec = {
+      kind: 'check',
+      budgetId: 'last-used',
+      sessionsDir: path.join(demoRoot, 'data', 'sessions'),
+      checksDir: path.join(demoRoot, ...CHECKS_DIR),
+      historySinceDate: '2025-01-01',
+      staggerMs: 0,
+      showBrowser: false,
+      accounts: mappings.map((m) => ({
+        ynabAccountId: m.ynabAccountId ?? '',
+        ynabAccountName: m.ynabAccountName ?? '',
+        provider: m.provider ?? '',
+        ...(m.itemName ? { itemName: m.itemName } : {}),
+        ...(m.providerAccountNumber ? { providerAccountNumber: m.providerAccountNumber } : {}),
+        startDate: today,
+      })),
+      credentials: { ynabAccessToken: demoCredentialBundle().ynab.accessToken, banks: {} },
+    };
+    return runSync(
+      { configDir: path.join(demoRoot, 'config'), dataDir: path.join(demoRoot, 'data') },
+      spec,
+      { scraper: new DemoBank({ now: () => Date.now(), sleep: () => Promise.resolve() }), ynab }
+    );
+  }
+
+  const storedCheck = (id: string) => readReconcileCheck(path.join(demoRoot, ...CHECKS_DIR), id);
+
+  async function billViews(): Promise<ReconcileAccountView[]> {
+    return buildReconcileView({
+      loadAccounts: () =>
+        Promise.resolve({
+          ok: true,
+          mappings: [CAL, AMEX].map((a) => ({
+            provider: a.sync?.provider ?? '',
+            ynabAccountId: a.id,
+            ynabAccountName: a.name,
+          })),
+        }),
+      getYnabAccounts: async () => (await ynab.getAccounts('b')).accounts,
+      readCheck: storedCheck,
+      readRecord: (id) => readReconcileRecord(path.join(demoRoot, ...RECONCILED_DIR), id),
+      getAccountRows: async (id, sinceDate) =>
+        mapYnabTransactions(
+          (await ynab.getTransactions('b', { accountId: id, sinceDate })).transactions
+        ),
+      loadDecisions: () => loadDecisionLookup(path.join(demoRoot, 'data')),
+      now: () => Date.now(),
+    });
+  }
+
+  beforeEach(async () => {
+    pinClock();
+    parent = await fs.mkdtemp(path.join(os.tmpdir(), 'reconcile-bill-scenario-'));
+    demoRoot = await createDemoRoot({
+      checkoutRoot: process.cwd(),
+      ynabBaseUrl: 'http://127.0.0.1:9',
+      parent,
+    });
+    ynab = createDemoYnabModel(israelYmd(Date.now()));
+  });
+
+  afterEach(async () => {
+    unpinClock();
+    await fs.rm(parent, { recursive: true, force: true });
+  });
+
+  it('checks both cards by bill: 7106 matches its upcoming bill, 7107 its last charged one', async () => {
+    const ran = await runBillChecks();
+    expect(ran.events.filter((e) => e.type === 'account-error')).toEqual([]);
+    expect(ran.events.filter((e) => e.type === 'account-done')).toHaveLength(2);
+
+    const views = await billViews();
+    const cal = itemAt(
+      views.filter((v) => v.ynabAccountId === CAL.id),
+      0
+    );
+    const amex = itemAt(
+      views.filter((v) => v.ynabAccountId === AMEX.id),
+      0
+    );
+
+    // 7106: the upcoming bill matches, and the chip says so.
+    expect(cal.state).toBe('matches');
+    expect(cal.billingDate).toBe('2026-06-11');
+    expect(
+      reconcileChipFor(cal.state, cal.differenceMilli, cal.reconciledAt, cal.billingDate)
+    ).toEqual({ text: 'Matches the 11 Jun bill', tone: 'pos' });
+    const calCheck = await storedCheck(CAL.id);
+    expect(calCheck?.bill).toEqual({
+      billingDate: '2026-06-11',
+      amountMilli: 255_250,
+      upToMilli: -255_250,
+    });
+    expect(calCheck?.reconcileIds.map((r) => r.id).sort()).toEqual([
+      'bill-cal-1',
+      'bill-cal-2',
+      'bill-cal-3',
+    ]);
+
+    // 7107: the upcoming bill (23 Jun) is off, so the last charged one (24 May) is chosen.
+    const amexCheck = await storedCheck(AMEX.id);
+    const [upcoming, charged] = amexCheck?.billCandidates ?? [];
+    expect(upcoming).toMatchObject({
+      billingDate: '2026-06-23',
+      amountMilli: 95_000,
+      upToMilli: -100_000,
+    });
+    expect(charged).toMatchObject({
+      billingDate: '2026-05-24',
+      amountMilli: 200_500,
+      upToMilli: -200_500,
+    });
+    expect(amexCheck?.bill?.billingDate).toBe('2026-05-24');
+    expect(amex.state).toBe('matches');
+    expect(amex.billingDate).toBe('2026-05-24');
+    // The rows to lock are the charged bill's, never the upcoming bill's or the payment.
+    const ids = (amexCheck?.reconcileIds ?? []).map((r) => r.id);
+    expect(ids.sort()).toEqual(['bill-amex-1', 'bill-amex-2']);
+    expect(ids).not.toContain('bill-amex-3');
+    expect(ids).not.toContain('bill-amex-4');
+    expect(ids).not.toContain('bill-amex-payment');
+    expect(amexCheck?.laterBillCleared).toBe(2);
+  });
+
+  it('refuses to commit either card: billCommitUnavailable, and the stand-in is untouched', async () => {
+    await runBillChecks();
+    const snapshot = async () =>
+      JSON.stringify(
+        (
+          await Promise.all([CAL, AMEX].map((a) => ynab.getTransactions('b', { accountId: a.id })))
+        ).map((r) => r.transactions)
+      );
+    const before = await snapshot();
+    const deps: ReconcileServiceDeps = {
+      client: ynab,
+      budgetId: 'b',
+      projectRoot: demoRoot,
+      isConfiguredAccount: () => Promise.resolve(true),
+      runningJobKind: () => null,
+      hasWaitingRows: () => Promise.resolve(false),
+      now: () => Date.now(),
+    };
+    for (const account of [CAL, AMEX]) {
+      const check = await storedCheck(account.id);
+      const error = await commitReconcile(
+        account.id,
+        {
+          expectedClearedBalance: check?.providerBalanceMilli ?? 0,
+          checkedAt: check?.checkedAt ?? '',
+        },
+        deps
+      ).then(
+        () => null,
+        (e: unknown) => e
+      );
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 409, body: { reason: 'billCommitUnavailable' } });
+    }
+    expect(await snapshot()).toBe(before);
+    expect(ynab.calls.filter((c) => c.method === 'updateTransactions')).toEqual([]);
   });
 });

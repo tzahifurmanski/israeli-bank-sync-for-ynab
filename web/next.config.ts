@@ -330,12 +330,18 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/reconcile-check.ts'
       ),
+      // reconcile-check picks a card's bill with the pure bill module (decision 0163); its
+      // provider-bills import is type-only, so only this one needs an alias.
+      [path.resolve(__dirname, '../src/sync/reconcile-bill.js')]: path.resolve(
+        __dirname,
+        '../src/sync/reconcile-bill.ts'
+      ),
       [path.resolve(__dirname, '../src/sync/reconcile-check-io.js')]: path.resolve(
         __dirname,
         '../src/sync/reconcile-check-io.ts'
       ),
-      // dashboard-view reads BALANCE_BASIS and SYNC_PROVIDERS (the check's refusal, mirrored on
-      // the dashboard); sync-providers imports nothing relative.
+      // reconcile-status reads sync-providers at runtime (isSyncProvider); it imports nothing
+      // relative.
       [path.resolve(__dirname, '../src/sync/sync-providers.js')]: path.resolve(
         __dirname,
         '../src/sync/sync-providers.ts'

@@ -124,7 +124,7 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   const calm = (await page.request.get('/api/dashboard').then((r) => r.json())) as {
     accounts: Array<{ state: string; pending: number }>;
   };
-  expect(calm.accounts.map((a) => [a.state, a.pending])).toEqual(Array(6).fill(['fresh', 0]));
+  expect(calm.accounts.map((a) => [a.state, a.pending])).toEqual(Array(8).fill(['fresh', 0]));
 
   // ── Sync again: every row now matches by import id or the ledger ──
   await page.getByRole('button', { name: 'Sync all accounts' }).click();
@@ -137,8 +137,8 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
     createdAt: string;
     stats: { new: number; pendingMatches: number; ignored?: number };
   }>;
-  const latest = [...sessions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
-  expect(latest.map((s) => s.stats.new + s.stats.pendingMatches)).toEqual(Array(6).fill(0));
+  const latest = [...sessions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 8);
+  expect(latest.map((s) => s.stats.new + s.stats.pendingMatches)).toEqual(Array(8).fill(0));
   expect(latest.reduce((n, s) => n + (s.stats.ignored ?? 0), 0)).toBe(1);
   await nothing.click();
   await expect(page).toHaveURL(/\/$/);

@@ -186,6 +186,10 @@ export class ScraperClient {
    * @param onProgress - Optional: receives each of the library's progress event types
    *   (`LOGGING_IN`, `LOGIN_SUCCESS`, …) as the scrape reaches it — the sync worker times a
    *   login's steps from them. Subscribed only when given.
+   * @param options - `keepAllRows`: keep every row the bank returns, turning off the library's
+   *   own date filter and this client's drop of rows dated after `endDate`. A balance check of a
+   *   card reconciled by its bill sets it (Visa Cal dates a later instalment in its own month,
+   *   so a row on the upcoming bill can be dated after today); a sync never does.
    * @returns Scraper result with accounts and transactions
    */
   async fetchTransactions(
@@ -193,7 +197,8 @@ export class ScraperClient {
     startDate: Date,
     endDate?: Date,
     itemName?: string,
-    onProgress?: (type: string) => void
+    onProgress?: (type: string) => void,
+    options?: { keepAllRows?: boolean }
   ): Promise<ScraperResult> {
     const companyType = PROVIDER_TO_COMPANY_TYPE[provider];
     if (!companyType) {
@@ -231,6 +236,11 @@ export class ScraperClient {
       scraperOptions.endDate = endDate;
     }
 
+    const keepAllRows = options?.keepAllRows === true;
+    if (keepAllRows) {
+      scraperOptions.outputData = { enableTransactionsFilterByDate: false };
+    }
+
     if (this.config.showBrowser !== undefined) {
       scraperOptions.showBrowser = this.config.showBrowser;
     }
@@ -259,7 +269,7 @@ export class ScraperClient {
     const scraper = createScraper(scraperOptions);
     if (onProgress) scraper.onProgress((_companyId, payload) => onProgress(payload.type));
 
-    const result = await scrapeOnce(scraper, credentials, endDate);
+    const result = await scrapeOnce(scraper, credentials, keepAllRows ? undefined : endDate);
     const loginCheck = await loginWatch?.result();
     return loginCheck !== undefined ? { ...result, loginCheck } : result;
   }
@@ -279,7 +289,7 @@ export class ScraperClient {
   }
 }
 
-/** Run one scrape and map it to a `ScraperResult`: rows past `endDate` dropped, errors typed. */
+/** Run one scrape and map it to a `ScraperResult`: rows past `endDate` (when given) dropped, errors typed. */
 async function scrapeOnce(
   scraper: ReturnType<typeof createScraper>,
   credentials: ProviderCredentials,

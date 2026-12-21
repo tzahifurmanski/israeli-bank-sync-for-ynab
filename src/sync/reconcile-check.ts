@@ -9,9 +9,11 @@ import { isIgnoredBankRow } from './match-criteria.js';
 import { matchTransactions } from './match-transactions.js';
 import type { DecisionLookup } from './sync-decisions.js';
 import { BALANCE_BASIS, type BalanceBasis, type ProviderBalance } from './provider-balance.js';
+import { evaluateBills, type BillCandidate } from './reconcile-bill.js';
+import type { ProviderBill, ProviderOffCycleDebit } from './provider-bills.js';
 import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
 
-export const RECONCILE_CHECK_SCHEMA_VERSION = 1;
+export const RECONCILE_CHECK_SCHEMA_VERSION = 2;
 /** How long a stored check stays current. */
 export const CHECK_FRESH_MS = 60 * 60_000;
 /** YNAB rows this close to the window start are not judged: the provider may not show them. */
@@ -25,16 +27,45 @@ export interface CheckRow {
   label?: 'ignored' | 'skippedByRule';
 }
 
+/** The bill a bill-basis check compared (decision 0163); milliunits, a charge is positive. */
+export interface CheckedBill {
+  /** The Israel date the bill is charged (YYYY-MM-DD). */
+  billingDate: string;
+  /** The bill as the card company shows it. */
+  amountMilli: number;
+  /** YNAB's rows up to this bill, signed as YNAB signs a card (a charge is negative). */
+  upToMilli: number;
+}
+
 export interface ReconcileCheck {
-  schemaVersion: 1;
+  schemaVersion: 2;
   ynabAccountId: string;
   provider: string;
   /** ISO instant. */
   checkedAt: string;
   window: { start: string; end: string };
   basis: BalanceBasis;
+  /**
+   * What YNAB's rows must sum to: the provider's balance, or for a `bill` check `-bill.amountMilli`
+   * (null when there is no bill).
+   */
   providerBalanceMilli: number | null;
   balanceDate: string | null;
+  /** The bill a `bill` check compared; null for another basis, or when the card gave no bill. */
+  bill: CheckedBill | null;
+  /** Every bill the check could compare, newest first; empty for another basis. */
+  billCandidates: BillCandidate[];
+  /**
+   * The `cleared` rows up to `bill`, which a reconcile would lock; empty for another basis. Never
+   * sent to a page.
+   */
+  reconcileIds: { id: string; amountMilli: number }[];
+  /** Reconciled rows the strong tiers place on a bill after `bill`. Never sent to a page. */
+  laterBillReconciledIds: string[];
+  /** `cleared` rows on a bill after `bill`; they stay cleared. */
+  laterBillCleared: number;
+  /** Uncleared transfers that would be a payment of a bill. */
+  paymentsNotCleared: number;
   /** The account's cleared_balance, read in the same job. */
   ynabClearedAtCheck: number;
   atSourceNotInYnab: CheckRow[];
@@ -77,8 +108,13 @@ export function buildReconcileCheck(input: {
   ynabRows: YnabTransaction[];
   decisions: DecisionLookup;
   directives: ReadonlyMap<ProviderTransaction, ResolvedRowDirective>;
+  /** A `bill` basis only: the card's bills, its off-cycle debits and today's Israel date. */
+  bills?: readonly ProviderBill[];
+  offCycleDebits?: readonly ProviderOffCycleDebit[];
+  today?: string;
 }): ReconcileCheck {
   const { window } = input;
+  const billFields = input.balance.basis === 'bill' ? billFieldsOf(input) : NO_BILL;
   return {
     schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION,
     ynabAccountId: input.ynabAccountId,
@@ -86,14 +122,84 @@ export function buildReconcileCheck(input: {
     checkedAt: new Date(input.now).toISOString(),
     window: { start: window.start, end: window.end },
     basis: input.balance.basis,
-    providerBalanceMilli: input.balance.expectedClearedMilli,
+    providerBalanceMilli:
+      input.balance.basis === 'bill'
+        ? billFields.bill === null
+          ? null
+          : 0 - billFields.bill.amountMilli
+        : input.balance.expectedClearedMilli,
     balanceDate: input.balance.balanceDate,
+    ...billFields,
     ynabClearedAtCheck: input.ynabClearedMilli,
     ...compareRows(input),
     source: {
       rows: input.providerRows,
       directives: input.providerRows.map((tx) => input.directives.get(tx) ?? { kind: 'regular' }),
     },
+  };
+}
+
+type BillFields = Pick<
+  ReconcileCheck,
+  | 'bill'
+  | 'billCandidates'
+  | 'reconcileIds'
+  | 'laterBillReconciledIds'
+  | 'laterBillCleared'
+  | 'paymentsNotCleared'
+>;
+
+/** What every check but a bill check stores for the bill fields. */
+const NO_BILL: BillFields = {
+  bill: null,
+  billCandidates: [],
+  reconcileIds: [],
+  laterBillReconciledIds: [],
+  laterBillCleared: 0,
+  paymentsNotCleared: 0,
+};
+
+/**
+ * The bill fields of a `bill` check: the card's bills against YNAB's rows (`evaluateBills`).
+ * `providerRows` must be this card's rows only (the caller's fetched account, never a login's).
+ */
+function billFieldsOf(input: {
+  provider: string;
+  window: { start: string; end: string };
+  providerRows: ProviderTransaction[];
+  ynabRows: YnabTransaction[];
+  decisions: DecisionLookup;
+  directives: ReadonlyMap<ProviderTransaction, ResolvedRowDirective>;
+  bills?: readonly ProviderBill[];
+  offCycleDebits?: readonly ProviderOffCycleDebit[];
+  today?: string;
+}): BillFields {
+  const evaluation = evaluateBills({
+    provider: input.provider,
+    bills: input.bills ?? [],
+    offCycleDebits: input.offCycleDebits ?? [],
+    today: input.today ?? input.window.end,
+    windowStart: input.window.start,
+    providerRows: input.providerRows,
+    ynabRows: input.ynabRows,
+    decisions: input.decisions,
+    directives: input.directives,
+  });
+  const { chosen } = evaluation;
+  return {
+    bill:
+      chosen?.upToMilli === null || chosen === null
+        ? null
+        : {
+            billingDate: chosen.billingDate,
+            amountMilli: chosen.amountMilli,
+            upToMilli: chosen.upToMilli,
+          },
+    billCandidates: evaluation.candidates,
+    reconcileIds: evaluation.reconcileIds,
+    laterBillReconciledIds: evaluation.laterBillReconciledIds,
+    laterBillCleared: evaluation.laterBillCleared,
+    paymentsNotCleared: evaluation.paymentsNotCleared,
   };
 }
 
@@ -220,6 +326,8 @@ export interface ReconcileRecord {
   /** ISO instant. */
   reconciledAt: string;
   clearedBalanceMilli: number;
+  /** A bill reconcile only: the Israel date of the bill it reconciled to (YYYY-MM-DD). */
+  billingDate?: string;
 }
 
 /**
@@ -235,6 +343,9 @@ export function reconcileState(input: {
   now: number;
 }): { state: ReconcileState; differenceMilli: number | null } {
   const { check, record } = input;
+  if (check?.basis === 'bill' || (check === null && record?.billingDate !== undefined)) {
+    return billState(check, record, input.now);
+  }
   if (record !== null && input.liveClearedMilli === record.clearedBalanceMilli) {
     const reconciledAt = Date.parse(record.reconciledAt);
     if (!Number.isNaN(reconciledAt)) {
@@ -248,6 +359,31 @@ export function reconcileState(input: {
   if (!isCheckFresh(check.checkedAt, input.now)) return { state: 'stale', differenceMilli: null };
   if (check.providerBalanceMilli === null) return { state: 'noBalance', differenceMilli: null };
   const differenceMilli = input.liveClearedMilli - check.providerBalanceMilli;
+  return { state: differenceMilli === 0 ? 'matches' : 'mismatch', differenceMilli };
+}
+
+/**
+ * A bill check's state (decision 0163): its record counts only with a billing date, and the live
+ * balance is never compared; the stored bill and the rows up to it are what must agree.
+ */
+function billState(
+  check: ReconcileCheck | null,
+  record: ReconcileRecord | null,
+  now: number
+): { state: ReconcileState; differenceMilli: number | null } {
+  if (record?.billingDate !== undefined) {
+    const reconciledAt = Date.parse(record.reconciledAt);
+    if (!Number.isNaN(reconciledAt)) {
+      const checkedAt = check === null ? Number.NEGATIVE_INFINITY : Date.parse(check.checkedAt);
+      if (check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt) {
+        return { state: 'reconciled', differenceMilli: 0 };
+      }
+    }
+  }
+  if (check === null) return { state: 'notChecked', differenceMilli: null };
+  if (!isCheckFresh(check.checkedAt, now)) return { state: 'stale', differenceMilli: null };
+  if (check.bill === null) return { state: 'noBalance', differenceMilli: null };
+  const differenceMilli = check.bill.upToMilli + check.bill.amountMilli;
   return { state: differenceMilli === 0 ? 'matches' : 'mismatch', differenceMilli };
 }
 
@@ -283,7 +419,8 @@ function isProviderRow(value: unknown): value is ProviderTransaction {
     isOptional(r['memo'], isString) &&
     isOptional(r['identifier'], isString) &&
     isOptional(r['providerCategory'], isString) &&
-    (r['pending'] === undefined || r['pending'] === true)
+    (r['pending'] === undefined || r['pending'] === true) &&
+    isOptional(r['billingDate'], isString)
   );
 }
 
@@ -325,6 +462,34 @@ function isCheckSource(value: unknown): value is CheckSource {
   );
 }
 
+const isStringList = (v: unknown): boolean => Array.isArray(v) && v.every(isString);
+
+function isCheckedBill(value: unknown): value is CheckedBill {
+  if (typeof value !== 'object' || value === null) return false;
+  const b = value as Record<string, unknown>;
+  return isString(b['billingDate']) && isNumber(b['amountMilli']) && isNumber(b['upToMilli']);
+}
+
+function isBillCandidate(value: unknown): value is BillCandidate {
+  if (typeof value !== 'object' || value === null) return false;
+  const c = value as Record<string, unknown>;
+  return (
+    isString(c['billingDate']) &&
+    isNumber(c['amountMilli']) &&
+    isNullable(c['upToMilli'], isNumber) &&
+    (c['skipped'] === undefined || c['skipped'] === 'foreignCurrency')
+  );
+}
+
+function isReconcileId(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const r = value as Record<string, unknown>;
+  return isString(r['id']) && isNumber(r['amountMilli']);
+}
+
+const isList = (v: unknown, test: (x: unknown) => boolean): boolean =>
+  Array.isArray(v) && v.every(test);
+
 /** True for a stored check this version wrote; any other shape or schema version is refused. */
 export function isReconcileCheck(value: unknown): value is ReconcileCheck {
   if (typeof value !== 'object' || value === null) return false;
@@ -342,6 +507,12 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     BASES.has(String(c['basis'])) &&
     isNullable(c['providerBalanceMilli'], isNumber) &&
     isNullable(c['balanceDate'], isString) &&
+    isNullable(c['bill'], isCheckedBill) &&
+    isList(c['billCandidates'], isBillCandidate) &&
+    isList(c['reconcileIds'], isReconcileId) &&
+    isStringList(c['laterBillReconciledIds']) &&
+    isNumber(c['laterBillCleared']) &&
+    isNumber(c['paymentsNotCleared']) &&
     isNumber(c['ynabClearedAtCheck']) &&
     isRowList(c['atSourceNotInYnab']) &&
     isRowList(c['clearedInYnabNotAtSource']) &&
@@ -360,6 +531,28 @@ export function isReconcileRecord(value: unknown): value is ReconcileRecord {
     r['schemaVersion'] === 1 &&
     isString(r['ynabAccountId']) &&
     isString(r['reconciledAt']) &&
-    isNumber(r['clearedBalanceMilli'])
+    isNumber(r['clearedBalanceMilli']) &&
+    isOptional(r['billingDate'], isString)
   );
+}
+
+/** The bases a version 1 check file can carry and be read as a version 2 one. */
+const V1_UPGRADABLE_BASES: ReadonlySet<string> = new Set<BalanceBasis>([
+  'bankBalance',
+  'creditUsed',
+]);
+
+/**
+ * A stored check as a version 2 one: a version 2 file as it is, a version 1 file of a bank or
+ * Max check with the empty bill fields, and null for anything else. A version 1 file of any
+ * other basis (`cardList`, `nextCharge`, which no longer exist, or `bill`, which version 1 never
+ * wrote) compared something this version cannot judge, so it is no check, never upgraded.
+ */
+export function upgradeReconcileCheck(value: unknown): ReconcileCheck | null {
+  if (isReconcileCheck(value)) return value;
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (v['schemaVersion'] !== 1 || !V1_UPGRADABLE_BASES.has(String(v['basis']))) return null;
+  const upgraded: unknown = { ...v, ...NO_BILL, schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION };
+  return isReconcileCheck(upgraded) ? upgraded : null;
 }

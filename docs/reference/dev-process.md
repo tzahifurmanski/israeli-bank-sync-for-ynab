@@ -8,7 +8,7 @@ how the project is built.
 
 npm workspaces (`mcp-servers/*`, `web`). Node 22 or newer; `.nvmrc` pins the version CI uses
 through `node-version-file`. `npm install` applies the `israeli-bank-scrapers` patch through the
-`postinstall` → `patch-package` hook (seven hunks; see setup-and-integrations.md).
+`postinstall` → `patch-package` hook (nine hunks; see setup-and-integrations.md).
 
 ```bash
 # Build everything (all workspaces); target one with --workspace=web

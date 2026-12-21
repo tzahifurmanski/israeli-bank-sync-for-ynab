@@ -95,6 +95,7 @@ export function createDemoYnabModel(today: string): YnabModel {
       category_name: categoryName(tx.categoryId),
       cleared: tx.cleared,
       approved: true,
+      ...(tx.transferTo !== undefined ? { transfer_account_id: accountId(tx.transferTo) } : {}),
       ...(tx.splits
         ? {
             subtransactions: tx.splits.map((line) => ({

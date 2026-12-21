@@ -351,12 +351,17 @@ job's `kind` and the screen attaches as that kind, and it has no "Review N" step
 `/reconcile/[accountId]`: the state, the difference and both balances through
 `money-format.ts`, and the row differences (at the source and not in YNAB, cleared in YNAB and not
 at the source, pending at the source, completed at the source and uncleared in YNAB, and a count
-of transfers not checked). A matching account has Reconcile (a confirm dialog, then
+of transfers not checked, which a card checked by its bill leaves out: its bill rules count the
+card's payments). A card checked by its bill also shows the bills compared and how many rows stay
+cleared on a later bill, are reconciled on a later bill (`laterBillReconciled`; the view sends
+counts, never the row ids a reconcile would lock) and are card payments not cleared in YNAB
+(decision 0163). A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`), and a listed row with a YNAB id has Mark uncleared or Mark cleared
 (`…/cleared`). The view matches a fresh check's lists again against YNAB now when they name rows
-or the cleared balance moved (DECISIONS #161), so an imported or changed row drops off after the
+or the cleared balance moved (DECISIONS #161), never a bill check's (decision 0163), so an imported or changed row drops off after the
 refetch; the rows changed during a visit are also kept in component state, and a note shows only
-while a changed row is still listed (the lists could not be matched again). The dashboard's "Reconcile all matching" posts each matching account with no
+while a changed row is still listed (the lists could not be matched again; for a bill check, the
+lists are as of the check). The dashboard's "Reconcile all matching" posts each matching account with no
 differing row, in turn (DECISIONS #157). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`

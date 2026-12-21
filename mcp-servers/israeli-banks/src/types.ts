@@ -105,6 +105,29 @@ export interface ScrapedTransaction {
   category?: string;
 }
 
+/**
+ * One bill of a card, as the card company reports it (patch hunks 8 and 9, decision 0163).
+ * The sums are the provider's raw values (a number or text, in the shekel, dollar and euro
+ * columns); they are parsed where they are used, never here.
+ */
+export interface ScrapedBill {
+  /** The day the bill is charged to the bank account, as an ISO instant (like `processedDate`). */
+  billingDate: string;
+  shekel: unknown;
+  dollar: unknown;
+  euro: unknown;
+}
+
+/**
+ * A charge Isracard debited straight to the bank account outside the monthly bill, which the
+ * bill's sum leaves out (patch hunk 8, decision 0163). The date is the bank debit day as an ISO
+ * instant; the sum is the provider's raw `paymentSum`, parsed where it is used.
+ */
+export interface ScrapedOffCycleDebit {
+  date: string;
+  shekel: unknown;
+}
+
 /** Account from the scraper */
 export interface ScrapedAccount {
   accountNumber: string;
@@ -112,6 +135,14 @@ export interface ScrapedAccount {
   /** The balance's own "as of" instant (ISO); the library returns it at runtime. */
   balanceDate?: string;
   txns: ScrapedTransaction[];
+  /**
+   * The card's bills: Isracard and Amex, every bill seen across the fetched months (once per
+   * billing date); Visa Cal, its one upcoming bill from the card-level frame only. The library
+   * returns it at runtime; absent on other providers.
+   */
+  bills?: ScrapedBill[];
+  /** Isracard and Amex only: the off-cycle debits across the fetched months, once per date and sum. */
+  offCycleDebits?: ScrapedOffCycleDebit[];
 }
 
 /**

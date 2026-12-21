@@ -52,6 +52,14 @@ import { runCheckBody } from './run-account-check.js';
 import type { ReconcileCheck } from './reconcile-check.js';
 import { redact, registerSecretValues } from './redact.js';
 import { isSyncProvider } from './sync-providers.js';
+import { BALANCE_BASIS } from './provider-balance.js';
+import {
+  OFF_CYCLE_PROVIDERS,
+  parseBills,
+  parseOffCycleDebits,
+  type ProviderBill,
+  type ProviderOffCycleDebit,
+} from './provider-bills.js';
 import {
   describeScraperError,
   collectJobSecretValues,
@@ -117,8 +125,19 @@ export interface ScraperPort {
     endDate?: Date,
     itemName?: string,
     /** The scraper library's progress events (`LOGGING_IN`, …); the worker times a login by them. */
-    onProgress?: (type: string) => void
+    onProgress?: (type: string) => void,
+    /** `keepAllRows` is set only by a bill-basis card's balance check (decision 0163). */
+    options?: FetchOptions
   ): Promise<ScraperFetchResult>;
+}
+
+/** What a window fetch may ask of the scraper beyond its dates. */
+export interface FetchOptions {
+  /**
+   * Keep every row the bank returns, past the window's start and its end. Only a bill-basis
+   * card's check sets it: a sync's scrape never does, and a sync never reads a check's result.
+   */
+  keepAllRows?: boolean;
 }
 
 /** Raw account shape read off `YnabClient.getAccounts`, as used to build `transferTargets`. */
@@ -479,26 +498,34 @@ function sharedSignIns(): {
   resultFor(
     input: AccountSyncInput,
     start: string,
-    end: string
+    end: string,
+    options?: FetchOptions
   ): Promise<ScraperFetchResult> | undefined;
 } {
   const results = new Map<string, Promise<ScraperFetchResult>>();
-  const keyOf = (login: string, start: Date, end: Date | undefined): string =>
-    `${login}|${start.getTime()}|${end?.getTime() ?? ''}`;
+  // The option is part of the key: a check that kept every row is never handed to a sync, and
+  // a sync's filtered rows are never handed to a check (decision 0163).
+  const keyOf = (
+    login: string,
+    start: Date,
+    end: Date | undefined,
+    options: FetchOptions | undefined
+  ): string =>
+    `${login}|${start.getTime()}|${end?.getTime() ?? ''}|${options?.keepAllRows === true ? 'all' : 'filtered'}`;
   return {
     recording: (scraper) => ({
       fetchTransactions: (...args): Promise<ScraperFetchResult> => {
         const result = scraper.fetchTransactions(...args);
-        const [provider, startDate, endDate, itemName] = args;
+        const [provider, startDate, endDate, itemName, , options] = args;
         const login = loginKeyOf(provider, itemName);
-        if (login !== undefined) results.set(keyOf(login, startDate, endDate), result);
+        if (login !== undefined) results.set(keyOf(login, startDate, endDate, options), result);
         return result;
       },
     }),
-    resultFor: (input, start, end): Promise<ScraperFetchResult> | undefined => {
+    resultFor: (input, start, end, options): Promise<ScraperFetchResult> | undefined => {
       const login = loginKeyOf(input.provider, input.itemName);
       if (login === undefined) return undefined;
-      return results.get(keyOf(login, toDate(start, false), toDate(end, true)));
+      return results.get(keyOf(login, toDate(start, false), toDate(end, true), options));
     },
   };
 }
@@ -531,7 +558,8 @@ async function fetchWindowDetailVia(
   start: string,
   end: string,
   parent: SpanHandle,
-  retry: boolean
+  retry: boolean,
+  options?: FetchOptions
 ): Promise<ScrapedWindow> {
   if (!canSignIn(input.provider)) {
     // The mapping names a provider the schema accepts but the app cannot sign in to.
@@ -562,10 +590,12 @@ async function fetchWindowDetailVia(
       toDate(start, false),
       toDate(end, true),
       input.itemName,
-      marks.onProgress
+      marks.onProgress,
+      // Passed only when set, so a sync's call is exactly what it was.
+      ...(options?.keepAllRows === true ? [options] : [])
     );
     if (result.loginCheck) loginAttrs = loginCheckAttrs(result.loginCheck);
-    const window = scrapedWindow(input, result);
+    const window = scrapedWindow(input, result, options);
     outcome = 'ok';
     rows = window.rows.length;
     return window;
@@ -608,10 +638,22 @@ export interface ScrapedWindow {
   rows: ProviderTransaction[];
   balance?: number;
   balanceDate?: string;
+  /** The card's bills; set only for a bill-basis provider's check (decision 0163). */
+  bills?: ProviderBill[];
+  /** Isracard and Amex only, with `bills`: the debits outside the monthly bill. */
+  offCycleDebits?: ProviderOffCycleDebit[];
 }
 
-/** A scrape's result as the account's window; a failure throws, classified. */
-function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): ScrapedWindow {
+/**
+ * A scrape's result as the account's window; a failure throws, classified. A check that kept
+ * every row (`keepAllRows`) of a bill-basis card also carries each row's `billingDate`, the
+ * bills and (Isracard, Amex) the off-cycle debits; a sync's window never has any of them.
+ */
+function scrapedWindow(
+  input: AccountSyncInput,
+  result: ScraperFetchResult,
+  options?: FetchOptions
+): ScrapedWindow {
   if (!result.success) {
     const failure = describeScraperError(
       input.provider,
@@ -630,6 +672,10 @@ function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): Scr
   // Never guessed (DECISIONS #33): the mapping in config/accounts.json needs a fix.
   if ('error' in picked) throw makeSyncError('config', picked.error);
   const account = picked.account;
+  const withBills =
+    options?.keepAllRows === true &&
+    isSyncProvider(input.provider) &&
+    BALANCE_BASIS[input.provider] === 'bill';
   if (!account) return { rows: [] };
   // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
   // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
@@ -642,6 +688,7 @@ function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): Scr
       description: t.description,
       type: t.type,
       status: t.status,
+      ...(withBills ? { processedDate: t.processedDate, billingDateFrom: true } : {}),
       ...(t.memo !== undefined ? { memo: t.memo } : {}),
       ...(t.identifier !== undefined ? { identifier: t.identifier } : {}),
       ...(t.category !== undefined ? { category: t.category } : {}),
@@ -651,6 +698,20 @@ function scrapedWindow(input: AccountSyncInput, result: ScraperFetchResult): Scr
     rows,
     ...(account.balance !== undefined ? { balance: account.balance } : {}),
     ...(account.balanceDate !== undefined ? { balanceDate: account.balanceDate } : {}),
+    ...(withBills ? billData(input.provider, account) : {}),
+  };
+}
+
+/** A bill-basis card's bills, and its off-cycle debits where its card company has them. */
+function billData(
+  provider: string,
+  account: ScrapedAccount
+): Pick<ScrapedWindow, 'bills' | 'offCycleDebits'> {
+  return {
+    bills: parseBills(account.bills),
+    ...(isSyncProvider(provider) && OFF_CYCLE_PROVIDERS.has(provider)
+      ? { offCycleDebits: parseOffCycleDebits(account.offCycleDebits) }
+      : {}),
   };
 }
 
@@ -673,12 +734,21 @@ async function fetchWindowWithRetry(
     loginOutcomes: Map<string, SpanOutcome>;
     staggerMs: number;
   },
-  deps: Pick<SyncJobDeps, 'sleep' | 'isCancelled' | 'logDiag'>
+  deps: Pick<SyncJobDeps, 'sleep' | 'isCancelled' | 'logDiag'>,
+  options?: FetchOptions
 ): Promise<ScrapedWindow> {
   const login = loginNameOf(input);
   const attempt = async (retry: boolean): Promise<ScrapedWindow> => {
     try {
-      const window = await fetchWindowDetailVia(job.scraper, input, start, end, job.span, retry);
+      const window = await fetchWindowDetailVia(
+        job.scraper,
+        input,
+        start,
+        end,
+        job.span,
+        retry,
+        options
+      );
       if (login !== undefined) job.loginOutcomes.set(login, 'ok');
       return window;
     } catch (err) {
@@ -1077,7 +1147,12 @@ export function rowClassifier(
 /** What `runInLanes` hands one account: its fetch, its pauses, its span and its events. */
 export interface LaneContext {
   /** One window of this account: reuses its login's sign-in when the job already made one. */
-  fetchWindow(input: AccountSyncInput, start: string, end: string): Promise<ScrapedWindow>;
+  fetchWindow(
+    input: AccountSyncInput,
+    start: string,
+    end: string,
+    options?: FetchOptions
+  ): Promise<ScrapedWindow>;
   /** Pause before a further window of this account; absent when it shares its login's sign-ins. */
   betweenWindows?: () => Promise<void>;
   accountSpan: SpanHandle;
@@ -1174,14 +1249,14 @@ export async function runInLanes(
     };
 
     const ctx: LaneContext = {
-      fetchWindow: async (input, start, end) => {
-        const shared = signIns.resultFor(input, start, end);
+      fetchWindow: async (input, start, end, options) => {
+        const shared = signIns.resultFor(input, start, end, options);
         if (shared) {
           deps.logDiag(
             `[${spec.kind === 'check' ? 'check' : 'sync'}] ${input.provider}/${input.ynabAccountId}: reusing the "${loginNameOf(input)}" ` +
               `sign-in for ${start}..${end}`
           );
-          return scrapedWindow(input, await shared);
+          return scrapedWindow(input, await shared, options);
         }
         // Every account on a login has the same windows, so a later one signs in only for a
         // window the first never reached, and pauses first like any repeat sign-in.
@@ -1196,7 +1271,8 @@ export async function runInLanes(
             loginOutcomes,
             staggerMs: spec.staggerMs,
           },
-          deps
+          deps,
+          options
         );
       },
       ...(sharesSignIn ? {} : { betweenWindows: pauseBeforeSignIn }),

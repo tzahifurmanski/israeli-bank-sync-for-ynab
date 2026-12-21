@@ -9,11 +9,14 @@ import {
   CredentialsNotLoadedError,
 } from '@credentials/types';
 
-// Mock the two I/O boundaries `lib/credentials.ts` talks to — `loadCredentialBundle` (the
-// ONE `op read`) and `writeNote` (write-back) — so these tests exercise the REAL in-memory
-// state machine (globalThis-backed) without touching 1Password.
+// Mock the I/O boundaries `lib/credentials.ts` talks to — `loadCredentialBundle` (the note's
+// `op read`), `readTokenItem` and `writeTokenItem` (the token item, DECISIONS #162) — so these
+// tests exercise the REAL in-memory state machine (globalThis-backed) without touching
+// 1Password. `writeNote` is mocked too, only so a test can prove the app never calls it.
 const mocks = vi.hoisted(() => ({
   loadCredentialBundle: vi.fn(),
+  readTokenItem: vi.fn(),
+  writeTokenItem: vi.fn(),
   writeNote: vi.fn(),
   requireYnabAcknowledged: vi.fn(),
 }));
@@ -22,8 +25,14 @@ vi.mock('@credentials/credential-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/credential-store')>()),
   loadCredentialBundle: mocks.loadCredentialBundle,
 }));
-vi.mock('@credentials/op-note', () => ({
+vi.mock('@credentials/op-note', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@credentials/op-note')>()),
   writeNote: mocks.writeNote,
+}));
+vi.mock('@credentials/op-token-item', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@credentials/op-token-item')>()),
+  readTokenItem: mocks.readTokenItem,
+  writeTokenItem: mocks.writeTokenItem,
 }));
 // YNAB's third-party notice (DECISIONS #158) reads a file under the project root; its own test
 // covers that. Here it is acknowledged unless a test says otherwise.
@@ -58,9 +67,25 @@ function makeBundle(overrides: Partial<CredentialBundle> = {}): CredentialBundle
   };
 }
 
+/** The default bundle plus a OneZero login, the only kind whose fields the app saves. */
+function withOneZero(overrides: Partial<CredentialBundle> = {}): CredentialBundle {
+  const bundle = makeBundle(overrides);
+  bundle.banks['OneZero-Alex'] = {
+    provider: 'oneZero',
+    fields: {
+      email: 'SENTINEL_EMAIL',
+      password: 'SENTINEL_ONEZERO_PASSWORD',
+      otpLongTermToken: 'SENTINEL_NOTE_TOKEN',
+    },
+  };
+  return bundle;
+}
+
 beforeEach(() => {
   __resetCredentialStateForTests();
   mocks.loadCredentialBundle.mockReset();
+  mocks.readTokenItem.mockReset().mockReturnValue(null);
+  mocks.writeTokenItem.mockReset();
   mocks.writeNote.mockReset();
   mocks.requireYnabAcknowledged.mockReset();
 });
@@ -209,16 +234,16 @@ describe('loadCredentials', () => {
 
   describe('dirty guard', () => {
     it('aborts the reload when a pending edit is dirty and the persist retry also fails, keeping state intact', async () => {
-      mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+      mocks.loadCredentialBundle.mockReturnValue(withOneZero());
       await loadCredentials();
-      mocks.writeNote.mockImplementation(() => {
+      mocks.writeTokenItem.mockImplementation(() => {
         throw new Error('op write failed');
       });
-      updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PASSWORD');
+      updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
       expect(getCredentialStatus().dirty).toBe(true);
 
       mocks.loadCredentialBundle.mockClear();
-      mocks.writeNote.mockImplementation(() => {
+      mocks.writeTokenItem.mockImplementation(() => {
         throw new Error('still locked');
       });
 
@@ -233,22 +258,23 @@ describe('loadCredentials', () => {
       );
       expect(getCredentialStatus()).toMatchObject({ status: 'ready', dirty: true });
       // The in-memory edit (and the rest of the bundle) survives untouched.
-      expect(getBankCredentialsMap().BankHapoalim?.password).toBe('NEW_SENTINEL_PASSWORD');
+      expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('NEW_SENTINEL_TOKEN');
+      expect(mocks.writeNote).not.toHaveBeenCalled();
     });
 
     it('lets the reload proceed when a pending edit is dirty but the persist retry succeeds', async () => {
-      mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+      mocks.loadCredentialBundle.mockReturnValue(withOneZero());
       await loadCredentials();
-      mocks.writeNote.mockImplementationOnce(() => {
+      mocks.writeTokenItem.mockImplementationOnce(() => {
         throw new Error('op write failed');
       });
-      updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PASSWORD');
+      updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
       expect(getCredentialStatus().dirty).toBe(true);
 
       // The retry inside loadCredentials succeeds this time, so the reload actually runs.
-      mocks.writeNote.mockImplementation(() => undefined);
+      mocks.writeTokenItem.mockImplementation(() => undefined);
       mocks.loadCredentialBundle.mockReturnValue(
-        makeBundle({ updatedAt: '2026-03-03T00:00:00.000Z' })
+        withOneZero({ updatedAt: '2026-03-03T00:00:00.000Z' })
       );
 
       const result = await loadCredentials();
@@ -257,9 +283,9 @@ describe('loadCredentials', () => {
       expect(mocks.loadCredentialBundle).toHaveBeenCalled();
       expect(getCredentialStatus().dirty).toBeFalsy();
       expect(getCredentialStatus().pendingPersistError).toBeUndefined();
-      // The reload replaced the bundle wholesale — the edited password is gone, replaced by
-      // the freshly loaded bundle's value.
-      expect(getBankCredentialsMap().BankHapoalim?.password).toBe('SENTINEL_PASSWORD');
+      // The reload replaced the bundle wholesale — the edited token is gone, replaced by the
+      // freshly loaded value (here the note's, since the token item read returns nothing).
+      expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('SENTINEL_NOTE_TOKEN');
     });
   });
 });
@@ -303,25 +329,24 @@ describe('fake-credentials mode (YNAB_SYNC_FAKE_CREDENTIALS)', () => {
     expect(getCredentialStatus().status).toBe('ready');
   });
 
-  it('updateBankField never calls the real writeNote and reports persisted:true', async () => {
+  it('updateBankField refuses a field that is not a OneZero token, as it does with op', async () => {
     vi.stubEnv('YNAB_SYNC_FAKE_CREDENTIALS', '1');
     await loadCredentials();
 
-    const result = updateBankField('Fake-Item', 'password', 'new-fake-password');
-
-    expect(result).toEqual({ persisted: true });
-    expect(mocks.writeNote).not.toHaveBeenCalled();
-    expect(getBankCredentialsMap()['Fake-Item']?.password).toBe('new-fake-password');
-    expect(getCredentialStatus().dirty).toBeFalsy();
+    expect(() => updateBankField('Fake-Item', 'password', 'new-fake-password')).toThrow(
+      /only a OneZero login's otpLongTermToken or phone/
+    );
+    expect(getBankCredentialsMap()['Fake-Item']?.password).toBe('fake-password');
   });
 
-  it('persistPendingChanges is a no-op success and never calls writeNote', async () => {
+  it('persistPendingChanges is a no-op success and never writes', async () => {
     vi.stubEnv('YNAB_SYNC_FAKE_CREDENTIALS', '1');
     await loadCredentials();
 
     const result = persistPendingChanges();
 
     expect(result).toEqual({ persisted: true });
+    expect(mocks.writeTokenItem).not.toHaveBeenCalled();
     expect(mocks.writeNote).not.toHaveBeenCalled();
   });
 
@@ -367,7 +392,9 @@ describe('demo mode (YNAB_SYNC_DEMO, DECISIONS #129)', () => {
 
     expect(getCredentialStatus().bankItemNames).toContain('Demo-VisaCal');
     expect(updateBankField('Demo-OneZero', 'otpLongTermToken', 'x')).toEqual({ persisted: true });
+    expect(mocks.writeTokenItem).not.toHaveBeenCalled();
     expect(mocks.writeNote).not.toHaveBeenCalled();
+    expect(mocks.readTokenItem).not.toHaveBeenCalled();
   });
 
   it('is off for any value but 1: the real load runs and the status carries no demo flag', async () => {
@@ -415,7 +442,7 @@ describe('accessors before load', () => {
   });
 
   it('updateBankField throws CredentialsNotLoadedError', () => {
-    expect(() => updateBankField('BankHapoalim', 'password', 'x')).toThrow(
+    expect(() => updateBankField('OneZero-Alex', 'otpLongTermToken', 'x')).toThrow(
       CredentialsNotLoadedError
     );
   });
@@ -423,51 +450,188 @@ describe('accessors before load', () => {
 
 describe('updateBankField', () => {
   it('registers the new value with redact() — a rotated token is scrubbed from then on', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
-    mocks.writeNote.mockImplementation(() => {});
+    mocks.writeTokenItem.mockImplementation(() => {});
     expect(redact('login with ROTATED_TOKEN_VALUE failed')).toBe(
       'login with ROTATED_TOKEN_VALUE failed'
     );
 
-    updateBankField('BankHapoalim', 'otpLongTermToken', 'ROTATED_TOKEN_VALUE');
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'ROTATED_TOKEN_VALUE');
 
     expect(redact('login with ROTATED_TOKEN_VALUE failed')).toBe('login with [redacted] failed');
   });
 
   it('updates the in-memory bundle immediately and clears dirty on a successful write-back', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
-    mocks.writeNote.mockImplementation(() => undefined);
+    mocks.writeTokenItem.mockImplementation(() => undefined);
 
-    const result = updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PASSWORD');
+    const result = updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
 
     expect(result).toEqual({ persisted: true });
-    expect(getBankCredentialsMap().BankHapoalim?.password).toBe('NEW_SENTINEL_PASSWORD');
+    expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('NEW_SENTINEL_TOKEN');
     expect(getCredentialStatus().dirty).toBeFalsy();
   });
 
-  it('a persist failure sets dirty + pendingPersistError but keeps the in-memory update', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+  // DECISIONS #162: the app never writes the note that holds the bank passwords.
+  it('a OneZero save writes the token item alone, with only the OneZero fields, and never the note', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
-    mocks.writeNote.mockImplementation(() => {
+    mocks.writeTokenItem.mockImplementation(() => undefined);
+
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
+    updateBankField('OneZero-Alex', 'phone', '+15550001111');
+
+    expect(mocks.writeNote).not.toHaveBeenCalled();
+    expect(mocks.writeTokenItem).toHaveBeenCalledTimes(2);
+    const written = mocks.writeTokenItem.mock.calls.at(-1)?.[0] as unknown;
+    expect(written).toMatchObject({
+      schemaVersion: 1,
+      oneZero: {
+        'OneZero-Alex': { otpLongTermToken: 'NEW_SENTINEL_TOKEN', phone: '+15550001111' },
+      },
+    });
+    // Nothing from the note travels with it: no password, no other login, no YNAB token.
+    const json = JSON.stringify(written);
+    for (const secret of [
+      'SENTINEL_PASSWORD',
+      'SENTINEL_ONEZERO_PASSWORD',
+      'SENTINEL_EMAIL',
+      'SENTINEL_USER_CODE',
+      'SENTINEL_YNAB_TOKEN',
+    ]) {
+      expect(json).not.toContain(secret);
+    }
+  });
+
+  it('keeps the other OneZero logins the token item already holds', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.readTokenItem.mockReturnValue({
+      schemaVersion: 1,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      oneZero: { 'OneZero-Sam': { otpLongTermToken: 'SAM_TOKEN' } },
+    });
+    await loadCredentials();
+    mocks.writeTokenItem.mockImplementation(() => undefined);
+
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
+
+    expect(mocks.writeTokenItem.mock.calls.at(-1)?.[0]).toMatchObject({
+      oneZero: {
+        'OneZero-Sam': { otpLongTermToken: 'SAM_TOKEN' },
+        'OneZero-Alex': { otpLongTermToken: 'NEW_SENTINEL_TOKEN' },
+      },
+    });
+  });
+
+  it.each([
+    ['a bank login', 'BankHapoalim', 'password'],
+    ['a OneZero field the app never obtains', 'OneZero-Alex', 'password'],
+    ['a OneZero field it does not know', 'OneZero-Alex', 'email'],
+  ])('refuses %s, and writes nothing', async (_what, itemName, field) => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    await loadCredentials();
+    const before = getBankCredentialsMap();
+
+    expect(() => updateBankField(itemName, field, 'x')).toThrow(
+      /only a OneZero login's otpLongTermToken or phone/
+    );
+
+    expect(getBankCredentialsMap()).toEqual(before);
+    expect(mocks.writeTokenItem).not.toHaveBeenCalled();
+    expect(mocks.writeNote).not.toHaveBeenCalled();
+  });
+
+  it('a persist failure sets dirty + pendingPersistError but keeps the in-memory update', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    await loadCredentials();
+    mocks.writeTokenItem.mockImplementation(() => {
       throw new Error('op write failed');
     });
 
-    const result = updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PASSWORD');
+    const result = updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
 
     expect(result).toEqual({ persisted: false, error: 'op write failed' });
     expect(getCredentialStatus().dirty).toBe(true);
     expect(getCredentialStatus().pendingPersistError).toBe('op write failed');
     // In-memory update survives the persist failure.
-    expect(getBankCredentialsMap().BankHapoalim?.password).toBe('NEW_SENTINEL_PASSWORD');
+    expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('NEW_SENTINEL_TOKEN');
   });
 
   it('throws, naming the item, for an unknown bank item', async () => {
     mocks.loadCredentialBundle.mockReturnValue(makeBundle());
     await loadCredentials();
 
-    expect(() => updateBankField('DoesNotExist', 'password', 'x')).toThrow(/DoesNotExist/);
+    expect(() => updateBankField('DoesNotExist', 'otpLongTermToken', 'x')).toThrow(/DoesNotExist/);
+  });
+});
+
+describe('loading the token item (DECISIONS #162)', () => {
+  it('lays the saved token and phone over the note, for OneZero logins only', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.readTokenItem.mockReturnValue({
+      schemaVersion: 1,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      oneZero: {
+        'OneZero-Alex': { otpLongTermToken: 'SAVED_TOKEN', phone: '+15550001111' },
+        // Not a OneZero login in the note, and a login the note no longer has: both ignored.
+        BankHapoalim: { otpLongTermToken: 'NOT_FOR_A_BANK' },
+        'OneZero-Gone': { otpLongTermToken: 'ORPHAN' },
+      },
+    });
+
+    expect(await loadCredentials()).toEqual({ status: 'ready' });
+
+    const map = getBankCredentialsMap();
+    expect(map['OneZero-Alex']).toEqual({
+      email: 'SENTINEL_EMAIL',
+      password: 'SENTINEL_ONEZERO_PASSWORD',
+      otpLongTermToken: 'SAVED_TOKEN',
+      phone: '+15550001111',
+    });
+    expect(map.BankHapoalim).toEqual({
+      userCode: 'SENTINEL_USER_CODE',
+      password: 'SENTINEL_PASSWORD',
+    });
+    expect(map).not.toHaveProperty('OneZero-Gone');
+    // The saved token is registered with redact() like every loaded value.
+    expect(redact('token SAVED_TOKEN')).toBe('token [redacted]');
+  });
+
+  it("with no token item, keeps the note's own OneZero token (an install from before it)", async () => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+
+    await loadCredentials();
+
+    expect(mocks.readTokenItem).toHaveBeenCalledTimes(1);
+    expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('SENTINEL_NOTE_TOKEN');
+  });
+
+  it('does not read the token item when the note has no OneZero login', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+
+    await loadCredentials();
+
+    expect(mocks.readTokenItem).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['CredentialReadError', () => new CredentialReadError('token item locked'), 'read'],
+    [
+      'CredentialBundleParseError',
+      () => new CredentialBundleParseError('the token item is not JSON'),
+      'parse',
+    ],
+  ])('a %s from the token item fails the load like the note', async (_k, make, kind) => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.readTokenItem.mockImplementation(() => {
+      throw make();
+    });
+
+    expect((await loadCredentials()).status).toBe('error');
+    expect(getCredentialStatus()).toMatchObject({ status: 'error', errorKind: kind });
+    expect(() => getBankCredentialsMap()).toThrow(CredentialsNotLoadedError);
   });
 });
 
@@ -476,30 +640,35 @@ describe('persistPendingChanges', () => {
     expect(persistPendingChanges()).toEqual({ persisted: true });
   });
 
-  it('retries writeNote and clears dirty on success', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+  it('retries the token item and clears dirty on success, never the note', async () => {
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
-    mocks.writeNote.mockImplementationOnce(() => {
+    mocks.writeTokenItem.mockImplementationOnce(() => {
       throw new Error('op write failed');
     });
-    updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PASSWORD');
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
     expect(getCredentialStatus().dirty).toBe(true);
 
-    mocks.writeNote.mockImplementationOnce(() => undefined);
+    mocks.writeTokenItem.mockImplementationOnce(() => undefined);
     const result = persistPendingChanges();
 
     expect(result).toEqual({ persisted: true });
+    expect(mocks.writeTokenItem).toHaveBeenCalledTimes(2);
+    expect(mocks.writeTokenItem.mock.calls.at(-1)?.[0]).toMatchObject({
+      oneZero: { 'OneZero-Alex': { otpLongTermToken: 'NEW_SENTINEL_TOKEN' } },
+    });
+    expect(mocks.writeNote).not.toHaveBeenCalled();
     expect(getCredentialStatus().dirty).toBeFalsy();
     expect(getCredentialStatus().pendingPersistError).toBeUndefined();
   });
 
   it('reports the new error when the retry still fails', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
-    mocks.writeNote.mockImplementation(() => {
+    mocks.writeTokenItem.mockImplementation(() => {
       throw new Error('still locked');
     });
-    updateBankField('BankHapoalim', 'password', 'NEW_SENTINEL_PASSWORD');
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
 
     const result = persistPendingChanges();
 
@@ -548,13 +717,13 @@ describe('error text is redacted before it can reach the status projection', () 
   });
 
   it('a failed write-back is redacted in pendingPersistError AND in the returned error', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
-    mocks.writeNote.mockImplementation(() => {
+    mocks.writeTokenItem.mockImplementation(() => {
       throw new Error('op item edit failed: otpLongTermToken=abcd1234');
     });
 
-    const result = updateBankField('BankHapoalim', 'password', 'NEW');
+    const result = updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW');
 
     expect(result).toEqual({
       persisted: false,

@@ -807,6 +807,8 @@ they stop:
 
 **Credentials**
 - One 1Password note holds everything. The server reads it once at boot. [55][d55] [2][d2]
+- The app never writes that note. Its one write is the OneZero token and phone, to a second
+  item, `<item>-tokens`, laid over the note at boot. [162][d162]
 - No route returns a credential value. The status route returns names only.
 - The worker receives the credentials it needs on standard input, never as arguments or
   environment, and never calls `op`. Its environment is an allow-list (`src/sync/worker-env.ts`),
@@ -1085,6 +1087,7 @@ account.
 [d131]: decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md
 [d155]: decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md
 [d157]: decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md
+[d162]: decisions/0162-keep-onezero-s-token-in-its-own-1password-item.md
 [d132]: decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md
 [d133]: decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md
 [d134]: decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md

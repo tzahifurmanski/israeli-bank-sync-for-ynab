@@ -249,7 +249,8 @@ each refresh is a phone call.
 
 **Refreshing in the app.** A sync failing with `tokenExpired` shows a "Refresh token" button on
 `/sync`. It places a `CALL_OTP` phone call, takes the code in the dialog and saves the new token
-to the credentials note (the identity-API flow is `src/sync/onezero-otp.ts`). Once the job has
+to the token item, `<item>-tokens`, never to the credentials note (DECISIONS #162; the
+identity-API flow is `src/sync/onezero-otp.ts`). Once the job has
 finished, the dialog's **Sync again** re-runs ONLY the token-expired account(s) and folds the new
 job's snapshots into their rows (`SyncProgress`'s `rerun` state), so the other accounts keep
 their results and are not signed in to again.
@@ -837,6 +838,24 @@ servers, the fallback scripts and the migration.
   row).
 - `schemaVersion` exists so a future incompatible bundle shape is detected and migrated rather
   than misread. `updatedAt` is validated on read: missing or unparseable is a parse error.
+- The app only reads the note. The migration script alone writes it.
+
+### The token item
+
+(DECISIONS #162.) What the app obtains itself, a OneZero sign-in's long-lived `idToken`
+(`otpLongTermToken`) and the phone it captured, lives in a second secure note in the same vault,
+titled `<item>-tokens` (`YNAB-Sync-Credentials-tokens` by default; `YNAB_SYNC_OP_ITEM` moves
+both). Its one concealed field, `tokens`, holds
+`{ schemaVersion: 1, updatedAt, oneZero: { [itemName]: { otpLongTermToken?, phone? } } }`, keyed
+by the OneZero login's item name in the note (`src/credentials/op-token-item.ts`).
+
+- At boot, after the note, the server reads it with one more `op read`, only when the note has a
+  OneZero login, and lays its values over that login's fields. Values for a login the note does
+  not have, or one that is not OneZero, are ignored.
+- A missing item, or a missing field, is "nothing saved yet": the note's own token and phone are
+  used (an install from before the item existed). The note is never rewritten to remove them.
+- A malformed item fails the load as a `parse` error naming the item; deleting the item in
+  1Password is the fix (the note's token is used again, and the next sign-in saves the item).
 
 ### Boot: one prompt
 
@@ -854,11 +873,22 @@ servers, the fallback scripts and the migration.
   registers nothing.
 - `getYnabToken()` and `getBankCredentialsMap()` read from that store afterwards.
 
-### Writing the note back
+### Saving the token item
 
-`updateBankField()` edits an entry in memory and writes it straight back to the note with
+`updateBankField()` accepts only `otpLongTermToken` and `phone` on a OneZero login and throws for
+anything else (DECISIONS #162). It edits the entry in memory, then writes the whole token item:
+`op item list` of the vault; with no item of that title, `op item create --template /dev/stdin`;
+with one, `op item get <id>` → patch its `tokens` field → `op item edit <id> --template
+/dev/stdin` (`setOpItemField`); with two, it refuses and names them. Values travel only on stdin.
+It never calls `writeNote`, so a save never sends a bank password. A failed write sets the
+`dirty` flag; `persistPendingChanges` (the gate's "Retry save", and the reload guard) writes the
+token item again.
+
+### The migration script's write
+
+The migration script (`scripts/migrate-credentials-to-note.ts`) writes the note with
 `src/credentials/op-note.ts`'s `writeNote`, always through stdin, never with a secret on argv
-(DECISIONS #130).
+(DECISIONS #130). The app never calls it.
 
 1. It lists the vault once (`op item list`). Only `id`, `title` and `updated_at` are kept; the
    rest of each entry, `additional_information` included, is parsed and dropped. Empty output is
@@ -881,8 +911,7 @@ completes and the next boot names.
 These are refused at the start of every write, each message saying which copy to keep: two notes
 with the real title (two saves at once; there is no lock between the app and the migration
 script), and any `<item>-new` (an older save order wrote one, and it may be the NEWER copy).
-Every message names titles, ids and dates, never a value. A failed write-back sets a `dirty`
-flag, which the gate shows with a "Retry save" action, rather than discarding the edit.
+Every message names titles, ids and dates, never a value.
 
 ### Every `op` call is bounded
 
@@ -961,7 +990,9 @@ existing per-item credentials, and it is still how a first note is made.
   older, spent token. The note's `otpLongTermToken` wins over the per-item one when it is an
   `idToken` and the per-item token is not an `idToken` issued later (by its `iat`; a later one
   comes from `scripts/onezero-get-token.ts`). Otherwise the per-item token wins. A rebuild never
-  costs a phone call while the saved token is good.
+  costs a phone call while the saved token is good. Since DECISIONS #162 Refresh token saves to
+  the token item, which the app lays over the note at boot, so a rebuild no longer touches the
+  token the app uses; these two rules still matter for an install that has no token item yet.
 
 ### Test mode
 

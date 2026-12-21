@@ -816,7 +816,7 @@ YNAB.
   ceiling), so a login signs in once. A login's accounts share the earliest start.
 - **Card list.** A check job alone sets `fetchCardBalances`; patch hunk 7 then opens the card-list
   page through `navigateTo`, bounded at 60 s, and logs `cardBalances=<code>` per account
-  (DECISIONS #158). A sync never opens it.
+  (DECISIONS #161). A sync never opens it.
 - **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
   (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
   `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or

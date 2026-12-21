@@ -9,6 +9,11 @@ vi.mock('@/lib/sync-jobs', async (importOriginal) => ({
 }));
 
 import { POST } from './route';
+import { ApiError } from '@/lib/api-errors';
+import {
+  ACKNOWLEDGEMENT_REQUIRED_MESSAGE,
+  ACKNOWLEDGEMENT_REQUIRED_STATUS,
+} from '@/lib/ynab-acknowledgement';
 import { SyncAlreadyRunningError } from '@/lib/sync-jobs';
 
 const req = (body?: unknown, headers: Record<string, string> = {}): Request =>
@@ -23,6 +28,17 @@ beforeEach(() => {
 });
 
 describe('POST /api/reconcile/check', () => {
+  it("shows startSyncJob's 428 as is while YNAB's notice is not acknowledged (DECISIONS #158)", async () => {
+    mocks.startSyncJob.mockRejectedValue(
+      new ApiError(ACKNOWLEDGEMENT_REQUIRED_STATUS, ACKNOWLEDGEMENT_REQUIRED_MESSAGE)
+    );
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(428);
+    expect(await res.json()).toEqual({ error: ACKNOWLEDGEMENT_REQUIRED_MESSAGE });
+  });
+
   it('refuses a cross-site request before starting a job', async () => {
     const res = await POST(req({ accountIds: ['a'] }, { 'sec-fetch-site': 'cross-site' }));
 

@@ -2,7 +2,7 @@
 
 ## Executive Summary
 
-This patch adds optional `endDate` parameter support to `israeli-bank-scrapers` (the pinned v6.13.0; the patch was first written against v6.7.1, and DECISIONS #97 records the move), solving a critical inefficiency where the library always fetches transactions from `startDate` through `today + 1 month`, regardless of the requested date range.
+This patch adds optional `endDate` parameter support to `israeli-bank-scrapers` (the pinned v6.13.3; the patch was first written against v6.7.1, and DECISIONS #97 and #159 record the moves), solving a critical inefficiency where the library always fetches transactions from `startDate` through `today + 1 month`, regardless of the requested date range.
 
 **Key Benefits:**
 - **50% fewer API calls** for historical syncs
@@ -405,7 +405,7 @@ network, no bank, no browser launch):
   2.5–3 s `randomDelay` is stubbed through its module object). Without `endDate` it fetches four
   months, with one it fetches two (hunk 2), and without `fetchCardBalances` it never opens the
   card-list balance page, so accounts carry no `balance`. With the flag it opens it through
-  `navigateTo` once, bounded, and reports `cardBalancesOutcome` (hunk 7, DECISIONS #97, #158).
+  `navigateTo` once, bounded, and reports `cardBalancesOutcome` (hunk 7, DECISIONS #97, #161).
 - **OneZero, Visa Cal, Cloudflare** — the mTLS `fetchPost`, the certificate file loader, the
   `idToken` login, the Cal wrong-password route and the `navigateTo` challenge wait each have
   behavioral cases in a child `node -e` process. The loader's cases use throwaway self-signed
@@ -439,7 +439,8 @@ Two independent, automatic signals — no manual real-bank fetch required:
    Measured again with the certificate-file cases (2026-11-27): 53 of 62 red. The two
    new controls that stay green are the "never touches the certificate file" cases: an
    unpatched library reads no such file either, and a mutation that loads it at import turns
-   them red.
+   them red. Measured on 6.13.3 (2026-12-21): 58 of 67 red, and the 9 that stay green are
+   those same controls.
 
 The `@puppeteer/browsers` lazy-CLI patch that used to sit beside this one was retired with
 6.13.0 (DECISIONS #97): `@puppeteer/browsers` 2.13.2 loads yargs with a dynamic `import()`.
@@ -450,18 +451,20 @@ The `@puppeteer/browsers` lazy-CLI patch that used to sit beside this one was re
 
 ### Version Compatibility
 
-- **Current patch:** For `israeli-bank-scrapers` v6.13.0 (since 2026-11-15; v6.7.1 before, DECISIONS #97)
+- **Current patch:** For `israeli-bank-scrapers` v6.13.3 (since 2026-12-21, DECISIONS #159; v6.13.0 from 2026-11-15, v6.7.1 before, DECISIONS #97)
 - **Auto-applied:** Via `patch-package` on `npm install`
-- **Location:** `patches/israeli-bank-scrapers+6.13.0.patch`
+- **Location:** `patches/israeli-bank-scrapers+6.13.3.patch`
 
 ### Upgrading the Library
 
-Never merge a bump on green CI alone: CI cannot reach a bank. The 6.13.0 move followed this:
+Never merge a bump on green CI alone: CI cannot reach a bank. The 6.13.0 and 6.13.3 moves followed this:
 
 1. **Diff upstream first.** For every file the patch touches, diff `src/` between the old and
    new tags (`raw.githubusercontent.com/eshaham/israeli-bank-scrapers/<tag>/src/...`) and read
    the commits in between for new requests a provider makes (6.10.0's Isracard card-list page
-   is why hunk 7 exists).
+   is why hunk 7 exists). Also diff the compiled `lib/` of the two npm tarballs
+   (`npm pack israeli-bank-scrapers@<version>`): when every file the patch changes is
+   byte-identical, as from 6.13.0 to 6.13.3, the patch carries over with only its name changed.
 2. **Pin and reinstall:** set the exact version in `mcp-servers/israeli-banks/package.json`,
    move the old patch out of `patches/`, then
    `rm -rf node_modules/israeli-bank-scrapers && npm install`.
@@ -486,7 +489,7 @@ Never merge a bump on green CI alone: CI cannot reach a bank. The 6.13.0 move fo
 
 ### Patch File Structure
 
-The patch file (`patches/israeli-bank-scrapers+6.13.0.patch`) has seven hunks:
+The patch file (`patches/israeli-bank-scrapers+6.13.3.patch`) has seven hunks:
 
 1. `lib/helpers/dates.js`: add the `endDate` parameter to `getAllMonthMoments`.
 2. `lib/scrapers/base-isracard-amex.js`: pass `options.endDate` to it.
@@ -498,9 +501,9 @@ The patch file (`patches/israeli-bank-scrapers+6.13.0.patch`) has seven hunks:
    certificate or key: it loads them from the user's local PEM file (DECISIONS #119).
 5. `lib/scrapers/visa-cal.js`: read a wrong-password error off the login frame's error route.
 6. `lib/scrapers/base-scraper-with-browser.js`: wait out a Cloudflare challenge in `navigateTo`.
-7. `lib/scrapers/base-isracard-amex.js`: open the card list only for a check, through `navigateTo`, bounded at 60 s (DECISIONS #97, #158).
+7. `lib/scrapers/base-isracard-amex.js`: open the card list only for a check, through `navigateTo`, bounded at 60 s (DECISIONS #97, #161).
 
-The regenerated 6.13.0 patch has no file-mode changes.
+The regenerated 6.13.3 patch has no file-mode changes; its diff body is the 6.13.0 patch's, line for line.
 
 ---
 
@@ -960,7 +963,7 @@ If patch maintenance becomes too complex:
 
 ## References
 
-- **Patch file:** `/patches/israeli-bank-scrapers+6.13.0.patch`
+- **Patch file:** `/patches/israeli-bank-scrapers+6.13.3.patch`
 - **ScraperClient:** `/mcp-servers/israeli-banks/src/scraper-client.ts`
 - **Client-level tests:** `/mcp-servers/israeli-banks/src/scraper-client.test.ts`
 - **Patch-level tests (real library code):** `/mcp-servers/israeli-banks/src/patches.test.ts`
@@ -972,7 +975,7 @@ If patch maintenance becomes too complex:
 
 ## Summary
 
-This patch adds optional `endDate` parameter support to `israeli-bank-scrapers` (written against v6.7.1, carried on v6.13.0 since 2026-11-15), reducing API calls by 50% for historical syncs and significantly lowering rate limit risk. The implementation is minimal (2 files, ~10 lines), 100% backward compatible, and battle-tested in production. With proper TypeScript types, input validation, and comprehensive tests, this would be a valuable addition to the upstream library.
+This patch adds optional `endDate` parameter support to `israeli-bank-scrapers` (written against v6.7.1, carried on v6.13.0 since 2026-11-15 and on v6.13.3 since 2026-12-21), reducing API calls by 50% for historical syncs and significantly lowering rate limit risk. The implementation is minimal (2 files, ~10 lines), 100% backward compatible, and battle-tested in production. With proper TypeScript types, input validation, and comprehensive tests, this would be a valuable addition to the upstream library.
 
 ## Addendum — OneZero mTLS change (2026-09-27)
 

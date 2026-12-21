@@ -64,5 +64,19 @@ updates:
       day: monday
       time: '07:00'
       timezone: Asia/Jerusalem
+    # CodeQL's steps (github/codeql-action/init, /analyze) are separate dependencies to
+    # Dependabot, so it proposed one pull request each, and each failed alone: CodeQL refuses a
+    # workflow whose codeql-action steps differ in version. One group moves them together.
+    # A group covers version updates only unless `applies-to` says otherwise, so the security
+    # group does the same for a security update.
+    groups:
+      codeql:
+        applies-to: version-updates
+        patterns:
+          - 'github/codeql-action*'
+      codeql-security:
+        applies-to: security-updates
+        patterns:
+          - 'github/codeql-action*'
     commit-message:
       prefix: 'ci(deps)'

@@ -239,6 +239,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `waiting-rows.ts` | `hasWaitingRows` / `accountHasWaitingRows`: whether an account's waiting review session still holds rows, the one rule the balance check and a reconcile commit both refuse on | server |
 | `write-lock.ts` | A promise-chain lock for a store that is one file, kept once per store name for the whole process | server |
 | `ynab.ts` | Builds the YNAB client from the loaded token; in demo mode, aimed at the stand-in | server |
+| `ynab-acknowledgement.ts` | YNAB's third-party notice, acknowledged once: `isYnabAcknowledged` (the file under `data/`, matched to the notice's hash; always true in demo mode), `recordYnabAcknowledgement`, and `requireYnabAcknowledged`, the 428 `getYnabToken` and `startSyncJob` throw before it (DECISIONS #158) | server |
 
 ### `web/src/lib/import/`
 
@@ -280,6 +281,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/session/`, `shared/`, `empty-states/` | Session card, provider tile, empty state |
 | `web/src/components/ui/` | shadcn primitives, vendored |
 | `web/src/components/credentials-gate.tsx` | The overlay that blocks the app until credentials are loaded |
+| `web/src/components/ynab-acknowledgement-gate.tsx` | YNAB's third-party notice over every page until it is acknowledged, once; none in demo mode (DECISIONS #158) |
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and Next's reference (`errorReference`), never an error's message |
 | `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |

@@ -86,11 +86,12 @@ the layout alone does not say:
 
 ### Pin and install
 
-`israeli-bank-scrapers` is pinned EXACTLY (`"israeli-bank-scrapers": "6.13.0"`, no caret, in
-`mcp-servers/israeli-banks/package.json`; DECISIONS #97). A patch file is written against one
+`israeli-bank-scrapers` is pinned EXACTLY (`"israeli-bank-scrapers": "6.13.3"`, no caret, in
+`mcp-servers/israeli-banks/package.json` and in its `package-lock.json` workspace entry;
+DECISIONS #97, #159). A patch file is written against one
 version's compiled output, so a silent `npm update` drift would break it.
 
-`patch-package` applies `patches/israeli-bank-scrapers+6.13.0.patch` on `npm install`.
+`patch-package` applies `patches/israeli-bank-scrapers+6.13.3.patch` on `npm install`.
 
 - ⚠️ After a patch FILE changes, `npm install` alone can leave `node_modules` half-patched:
   patch-package cannot apply a new patch over the old one already applied. Reinstall the
@@ -145,7 +146,7 @@ User-Agent. The hunk:
 - adds `lib/helpers/android-tls.js`, exporting `ANDROID_CONSCRYPT_TLS_OPTIONS` (our own module;
   #1209 keeps the options private to `helpers/fetch`);
 - makes `fetchPost` and `fetchGraphql` accept a `clientCert`, sent through `https.request` (without
-  one, 6.13.0's `fetchPost` uses Node's own `fetch`), in `fetchPostWithMtls` with the TLS options
+  one, the library's `fetchPost` uses Node's own `fetch`, as it has since 6.13.0), in `fetchPostWithMtls` with the TLS options
   and a 30 s inactivity timeout;
 - sends the certificate and the User-Agent on all 7 OneZero calls, and uses `IDENTITY_SERVER_URL`
   without its trailing slash;
@@ -199,10 +200,10 @@ request feeds the bot score, DECISIONS #97). With the flag it runs one visit: `n
 `parseCardListBalances`, all raced against `cardBalancesTimeout ?? 60000` ms (the scraper's
 `timeout` does not apply). Any failure gives an empty `Map`, so the check reads `noBalance`, and
 the result carries `cardBalancesOutcome` (`loaded`, `refused`, `timeout`, `noMarkers`, `error`),
-which the worker logs as a code (DECISIONS #158). `patches.test.ts` runs the real `fetchData` on a
+which the worker logs as a code (DECISIONS #161). `patches.test.ts` runs the real `fetchData` on a
 fake page for both cases.
 
-**The library's own block message.** 6.13.0's in-page fetch throws
+**The library's own block message.** The in-page fetch (since 6.13.0) throws
 `Automation detected and blocked by server. Status: N, …` on a 429 or a "block automation" body.
 `classifyScraperError` reads it as `blocked`, and `describeScraperError` replaces its proxy
 advice with the wait advice.

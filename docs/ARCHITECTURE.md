@@ -680,6 +680,8 @@ has both. [68][d68]
 | GET | `/api/credentials/status` | Credential status and item names, never a value; the build it runs | nothing |
 | POST | `/api/credentials/reload` | Reads the credentials note again | memory |
 | POST | `/api/credentials/persist` | Retries a failed write to the note | 1Password |
+| GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
+| POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |
@@ -956,12 +958,14 @@ still read them.
 
 ## 14. The scraper library and its patches
 
-`israeli-bank-scrapers` is pinned to one exact version (6.13.0) and changed by one patch file
+`israeli-bank-scrapers` is pinned to one exact version (6.13.3) and changed by one patch file
 under `patches/`, applied on every install. The patch adds an end date for fetches, a longer
 wait for Hapoalim's login redirect, a client certificate and Android TLS profile for OneZero,
 detection of a wrong Visa Cal password, a wait for a Cloudflare challenge page, and a bounded visit
 to the Isracard/Amex card-list page for a balance check only (a sync never opens it). A second
-patch, for a loading crash in a browser helper, was retired with 6.13.0. [61][d61] [46][d46] [97][d97] [158][d158]
+patch, for a loading crash in a browser helper, was retired with 6.13.0. The move to 6.13.3 kept
+the patch as it was, since upstream changed none of the files it touches. [61][d61] [46][d46]
+[97][d97] [159][d159] [161][d161]
 
 The patch carries no key material. OneZero's client certificate and key are read at run time
 from a local, gitignored file the user supplies, `config/onezero-client.pem`, and every process
@@ -1064,7 +1068,7 @@ account.
 [d92]: decisions/0092-config-examples-are-templates-only-the-live-files-are-read.md
 [d94]: decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md
 [d97]: decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md
-[d158]: decisions/0158-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md
+[d161]: decisions/0161-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md
 [d99]: decisions/0099-accounts-on-one-bank-login-share-its-sign-in.md
 [d100]: decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md
 [d101]: decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md
@@ -1089,3 +1093,4 @@ account.
 [d135]: decisions/0135-split-the-import-route-into-stage-modules-the-route-is-the-sequence.md
 [d140]: decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md
 [d156]: decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md
+[d159]: decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md

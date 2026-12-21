@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * The check-only card-list flag (DECISIONS #158).
+ * The check-only card-list flag (DECISIONS #161).
  *
  * `fetchCardBalances` opens one more bot-scored Isracard/Amex page, so only a balance check may
  * ask for it, and only through `scraperOptionsFor(spec)` in the worker. No app route, no script

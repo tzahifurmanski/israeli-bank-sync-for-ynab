@@ -180,7 +180,7 @@ index 618bf63..e2db6a7 100644
      throw new Error(result.errors[0].message);
    }
 diff --git a/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js b/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js
-index 17393ab..1845f59 100644
+index 17393ab..e679752 100644
 --- a/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js
 +++ b/node_modules/israeli-bank-scrapers/lib/scrapers/base-isracard-amex.js
 @@ -281,16 +281,24 @@ async function getAdditionalTransactionInformation(scraperOptions, accountsWithI
@@ -200,7 +200,7 @@ index 17393ab..1845f59 100644
    }));
    const finalResult = await getAdditionalTransactionInformation(options, results, page, companyServiceOptions, allMonths);
 -  const cardBalances = await fetchCardBalances(page, companyServiceOptions.cardListPageUrl);
-+  // project patch (hunk 7, 2026-11-15, amended 2026-12-19, decision 0158): the card-list page
++  // project patch (hunk 7, 2026-11-15, amended 2026-12-19, decision 0161): the card-list page
 +  // is opened only when the caller passes `loadCardBalances`, which `fetchData` does only for
 +  // `options.fetchCardBalances === true` (a balance check, never a sync). Upstream #1154 visited
 +  // `/personalarea/cardlist/` after every fetch with a bare `page.goto` (outside the hunk-6
@@ -232,7 +232,7 @@ index 17393ab..1845f59 100644
 +  }
 +
 +  /**
-+   * project patch (hunk 7, decision 0158): one visit to the card-list page, bounded as a whole
++   * project patch (hunk 7, decision 0161): one visit to the card-list page, bounded as a whole
 +   * by `options.cardBalancesTimeout ?? 60000` ms (not the scraper's `timeout`). It goes through
 +   * `navigateTo` (so hunk 6's Cloudflare wait applies), never retries, and never throws: any
 +   * failure or the timer gives an empty Map and an outcome code. The visit's `.catch` is attached

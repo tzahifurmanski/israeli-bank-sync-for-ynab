@@ -98,7 +98,7 @@ describe('the OneZero client certificate file stays out of git', () => {
 describe('no tracked patch carries a private key', () => {
   it('patches/ has files to check (the test is not vacuous)', () => {
     const tracked = execFileSync('git', ['ls-files', 'patches/'], { cwd: ROOT, encoding: 'utf8' });
-    expect(tracked).toContain('patches/israeli-bank-scrapers+6.13.0.patch');
+    expect(tracked).toContain('patches/israeli-bank-scrapers+6.13.3.patch');
   });
 
   it('no file under patches/ holds a PEM private-key block', () => {
@@ -114,8 +114,8 @@ describe('no tracked patch carries a private key', () => {
     const pair = makeThrowawayClientPem();
     for (const key of [pair.keyPkcs1, pair.keyPkcs8]) {
       const planted = (file: string): string =>
-        file.endsWith('israeli-bank-scrapers+6.13.0.patch') ? shape(key) : '';
-      expect(patchFilesWithKeys(planted)).toEqual(['patches/israeli-bank-scrapers+6.13.0.patch']);
+        file.endsWith('israeli-bank-scrapers+6.13.3.patch') ? shape(key) : '';
+      expect(patchFilesWithKeys(planted)).toEqual(['patches/israeli-bank-scrapers+6.13.3.patch']);
     }
   });
 
@@ -163,10 +163,10 @@ describe('no tracked patch carries a long encoded constant', () => {
   ])('negative control: flags %s', (_name, shape) => {
     const text = shape();
     const planted = (file: string): string =>
-      file.endsWith('israeli-bank-scrapers+6.13.0.patch') ? text : '';
+      file.endsWith('israeli-bank-scrapers+6.13.3.patch') ? text : '';
     expect(patchFilesWithEncodedConstants(planted)).toEqual([
       expect.stringMatching(
-        /^patches\/israeli-bank-scrapers\+6\.13\.0\.patch: \d+ encoded characters$/
+        /^patches\/israeli-bank-scrapers\+6\.13\.3\.patch: \d+ encoded characters$/
       ),
     ]);
   });

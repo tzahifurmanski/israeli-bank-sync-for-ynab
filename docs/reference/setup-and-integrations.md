@@ -249,7 +249,7 @@ each refresh is a phone call.
 
 **Refreshing in the app.** A sync failing with `tokenExpired` shows a "Refresh token" button on
 `/sync`. It places a `CALL_OTP` phone call, takes the code in the dialog and saves the new token
-to the token item, `<item>-tokens`, never to the credentials note (DECISIONS #159; the
+to the token item, `<item>-tokens`, never to the credentials note (DECISIONS #162; the
 identity-API flow is `src/sync/onezero-otp.ts`). Once the job has
 finished, the dialog's **Sync again** re-runs ONLY the token-expired account(s) and folds the new
 job's snapshots into their rows (`SyncProgress`'s `rerun` state), so the other accounts keep
@@ -842,7 +842,7 @@ servers, the fallback scripts and the migration.
 
 ### The token item
 
-(DECISIONS #159.) What the app obtains itself, a OneZero sign-in's long-lived `idToken`
+(DECISIONS #162.) What the app obtains itself, a OneZero sign-in's long-lived `idToken`
 (`otpLongTermToken`) and the phone it captured, lives in a second secure note in the same vault,
 titled `<item>-tokens` (`YNAB-Sync-Credentials-tokens` by default; `YNAB_SYNC_OP_ITEM` moves
 both). Its one concealed field, `tokens`, holds
@@ -876,7 +876,7 @@ by the OneZero login's item name in the note (`src/credentials/op-token-item.ts`
 ### Saving the token item
 
 `updateBankField()` accepts only `otpLongTermToken` and `phone` on a OneZero login and throws for
-anything else (DECISIONS #159). It edits the entry in memory, then writes the whole token item:
+anything else (DECISIONS #162). It edits the entry in memory, then writes the whole token item:
 `op item list` of the vault; with no item of that title, `op item create --template /dev/stdin`;
 with one, `op item get <id>` → patch its `tokens` field → `op item edit <id> --template
 /dev/stdin` (`setOpItemField`); with two, it refuses and names them. Values travel only on stdin.
@@ -990,7 +990,7 @@ existing per-item credentials, and it is still how a first note is made.
   older, spent token. The note's `otpLongTermToken` wins over the per-item one when it is an
   `idToken` and the per-item token is not an `idToken` issued later (by its `iat`; a later one
   comes from `scripts/onezero-get-token.ts`). Otherwise the per-item token wins. A rebuild never
-  costs a phone call while the saved token is good. Since DECISIONS #159 Refresh token saves to
+  costs a phone call while the saved token is good. Since DECISIONS #162 Refresh token saves to
   the token item, which the app lays over the note at boot, so a rebuild no longer touches the
   token the app uses; these two rules still matter for an install that has no token item yet.
 

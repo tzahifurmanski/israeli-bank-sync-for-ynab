@@ -128,7 +128,7 @@ export async function POST(request: Request) {
   }
 
   // In-memory update always sticks; `persisted` reports whether the 1Password
-  // write-back made it too. Each write sends the WHOLE token item (DECISIONS #159,
+  // write-back made it too. Each write sends the WHOLE token item (DECISIONS #162,
   // never the credentials note), so when a phone is captured too the LAST write's result is the
   // on-disk truth: a failed token write followed by a successful phone write
   // means everything (token included) made it after all.

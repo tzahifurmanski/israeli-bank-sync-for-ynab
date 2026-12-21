@@ -19,7 +19,7 @@
  * across them — see the identical rationale + pattern in `web/src/lib/sync-jobs.ts`.
  * A globalThis singleton survives that.
  *
- * The app never writes the credentials note (DECISIONS #159): it reads it, and lays the token
+ * The app never writes the credentials note (DECISIONS #162): it reads it, and lays the token
  * item (`<item>-tokens`, `@credentials/op-token-item`) over its OneZero logins. The one thing the
  * app saves, a OneZero sign-in's token and phone, goes to that item alone.
  */
@@ -51,7 +51,7 @@ interface CredentialState {
   status: CredentialStatusValue;
   bundle?: CredentialBundle;
   /**
-   * The token item's content as last read or saved (DECISIONS #159). Absent when the note has no
+   * The token item's content as last read or saved (DECISIONS #162). Absent when the note has no
    * OneZero login, or before the first save when the item does not exist yet.
    */
   tokens?: TokenItemContent;
@@ -168,7 +168,7 @@ function isOneZero(entry: { provider: string }): boolean {
 }
 
 /**
- * The note, then the token item laid over its OneZero logins (DECISIONS #159). The token item is
+ * The note, then the token item laid over its OneZero logins (DECISIONS #162). The token item is
  * read only when the note has a OneZero login, so a setup without one runs one `op` call as
  * before. A missing item is "nothing saved yet": the note's own `otpLongTermToken` and `phone`
  * (an install from before the item existed) stay as they are. An entry for a login the note no
@@ -351,7 +351,7 @@ export function getBankCredentialsMap(): Record<string, Record<string, string>> 
 
 /**
  * Save one field of a OneZero login: its long-lived token (`otpLongTermToken`) or its phone, the
- * only values the app obtains itself (DECISIONS #159). Updates the in-memory bundle, then writes
+ * only values the app obtains itself (DECISIONS #162). Updates the in-memory bundle, then writes
  * the token item (`<item>-tokens`). It never writes the credentials note, so no save rewrites a
  * bank password.
  *

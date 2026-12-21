@@ -1,4 +1,4 @@
-# 159. Keep OneZero's token in its own 1Password item
+# 162. Keep OneZero's token in its own 1Password item
 
 - **Status:** Active
 - **Date:** 2026-12-19

@@ -10,7 +10,7 @@ import {
 } from '@credentials/types';
 
 // Mock the I/O boundaries `lib/credentials.ts` talks to — `loadCredentialBundle` (the note's
-// `op read`), `readTokenItem` and `writeTokenItem` (the token item, DECISIONS #159) — so these
+// `op read`), `readTokenItem` and `writeTokenItem` (the token item, DECISIONS #162) — so these
 // tests exercise the REAL in-memory state machine (globalThis-backed) without touching
 // 1Password. `writeNote` is mocked too, only so a test can prove the app never calls it.
 const mocks = vi.hoisted(() => ({
@@ -474,7 +474,7 @@ describe('updateBankField', () => {
     expect(getCredentialStatus().dirty).toBeFalsy();
   });
 
-  // DECISIONS #159: the app never writes the note that holds the bank passwords.
+  // DECISIONS #162: the app never writes the note that holds the bank passwords.
   it('a OneZero save writes the token item alone, with only the OneZero fields, and never the note', async () => {
     mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     await loadCredentials();
@@ -567,7 +567,7 @@ describe('updateBankField', () => {
   });
 });
 
-describe('loading the token item (DECISIONS #159)', () => {
+describe('loading the token item (DECISIONS #162)', () => {
   it('lays the saved token and phone over the note, for OneZero logins only', async () => {
     mocks.loadCredentialBundle.mockReturnValue(withOneZero());
     mocks.readTokenItem.mockReturnValue({

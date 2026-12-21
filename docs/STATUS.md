@@ -50,9 +50,16 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   YNAB. An account is `matches` only when the provider's balance equals YNAB's cleared balance
   to the milliunit; otherwise it shows the difference, "No balance from provider", "Not checked"
   or a result older than an hour. A page per account lists the row differences.
-- A check writes nothing to YNAB and creates no session. Isracard and Amex give no balance, and a
-  card's balance may rarely match because of pending authorisations and instalments.
-- On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
+- A check writes nothing to YNAB and creates no session. A bank account (Hapoalim, OneZero) is
+  compared by its whole cleared balance. An Isracard, Amex or Visa Cal card is compared by its
+  bill: the check takes the newest bill (the upcoming one, else the last charged) that equals
+  YNAB's rows up to it, and the chip says which ("Matches the 10 Jan bill"). A bill with a
+  foreign-currency part is skipped.
+- **Known limits.** Max gives only credit used, so it keeps that basis and usually shows "Off by".
+  A bill check is read-only: Reconcile is refused for a card until the bill commit exists. A rare
+  case of equal sums (an off-cycle debit and another transfer) can show a false "Off by", never a
+  locked row.
+- On a matching, fresh check of a bank account a person clicks Reconcile (or "Reconcile all matching" on the
   dashboard) and the app marks the account's `cleared` YNAB rows `reconciled`, with no adjustment
   row. On a mismatch a listed row can be marked uncleared, or a done row cleared. The app never
   changes a `reconciled` row and has no un-reconcile; that is done in YNAB.

@@ -1,6 +1,6 @@
 /**
  * Verifies that the `patch-package` patch this workspace's library dependency
- * carries (`patches/israeli-bank-scrapers+6.13.3.patch`, seven hunks) actually
+ * carries (`patches/israeli-bank-scrapers+6.13.3.patch`, nine hunks) actually
  * applies and actually does something. Everywhere else in this repo
  * `israeli-bank-scrapers` is mocked out, so nothing else ever executes the
  * patched code.
@@ -326,9 +326,11 @@ interface IsracardFetch {
   accounts: Record<string, unknown>[];
   pemTouches: number;
 }
-const isracardFetches = new Map<number | undefined, IsracardFetch>();
-function runIsracardFetch(endMonthsAgo?: number): IsracardFetch {
-  const cached = isracardFetches.get(endMonthsAgo);
+const isracardFetches = new Map<string, IsracardFetch>();
+/** `withRows`: each month's card also lists the off-cycle marker rows, a monthly total and one ordinary row. */
+function runIsracardFetch(endMonthsAgo?: number, withRows = false): IsracardFetch {
+  const cacheKey = `${endMonthsAgo}|${withRows}`;
+  const cached = isracardFetches.get(cacheKey);
   if (cached) return cached;
   const stdout = runNode(
     `
@@ -336,10 +338,24 @@ function runIsracardFetch(endMonthsAgo?: number): IsracardFetch {
     const waiting = lib('lib/helpers/waiting');
     waiting.randomDelay = async () => {};
     const Isracard = lib('lib/scrapers/isracard').default;
-    const BODY = JSON.stringify({
+    // The bill's date varies by month: two valid dates, one repeated, one that does not parse.
+    const BILL_DATES = ['10/11/2026', '10/12/2026', 'not a date', '10/11/2026'];
+    let dashboardCalls = 0;
+    const today = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const TODAY_TEXT = pad(today.getDate()) + '/' + pad(today.getMonth() + 1) + '/' + today.getFullYear();
+    const row = (fields) => ({ dealSumType: '0', voucherNumberRatz: '123456789', currencyId: 'ILS', dealSum: '10.00', paymentSum: '10.00', fullPurchaseDate: TODAY_TEXT, fullSupplierNameHeb: 'Shop', moreInfo: '', ...fields });
+    const ROWS = ${withRows} ? [
+      // An off-cycle debit marker, twice (as every month repeats it); one whose date does not parse.
+      row({ dealSumType: 'T', voucherNumberRatz: '000000000', paymentSum: '2175.40', fullPurchaseDate: '15/11/26' }),
+      row({ dealSumType: 'T', voucherNumberRatz: '000000000', paymentSum: '55.00', fullPurchaseDate: 'not a date' }),
+      row({ dealSumType: '1', voucherNumberRatz: '000000000', paymentSum: '9999.00', fullPurchaseDate: '15/11/26' }),
+      row({}),
+    ] : [];
+    const bodyFor = (billingDate) => JSON.stringify({
       Header: { Status: '1' },
-      DashboardMonthBean: { cardsCharges: [{ cardIndex: '0', cardNumber: '7101', billingDate: '10/11/2026' }] },
-      CardsTransactionsListBean: { Index0: { CurrentCardTransactions: [] } },
+      DashboardMonthBean: { cardsCharges: [{ cardIndex: '0', cardNumber: '7101', billingDate, billingSumSekel: 1234.5, billingSumDollar: '0', billingSumEuro: null }] },
+      CardsTransactionsListBean: { Index0: { CurrentCardTransactions: [{ txnIsrael: ROWS }] } },
     });
     const gotos = [];
     const billingMonths = [];
@@ -352,8 +368,9 @@ function runIsracardFetch(endMonthsAgo?: number): IsracardFetch {
         const u = new URL(url);
         if (u.searchParams.get('reqName') === 'DashboardMonth') {
           billingMonths.push(u.searchParams.get('billingDate').slice(0, 7));
+          return [bodyFor(BILL_DATES[dashboardCalls++ % BILL_DATES.length]), 200];
         }
-        return [BODY, 200];
+        return [bodyFor(BILL_DATES[0]), 200];
       },
     };
     const now = new Date();
@@ -370,7 +387,7 @@ function runIsracardFetch(endMonthsAgo?: number): IsracardFetch {
     { env: { [PEM_ENV]: pemFile('cert-then-rsa-key.pem') } }
   );
   const result = JSON.parse(stdout) as IsracardFetch;
-  isracardFetches.set(endMonthsAgo, result);
+  isracardFetches.set(cacheKey, result);
   return result;
 }
 
@@ -388,12 +405,91 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
   it('never opens the card-list balance page, and accounts carry no balance (hunk 7)', () => {
     const { gotos, accounts } = runIsracardFetch();
     expect(gotos).toEqual([]);
-    expect(accounts).toEqual([{ accountNumber: '7101', txns: [] }]);
+    expect(accounts).toEqual([
+      {
+        accountNumber: '7101',
+        txns: [],
+        bills: [expect.objectContaining({ shekel: 1234.5 }), expect.anything()],
+        offCycleDebits: [],
+      },
+    ]);
+  });
+
+  // Hunk 8: a bill repeated by several months is kept once, a different date survives, an
+  // unparseable date is dropped (never a null-dated bill, never a throw); sums stay raw.
+  it('keeps each card’s bill once per valid billing date, sums as the provider sent them (hunk 8)', () => {
+    const { accounts } = runIsracardFetch();
+    expect(accounts).toHaveLength(1);
+    const bills = (accounts[0] as { bills: Record<string, unknown>[] }).bills;
+    expect(bills).toHaveLength(2);
+    expect(bills[0]).toMatchObject({ shekel: 1234.5, dollar: '0', euro: null });
+    const dates = bills.map((bill) => bill.billingDate);
+    expect(new Set(dates).size).toBe(2);
+    for (const date of dates) {
+      expect(new Date(String(date)).toISOString()).toBe(date);
+    }
+  });
+
+  // Hunk 8: an off-cycle debit marker ('T' with voucher 000000000) is kept as data;
+  // the monthly total ('1') is kept nowhere; transactions are exactly as before.
+  it('keeps off-cycle debit markers once, with the raw sum, and leaves txns alone (hunk 8)', () => {
+    const { accounts } = runIsracardFetch(undefined, true);
+    const account = accounts[0] as {
+      offCycleDebits: { date: string; shekel: unknown }[];
+      txns: unknown[];
+    };
+    expect(account.offCycleDebits).toEqual([
+      { date: new Date(2026, 10, 15).toISOString(), shekel: '2175.40' },
+    ]);
+    // Only the ordinary row is a transaction, once per fetched month.
+    expect(account.txns).toHaveLength(4);
+    expect(JSON.stringify(accounts)).not.toContain('9999.00');
+  });
+
+  it('a card with no markers has an empty offCycleDebits list (hunk 8)', () => {
+    const { accounts } = runIsracardFetch();
+    expect((accounts[0] as { offCycleDebits: unknown[] }).offCycleDebits).toEqual([]);
   });
 
   // Hunk 4 reads OneZero's certificate file lazily, at a OneZero request (DECISIONS #119).
   it("a whole Isracard fetch never touches OneZero's certificate file", () => {
     expect(runIsracardFetch().pemTouches).toBe(0);
+  });
+});
+
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 8 (base-isracard-amex.js, decision 0163):
+// `fetchAccounts` keeps each cardsCharges entry's bill sums, and the final account carries
+// `bills`. The bill is data the dashboard request already returns: no new request.
+const BASE_ISRACARD_AMEX_KEEPS_BILLS = [
+  /billingSumSekel: cardCharge\.billingSumSekel/,
+  /billingSumDollar: cardCharge\.billingSumDollar/,
+  /billingSumEuro: cardCharge\.billingSumEuro/,
+  /bills: billsByCard\.get\(accountNumber\) \?\? \[\]/,
+  /offCycleDebits: offCycleByCard\.get\(accountNumber\) \?\? \[\]/,
+  /txn\.dealSumType === 'T' && txn\.voucherNumberRatz === '000000000'/,
+];
+
+// Hunk 9 (visa-cal.js, decision 0163): one bill per card, from the card-level `frame` only. The
+// account-level `accountGroup` total is shared by every card of the login, so it is never a bill.
+const VISA_CAL_CARD_LEVEL_BILL = [
+  /bills: frame\?\.nextTotalDebit != null && frame\.nextDebitDate != null && !Number\.isNaN\(new Date\(frame\.nextDebitDate\)\.getTime\(\)\) \? \[/,
+  /billingDate: new Date\(frame\.nextDebitDate\)\.toISOString\(\)/,
+  /shekel: frame\.nextTotalDebit, dollar: 0, euro: 0/,
+];
+
+describe('israeli-bank-scrapers bills patch — source guards (hunks 8 and 9)', () => {
+  it('base-isracard-amex.js keeps the bill sums and puts bills on every account (hunk 8)', () => {
+    expectSourceMatches(
+      scrapersLibPath('lib/scrapers/base-isracard-amex.js'),
+      ...BASE_ISRACARD_AMEX_KEEPS_BILLS
+    );
+  });
+
+  it('visa-cal.js builds a bill from the card-level frame only (hunk 9)', () => {
+    const path = scrapersLibPath('lib/scrapers/visa-cal.js');
+    expectSourceMatches(path, ...VISA_CAL_CARD_LEVEL_BILL);
+    // The account-level fallback never feeds a bill.
+    expect(readFileSync(path, 'utf8')).not.toMatch(/bills:[^\n]*accountGroup/);
   });
 });
 
@@ -1071,6 +1167,79 @@ describe('israeli-bank-scrapers Visa Cal invalid-password patch — visa-cal.js 
       postAction: 'Navigation timeout of 30000 ms exceeded',
       loginResult: 'UNKNOWN_ERROR',
     });
+  });
+});
+
+/**
+ * Hunk 9: runs the patched `fetchCardData` for card 7101 against a stubbed frames response (no
+ * network) and returns the card's `bills`. `frames` is the provider's `result` object.
+ */
+function runCalCard(frames: object): { bills: unknown; accountNumber: string; txns: unknown[] } {
+  const stdout = runNode(`
+    const fetchLib = lib('lib/helpers/fetch');
+    const frames = ${JSON.stringify(frames)};
+    fetchLib.fetchPost = async (url, body) => {
+      if (body.cardsForFrameData) return { statusCode: 1, result: frames };
+      if (body.month) return { statusCode: 1, result: { bankAccounts: [] } };
+      return { statusCode: 96 };
+    };
+    const VisaCal = lib('lib/scrapers/visa-cal').default;
+    const scraper = new VisaCal({ companyId: 'visaCal', startDate: new Date() });
+    const start = require('moment')();
+    scraper.fetchCardData({ cardUniqueId: 'card-1', last4Digits: '7101' }, start, start.toDate(), 0, 'auth', 'site')
+      .then((r) => process.stdout.write(JSON.stringify(r), () => process.exit(0)));
+  `);
+  return JSON.parse(stdout) as { bills: unknown; accountNumber: string; txns: unknown[] };
+}
+const runCalCardBills = (frames: object): unknown => runCalCard(frames).bills;
+
+describe('israeli-bank-scrapers Visa Cal card-level bill patch — visa-cal.js (behavioral, hunk 9)', () => {
+  const CARD_FRAME = {
+    cardUniqueId: 'card-1',
+    nextTotalDebit: 321.5,
+    nextDebitDate: '2026-12-10',
+  };
+
+  it('a card-level frame gives one bill: its debit date and raw total, no dollar or euro', () => {
+    const bills = runCalCardBills({
+      calIssuedCards: { cardLevelFrames: [CARD_FRAME], nextTotalDebitDateForAccount: '2026-12-10' },
+    });
+    expect(bills).toEqual([
+      { billingDate: new Date('2026-12-10').toISOString(), shekel: 321.5, dollar: 0, euro: 0 },
+    ]);
+  });
+
+  it('no card-level frame (only the shared account total) gives no bill, never the account total', () => {
+    const bills = runCalCardBills({
+      calIssuedCards: {
+        cardLevelFrames: [
+          { cardUniqueId: 'another-card', nextTotalDebit: 99, nextDebitDate: '2026-12-10' },
+        ],
+        nextTotalDebitForAccount: 999,
+        nextTotalDebitDateForAccount: '2026-12-10',
+      },
+    });
+    expect(bills).toEqual([]);
+  });
+
+  it('an unparseable debit date gives no bill, and the card still comes back with its rows', () => {
+    const card = runCalCard({
+      calIssuedCards: {
+        cardLevelFrames: [
+          { cardUniqueId: 'card-1', nextTotalDebit: 5, nextDebitDate: 'not a date' },
+        ],
+      },
+    });
+    expect(card.bills).toEqual([]);
+    expect(card.accountNumber).toBe('7101');
+    expect(card.txns).toEqual([]);
+  });
+
+  it('a card-level frame with no debit date gives no bill', () => {
+    const bills = runCalCardBills({
+      calIssuedCards: { cardLevelFrames: [{ cardUniqueId: 'card-1', nextTotalDebit: 5 }] },
+    });
+    expect(bills).toEqual([]);
   });
 });
 

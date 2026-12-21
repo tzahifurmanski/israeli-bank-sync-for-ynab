@@ -32,3 +32,48 @@ describe('normalizeProviderTransaction — pending status', () => {
     expect(ids[1]).toBe(ids[0]);
   });
 });
+
+describe('normalizeProviderTransaction — billing date', () => {
+  const posted = { ...base, processedDate: '2027-01-14T22:00:00.000Z' };
+
+  it('sets the Israel date of processedDate when asked, from a local-midnight and a UTC-midnight instant', () => {
+    expect(normalizeProviderTransaction({ ...posted, billingDateFrom: true }).billingDate).toBe(
+      '2027-01-15'
+    );
+    expect(
+      normalizeProviderTransaction({
+        ...base,
+        processedDate: new Date('2027-01-15').toISOString(),
+        billingDateFrom: true,
+      }).billingDate
+    ).toBe('2027-01-15');
+  });
+
+  it('sets nothing without the flag, so a sync row has no billingDate key', () => {
+    expect('billingDate' in normalizeProviderTransaction(posted)).toBe(false);
+  });
+
+  it('gives a pending row none, and a row with no usable processedDate none', () => {
+    expect(
+      'billingDate' in
+        normalizeProviderTransaction({ ...posted, status: 'pending', billingDateFrom: true })
+    ).toBe(false);
+    expect('billingDate' in normalizeProviderTransaction({ ...base, billingDateFrom: true })).toBe(
+      false
+    );
+    expect(
+      'billingDate' in
+        normalizeProviderTransaction({ ...base, processedDate: 'soon', billingDateFrom: true })
+    ).toBe(false);
+  });
+
+  it('never changes the import id', () => {
+    const idOf = (flag: boolean): string | undefined => {
+      const tx = normalizeProviderTransaction({ ...posted, billingDateFrom: flag });
+      return toYnabTransactions([{ transaction: tx, categoryId: 'cat-1' }], 'acct-1', 'isracard')[0]
+        ?.import_id;
+    };
+    expect(idOf(true)).toBeDefined();
+    expect(idOf(true)).toBe(idOf(false));
+  });
+});

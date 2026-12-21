@@ -115,7 +115,7 @@ build (148.0.7778.97 for puppeteer 24.43.1) even with that setting. Then check t
 `npm run doctor` launches and closes it headless, the worker's way (DECISIONS #149). A sync that
 finds no Chrome stops with a `config` error naming the install command.
 
-### The seven hunks
+### The nine hunks
 
 | Hunk | File | What it does |
 |---|---|---|
@@ -125,6 +125,8 @@ finds no Chrome stops with a `config` error naming the install command.
 | 5 | `lib/scrapers/visa-cal.js` | Detect a wrong password |
 | 6 | `lib/scrapers/base-scraper-with-browser.js` | Wait out a Cloudflare bot challenge |
 | 7 | `lib/scrapers/base-isracard-amex.js` | Skip the Isracard/Amex card-balance page |
+| 8 | `lib/scrapers/base-isracard-amex.js` | Keep each card's bills (`bills` on the account) |
+| 9 | `lib/scrapers/visa-cal.js` | Keep the card-level bill (`bills` on the account) |
 
 **Hunks 1–2: `endDate`.** Without them the library always fetches from `startDate` through
 **today + 1 month**, which wastes calls and raises the 429 risk.

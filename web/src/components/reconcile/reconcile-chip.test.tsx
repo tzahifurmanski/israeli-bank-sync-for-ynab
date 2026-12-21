@@ -36,3 +36,34 @@ describe('the reconciled chip', () => {
     expect(reconcileChipFor('reconciled', 0).tone).toBe('pos');
   });
 });
+
+describe('the bill chip (decision 0163)', () => {
+  it('names the bill a matching account was compared with', () => {
+    expect(reconcileChipFor('matches', 0, null, '2026-12-12')).toEqual({
+      text: 'Matches the 12 Dec bill',
+      tone: 'pos',
+    });
+  });
+
+  it('names the bill and the amount an account is off by, the amount in dir="ltr"', () => {
+    expect(reconcileChipFor('mismatch', -412_360, null, '2026-12-12').text).toBe(
+      'Off by ₪412.36 from the 12 Dec bill'
+    );
+    render(<ReconcileChip state="mismatch" differenceMilli={-412_360} billingDate="2026-12-12" />);
+    expect(screen.getByText('Off by ₪412.36 from the 12 Dec bill')).toHaveAttribute('dir', 'ltr');
+  });
+
+  it('names the bill an account was reconciled to', () => {
+    expect(reconcileChipFor('reconciled', 0, '2026-12-13T10:00:00.000Z', '2026-12-12').text).toBe(
+      'Reconciled to the 12 Dec bill'
+    );
+  });
+
+  it('keeps the plain words for a state with no bill, and for no billing date', () => {
+    expect(reconcileChipFor('matches', 0, null, null).text).toBe('Matches');
+    expect(reconcileChipFor('notChecked', null, null, '2026-12-12').text).toBe('Not checked');
+    expect(reconcileChipFor('noBalance', null, null, '2026-12-12').text).toBe(
+      'No balance from provider'
+    );
+  });
+});

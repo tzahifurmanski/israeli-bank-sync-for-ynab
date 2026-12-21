@@ -341,25 +341,25 @@ describe('Dashboard — balance checks', () => {
     ).toBeInTheDocument();
   });
 
-  it('sends no Isracard or Amex account id to onCheck', () => {
+  it('sends every account id to onCheck, Isracard and Amex among them', () => {
     const { onCheck } = renderChecked([], undefined, [
       ...MIXED,
       acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
       acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
     ]);
     fireEvent.click(screen.getByRole('button', { name: 'Check balances' }));
-    expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
+    expect(onCheck).toHaveBeenCalledWith(['r', 'f', 'i', 'a']);
   });
 
-  it('disables "Check balances" when only Isracard and Amex accounts are left', () => {
+  it('enables "Check balances" for Isracard and Amex accounts alone', () => {
     const { onCheck } = renderChecked([], undefined, [
       acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
       acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
     ]);
     const button = screen.getByRole('button', { name: 'Check balances' });
-    expect(button).toBeDisabled();
+    expect(button).toBeEnabled();
     fireEvent.click(button);
-    expect(onCheck).not.toHaveBeenCalled();
+    expect(onCheck).toHaveBeenCalledWith(['i', 'a']);
   });
 
   it('shows no check button when the screen gives no onCheck', () => {
@@ -439,6 +439,17 @@ describe('Dashboard: Reconcile all matching', () => {
     expect(screen.getByRole('button', { name: 'Reconcile all matching (1)' })).toBeInTheDocument();
     cleanup();
     renderAll([item('c', 'Visa 7103', 'mismatch', -7_000)]);
+    expect(screen.queryByRole('button', { name: /Reconcile all matching/ })).toBeNull();
+  });
+
+  it('leaves a bill account out of Reconcile all, even when it matches', () => {
+    renderAll([
+      item('a', 'Visa 7101', 'matches', -5_000),
+      item('b', 'Visa 7102', 'matches', -6_000, { basis: 'bill' }),
+    ]);
+    expect(screen.getByRole('button', { name: 'Reconcile all matching (1)' })).toBeInTheDocument();
+    cleanup();
+    renderAll([item('b', 'Visa 7102', 'matches', -6_000, { basis: 'bill' })]);
     expect(screen.queryByRole('button', { name: /Reconcile all matching/ })).toBeNull();
   });
 

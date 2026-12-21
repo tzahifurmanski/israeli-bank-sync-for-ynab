@@ -57,6 +57,7 @@ type Refusal =
   | 'noCheck'
   | 'checkChanged'
   | 'stale'
+  | 'billCommitUnavailable'
   | 'noBalance'
   | 'expectedMismatch'
   | 'balanceMismatch'
@@ -81,6 +82,7 @@ const REFUSAL_TEXT: Record<Refusal, string> = {
   noCheck: "Check this account's balance first.",
   checkChanged: 'This account was checked again. Reload the page.',
   stale: 'The check is over an hour old. Check the balance again.',
+  billCommitUnavailable: 'Reconciling a card by its bill is not available yet.',
   noBalance: 'The provider gave no balance, so this account cannot be reconciled.',
   expectedMismatch: 'The balance on screen is not the checked one. Reload the page.',
   balanceMismatch: MISMATCH_TEXT,
@@ -244,6 +246,9 @@ export async function commitReconcile(
     const check = await requireFreshCheck(d, ynabAccountId, body.checkedAt, {
       waitingSession: true,
     });
+    // A bill check is never committed through the balance gate (decision 0163): refused before
+    // any YNAB read, until the bill commit exists.
+    if (check.basis === 'bill') throw refuse('billCommitUnavailable');
     if (check.providerBalanceMilli === null) throw refuse('noBalance');
     if (body.expectedClearedBalance !== check.providerBalanceMilli) {
       throw refuse('expectedMismatch');

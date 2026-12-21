@@ -18,6 +18,12 @@ export interface ProviderTransaction {
   providerCategory?: string;
   /** Set only when the provider's `status` is `'pending'`; absent for a posted row. */
   pending?: true;
+  /**
+   * The day the card company charges this row to the bank account (YYYY-MM-DD, Israel), from the
+   * scraper's `processedDate`. Set only on a bill-basis card's balance-check rows and never on a
+   * sync's; it has no part in the `import_id`.
+   */
+  billingDate?: string;
 }
 
 /**

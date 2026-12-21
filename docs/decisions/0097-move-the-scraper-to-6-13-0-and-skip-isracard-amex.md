@@ -1,10 +1,10 @@
 # 97. Move the scraper to 6.13.0 and skip Isracard/Amex card balances
 
-- **Status:** Amended by [#159](0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md)
+- **Status:** Amended by [#159](0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md), [#163](0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md)
 - **Date:** 2026-11-15
 - **Area:** Providers and patches
 - **Amends:** [#28](0028-merge-dependabot-bumps-as-one-change-pin-and-hold-back.md), [#61](0061-carry-scraper-fixes-as-a-patch-on-the-published-library.md)
-- **Since then:** The pin moved to 6.13.3 on 2026-12-21. Upstream changed none of the files the patch touches, so the same seven hunks carry over as `patches/israeli-bank-scrapers+6.13.3.patch`, and Max now signs in through its web API ([#159](0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md)).
+- **Since then:** The pin moved to 6.13.3 on 2026-12-21. Upstream changed none of the files the patch touches, so the same seven hunks carry over as `patches/israeli-bank-scrapers+6.13.3.patch`, and Max now signs in through its web API ([#159](0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md)). The patch gains hunks that keep a card's bills, Visa Cal's card bill and Isracard's off-cycle debit markers, and a check's `keepAllRows` ([#163](0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md)).
 
 **Context.** `israeli-bank-scrapers` had been pinned at 6.7.1 (2026-01-30) since [#28](0028-merge-dependabot-bumps-as-one-change-pin-and-hold-back.md). Upstream reached 6.13.0 on 2026-11-02. Dependabot proposed 6.11.0 and 6.12.2 three times (pull requests 102, 118 and 161), and each went red at `npm ci` because neither patch-package patch applied. Linear YNA-72 held the migration. It also held most of the `npm audit` debt: 13 high advisories on 2026-11-15, ten of them in the puppeteer 22.15.0 chain. Upstream had fixes we wanted: the Isracard bot-detection workaround (upstream 1135), the Max login fix (1137) and Visa Cal change-password detection (1068, 1124). It also replaced node-fetch with Node's own `fetch`, moved puppeteer 22 to 24 (Chrome 127 to 148), and added card balances for every card company. Neither OneZero pull request (1172, 1209) is merged, and there is still no `endDate`.
 

@@ -6,10 +6,10 @@ describe('providerBalance', () => {
     expect(BALANCE_BASIS).toEqual({
       hapoalim: 'bankBalance',
       oneZero: 'bankBalance',
-      visaCal: 'nextCharge',
+      visaCal: 'bill',
       max: 'creditUsed',
-      isracard: 'cardList',
-      amex: 'cardList',
+      isracard: 'bill',
+      amex: 'bill',
     });
     expect(Object.keys(BALANCE_BASIS).sort()).toEqual([...SYNC_PROVIDERS].sort());
   });
@@ -38,5 +38,15 @@ describe('providerBalance', () => {
   it('gives no date for an absent or unparsable one', () => {
     expect(providerBalance('hapoalim', { balance: 1 }).balanceDate).toBeNull();
     expect(providerBalance('hapoalim', { balance: 1, balanceDate: 'soon' }).balanceDate).toBeNull();
+  });
+});
+
+describe('providerBalance with a bill basis', () => {
+  it('keeps the balance exactly as before, and only the label is the bill', () => {
+    expect(providerBalance('visaCal', { balance: -250.5 })).toMatchObject({
+      basis: 'bill',
+      expectedClearedMilli: -250_500,
+    });
+    expect(providerBalance('isracard', {}).expectedClearedMilli).toBeNull();
   });
 });

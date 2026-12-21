@@ -46,7 +46,7 @@ import { MonoTile, PROVIDERS } from '@/components/shared/provider-tile';
 import { ReconcileChip, type ReconcileChipData } from '@/components/reconcile/reconcile-chip';
 import { ReconcileAll, type ReconcileAllView } from '@/components/dashboard/reconcile-all';
 import { MONTHS_OPTIONS, monthsLabel } from '@/lib/sync-months';
-import { canCheckBalance, type DashAccount } from '@sync/dashboard-view';
+import type { DashAccount } from '@sync/dashboard-view';
 
 /**
  * Pill hues for the owners, in order of first appearance, so two owners get different colours
@@ -205,6 +205,7 @@ function AcctRow({
             state={reconcile.state}
             differenceMilli={reconcile.differenceMilli}
             reconciledAt={reconcile.reconciledAt ?? null}
+            billingDate={reconcile.billingDate ?? null}
             accountName={a.name}
             href={`/reconcile/${encodeURIComponent(a.id)}`}
           />
@@ -323,12 +324,7 @@ export function Dashboard({
   const windowLabel = monthsLabel(months);
   const requestSyncAll = () => (months > 1 ? setConfirmSyncAll(true) : onSyncAll());
 
-  // A provider with no balance to read (Isracard, Amex) is left out of a check, so it never
-  // signs in for nothing; its chip keeps the state the server gives.
-  const checkableIds = useMemo(
-    () => accounts.filter((a) => canCheckBalance(a.provider)).map((a) => a.id),
-    [accounts]
-  );
+  const checkableIds = useMemo(() => accounts.map((a) => a.id), [accounts]);
   const reconcileById = useMemo(
     () => new Map((reconcile ?? []).map((r) => [r.ynabAccountId, r])),
     [reconcile]

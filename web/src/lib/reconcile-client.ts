@@ -21,7 +21,7 @@ const STATES: ReadonlySet<string> = new Set([
   'notChecked',
   'reconciled',
 ]);
-const BASES: ReadonlySet<string> = new Set(['bankBalance', 'nextCharge', 'creditUsed', 'cardList']);
+const BASES: ReadonlySet<string> = new Set(['bankBalance', 'bill', 'creditUsed']);
 const LISTS = [
   'atSourceNotInYnab',
   'clearedInYnabNotAtSource',
@@ -40,6 +40,27 @@ const isRows = (v: unknown): boolean =>
       typeof r.payee === 'string'
   );
 
+const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
+const isNumberOrNull = (v: unknown): boolean => v === null || isCount(v);
+
+/** A bill the check compared: its date, the bill and YNAB's rows up to it. */
+const isBill = (v: unknown): boolean =>
+  isRecord(v) &&
+  typeof v.billingDate === 'string' &&
+  isCount(v.amountMilli) &&
+  isCount(v.upToMilli);
+
+/** One bill the check could compare; `upToMilli` is null when it was skipped. */
+const isBillCandidate = (v: unknown): boolean =>
+  isRecord(v) &&
+  typeof v.billingDate === 'string' &&
+  isCount(v.amountMilli) &&
+  isNumberOrNull(v.upToMilli) &&
+  (v.skipped === undefined || v.skipped === 'foreignCurrency');
+
+const isBillCandidates = (v: unknown): boolean =>
+  Array.isArray(v) && (v as unknown[]).every(isBillCandidate);
+
 /** A stored check the page can render: its fields have the types the page reads them as. */
 function isCheck(v: unknown): boolean {
   if (!isRecord(v)) return false;
@@ -50,6 +71,11 @@ function isCheck(v: unknown): boolean {
     BASES.has(v.basis) &&
     (v.providerBalanceMilli === null || typeof v.providerBalanceMilli === 'number') &&
     typeof v.transfersNotChecked === 'number' &&
+    (v.bill === null || isBill(v.bill)) &&
+    isBillCandidates(v.billCandidates) &&
+    isCount(v.laterBillCleared) &&
+    isCount(v.paymentsNotCleared) &&
+    isCount(v.ynabClearedAtCheck) &&
     isRecord(window) &&
     typeof window.start === 'string' &&
     typeof window.end === 'string' &&
@@ -68,6 +94,12 @@ function isView(v: unknown): v is ReconcileAccountView {
     (v.differenceMilli === null || typeof v.differenceMilli === 'number') &&
     typeof v.liveClearedMilli === 'number' &&
     (v.reconciledAt === null || typeof v.reconciledAt === 'string') &&
+    (v.billingDate === null || typeof v.billingDate === 'string') &&
+    (v.bill === null || isBill(v.bill)) &&
+    isBillCandidates(v.billCandidates) &&
+    isCount(v.laterBillCleared) &&
+    isCount(v.laterBillReconciled) &&
+    isCount(v.paymentsNotCleared) &&
     (v.check === null || isCheck(v.check))
   );
 }
@@ -163,7 +195,10 @@ export async function postClearedChange(
  * less the YNAB rows this visit already changed. Rows with no `ynabId` cannot be changed here. A ₪0 row cannot keep the balance from
  * matching, so it is never counted.
  */
-export function differingRows(check: ReconcileCheck, changedIds: ReadonlySet<string>): number {
+export function differingRows(
+  check: Pick<ReconcileCheck, 'atSourceNotInYnab' | 'clearedInYnabNotAtSource' | 'pendingAtSource'>,
+  changedIds: ReadonlySet<string>
+): number {
   const left = (rows: ReconcileCheck['atSourceNotInYnab']) =>
     rows.filter((r) => r.amountMilli !== 0 && (r.ynabId === undefined || !changedIds.has(r.ynabId)))
       .length;

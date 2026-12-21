@@ -238,6 +238,12 @@ describe('dashboard page — balance checks', () => {
     liveClearedMilli: 0,
     lastReconciledAt: null,
     reconciledAt: null,
+    billingDate: null,
+    bill: null,
+    billCandidates: [],
+    laterBillCleared: 0,
+    laterBillReconciled: 0,
+    paymentsNotCleared: 0,
     check: null,
     ...over,
   });

@@ -1,8 +1,4 @@
-import { BALANCE_BASIS } from './provider-balance.js';
-import { SYNC_PROVIDERS } from './sync-providers.js';
 import {
-  canCheckBalance,
-  PROVIDER_KEYS,
   toProviderKey,
   deriveKind,
   deriveOwner,
@@ -41,18 +37,6 @@ function buildOne(args: Parameters<typeof buildDashboardAccounts>[0]): DashAccou
   if (!account) throw new Error('expected buildDashboardAccounts to return ≥1 account');
   return account;
 }
-
-describe('canCheckBalance', () => {
-  it('is false for exactly the providers whose balance basis is the card list', () => {
-    const cardList = SYNC_PROVIDERS.filter((p) => BALANCE_BASIS[p] === 'cardList').map(
-      (p) => PROVIDER_KEYS[p]
-    );
-    expect(cardList.sort()).toEqual(['amex', 'isracard']);
-    for (const provider of SYNC_PROVIDERS) {
-      expect(canCheckBalance(PROVIDER_KEYS[provider])).toBe(BALANCE_BASIS[provider] !== 'cardList');
-    }
-  });
-});
 
 describe('toProviderKey', () => {
   it('maps the canonical config provider values to normalized keys', () => {

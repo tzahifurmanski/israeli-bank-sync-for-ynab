@@ -51,7 +51,7 @@ describe('demoScrapedTxn', () => {
 describe('demoLoginAccounts', () => {
   it('returns every card on one login', () => {
     const cards = demoLoginAccounts('visaCal', 'Demo-VisaCal', TODAY);
-    expect(cards?.map((c) => c.accountNumber)).toEqual(['7101', '7102']);
+    expect(cards?.map((c) => c.accountNumber)).toEqual(['7101', '7102', '7106']);
   });
 
   it('knows no login outside the dataset', () => {
@@ -65,9 +65,9 @@ describe('demo balances', () => {
     const { bank: b } = bank();
     for (const [provider, itemName, expected] of [
       ['oneZero', 'Demo-OneZero', ['DEMO-CHECKING']],
-      ['visaCal', 'Demo-VisaCal', ['7101', '7102']],
+      ['visaCal', 'Demo-VisaCal', ['7101', '7102', '7106']],
       ['max', 'Demo-Max-Alex', ['7103']],
-      ['amex', 'Demo-Amex', ['7105']],
+      ['amex', 'Demo-Amex', ['7105', '7107']],
     ] as const) {
       const result = await b.fetchTransactions(provider, new Date(0), undefined, itemName);
       if (!result.success) throw new Error('expected success');
@@ -141,6 +141,50 @@ describe('DemoBank', () => {
       'צעצועי ירח קריית שמונה',
       'בית מרקחת הגליל נהריה',
     ]);
+  });
+
+  it('gives a bill-basis card its bills and each row its bill day only to a check that keeps every row', async () => {
+    const { bank: b } = bank();
+    // A sync's window: no bills, and only the rows inside it.
+    const sync = await b.fetchTransactions(
+      'amex',
+      new Date(israelDayStartMs('2026-06-10')),
+      new Date(israelDayEndMs(TODAY)),
+      'Demo-Amex'
+    );
+    if (!sync.success) throw new Error('expected success');
+    const syncCard = sync.accounts.find((a) => a.accountNumber === '7107');
+    expect(syncCard?.bills).toBeUndefined();
+    expect(syncCard?.txns.map((t) => t.chargedAmount)).toEqual([-60, -40]);
+
+    // A check that keeps every row: all of them, and the bills.
+    const check = await b.fetchTransactions(
+      'amex',
+      new Date(israelDayStartMs('2026-06-10')),
+      new Date(israelDayEndMs(TODAY)),
+      'Demo-Amex',
+      undefined,
+      { keepAllRows: true }
+    );
+    if (!check.success) throw new Error('expected success');
+    const card = check.accounts.find((a) => a.accountNumber === '7107');
+    expect(card?.txns).toHaveLength(4);
+    // The charged bill is 8 days before today, the upcoming one 22 days after it.
+    expect(card?.bills?.map((bill) => israelYmd(Date.parse(bill.billingDate)))).toEqual([
+      '2026-06-07',
+      '2026-07-07',
+    ]);
+    expect(card?.txns.map((t) => israelYmd(Date.parse(t.processedDate)))).toEqual([
+      '2026-06-07',
+      '2026-06-07',
+      '2026-07-07',
+      '2026-07-07',
+    ]);
+    // A card that is not bill-basis reports no bills.
+    const other = await b.fetchTransactions('amex', new Date(0), undefined, 'Demo-Amex');
+    expect(other.success && other.accounts.find((a) => a.accountNumber === '7105')?.bills).toBe(
+      undefined
+    );
   });
 
   it('rejects a login that is not a demo login, as a wrong password', async () => {

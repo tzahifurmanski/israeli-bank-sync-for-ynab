@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  billCheckStart,
   checkWindowStart,
   clampToOneWindow,
   readReconcileCheck,
@@ -12,11 +13,8 @@ import {
   CHECKS_DIR,
   RECONCILED_DIR,
 } from './reconcile-check-io.js';
-import {
-  RECONCILE_CHECK_SCHEMA_VERSION,
-  type ReconcileCheck,
-  type ReconcileRecord,
-} from './reconcile-check.js';
+import { type ReconcileCheck, type ReconcileRecord } from './reconcile-check.js';
+import { reconcileCheck } from './test-support/index.js';
 
 const base = { jobStart: '2025-06-01', today: '2026-05-31' };
 
@@ -81,23 +79,7 @@ describe('checkWindowStart', () => {
   });
 });
 
-const check = (over: Partial<ReconcileCheck> = {}): ReconcileCheck => ({
-  schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION,
-  ynabAccountId: 'acct-1',
-  provider: 'max',
-  checkedAt: '2026-05-31T12:00:00.000Z',
-  window: { start: '2026-05-01', end: '2026-05-31' },
-  basis: 'creditUsed',
-  providerBalanceMilli: -5_000,
-  balanceDate: null,
-  ynabClearedAtCheck: -5_000,
-  atSourceNotInYnab: [],
-  clearedInYnabNotAtSource: [],
-  pendingAtSource: [],
-  completedAtSourceUnclearedInYnab: [],
-  transfersNotChecked: 0,
-  ...over,
-});
+const check = (over: Partial<ReconcileCheck> = {}): ReconcileCheck => reconcileCheck(over);
 
 describe('reconcile check files', () => {
   let dir: string;
@@ -124,6 +106,62 @@ describe('reconcile check files', () => {
   it('gives null for a file of another shape', async () => {
     await fs.writeFile(path.join(dir, 'acct-1.json'), JSON.stringify({ schemaVersion: 99 }));
     expect(await readReconcileCheck(dir, 'acct-1')).toBeNull();
+  });
+
+  it('reads back a bill check with its bill fields', async () => {
+    const billCheck = check({
+      basis: 'bill',
+      providerBalanceMilli: -100_000,
+      bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 },
+      billCandidates: [{ billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 }],
+      reconcileIds: [{ id: 'y-a', amountMilli: -100_000 }],
+      laterBillReconciledIds: ['y-r'],
+      laterBillCleared: 2,
+      paymentsNotCleared: 1,
+    });
+    await writeReconcileCheck(billCheck, dir);
+    expect(await readReconcileCheck(dir, 'acct-1')).toEqual(billCheck);
+  });
+
+  describe('a version 1 file', () => {
+    const v1 = (basis: string): Record<string, unknown> => {
+      const {
+        bill: _bill,
+        billCandidates: _candidates,
+        reconcileIds: _ids,
+        laterBillReconciledIds: _later,
+        laterBillCleared: _cleared,
+        paymentsNotCleared: _payments,
+        ...rest
+      } = check();
+      return { ...rest, schemaVersion: 1, basis };
+    };
+    const readV1 = async (basis: string): Promise<ReconcileCheck | null> => {
+      await fs.writeFile(path.join(dir, 'acct-1.json'), JSON.stringify(v1(basis)));
+      return readReconcileCheck(dir, 'acct-1');
+    };
+
+    it.each(['bankBalance', 'creditUsed'])(
+      'upgrades a %s check with the empty bill fields',
+      async (basis) => {
+        expect(await readV1(basis)).toEqual(check({ basis: basis as ReconcileCheck['basis'] }));
+      }
+    );
+
+    it.each(['cardList', 'nextCharge', 'bill', 'guess'])(
+      'refuses a %s check: it is no check, never upgraded',
+      async (basis) => {
+        expect(await readV1(basis)).toBeNull();
+      }
+    );
+
+    it('refuses one that is otherwise malformed', async () => {
+      await fs.writeFile(
+        path.join(dir, 'acct-1.json'),
+        JSON.stringify({ ...v1('bankBalance'), transfersNotChecked: 'x' })
+      );
+      expect(await readReconcileCheck(dir, 'acct-1')).toBeNull();
+    });
   });
 
   it('gives null for a file that is not JSON', async () => {
@@ -225,5 +263,16 @@ describe('reconcile record files', () => {
     expect(isSafeAccountId('abc-123_x')).toBe(true);
     expect(isSafeAccountId('../x')).toBe(false);
     expect(isSafeAccountId('')).toBe(false);
+  });
+});
+
+describe('billCheckStart', () => {
+  it('is the first day of the previous month', () => {
+    expect(billCheckStart('2026-12-21')).toBe('2026-11-01');
+    expect(billCheckStart('2026-12-01')).toBe('2026-11-01');
+  });
+
+  it('crosses a year boundary', () => {
+    expect(billCheckStart('2027-01-05')).toBe('2026-12-01');
   });
 });

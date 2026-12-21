@@ -10,6 +10,7 @@
  * Web tests import this barrel via the existing `@sync/*` alias as `@sync/test-support`.
  */
 export { providerTx } from './provider-tx.js';
+export { providerBill, offCycleDebit } from './provider-bill.js';
 export { ynabTx, subTx } from './ynab-tx.js';
 export { candidateRow, pendingRow, shopCandidateRow, pendPendingRow } from './rows.js';
 export { session } from './session.js';

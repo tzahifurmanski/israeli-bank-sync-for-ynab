@@ -17,12 +17,12 @@ import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
 import { RECONCILE_LOCK_SENTENCE, countOf } from '@/components/reconcile/reconcile-account';
 import { differingRows, postReconcile } from '@/lib/reconcile-client';
 import { formatAmount } from '@sync/money-format';
-import type { ReconcileCheck } from '@sync/reconcile-check';
+import type { ReconcileCheckView } from '@/lib/reconcile-status';
 
 /** The chip data plus what "Reconcile all matching" reads of an account's view. */
 export interface ReconcileAllView extends ReconcileChipData {
   ynabAccountName?: string;
-  check?: ReconcileCheck | null;
+  check?: ReconcileCheckView | null;
 }
 
 interface Candidate {
@@ -33,7 +33,7 @@ interface Candidate {
 }
 
 /**
- * The accounts "Reconcile all matching" would reconcile (state `matches`, no differing row), and
+ * The accounts "Reconcile all matching" would reconcile (state `matches`, no differing row, not a bill check), and
  * how many matching accounts it leaves out because rows still differ from the bank.
  */
 export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
@@ -46,6 +46,8 @@ export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
     const check = v.check ?? null;
     const balance = check?.providerBalanceMilli ?? null;
     if (v.state !== 'matches' || check === null || balance === null) continue;
+    // A bill check is never reconciled through the balance gate (decision 0163).
+    if (check.basis === 'bill') continue;
     if (differingRows(check, new Set()) > 0) {
       leftOut += 1;
       continue;

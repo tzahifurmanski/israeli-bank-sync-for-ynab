@@ -748,10 +748,12 @@ paths:
         A refusal is a 409 `{ error, reason }`, checked in this order, and nothing is sent to YNAB
         for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
         account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
-        is not the stored check's), `stale` (the check is over an hour old), `noBalance`,
-        `expectedMismatch`, then `balanceMismatch` (YNAB's cleared balance changed since the check)
-        or `sumMismatch` (the account's rows, read over its whole history, do not add up to its
-        cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
+        is not the stored check's), `stale` (the check is over an hour old),
+        `billCommitUnavailable` (the stored check is a bill check, `basis: bill`: a card is never
+        committed through this balance gate, and until the bill commit exists the route refuses
+        it before any YNAB read), `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
+        cleared balance changed since the check) or `sumMismatch` (the account's rows, read over
+        its whole history, do not add up to its cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
         no `cleared` rows and answers 200 with `reconciled: 0`; the record is written again.
 
         Nothing here is reached by the review MCP server.
@@ -2394,7 +2396,10 @@ components:
 
     ReconcileCheck:
       type: object
-      description: One account's stored balance check.
+      description: >-
+        One account's stored balance check as the view sends it. The bank rows it compared
+        (`source`) and the row ids a reconcile would lock (`reconcileIds`,
+        `laterBillReconciledIds`) stay on the server and are never sent.
       required:
         - schemaVersion
         - ynabAccountId
@@ -2404,6 +2409,10 @@ components:
         - basis
         - providerBalanceMilli
         - balanceDate
+        - bill
+        - billCandidates
+        - laterBillCleared
+        - paymentsNotCleared
         - ynabClearedAtCheck
         - atSourceNotInYnab
         - clearedInYnabNotAtSource
@@ -2413,7 +2422,7 @@ components:
       properties:
         schemaVersion:
           type: integer
-          const: 1
+          const: 2
         ynabAccountId:
           type: string
         provider:
@@ -2433,12 +2442,32 @@ components:
               format: date
         basis:
           type: string
-          description: How the provider's balance was turned into a cleared balance.
+          enum: [bankBalance, bill, creditUsed]
+          description: >-
+            How the provider's balance was turned into a cleared balance. `bill`: a card compared
+            by the bill it will be charged (Isracard, Amex, Visa Cal); `bill` checks have no
+            `providerBalanceMilli`.
         providerBalanceMilli:
           type: [integer, 'null']
           description: Null when the provider gave no balance.
         balanceDate:
           type: [string, 'null']
+        bill:
+          description: The bill a `bill` check compared; null for another basis or when none could be.
+          oneOf:
+            - $ref: '#/components/schemas/ReconcileBill'
+            - type: 'null'
+        billCandidates:
+          type: array
+          description: Every bill the check could compare, newest first; empty for another basis.
+          items:
+            $ref: '#/components/schemas/ReconcileBillCandidate'
+        laterBillCleared:
+          type: integer
+          description: '`cleared` rows on a bill after `bill`; they stay cleared.'
+        paymentsNotCleared:
+          type: integer
+          description: Uncleared transfers that would be a payment of a bill.
         ynabClearedAtCheck:
           type: integer
           description: YNAB's cleared balance when the check ran, in milliunits.
@@ -2461,6 +2490,38 @@ components:
         transfersNotChecked:
           type: integer
 
+    ReconcileBill:
+      type: object
+      description: The bill a `bill` check compared, in milliunits; a charge is positive.
+      required: [billingDate, amountMilli, upToMilli]
+      properties:
+        billingDate:
+          type: string
+          format: date
+          description: The Israel date the bill is charged.
+        amountMilli:
+          type: integer
+          description: The bill as the card company shows it.
+        upToMilli:
+          type: integer
+          description: YNAB's cleared rows up to the bill (an outflow is negative).
+
+    ReconcileBillCandidate:
+      type: object
+      required: [billingDate, amountMilli, upToMilli]
+      properties:
+        billingDate:
+          type: string
+          format: date
+        amountMilli:
+          type: integer
+        upToMilli:
+          type: [integer, 'null']
+          description: YNAB's rows up to this bill; null when it was skipped.
+        skipped:
+          type: string
+          enum: [foreignCurrency]
+
     ReconcileAccountView:
       type: object
       required:
@@ -2472,6 +2533,12 @@ components:
         - liveClearedMilli
         - lastReconciledAt
         - reconciledAt
+        - billingDate
+        - bill
+        - billCandidates
+        - laterBillCleared
+        - laterBillReconciled
+        - paymentsNotCleared
         - check
       properties:
         ynabAccountId:
@@ -2499,6 +2566,33 @@ components:
           description: >-
             When the app's own reconcile last ran for the account (its record's time), or null when
             it never did.
+        billingDate:
+          type: [string, 'null']
+          description: >-
+            A card account: the Israel date (YYYY-MM-DD) of the bill the state is about (the check's
+            bill, or the record's for `reconciled`); null for any other account or when no bill was
+            compared. A card with no check is `reconciled` only when its record names a bill.
+        bill:
+          description: The bill the check compared; null for another basis or when none could be.
+          oneOf:
+            - $ref: '#/components/schemas/ReconcileBill'
+            - type: 'null'
+        billCandidates:
+          type: array
+          description: Every bill the check could compare, newest first; empty for another basis.
+          items:
+            $ref: '#/components/schemas/ReconcileBillCandidate'
+        laterBillCleared:
+          type: integer
+          description: '`cleared` rows on a bill after the compared one; they stay cleared.'
+        laterBillReconciled:
+          type: integer
+          description: >-
+            `reconciled` rows the strong match tiers place on a bill after the compared one; they
+            are left out of its sum.
+        paymentsNotCleared:
+          type: integer
+          description: Uncleared transfers that would be a payment of a bill.
         check:
           oneOf:
             - $ref: '#/components/schemas/ReconcileCheck'
@@ -2587,6 +2681,7 @@ components:
             - noCheck
             - checkChanged
             - stale
+            - billCommitUnavailable
             - noBalance
             - expectedMismatch
             - balanceMismatch

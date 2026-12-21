@@ -361,6 +361,22 @@ describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
     );
   });
 
+  it('billCommitUnavailable: a bill check is never committed through the balance gate', async () => {
+    // A bill check whose numbers would pass the old four-number gate if it ran.
+    seedRow('c1', 'cleared');
+    await storeCheck({ basis: 'bill', providerBalanceMilli: await clearedBalance() });
+    const reads = vi.spyOn(deps.client, 'getTransactions');
+    const accounts = vi.spyOn(deps.client, 'getAccounts');
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody(), deps),
+      'billCommitUnavailable',
+      'Reconciling a card by its bill is not available yet.'
+    );
+    expect(reads).not.toHaveBeenCalled();
+    expect(accounts).not.toHaveBeenCalled();
+    expect(await recordOf()).toBeNull();
+  });
+
   it('writes no record on a refusal', async () => {
     await storeCheck();
     state.running = 'sync';

@@ -14,6 +14,7 @@ import { loadAliasStore } from '@sync/payee-aliases';
 import { loadDecisionLookup } from '@sync/sync-decisions-io';
 import { loadLoginOutcomes } from '@sync/sync-timings-io';
 import { writeSyncSession } from '@sync/session-writer';
+import { writeReconcileCheck } from '@sync/reconcile-check-io';
 import type { JobSpec, SyncEvent } from '@sync/sync-events';
 
 /** The card account every scenario without an explicit `spec({accounts})` syncs. */
@@ -72,6 +73,8 @@ export async function runSync(
     loadAliasStore: () => loadAliasStore(root.configDir),
     loadDecisionLookup: () => loadDecisionLookup(root.dataDir),
     writeSession: (session, sessionsDir) => writeSyncSession(session, sessionsDir),
+    // Only a `kind: 'check'` job calls it, as in the real worker.
+    writeCheck: writeReconcileCheck,
     // As in the real worker: the retry guard reads the job's timing reports (none here unless
     // the spec names a folder, so no history and no retry).
     loadLoginOutcomes: () => loadLoginOutcomes(spec.timingsDir),

@@ -93,19 +93,20 @@ describe('the dataset is invented and well formed', () => {
         )
       );
       const unlisted = rows
-        .filter((t) => t.cleared === 'cleared' && t.date >= start)
+        // A card payment is a transfer from the bank account: the card's own bank does not list it.
+        .filter((t) => t.cleared === 'cleared' && t.date >= start && t.transfer_account_id === null)
         .filter((t) => !atBank.has(`${t.date}|${t.amount}`))
         .map((t) => t.id);
       expect(unlisted).toEqual(account.key === DEMO_RECONCILE_OFF_ACCOUNT ? ['extra-cleared'] : []);
     }
   });
 
-  it('puts the off card on a provider a check signs in to, never Isracard or Amex', () => {
+  it('puts the off card on a provider that is not checked by a bill, so its extra row shows', () => {
     const provider = DEMO_ACCOUNTS.find((a) => a.key === DEMO_RECONCILE_OFF_ACCOUNT)?.sync
       ?.provider;
     expect(provider).toBeDefined();
     expect(isSyncProvider(provider ?? '')).toBe(true);
-    expect(BALANCE_BASIS[provider as SyncProvider]).not.toBe('cardList');
+    expect(BALANCE_BASIS[provider as SyncProvider]).not.toBe('bill');
   });
 
   it('balances every split', () => {
@@ -242,8 +243,8 @@ describe('the real pipeline over the demo data', () => {
 
   it('syncs every account and writes one session each, with the demo bank’s timings', () => {
     expect(events.filter((e) => e.type === 'account-error')).toEqual([]);
-    expect(events.filter((e) => e.type === 'account-done')).toHaveLength(6);
-    expect(sessions.size).toBe(6);
+    expect(events.filter((e) => e.type === 'account-done')).toHaveLength(8);
+    expect(sessions.size).toBe(8);
     expect(sleeps.length).toBeGreaterThan(0);
   });
 
@@ -256,6 +257,7 @@ describe('the real pipeline over the demo data', () => {
     const amex = DEMO_ACCOUNTS.filter((a) => a.sync?.provider === 'amex');
     expect(amex.map((a) => [a.key, a.name, a.sync?.kind])).toEqual([
       ['amex7105', 'Amex - 7105 (Sam)', 'card'],
+      ['amex7107', 'Amex - 7107 (Sam)', 'card'],
     ]);
     expect(sessions.get(amex[0]?.id ?? '')?.provider).toBe('amex');
   });

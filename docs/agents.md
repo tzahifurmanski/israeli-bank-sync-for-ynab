@@ -188,7 +188,7 @@ the sync reaches the demo bank and the stand-in YNAB; against the real app the s
 signs in to a real bank.
 
 ```bash
-curl -s http://127.0.0.1:3151/api/dashboard              # the demo's six accounts and their ids
+curl -s http://127.0.0.1:3151/api/dashboard              # the demo's eight accounts and their ids
 curl -s -X POST -H 'Content-Type: application/json' \
   -d '{"accountIds":["de300000-0000-4000-8000-000000000002"],"months":1}' \
   http://127.0.0.1:3151/api/sync                          # answers {"jobId":"…"}
@@ -334,8 +334,8 @@ Error: proposals[0] has a field review_propose does not take (reviewStatus). It 
 ```
 
 `review_reconcile_status` (no input) reads each account's balance check from the app: the state,
-the difference, the provider's balance, YNAB's cleared balance and, once a person has reconciled
-the account, when, never a row. A person starts a check and a reconcile in the app; the tool
+the difference, the provider's balance, YNAB's cleared balance, the date of the card bill a check
+compared (`billingDate`) and, once a person has reconciled the account, when, never a row. A person starts a check and a reconcile in the app; the tool
 cannot. An agent can read reconcile state but cannot reconcile an account or change a row's
 cleared status: only a person clicking Reconcile in the app commits.
 

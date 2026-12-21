@@ -43,6 +43,7 @@ import {
 } from './test-support/index.js';
 import { toMilliunits } from './milliunits.js';
 import type { ReconcileCheck } from './reconcile-check.js';
+import { YNAB_FULL_HISTORY_SINCE } from './reconcile-commit.js';
 
 afterEach(() => {
   clearRegisteredSecretValues();
@@ -1944,7 +1945,9 @@ describe('runSyncJob: a check job', () => {
         { n: '7102', balance: 10 },
       ]),
     ]);
-    const r = await runCheck([card('A1', '7101'), card('A2', '7102')], bank);
+    const bankCard = (id: string, number: string): AccountSyncInput =>
+      card(id, number, { provider: 'hapoalim', itemName: 'Hapoalim' });
+    const r = await runCheck([bankCard('A1', '7101'), bankCard('A2', '7102')], bank);
 
     expect(r.sessions).toEqual([]);
     expect(r.checks.map((c) => c.ynabAccountId)).toEqual(['A1', 'A2']);
@@ -1970,7 +1973,10 @@ describe('runSyncJob: a check job', () => {
       okLogin([{ n: '7101', balance: 222 }]),
     ]);
     // 2026-01-01 .. 2026-05-31 would be two 3-month windows; the clamp keeps only the newest.
-    const r = await runCheck([card('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 })], bank);
+    const r = await runCheck(
+      [card('A1', '7101', { provider: 'hapoalim', startDate: '2026-01-01', maxMonths: 3 })],
+      bank
+    );
 
     expect(bank.logins).toHaveLength(1);
     expect(itemAt(r.checks, 0).providerBalanceMilli).toBe(111_000);
@@ -1980,7 +1986,6 @@ describe('runSyncJob: a check job', () => {
   describe.each([
     ['hapoalim', 'Hapoalim'],
     ['max', 'Max'],
-    ['visaCal', 'CAL'],
     ['oneZero', 'OneZero'],
   ] as const)('a never-reconciled %s check', (provider, itemName) => {
     it('signs in once, over the provider cap', async () => {
@@ -2012,11 +2017,163 @@ describe('runSyncJob: a check job', () => {
     });
   });
 
+  it('a check job on a bill-basis card keeps every row; on a bank or Max it does not', async () => {
+    const seen: Array<{ keepAllRows?: boolean } | undefined> = [];
+    const bank: ScraperPort = {
+      fetchTransactions: (_p, _s, _e, _i, _pr, options) => {
+        seen.push(options);
+        return Promise.resolve(okLogin([{ n: '7101', balance: 1 }]));
+      },
+    };
+    for (const provider of ['isracard', 'amex', 'visaCal', 'max', 'hapoalim'] as const) {
+      await runCheck([card('A1', '7101', { provider, itemName: 'X' })], bank);
+    }
+
+    expect(seen).toEqual([
+      { keepAllRows: true },
+      { keepAllRows: true },
+      { keepAllRows: true },
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("a check job stores a bill-basis card's rows with their billingDate", async () => {
+    const bank = scriptedScraper([
+      {
+        success: true,
+        accounts: [
+          {
+            accountNumber: '7101',
+            balance: 1,
+            txns: [scrapedTxn({ processedDate: '2026-05-31T21:00:00.000Z' })],
+          },
+        ],
+      },
+    ]);
+    const r = await runCheck([card('A1', '7101')], bank);
+
+    expect(itemAt(itemAt(r.checks, 0).source?.rows ?? [], 0).billingDate).toBe('2026-06-01');
+  });
+
+  it("a check job's window for a bill-basis card starts on the first of the previous month", async () => {
+    const bank = scriptedScraper([okLogin([{ n: '7101', balance: 1 }])]);
+    const r = await runCheck([card('A1', '7101', { startDate: '2026-01-01' })], bank, {
+      ynab: makeYnabPort({
+        getAccounts: () =>
+          Promise.resolve({
+            accounts: [{ ...ynabAccount('A1'), last_reconciled_at: '2026-05-20T09:00:00.000Z' }],
+          }),
+      }),
+    });
+
+    // Today is 2026-05-31: the previous month starts 2026-04-01, whatever the last reconcile,
+    // and the login still signs in once.
+    expect(bank.logins).toHaveLength(1);
+    expect(itemAt(r.checks, 0).window).toEqual({ start: '2026-04-01', end: '2026-05-31' });
+  });
+
   it('a check job writes a null balance when the provider gives none', async () => {
     const bank = scriptedScraper([okLogin([{ n: '7101' }])]);
     const r = await runCheck([card('A1', '7101')], bank);
 
     expect(itemAt(r.checks, 0).providerBalanceMilli).toBeNull();
+  });
+
+  describe('a bill-basis check (decision 0163)', () => {
+    const SINCES: Array<string | undefined> = [];
+    const rawTx = (over: Partial<RawYnabTxn>): RawYnabTxn => ({
+      id: 'y-1',
+      date: '2026-05-04',
+      amount: 100_000,
+      payee_name: null,
+      memo: null,
+      import_id: null,
+      cleared: 'cleared',
+      ...over,
+    });
+    const billLogin = (): ScraperFetchResult => ({
+      success: true,
+      accounts: [
+        {
+          accountNumber: '7101',
+          txns: [],
+          // 2026-05-20 Israel: charged before today (2026-05-31); nothing on it.
+          bills: [{ billingDate: '2026-05-19T21:00:00.000Z', shekel: 0, dollar: 0, euro: 0 }],
+          offCycleDebits: [],
+        },
+        {
+          accountNumber: '7102',
+          // Another card on the same login, with a bill dated 2026-05-03 (Israel).
+          txns: [scrapedTxn({ processedDate: '2026-05-02T21:00:00.000Z', description: 'Other' })],
+          bills: [],
+          offCycleDebits: [],
+        },
+      ],
+    });
+    const withYnab = (transactions: RawYnabTxn[]): Partial<SyncJobDeps> => ({
+      ynab: makeYnabPort({
+        getAccounts: () => Promise.resolve({ accounts: [ynabAccount('A1')] }),
+        getTransactions: (_b, o) => {
+          SINCES.push(o?.sinceDate);
+          return Promise.resolve({ transactions });
+        },
+      }),
+    });
+
+    beforeEach(() => {
+      SINCES.length = 0;
+    });
+
+    it("reads a bill-basis account's whole YNAB history, and a bank account's from its start", async () => {
+      await runCheck([card('A1', '7101')], scriptedScraper([billLogin()]), withYnab([]));
+      await runCheck(
+        [card('A1', '7101', { provider: 'hapoalim', itemName: 'Hapoalim' })],
+        scriptedScraper([okLogin([{ n: '7101', balance: 1 }])]),
+        withYnab([])
+      );
+
+      expect(SINCES[0]).toBe(YNAB_FULL_HISTORY_SINCE);
+      expect(SINCES[1]).not.toBe(YNAB_FULL_HISTORY_SINCE);
+      expect(SINCES[1]).toBeDefined();
+    });
+
+    it('stores the bill it compared, with the balance it implies', async () => {
+      const r = await runCheck([card('A1', '7101')], scriptedScraper([billLogin()]), withYnab([]));
+
+      expect(itemAt(r.checks, 0)).toMatchObject({
+        schemaVersion: 2,
+        basis: 'bill',
+        bill: { billingDate: '2026-05-20', amountMilli: 0, upToMilli: 0 },
+        providerBalanceMilli: 0,
+      });
+    });
+
+    it('stores bill null when the card company gave no bill', async () => {
+      const r = await runCheck(
+        [card('A1', '7101')],
+        scriptedScraper([okLogin([{ n: '7101', balance: -50 }])]),
+        withYnab([])
+      );
+
+      expect(itemAt(r.checks, 0).bill).toBeNull();
+      expect(itemAt(r.checks, 0).providerBalanceMilli).toBeNull();
+    });
+
+    it("gives the evaluation only the checked card's rows when the login returns two cards", async () => {
+      // A cleared transfer on 2026-05-04: within three days of 2026-05-03, the other card's
+      // billing date. It is a payment of the checked card's bill only if that date leaks in.
+      const transfer = rawTx({ transfer_account_id: 'acct-bank' });
+
+      const r = await runCheck(
+        [card('A1', '7101')],
+        scriptedScraper([billLogin()]),
+        withYnab([transfer])
+      );
+
+      expect(itemAt(r.checks, 0).reconcileIds).toEqual([]);
+      expect(itemAt(r.checks, 0).bill?.upToMilli).toBe(0);
+    });
   });
 
   it('a check account with no matching card gets an empty list and a null balance', async () => {
@@ -2051,22 +2208,28 @@ describe('runSyncJob: a check job', () => {
         { n: '7102', balance: 2 },
       ]),
     ]);
-    const r = await runCheck([card('A1', '7101'), card('A2', '7102')], bank);
+    const bankCard = (id: string, number: string): AccountSyncInput =>
+      card(id, number, { provider: 'hapoalim', itemName: 'Hapoalim' });
+    const r = await runCheck([bankCard('A1', '7101'), bankCard('A2', '7102')], bank);
 
-    expect(bank.logins).toEqual(['isracard/Isracard-A']);
+    expect(bank.logins).toEqual(['hapoalim/Hapoalim']);
     expect(r.checks.map((c) => c.providerBalanceMilli)).toEqual([1_000, 2_000]);
   });
 
   it("a check job starts its window after the account's last reconciliation", async () => {
     const bank = scriptedScraper([okLogin([{ n: '7101', balance: 1 }])]);
-    const r = await runCheck([card('A1', '7101', { startDate: '2026-01-01' })], bank, {
-      ynab: makeYnabPort({
-        getAccounts: () =>
-          Promise.resolve({
-            accounts: [{ ...ynabAccount('A1'), last_reconciled_at: '2026-03-10T09:00:00.000Z' }],
-          }),
-      }),
-    });
+    const r = await runCheck(
+      [card('A1', '7101', { provider: 'hapoalim', startDate: '2026-01-01' })],
+      bank,
+      {
+        ynab: makeYnabPort({
+          getAccounts: () =>
+            Promise.resolve({
+              accounts: [{ ...ynabAccount('A1'), last_reconciled_at: '2026-03-10T09:00:00.000Z' }],
+            }),
+        }),
+      }
+    );
 
     // 2026-03-10 − 7 days, and not later than today (2026-05-31) − 30 days.
     expect(itemAt(r.checks, 0).window).toEqual({ start: '2026-03-03', end: '2026-05-31' });
@@ -2137,8 +2300,8 @@ describe('runSyncJob: a check job', () => {
 
   describe('two cards on one login with different reconciliation dates', () => {
     const accounts = (): AccountSyncInput[] => [
-      card('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 }),
-      card('A2', '7102', { startDate: '2026-01-01', maxMonths: 3 }),
+      card('A1', '7101', { provider: 'hapoalim', startDate: '2026-01-01', maxMonths: 3 }),
+      card('A2', '7102', { provider: 'hapoalim', startDate: '2026-01-01', maxMonths: 3 }),
     ];
     const login = (balance: number): ScraperFetchResult =>
       okLogin([

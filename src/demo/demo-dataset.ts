@@ -61,6 +61,8 @@ export type DemoAccountKey =
   | 'max7103'
   | 'max7104'
   | 'amex7105'
+  | 'cal7106'
+  | 'amex7107'
   | 'savings'
   | 'cash'
   | 'oldCard';
@@ -144,6 +146,34 @@ export const DEMO_ACCOUNTS: readonly DemoAccount[] = [
       provider: 'amex',
       itemName: 'Demo-Amex',
       accountNumber: '7105',
+      owner: 'Sam',
+      kind: 'card',
+    },
+  },
+  // Two cards reconciled by their bill (decision 0163), each on a login the demo already has.
+  // Every row they show is already in the budget, so a sync reviews nothing for them.
+  {
+    key: 'cal7106',
+    id: uuid(10),
+    name: 'Visa Cal - 7106 (Alex)',
+    type: 'creditCard',
+    sync: {
+      provider: 'visaCal',
+      itemName: 'Demo-VisaCal',
+      accountNumber: '7106',
+      owner: 'Alex',
+      kind: 'card',
+    },
+  },
+  {
+    key: 'amex7107',
+    id: uuid(11),
+    name: 'Amex - 7107 (Sam)',
+    type: 'creditCard',
+    sync: {
+      provider: 'amex',
+      itemName: 'Demo-Amex',
+      accountNumber: '7107',
       owner: 'Sam',
       kind: 'card',
     },
@@ -255,6 +285,8 @@ export interface DemoYnabTransaction {
   memo?: string;
   /** A split's lines (amounts sum to `amount`). */
   splits?: Array<{ amount: number; categoryId: string }>;
+  /** A transfer: the account on its other side. */
+  transferTo?: DemoAccountKey;
 }
 
 /**
@@ -278,6 +310,76 @@ const history = (
   categoryId,
   cleared: 'reconciled',
 });
+
+/**
+ * The two bill-basis cards (decision 0163). Everything is relative to "today": a bill's
+ * `billingDay` is its charge date in days from today (negative: already charged), a row's
+ * `billingDay` the bill it is on, and `daysAgo` its purchase date.
+ *
+ *   - 7106 (Visa Cal): its one upcoming bill, 10 days away, is the sum of its three rows. It
+ *     matches.
+ *   - 7107 (Amex): the bill charged 8 days ago is the sum of its two rows and matches; the
+ *     upcoming one (22 days away) lists 95.00 where YNAB holds 100.00 on it, so it is off. The
+ *     bank paid the charged bill the next day: a cleared transfer from checking sits between
+ *     the two bills, and counts as that payment for the upcoming one.
+ *
+ * Every row is already cleared in the budget (same date and amount), so a sync matches it and
+ * reviews nothing. No two rows of one card share an amount, and the only transfer is one day
+ * from its payment date, which is more than 3 days from every other billing date.
+ */
+export const DEMO_BILL_CARDS = {
+  cal7106: {
+    bills: [{ billingDay: 10, shekel: 255.25 }],
+    rows: [
+      { id: 'bill-cal-1', daysAgo: 12, amount: -150, payee: 'Harbor Pizza', billingDay: 10 },
+      { id: 'bill-cal-2', daysAgo: 6, amount: -75.25, payee: 'סופר השכונה', billingDay: 10 },
+      { id: 'bill-cal-3', daysAgo: 2, amount: -30, payee: 'תחנת דלק הצפון', billingDay: 10 },
+    ],
+  },
+  amex7107: {
+    bills: [
+      { billingDay: -8, shekel: 200.5 },
+      { billingDay: 22, shekel: 95 },
+    ],
+    rows: [
+      { id: 'bill-amex-1', daysAgo: 24, amount: -120, payee: 'חנות המתנות', billingDay: -8 },
+      { id: 'bill-amex-2', daysAgo: 18, amount: -80.5, payee: 'Harbor Pizza', billingDay: -8 },
+      { id: 'bill-amex-3', daysAgo: 5, amount: -60, payee: 'סופר השכונה', billingDay: 22 },
+      { id: 'bill-amex-4', daysAgo: 3, amount: -40, payee: 'תחנת דלק הצפון', billingDay: 22 },
+    ],
+    /** Checking paid the charged bill (the transfer is on the card's side, an inflow). */
+    payment: { id: 'bill-amex-payment', daysAgo: 7, amount: 200.5 },
+  },
+} as const;
+
+/** The bill cards' YNAB rows: each purchase cleared, and the Amex payment as a cleared transfer. */
+function billCardTransactions(): DemoYnabTransaction[] {
+  const cleared = (
+    account: DemoAccountKey,
+    row: { id: string; daysAgo: number; amount: number; payee: string }
+  ): DemoYnabTransaction => ({
+    id: row.id,
+    account,
+    daysAgo: row.daysAgo,
+    amount: row.amount,
+    payee: row.payee,
+    cleared: 'cleared',
+  });
+  const payment = DEMO_BILL_CARDS.amex7107.payment;
+  return [
+    ...DEMO_BILL_CARDS.cal7106.rows.map((r) => cleared('cal7106', r)),
+    ...DEMO_BILL_CARDS.amex7107.rows.map((r) => cleared('amex7107', r)),
+    {
+      id: payment.id,
+      account: 'amex7107',
+      daysAgo: payment.daysAgo,
+      amount: payment.amount,
+      payee: 'Transfer : Checking (OZ)',
+      cleared: 'cleared',
+      transferTo: 'checking',
+    },
+  ];
+}
 
 export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
   history('h-grocery-1', 'cal7101', 45, -312.4, 'סופר השכונה', 'cat-groceries'),
@@ -355,12 +457,14 @@ export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
     categoryId: 'cat-phone',
     cleared: 'cleared',
   },
+  ...billCardTransactions(),
 ];
 
 /**
  * The one card whose YNAB cleared balance the check shows as off. The stand-in holds one cleared row on it that its bank never
- * lists, so "Cleared in YNAB, not at the bank" has something to show. A Max card, not an Amex one: a
- * check does not sign in to Amex or Isracard (they report no balance yet), so it could not show it.
+ * lists, so "Cleared in YNAB, not at the bank" has something to show. A Max card, not an Amex one: an
+ * Amex or Isracard check is judged by the card's bill, which the demo bank does not report, so it
+ * could not show it.
  */
 export const DEMO_RECONCILE_OFF_ACCOUNT: DemoAccountKey = 'max7103';
 
@@ -403,6 +507,8 @@ export interface DemoBankRow {
   description: string;
   identifier: string;
   memo?: string;
+  /** A bill-basis card's row: the bill it is on, in days from today (its `processedDate`). */
+  billingDay?: number;
   shows: DemoRowKind;
 }
 
@@ -582,6 +688,31 @@ export const DEMO_BANK_ROWS: Readonly<Record<string, readonly DemoBankRow[]>> = 
       shows: 'category-rule',
     },
   ],
+  cal7106: DEMO_BILL_CARDS.cal7106.rows.map((r, i) => billBankRow(r, `71060${i + 1}`)),
+  amex7107: DEMO_BILL_CARDS.amex7107.rows.map((r, i) => billBankRow(r, `71070${i + 1}`)),
+};
+
+/** A bill card's bank row: the same date and amount YNAB already holds, on its bill. */
+function billBankRow(
+  r: { daysAgo: number; amount: number; payee: string; billingDay: number },
+  identifier: string
+): DemoBankRow {
+  return {
+    daysAgo: r.daysAgo,
+    amount: r.amount,
+    description: r.payee,
+    identifier,
+    billingDay: r.billingDay,
+    shows: 'already-in-ynab',
+  };
+}
+
+/** The bills each bill-basis card's bank reports, as `{ billingDay, shekel }`. */
+export const DEMO_BANK_BILLS: Readonly<
+  Record<string, ReadonlyArray<{ billingDay: number; shekel: number }>>
+> = {
+  cal7106: DEMO_BILL_CARDS.cal7106.bills,
+  amex7107: DEMO_BILL_CARDS.amex7107.bills,
 };
 
 /**

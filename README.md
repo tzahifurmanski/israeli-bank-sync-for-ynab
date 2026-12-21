@@ -114,7 +114,7 @@ project's patch to it catches up ([docs/STATUS.md](docs/STATUS.md) lists every k
 
 ## The demo
 
-`npm run demo` runs the real app on invented data: six demo accounts, demo banks and a
+`npm run demo` runs the real app on invented data: eight demo accounts, demo banks and a
 stand-in YNAB on your machine. Sync, review and import all work, and the import goes to the
 stand-in. The first run builds the web app once before it starts. It opens
 http://localhost:3151 (or a free port when that one is taken), a banner on every page says the

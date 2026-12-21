@@ -107,5 +107,7 @@ export interface ReconcileAccount {
     checkedAt: string;
     providerBalanceMilli: number | null;
     clearedInYnabNotAtSource?: unknown[];
+    /** A bill-basis check's bill; the tool shows only its date. */
+    bill?: { billingDate: string } | null;
   } | null;
 }

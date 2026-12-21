@@ -9,6 +9,8 @@ export interface ReconcileChipData {
   state: ReconcileState;
   differenceMilli: number | null;
   reconciledAt?: string | null;
+  /** A bill account: the Israel date (YYYY-MM-DD) of the bill the state is about; else null. */
+  billingDate?: string | null;
 }
 
 type Tone = 'pos' | 'warn' | 'neutral';
@@ -25,12 +27,35 @@ const RECONCILED_DAY = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Jerusalem',
 });
 
+/** A bill's billing date (YYYY-MM-DD) as `12 Dec`, or null when it does not read as a date. */
+export function billDayLabel(billingDate: string): string | null {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(billingDate) ? Date.parse(billingDate) : Number.NaN;
+  return Number.isNaN(at) ? null : RECONCILED_DAY.format(at);
+}
+
 /** The chip's words and colour for one state. The one place the copy lives. */
 export function reconcileChipFor(
   state: ReconcileState,
   differenceMilli: number | null,
-  reconciledAt?: string | null
+  reconciledAt?: string | null,
+  billingDate?: string | null
 ): { text: string; tone: Tone } {
+  const bill = billingDate ? billDayLabel(billingDate) : null;
+  if (bill !== null) {
+    switch (state) {
+      case 'reconciled':
+        return { text: `Reconciled to the ${bill} bill`, tone: 'pos' };
+      case 'matches':
+        return { text: `Matches the ${bill} bill`, tone: 'pos' };
+      case 'mismatch':
+        return {
+          text: `Off by ${formatShekels(Math.abs(differenceMilli ?? 0))} from the ${bill} bill`,
+          tone: 'warn',
+        };
+      default:
+        break;
+    }
+  }
   switch (state) {
     case 'reconciled': {
       const at = reconciledAt ? Date.parse(reconciledAt) : Number.NaN;
@@ -60,17 +85,19 @@ export function ReconcileChip({
   state,
   differenceMilli,
   reconciledAt,
+  billingDate,
   href,
   accountName,
 }: {
   state: ReconcileState;
   differenceMilli: number | null;
   reconciledAt?: string | null;
+  billingDate?: string | null;
   href?: string;
   /** Names the account in a link's accessible name, so a screen reader can tell the chips apart. */
   accountName?: string;
 }) {
-  const { text, tone } = reconcileChipFor(state, differenceMilli, reconciledAt);
+  const { text, tone } = reconcileChipFor(state, differenceMilli, reconciledAt, billingDate);
   const className = cn(
     'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold',
     TONE[tone],

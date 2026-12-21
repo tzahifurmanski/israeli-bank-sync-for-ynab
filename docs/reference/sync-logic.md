@@ -995,6 +995,14 @@ ends itself explicitly (DECISIONS #132).
 - **Pending transactions**: `matchTransactions()` finds pending YNAB rows and routes them to
   `pendingMatches`, to be updated in place instead of created twice.
 - **An existing `import_id` cannot be changed**; the date and amount tiers handle later runs.
+- **A transaction read with no `since_date` lists only the last year.** YNAB's API documents
+  `since_date` as defaulting to one year ago (its changelog, v1.85), while an account's
+  `cleared_balance` counts every row. A read that must see every row passes an explicit early
+  date: the reconcile routes pass `YNAB_FULL_HISTORY_SINCE`.
+- **The API cannot reconcile an account.** It has no reconcile operation, and an account's
+  `last_reconciled_at` is read-only. Setting a row's `cleared` to `reconciled` locks that row,
+  but YNAB's "Reconciled N days ago" stays where it was; only a reconcile in YNAB itself moves it
+  (measured on a real account, and the API spec has nothing that sets it).
 
 ### An import_id outlives its transaction
 

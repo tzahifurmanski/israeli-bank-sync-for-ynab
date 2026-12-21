@@ -206,7 +206,7 @@ describe('private references outside the decision records', () => {
   });
 
   it('refuses a private pull request and hash on a line that names the scraper or upstream', () => {
-    const patch = 'patches/israeli-bank-scrapers+6.13.0.patch';
+    const patch = 'patches/israeli-bank-scrapers+6.13.3.patch';
     expect(
       offendingLines('docs/x.md', `${patch} changed in ${'PR'} #12, merged \`28155b0\``)
     ).toEqual([

@@ -70,7 +70,11 @@ npx tsx scripts/probe-payee-map.ts --run --session
 - **Dependabot** (`.github/dependabot.yml`) opens one weekly grouped minor-and-patch npm pull
   request, one pull request per major, and weekly GitHub Actions bumps (each moves a SHA pin and
   its same-line version comment together, DECISIONS #112). Each runs the full CI, and a bump that
-  breaks the scraper patch goes red at `npm ci`.
+  breaks the scraper patch goes red at `npm ci`. CodeQL's `init` and `analyze` steps are grouped,
+  because CodeQL fails when their versions differ (DECISIONS #160).
+- **`/dependabot-triage`** reads `.claude/dependabot-triage.config.json` from `origin/main`: its
+  gates (lint, typecheck, format, coverage, drift, build, the scenario suite) and its hold on
+  `israeli-bank-scrapers`. It is the one tracked file under `.claude/` (DECISIONS #160).
 - **`israeli-bank-scrapers`** is excluded from the group, so it arrives as its own pull request:
   one bump once broke both patches and moved Puppeteer a major, and took seventeen good bumps in
   the same group down with it. Its majors, and Next's, are ignored: each needs a deliberate

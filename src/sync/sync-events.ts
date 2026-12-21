@@ -246,7 +246,8 @@ export const HEADLESS_PROVIDERS: ReadonlySet<string> = new Set(['max', 'visaCal'
  * #96; on 2026-11-14 Cal rejected the saved Visa Cal password 15 minutes after accepting it) or
  * a dashboard that never loaded after an accepted sign-in (DECISIONS #106). Visa Cal only, on
  * purpose: each Isracard/Amex sign-in feeds its bot score (an IP block lasts days), a Hapoalim
- * sign-in sends an SMS, and a wrong Max password reads as a stall, not a rejection.
+ * sign-in sends an SMS, and Max's rejections were never measured (before 6.13.1 a wrong Max
+ * password read as a stall).
  */
 export const RETRY_SIGN_IN_PROVIDERS: ReadonlySet<string> = new Set(['visaCal']);
 
@@ -475,7 +476,7 @@ const BLOCKED_FAILURE = /\b429\b|\bautomation\b|too many requests|access (is )?b
 
 /**
  * The bank refused to serve a PAGE (in practice its login page): the library's
- * `navigateTo` (`base-scraper-with-browser.js`, wording unchanged 6.7.1–6.13.0) gives up with this
+ * `navigateTo` (`base-scraper-with-browser.js`, wording unchanged 6.7.1–6.13.3) gives up with this
  * after its retries. Measured on Isracard 2026-10-05: a 403 on `/personalarea/Login`
  * after a day of seven Isracard logins — the same IP-level anti-automation block as
  * the "Block Automation" 429, surfacing before the login form even loads. Only 403
@@ -661,8 +662,10 @@ function calDashboardNotLoadedMessage(provider: string, message: string): string
 
 /**
  * The post-login `waitForRedirect` gave up: the page never left the login screen (the
- * library's wording, unchanged 6.7.1–6.13.0). Measured on Max 2026-09-27 — a wrong saved password
- * shows no error popup the library recognizes, so this timeout is all that comes back.
+ * library's wording, unchanged 6.7.1–6.13.3). Measured on Max 2026-09-27 — a wrong saved password
+ * showed no error popup the library recognized, so this timeout was all that came back. Since
+ * 6.13.1 Max signs in through its web API and reports a wrong password as INVALID_PASSWORD
+ * (DECISIONS #159); other providers' post-login waits still end in this text.
  */
 const LOGIN_STALLED = /^waiting for redirect from /i;
 

@@ -1,6 +1,6 @@
 /**
  * Verifies that the `patch-package` patch this workspace's library dependency
- * carries (`patches/israeli-bank-scrapers+6.13.0.patch`, seven hunks) actually
+ * carries (`patches/israeli-bank-scrapers+6.13.3.patch`, seven hunks) actually
  * applies and actually does something. Everywhere else in this repo
  * `israeli-bank-scrapers` is mocked out, so nothing else ever executes the
  * patched code.
@@ -220,20 +220,20 @@ afterAll(() => {
   rmSync(pemDir, { recursive: true, force: true });
 });
 
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 2 (base-isracard-amex.js): reads endDate
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 2 (base-isracard-amex.js): reads endDate
 // off the scrape options.
 const BASE_ISRACARD_AMEX_READS_ENDDATE = /const endDate = options\.endDate;/;
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 2 (base-isracard-amex.js): threads it as
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 2 (base-isracard-amex.js): threads it as
 // getAllMonthMoments's 3rd argument.
 const BASE_ISRACARD_AMEX_THREADS_ENDDATE =
   /\(0, _dates\.default\)\(startMoment, futureMonthsToScrape, endDate\)/;
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 3 (hapoalim.js): extends the post-login
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 3 (hapoalim.js): extends the post-login
 // waitForRedirect to 120s (gives the in-app 2FA flow time to finish).
 const HAPOALIM_WAITS_120S_FOR_REDIRECT = /waitForRedirect\)\(this\.page, 120000\)/;
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 7 (base-isracard-amex.js): the card-list
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 7 (base-isracard-amex.js): the card-list
 // balance fetch upstream added in 6.10.0 (#1154) is never called. The helper itself stays.
 const BASE_ISRACARD_AMEX_CALLS_CARD_BALANCES = /await fetchCardBalances\(/;
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 7: the patch's own replacement line, so a
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 7: the patch's own replacement line, so a
 // pass means the skip is ours, not upstream having dropped the feature.
 const BASE_ISRACARD_AMEX_SKIPS_CARD_BALANCES = /const cardBalances = new Map\(\);/;
 
@@ -405,7 +405,7 @@ describe('israeli-bank-scrapers card-balance skip patch — source guard', () =>
   });
 });
 
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 4 (one-zero.js): every identity-server
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 4 (one-zero.js): every identity-server
 // POST and every graphql call carries the app's client certificate — Cloudflare's mTLS
 // wall in front of identity/mobile.tfd-bank.com 403s anything without it (upstream PR #1172).
 // Since ~2026-10-21 the wall also wants the app's User-Agent, its TLS fingerprint and its
@@ -552,7 +552,7 @@ describe('israeli-bank-scrapers OneZero mTLS patch — source guards', () => {
   });
 });
 
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 4 (one-zero-client-cert.js),
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 4 (one-zero-client-cert.js),
 // DECISIONS #119: `loadOneZeroClientCert()` reads ONE PEM file holding the certificate and the
 // key (either order; `RSA PRIVATE KEY` or `PRIVATE KEY`), from the absolute path in
 // YNAB_SYNC_ONEZERO_CLIENT_PEM, else <cwd>/config/onezero-client.pem. Anything else is one
@@ -794,7 +794,7 @@ describe('israeli-bank-scrapers OneZero client certificate file — one-zero-cli
   });
 });
 
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 4 (one-zero.js login()), ported from
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 4 (one-zero.js login()), ported from
 // upstream PR #1209 (head 5af6496), DECISIONS #94: `/getIdToken` spends the single-use OTP
 // token, but the `idToken` it returns lives ~10 years and the real app reuses it. A JWT whose
 // payload says `tokenType: 'idToken'`, passed as `otpLongTermToken`, skips `/getIdToken` and
@@ -1000,7 +1000,7 @@ describe('israeli-bank-scrapers OneZero idToken patch — one-zero.js login() (b
   });
 });
 
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 5 (visa-cal.js): a wrong password makes Cal
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 5 (visa-cal.js): a wrong password makes Cal
 // answer the login POST with 400 and move the login iframe to an Angular error route that
 // carries the server's message — the page itself never navigates. Unpatched, `postAction`
 // rethrew puppeteer's "Navigation timeout of 30000 ms exceeded" and the library never
@@ -1083,7 +1083,7 @@ describe('israeli-bank-scrapers import smoke — Node compatibility', () => {
   });
 });
 
-// patches/israeli-bank-scrapers+6.13.0.patch, hunk 6 (base-scraper-with-browser.js): a
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 6 (base-scraper-with-browser.js): a
 // Cloudflare bot challenge answers the FIRST request with a 403 whose `cf-mitigated` header is
 // `challenge`, then reloads the page once the challenge clears (by itself, or after the user
 // ticks "verify you are human" in a visible window). 6.7.1's `navigateTo` threw on that first

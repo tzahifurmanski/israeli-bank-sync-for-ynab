@@ -4,6 +4,7 @@ import {
   RECONCILE_CHECK_SCHEMA_VERSION,
   buildReconcileCheck,
   isReconcileCheck,
+  rematchCheck,
   reconcileState,
   isReconcileRecord,
   type ReconcileRecord,
@@ -353,9 +354,100 @@ describe('reconcileState', () => {
   });
 });
 
+describe('buildReconcileCheck keeps the rows it compared', () => {
+  it('stores each fetched row with its directive, a regular one where none was resolved', () => {
+    const skipped = providerTx({ date: '2026-12-11', amount: -15.5, identifier: 'ref-1' });
+    const plain = providerTx({ date: '2026-12-12', amount: -7, identifier: 'ref-2' });
+    const directives = new Map<ProviderTransaction, ResolvedRowDirective>([
+      [skipped, { kind: 'skip', reason: 'rule' }],
+    ]);
+
+    const check = build({ providerRows: [skipped, plain], directives });
+
+    expect(check.source).toEqual({
+      rows: [skipped, plain],
+      directives: [{ kind: 'skip', reason: 'rule' }, { kind: 'regular' }],
+    });
+  });
+});
+
+describe('rematchCheck', () => {
+  const bank = providerTx({ date: '2026-12-11', amount: -15.5, description: 'Bakery' });
+  const imported = ynabTx({ id: 'y-new', date: '2026-12-11', amount: -15500, cleared: 'cleared' });
+
+  it('drops a bank row YNAB has gained since the check, keeping every balance field', () => {
+    const check = build({ providerRows: [bank] });
+    expect(check.atSourceNotInYnab).toHaveLength(1);
+
+    const again = rematchCheck(check, [imported], EMPTY_DECISION_LOOKUP);
+
+    expect(again.atSourceNotInYnab).toEqual([]);
+    expect(again).toMatchObject({
+      checkedAt: check.checkedAt,
+      window: check.window,
+      providerBalanceMilli: check.providerBalanceMilli,
+      ynabClearedAtCheck: check.ynabClearedAtCheck,
+      source: check.source,
+    });
+  });
+
+  it('lists a cleared YNAB row the bank does not show, as read now', () => {
+    const extra = ynabTx({ id: 'y-extra', date: '2026-12-10', amount: -42000, cleared: 'cleared' });
+
+    const again = rematchCheck(build(), [extra], EMPTY_DECISION_LOOKUP);
+
+    expect(again.clearedInYnabNotAtSource.map((r) => r.ynabId)).toEqual(['y-extra']);
+  });
+
+  it('keeps a stored rule skip and labels a row ignored since the check', () => {
+    const skipped = providerTx({ date: '2026-12-12', amount: -7, identifier: 'ref-2' });
+    const check = build({
+      providerRows: [bank, skipped],
+      directives: new Map([[skipped, { kind: 'skip', reason: 'rule' }]]),
+    });
+    const decisions = buildDecisionLookup({
+      schemaVersion: 1,
+      decisions: [],
+      ignored: [
+        {
+          ynabAccountId: 'acct-1',
+          providerKey: providerKey(bank),
+          bankAmount: toMilliunits(bank.amount),
+          at: '2026-12-19T11:00:00.000Z',
+        },
+      ],
+    });
+
+    const again = rematchCheck(check, [], decisions);
+
+    expect(again.atSourceNotInYnab.map((r) => r.label)).toEqual(['ignored', 'skippedByRule']);
+  });
+
+  it('returns a check stored without its rows as it was', () => {
+    const { source: _drop, ...older } = build({ providerRows: [bank] });
+
+    expect(rematchCheck(older, [imported], EMPTY_DECISION_LOOKUP)).toBe(older);
+  });
+});
+
 describe('isReconcileCheck', () => {
-  it('accepts a built check', () => {
-    expect(isReconcileCheck(build())).toBe(true);
+  it('accepts a built check, with or without its stored rows', () => {
+    const check = build({ providerRows: [providerTx({ identifier: 'ref-1', pending: true })] });
+    expect(isReconcileCheck(check)).toBe(true);
+    const { source: _drop, ...older } = check;
+    expect(isReconcileCheck(older)).toBe(true);
+  });
+
+  it('refuses stored rows of the wrong shape or with a directive count that differs', () => {
+    const check = build({ providerRows: [providerTx({ identifier: 'ref-1' })] });
+    const source = check.source;
+    if (source === undefined) throw new Error('no source');
+    expect(isReconcileCheck({ ...check, source: { ...source, directives: [] } })).toBe(false);
+    expect(isReconcileCheck({ ...check, source: { ...source, rows: [{ date: 1 }] } })).toBe(false);
+    expect(
+      isReconcileCheck({ ...check, source: { ...source, directives: [{ kind: 'guess' }] } })
+    ).toBe(false);
+    expect(isReconcileCheck({ ...check, source: null })).toBe(false);
   });
 
   it('refuses another schemaVersion', () => {

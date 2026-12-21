@@ -4,7 +4,9 @@
   // tests (which their own build tsconfigs exclude). DECISIONS #27, #38.
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    // This program checks the Jest tests too, and TypeScript 6 loads only the @types listed.
+    "types": ["node", "jest"]
   },
   "include": ["src/**/*.ts", "scripts/**/*.ts", "mcp-servers/*/src/**/*.ts"]
 }

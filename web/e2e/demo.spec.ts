@@ -163,7 +163,10 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   const markUncleared = page.getByRole('button', { name: 'Mark uncleared' });
   await expect(markUncleared).toHaveCount(1);
   await markUncleared.click();
-  await expect(page.getByText('Marked uncleared')).toBeVisible();
+  // The refetched view matches the check's lists again against YNAB (DECISIONS #161), so the
+  // row drops off the list instead of staying listed as "Marked uncleared".
+  await expect(page.getByText('YNAB has changed since this check.')).toBeVisible();
+  await expect(markUncleared).toHaveCount(0);
   await page.goto('/');
   await checkBalances(page);
   await expect(chipOf(page, /Matches/)).toBeVisible();

@@ -8,7 +8,9 @@
     // tsconfig is consumed by ts-jest for diagnostics ONLY (the root
     // typecheck program is tsconfig.eslint.json — `typecheck:root`); ts-jest
     // never emits, so nothing ever writes ../dist and widening rootDir stays safe.
-    "rootDir": ".."
+    "rootDir": "..",
+    // src/ holds the Jest tests, and TypeScript 6 loads only the @types listed.
+    "types": ["node", "jest"]
   },
   "include": ["./**/*.ts"]
 }

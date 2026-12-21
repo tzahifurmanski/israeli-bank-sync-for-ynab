@@ -759,7 +759,7 @@ is ignored by git.
 |---|---|---|---|---|
 | `data/sessions/` | One file per account per sync: the rows to review, the suggestions, and a copy of the categories and payees at sync time | The worker creates; the server updates, and removes old finished ones | Server, worker | Sync again. Edits not yet imported are gone |
 | `data/sync-decisions.json` | The ledger: reconciliations and ignores | Server | Server, worker | Reconciled rows are offered once more. **Ignored rows all come back**. Restore from `data/backups/` |
-| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window and the row differences) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
+| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window, the row differences and the bank rows it compared, which the server matches again and never returns) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
 | `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
 | `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
@@ -960,12 +960,13 @@ still read them.
 
 ## 14. The scraper library and its patches
 
-`israeli-bank-scrapers` is pinned to one exact version (6.13.0) and changed by one patch file
+`israeli-bank-scrapers` is pinned to one exact version (6.13.3) and changed by one patch file
 under `patches/`, applied on every install. The patch adds an end date for fetches, a longer
 wait for Hapoalim's login redirect, a client certificate and Android TLS profile for OneZero,
 detection of a wrong Visa Cal password, a wait for a Cloudflare challenge page, and a skip of
 the Isracard/Amex card-balance page, which the app never reads. A second patch, for a loading
-crash in a browser helper, was retired with 6.13.0. [61][d61] [46][d46] [97][d97]
+crash in a browser helper, was retired with 6.13.0. The move to 6.13.3 kept the patch as it
+was, since upstream changed none of the files it touches. [61][d61] [46][d46] [97][d97] [159][d159]
 
 The patch carries no key material. OneZero's client certificate and key are read at run time
 from a local, gitignored file the user supplies, `config/onezero-client.pem`, and every process
@@ -1093,3 +1094,4 @@ account.
 [d135]: decisions/0135-split-the-import-route-into-stage-modules-the-route-is-the-sequence.md
 [d140]: decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md
 [d156]: decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md
+[d159]: decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md

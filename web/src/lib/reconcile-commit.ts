@@ -27,6 +27,7 @@ import {
   clearedIdsRefusal,
   planReconcile,
   type ReconcileTxn,
+  YNAB_FULL_HISTORY_SINCE,
 } from '@sync/reconcile-commit';
 import { logServer } from '@sync/log-file';
 import { ApiError } from './api-errors';
@@ -67,6 +68,8 @@ type Refusal =
 
 const MISMATCH_TEXT =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
+const ROWS_SUM_TEXT =
+  "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
 const ROW_CHANGED_TEXT =
   'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
 
@@ -81,7 +84,7 @@ const REFUSAL_TEXT: Record<Refusal, string> = {
   noBalance: 'The provider gave no balance, so this account cannot be reconciled.',
   expectedMismatch: 'The balance on screen is not the checked one. Reload the page.',
   balanceMismatch: MISMATCH_TEXT,
-  sumMismatch: MISMATCH_TEXT,
+  sumMismatch: ROWS_SUM_TEXT,
   notInCheck: ROW_CHANGED_TEXT,
   notInExpectedState: ROW_CHANGED_TEXT,
   empty: ROW_CHANGED_TEXT,
@@ -115,6 +118,13 @@ function resolveDeps(partial: Partial<ReconcileServiceDeps>): ReconcileServiceDe
     now: partial.now ?? Date.now,
   };
 }
+
+/** Every transaction of the account, never YNAB's default last year: the gate sums them all. */
+const readAccountHistory = (d: ReconcileServiceDeps, ynabAccountId: string) =>
+  d.client.getTransactions(d.budgetId, {
+    accountId: ynabAccountId,
+    sinceDate: YNAB_FULL_HISTORY_SINCE,
+  });
 
 const toTxn = (t: Transaction): ReconcileTxn => ({
   id: t.id,
@@ -198,8 +208,7 @@ async function sendVerified(
     logServer('warn', `[reconcile] ${kind} outcome unknown`, { error: failureSummary(failure) });
     let live: Transaction[];
     try {
-      live = (await d.client.getTransactions(d.budgetId, { accountId: ynabAccountId }))
-        .transactions;
+      live = (await readAccountHistory(d, ynabAccountId)).transactions;
     } catch {
       throw new ApiError(502, YNAB_NO_ANSWER_TEXT);
     }
@@ -244,8 +253,7 @@ export async function commitReconcile(
       (a) => a.id === ynabAccountId
     );
     if (account === undefined) throw unknownAccount();
-    const live = (await d.client.getTransactions(d.budgetId, { accountId: ynabAccountId }))
-      .transactions;
+    const live = (await readAccountHistory(d, ynabAccountId)).transactions;
     const plan = planReconcile({
       transactions: live.map(toTxn),
       accountClearedMilli: account.cleared_balance,
@@ -300,8 +308,7 @@ export async function changeCleared(
     });
     const sizeRefusal = clearedIdsRefusal(body.transactionIds);
     if (sizeRefusal) throw refuse(sizeRefusal);
-    const live = (await d.client.getTransactions(d.budgetId, { accountId: ynabAccountId }))
-      .transactions;
+    const live = (await readAccountHistory(d, ynabAccountId)).transactions;
     const plan = planClearedChange({
       check,
       ids: body.transactionIds,

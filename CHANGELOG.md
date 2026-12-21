@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Reconcile: an account with more than a year of history can be reconciled. The app summed
+  only the rows YNAB lists by default, about the last year, so the total fell short of YNAB's
+  cleared balance and Reconcile was refused with a message about the balance. It now reads the
+  whole history, and that refusal says what it means.
+- Balance check: rows you import after a check no longer stay listed as "At the bank, not in
+  YNAB". The account page and "Reconcile all matching" now match the check's bank rows against
+  YNAB as it is now, so the lists follow an import or a row you mark cleared or uncleared,
+  without another bank sign-in.
+
 ### Added
 
 - YNAB's notice, once. YNAB's terms ask every program that uses its API to show that it is not
@@ -50,6 +61,10 @@ All notable changes to this project are recorded here. The format follows
   apart (it was 5 ILS), so a scheduled monthly payment whose amount has changed is offered as
   an update instead of a new row. A refund never pairs with a charge, and when two rows could
   pair either way, both go to review as new.
+- The bank library moves to israeli-bank-scrapers 6.13.3. Max now signs in through its web API
+  instead of filling in its login page, so a wrong Max password is reported as a wrong password
+  rather than as a sign-in that never moved on. The app's own changes to the library are
+  carried over as they were.
 
 ### Removed
 

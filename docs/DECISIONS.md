@@ -242,7 +242,7 @@ describes.
 | [138](decisions/0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md) | Run the unit suites on macOS in CI too, and turn Next telemetry off in every launcher build | 2026-11-29 | Amended by [#146](decisions/0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md) |
 | [139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md) | Name the copyright holder and offer a commercial licence beside AGPL-3.0-only | 2026-11-29 | Active |
 | [146](decisions/0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md) | CI also runs the unit suites on Node 22 and builds and boots the MCP servers on macOS | 2026-11-29 | Active |
-| [159](decisions/0159-group-codeql-s-bumps-and-commit-the-dependabot-triage-config.md) | Group CodeQL's bumps and commit the Dependabot triage config | 2026-12-21 | Active |
+| [160](decisions/0160-group-codeql-s-bumps-and-commit-the-dependabot-triage-config.md) | Group CodeQL's bumps and commit the Dependabot triage config | 2026-12-21 | Active |
 
 ### Documentation
 

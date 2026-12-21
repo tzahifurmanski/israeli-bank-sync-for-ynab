@@ -201,8 +201,9 @@ function checkedLine(check: ReconcileCheck): string {
 /**
  * One account's balance check: the provider's balance against YNAB's cleared balance, then the
  * rows that explain the difference. A matching account has Reconcile; a listed row has a
- * cleared-status button (DECISIONS #157). The stored check is never rewritten here, so the rows
- * changed during this visit are kept in state and shown as changed until the next check.
+ * cleared-status button (DECISIONS #157). The rows changed during this visit are kept in state:
+ * the refetched view matches the lists again (DECISIONS #161), so a changed row drops off, and
+ * one still listed reads as changed.
  * `onChanged` refetches the view; this component stays mounted across it.
  */
 export function ReconcileAccount({
@@ -222,6 +223,15 @@ export function ReconcileAccount({
   const providerBalance = check?.providerBalanceMilli ?? null;
   const canReconcile = account.state === 'matches' && check !== null && providerBalance !== null;
   const differ = check ? differingRows(check, new Set(changed.keys())) : 0;
+  // The server matches the lists again after a change, so a changed row normally drops off; one
+  // still listed means that could not be done (YNAB unreadable, or a check kept without its rows).
+  const changedStillListed =
+    check !== null &&
+    [
+      ...check.clearedInYnabNotAtSource,
+      ...check.pendingAtSource,
+      ...check.completedAtSourceUnclearedInYnab,
+    ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId));
 
   const reconcile = async () => {
     if (!check || providerBalance === null) return;
@@ -372,10 +382,10 @@ export function ReconcileAccount({
             )}
           </div>
 
-          {changed.size > 0 && (
+          {changedStillListed && (
             <p className="text-sm text-text-secondary">
-              Rows changed here stay listed until the next check. Check the balance again to refresh
-              the lists.
+              A row changed here is still listed: the lists could not be matched with YNAB again.
+              Check the balance again to refresh them.
             </p>
           )}
           <RowList

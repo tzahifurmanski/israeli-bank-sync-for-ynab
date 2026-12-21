@@ -807,7 +807,11 @@ YNAB.
   and still equals the live balance (DECISIONS #157).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
-  Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
+  Transfers are counted, not listed; an ignored row or one a rule skips is labelled. The check
+  keeps the rows it compared and their directives (`source`); `rematchCheck` matches them again
+  against YNAB's rows read now, which `GET /api/reconcile` does for a fresh check that lists rows
+  or whose cleared balance has moved, so a row imported after the check drops off (DECISIONS
+  #161).
 - **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
   `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
   start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than

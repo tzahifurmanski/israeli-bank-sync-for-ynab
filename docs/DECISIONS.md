@@ -186,8 +186,9 @@ describes.
 | [122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md) | Config errors name the file, the place and the fix | 2026-11-27 | Amended by [#147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) |
 | [124](decisions/0124-read-israel-s-today-for-both-the-fetch-end-and-the-lookback-start.md) | Read Israel's today for both the fetch end and the lookback start | 2026-11-27 | Active |
 | [132](decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md) | The sync worker ends itself once its output has flushed | 2026-11-28 | Active |
-| [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Amended by [#157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) |
-| [157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) | A person reconciles a matching account, and the app never un-reconciles | 2026-12-19 | Active |
+| [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Amended by [#157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md), [#161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md) |
+| [157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) | A person reconciles a matching account, and the app never un-reconciles | 2026-12-19 | Amended by [#161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md) |
+| [161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md) | A check's row lists are matched again against YNAB when read | 2026-12-21 | Active |
 
 ### Providers and patches
 

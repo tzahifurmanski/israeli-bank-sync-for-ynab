@@ -351,8 +351,10 @@ job's `kind` and the screen attaches as that kind, and it has no "Review N" step
 at the source, pending at the source, completed at the source and uncleared in YNAB, and a count
 of transfers not checked). A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`), and a listed row with a YNAB id has Mark uncleared or Mark cleared
-(`…/cleared`); the rows changed during a visit are kept in component state, since the stored check
-is never rewritten. The dashboard's "Reconcile all matching" posts each matching account with no
+(`…/cleared`). The view matches a fresh check's lists again against YNAB now when they name rows
+or the cleared balance moved (DECISIONS #161), so an imported or changed row drops off after the
+refetch; the rows changed during a visit are also kept in component state, and a note shows only
+while a changed row is still listed (the lists could not be matched again). The dashboard's "Reconcile all matching" posts each matching account with no
 differing row, in turn (DECISIONS #157). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`

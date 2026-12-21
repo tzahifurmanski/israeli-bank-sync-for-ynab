@@ -1,9 +1,10 @@
 # 157. A person reconciles a matching account, and the app never un-reconciles
 
-- **Status:** Active
+- **Status:** Amended by [#161](0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md)
 - **Date:** 2026-12-19
 - **Area:** Worker and jobs
 - **Amends:** [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)
+- **Since then:** The page's lists, and the differing-row count Reconcile and "Reconcile all matching" use, are matched again against YNAB when read, so a row imported or changed after the check drops off ([#161](0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md)).
 
 **Context.** The balance check ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)) says whether an account is ready to reconcile and writes nothing. This is the second part: a person's click that marks the account's `cleared` YNAB rows `reconciled`, and two small tools for a mismatch, so the balance can be made to match: mark a listed row uncleared, or a done row cleared. Nothing here is decided by the app alone. A reconcile is the one write that is hard to take back, because YNAB shows a `reconciled` row as locked.
 

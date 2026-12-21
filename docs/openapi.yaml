@@ -647,8 +647,12 @@ paths:
         check is more than an hour old), `noBalance` (the provider gave no balance), `matches`,
         `mismatch` or `reconciled` (the app reconciled the account after its latest check and
         YNAB's cleared balance has not moved since), with the difference in milliunits, the time
-        of the app's own reconcile (`reconciledAt`) and the full stored check for the account's
-        page. Changes nothing: it starts no check and writes no file. One YNAB read per call.
+        of the app's own reconcile (`reconciledAt`) and the stored check for the account's page,
+        without the bank rows it keeps. A fresh check that lists rows, or whose account's cleared
+        balance has moved since, has its lists matched again against the account's YNAB rows read
+        now, so a row imported after the check is no longer listed; if YNAB cannot be read, the
+        stored lists are shown. Changes nothing: it starts no check and writes no file. One YNAB
+        read per call, plus one per account matched again.
       responses:
         '200':
           description: One entry per listed account, in the order of `config/accounts.json`.

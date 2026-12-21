@@ -138,6 +138,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - The cleared route changes only ids listed in the stored check and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #157).
 - The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs; only the commit also refuses while the account has a waiting review session (DECISIONS #157).
 - A PATCH answer is verified per id, never trusted: a chunk with a missing or different id, or a thrown error, stops the run before any later chunk and goes to a read-back; a 4xx (`isYnabRefusal`) proves nothing was written; the record is written only when every id is verified (DECISIONS #128, #157).
+- YNAB's API cannot set `last_reconciled_at`: a commit only marks rows `reconciled`, so the app's own record is its reconcile date; never claim or test that a commit moves YNAB's date (DECISIONS #157).
 - `data/reconcile/reconciled/` is written only by the commit service through `writeJsonAtomic`, and `readReconcileRecord` rejects a file naming another account (DECISIONS #157).
 
 ### The ledger (`data/sync-decisions.json`)
@@ -163,7 +164,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 ### YNAB API
 
-- An account read with no `since_date` lists only about the last year; a read that must see every row (the reconcile commit and cleared routes) passes `YNAB_FULL_HISTORY_SINCE` (DECISIONS #157).
+- An account read with no `since_date` lists only the last year (YNAB's documented default); a read that must see every row (the reconcile commit and cleared routes) passes `YNAB_FULL_HISTORY_SINCE` (DECISIONS #157).
 - Amounts are milliunits (1000 = one unit), negative is an outflow, and an amount becomes text only through `src/sync/money-format.ts`, inside `dir="ltr"` (`amount-text-coverage.test.ts`, DECISIONS #136).
 - An import_id survives deletion. A `duplicate_import_ids` row is marked `skipped` (`duplicateImportId`) and ignored with `reason: 'duplicate_import_id'`, never `imported`; never create it without its import id.
 - Only a 4xx proves a create wrote nothing (`isYnabRefusal`); any other failure marks the batch `createOutcomeUnknown`, and only a live transaction with that import id, read back under the session lock, confirms it (DECISIONS #128).

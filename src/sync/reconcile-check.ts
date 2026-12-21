@@ -42,7 +42,28 @@ export interface ReconcileCheck {
   pendingAtSource: CheckRow[];
   completedAtSourceUnclearedInYnab: CheckRow[];
   transfersNotChecked: number;
+  /**
+   * The provider rows the check compared, each with the rule directive it was matched under
+   * (index-aligned), so the lists can be matched again against YNAB as it is now
+   * (`rematchCheck`). Absent in a check stored before it was kept. Never sent to a page.
+   */
+  source?: CheckSource;
 }
+
+export interface CheckSource {
+  rows: ProviderTransaction[];
+  directives: ResolvedRowDirective[];
+}
+
+/** The four row lists and the transfer count: what matching the bank's rows with YNAB's gives. */
+type CheckLists = Pick<
+  ReconcileCheck,
+  | 'atSourceNotInYnab'
+  | 'clearedInYnabNotAtSource'
+  | 'pendingAtSource'
+  | 'completedAtSourceUnclearedInYnab'
+  | 'transfersNotChecked'
+>;
 
 export function buildReconcileCheck(input: {
   ynabAccountId: string;
@@ -57,6 +78,66 @@ export function buildReconcileCheck(input: {
   decisions: DecisionLookup;
   directives: ReadonlyMap<ProviderTransaction, ResolvedRowDirective>;
 }): ReconcileCheck {
+  const { window } = input;
+  return {
+    schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION,
+    ynabAccountId: input.ynabAccountId,
+    provider: input.provider,
+    checkedAt: new Date(input.now).toISOString(),
+    window: { start: window.start, end: window.end },
+    basis: input.balance.basis,
+    providerBalanceMilli: input.balance.expectedClearedMilli,
+    balanceDate: input.balance.balanceDate,
+    ynabClearedAtCheck: input.ynabClearedMilli,
+    ...compareRows(input),
+    source: {
+      rows: input.providerRows,
+      directives: input.providerRows.map((tx) => input.directives.get(tx) ?? { kind: 'regular' }),
+    },
+  };
+}
+
+/**
+ * The same check with its row lists matched again: its stored provider rows (under the rule
+ * directives they had at check time) against YNAB's rows read now and the ledger as it is now.
+ * The balance, the window and the time stay the check's own. A check stored without its rows
+ * is returned as it was.
+ */
+export function rematchCheck(
+  check: ReconcileCheck,
+  ynabRows: YnabTransaction[],
+  decisions: DecisionLookup
+): ReconcileCheck {
+  const { source } = check;
+  if (source === undefined) return check;
+  const directives = new Map<ProviderTransaction, ResolvedRowDirective>();
+  source.rows.forEach((tx, i) => {
+    const directive = source.directives[i];
+    if (directive !== undefined) directives.set(tx, directive);
+  });
+  return {
+    ...check,
+    ...compareRows({
+      ynabAccountId: check.ynabAccountId,
+      provider: check.provider,
+      window: check.window,
+      providerRows: source.rows,
+      ynabRows,
+      decisions,
+      directives,
+    }),
+  };
+}
+
+function compareRows(input: {
+  ynabAccountId: string;
+  provider: string;
+  window: { start: string; end: string };
+  providerRows: ProviderTransaction[];
+  ynabRows: YnabTransaction[];
+  decisions: DecisionLookup;
+  directives: ReadonlyMap<ProviderTransaction, ResolvedRowDirective>;
+}): CheckLists {
   const { window, decisions, directives } = input;
   const result = matchTransactions(input.providerRows, input.ynabRows, {
     provider: input.provider,
@@ -99,15 +180,6 @@ export function buildReconcileCheck(input: {
   }
 
   return {
-    schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION,
-    ynabAccountId: input.ynabAccountId,
-    provider: input.provider,
-    checkedAt: new Date(input.now).toISOString(),
-    window: { start: window.start, end: window.end },
-    basis: input.balance.basis,
-    providerBalanceMilli: input.balance.expectedClearedMilli,
-    balanceDate: input.balance.balanceDate,
-    ynabClearedAtCheck: input.ynabClearedMilli,
     atSourceNotInYnab,
     clearedInYnabNotAtSource,
     pendingAtSource,
@@ -197,6 +269,61 @@ function isCheckRow(value: unknown): value is CheckRow {
 }
 
 const isRowList = (v: unknown): boolean => Array.isArray(v) && v.every(isCheckRow);
+const isOptional = (v: unknown, test: (x: unknown) => boolean): boolean =>
+  v === undefined || test(v);
+
+function isProviderRow(value: unknown): value is ProviderTransaction {
+  if (typeof value !== 'object' || value === null) return false;
+  const r = value as Record<string, unknown>;
+  return (
+    isString(r['date']) &&
+    isNumber(r['amount']) &&
+    isString(r['description']) &&
+    (r['type'] === 'normal' || r['type'] === 'installments') &&
+    isOptional(r['memo'], isString) &&
+    isOptional(r['identifier'], isString) &&
+    isOptional(r['providerCategory'], isString) &&
+    (r['pending'] === undefined || r['pending'] === true)
+  );
+}
+
+function isDirective(value: unknown): value is ResolvedRowDirective {
+  if (typeof value !== 'object' || value === null) return false;
+  const d = value as Record<string, unknown>;
+  const memoOk = isOptional(d['memo'], isString);
+  switch (d['kind']) {
+    case 'transfer':
+      return (
+        isString(d['transferPayeeId']) &&
+        isString(d['transferAccountId']) &&
+        isString(d['transferAccountName'])
+      );
+    case 'skip':
+      return isString(d['reason']);
+    case 'payee':
+      return isString(d['payee']) && memoOk;
+    case 'category':
+      return isString(d['categoryName']) && memoOk;
+    case 'regular':
+      return memoOk;
+    default:
+      return false;
+  }
+}
+
+function isCheckSource(value: unknown): value is CheckSource {
+  if (typeof value !== 'object' || value === null) return false;
+  const s = value as Record<string, unknown>;
+  const rows = s['rows'];
+  const directives = s['directives'];
+  return (
+    Array.isArray(rows) &&
+    Array.isArray(directives) &&
+    rows.length === directives.length &&
+    rows.every(isProviderRow) &&
+    directives.every(isDirective)
+  );
+}
 
 /** True for a stored check this version wrote; any other shape or schema version is refused. */
 export function isReconcileCheck(value: unknown): value is ReconcileCheck {
@@ -220,7 +347,8 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     isRowList(c['clearedInYnabNotAtSource']) &&
     isRowList(c['pendingAtSource']) &&
     isRowList(c['completedAtSourceUnclearedInYnab']) &&
-    isNumber(c['transfersNotChecked'])
+    isNumber(c['transfersNotChecked']) &&
+    isOptional(c['source'], isCheckSource)
   );
 }
 

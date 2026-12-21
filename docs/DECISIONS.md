@@ -186,8 +186,9 @@ describes.
 | [122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md) | Config errors name the file, the place and the fix | 2026-11-27 | Amended by [#147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) |
 | [124](decisions/0124-read-israel-s-today-for-both-the-fetch-end-and-the-lookback-start.md) | Read Israel's today for both the fetch end and the lookback start | 2026-11-27 | Active |
 | [132](decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md) | The sync worker ends itself once its output has flushed | 2026-11-28 | Active |
-| [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Amended by [#157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md), [#161](decisions/0161-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md) |
-| [157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) | A person reconciles a matching account, and the app never un-reconciles | 2026-12-19 | Active |
+| [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Amended by [#157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md), [#161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md), [#162](decisions/0162-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md) |
+| [157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) | A person reconciles a matching account, and the app never un-reconciles | 2026-12-19 | Amended by [#161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md) |
+| [161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md) | A check's row lists are matched again against YNAB when read | 2026-12-21 | Active |
 
 ### Providers and patches
 
@@ -204,13 +205,13 @@ describes.
 | [93](decisions/0093-a-changed-patch-invalidates-the-web-build-cache.md) | A changed patch invalidates the web build cache | 2026-11-14 | Amended by [#140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) |
 | [94](decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md) | Store and reuse OneZero's long-lived idToken, not the single-use OTP token | 2026-11-14 | Amended by [#100](decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md) |
 | [96](decisions/0096-retry-a-rejected-cal-sign-in-once-when-its-last-sign-in-succeeded.md) | Retry a rejected Cal sign-in once when its last sign-in succeeded | 2026-11-15 | Amended by [#106](decisions/0106-retry-a-cal-dashboard-that-never-loaded-and-say-so.md) |
-| [97](decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md) | Move the scraper to 6.13.0 and skip Isracard/Amex card balances | 2026-11-15 | Amended by [#159](decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md), [#161](decisions/0161-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md) |
+| [97](decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md) | Move the scraper to 6.13.0 and skip Isracard/Amex card balances | 2026-11-15 | Amended by [#159](decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md), [#162](decisions/0162-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md) |
 | [100](decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md) | Accept OneZero's one phone sign-in per account, and say so | 2026-11-15 | Active |
 | [106](decisions/0106-retry-a-cal-dashboard-that-never-loaded-and-say-so.md) | Retry a Cal dashboard that never loaded, and say so | 2026-11-16 | Active |
 | [119](decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md) | Load OneZero's client certificate from a local file, not the patch | 2026-11-27 | Amended by [#122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md), [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) | The app syncs six providers, Amex first-class; any other is a config error | 2026-11-29 | Active |
 | [159](decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md) | Move the scraper to 6.13.3 with the patch unchanged | 2026-12-21 | Active |
-| [161](decisions/0161-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md) | A balance check reads the Isracard and Amex card list, and a sync never does | 2026-12-19 | Active |
+| [162](decisions/0162-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md) | A balance check reads the Isracard and Amex card list, and a sync never does | 2026-12-19 | Active |
 
 ### CI and process
 
@@ -243,7 +244,7 @@ describes.
 | [138](decisions/0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md) | Run the unit suites on macOS in CI too, and turn Next telemetry off in every launcher build | 2026-11-29 | Amended by [#146](decisions/0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md) |
 | [139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md) | Name the copyright holder and offer a commercial licence beside AGPL-3.0-only | 2026-11-29 | Active |
 | [146](decisions/0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md) | CI also runs the unit suites on Node 22 and builds and boots the MCP servers on macOS | 2026-11-29 | Active |
-| [159](decisions/0159-group-codeql-s-bumps-and-commit-the-dependabot-triage-config.md) | Group CodeQL's bumps and commit the Dependabot triage config | 2026-12-21 | Active |
+| [160](decisions/0160-group-codeql-s-bumps-and-commit-the-dependabot-triage-config.md) | Group CodeQL's bumps and commit the Dependabot triage config | 2026-12-21 | Active |
 
 ### Documentation
 

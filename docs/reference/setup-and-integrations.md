@@ -200,7 +200,7 @@ request feeds the bot score, DECISIONS #97). With the flag it runs one visit: `n
 `parseCardListBalances`, all raced against `cardBalancesTimeout ?? 60000` ms (the scraper's
 `timeout` does not apply). Any failure gives an empty `Map`, so the check reads `noBalance`, and
 the result carries `cardBalancesOutcome` (`loaded`, `refused`, `timeout`, `noMarkers`, `error`),
-which the worker logs as a code (DECISIONS #161). `patches.test.ts` runs the real `fetchData` on a
+which the worker logs as a code (DECISIONS #162). `patches.test.ts` runs the real `fetchData` on a
 fake page for both cases.
 
 **The library's own block message.** The in-page fetch (since 6.13.0) throws

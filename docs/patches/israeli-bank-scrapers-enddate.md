@@ -405,7 +405,7 @@ network, no bank, no browser launch):
   2.5–3 s `randomDelay` is stubbed through its module object). Without `endDate` it fetches four
   months, with one it fetches two (hunk 2), and without `fetchCardBalances` it never opens the
   card-list balance page, so accounts carry no `balance`. With the flag it opens it through
-  `navigateTo` once, bounded, and reports `cardBalancesOutcome` (hunk 7, DECISIONS #97, #161).
+  `navigateTo` once, bounded, and reports `cardBalancesOutcome` (hunk 7, DECISIONS #97, #162).
 - **OneZero, Visa Cal, Cloudflare** — the mTLS `fetchPost`, the certificate file loader, the
   `idToken` login, the Cal wrong-password route and the `navigateTo` challenge wait each have
   behavioral cases in a child `node -e` process. The loader's cases use throwaway self-signed
@@ -501,7 +501,7 @@ The patch file (`patches/israeli-bank-scrapers+6.13.3.patch`) has seven hunks:
    certificate or key: it loads them from the user's local PEM file (DECISIONS #119).
 5. `lib/scrapers/visa-cal.js`: read a wrong-password error off the login frame's error route.
 6. `lib/scrapers/base-scraper-with-browser.js`: wait out a Cloudflare challenge in `navigateTo`.
-7. `lib/scrapers/base-isracard-amex.js`: open the card list only for a check, through `navigateTo`, bounded at 60 s (DECISIONS #97, #161).
+7. `lib/scrapers/base-isracard-amex.js`: open the card list only for a check, through `navigateTo`, bounded at 60 s (DECISIONS #97, #162).
 
 The regenerated 6.13.3 patch has no file-mode changes; its diff body is the 6.13.0 patch's, line for line.
 

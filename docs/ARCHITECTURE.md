@@ -759,7 +759,7 @@ is ignored by git.
 |---|---|---|---|---|
 | `data/sessions/` | One file per account per sync: the rows to review, the suggestions, and a copy of the categories and payees at sync time | The worker creates; the server updates, and removes old finished ones | Server, worker | Sync again. Edits not yet imported are gone |
 | `data/sync-decisions.json` | The ledger: reconciliations and ignores | Server | Server, worker | Reconciled rows are offered once more. **Ignored rows all come back**. Restore from `data/backups/` |
-| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window and the row differences) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
+| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window, the row differences and the bank rows it compared, which the server matches again and never returns) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
 | `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
 | `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
@@ -965,7 +965,7 @@ detection of a wrong Visa Cal password, a wait for a Cloudflare challenge page, 
 to the Isracard/Amex card-list page for a balance check only (a sync never opens it). A second
 patch, for a loading crash in a browser helper, was retired with 6.13.0. The move to 6.13.3 kept
 the patch as it was, since upstream changed none of the files it touches. [61][d61] [46][d46]
-[97][d97] [159][d159] [161][d161]
+[97][d97] [159][d159] [162][d162]
 
 The patch carries no key material. OneZero's client certificate and key are read at run time
 from a local, gitignored file the user supplies, `config/onezero-client.pem`, and every process
@@ -1068,7 +1068,7 @@ account.
 [d92]: decisions/0092-config-examples-are-templates-only-the-live-files-are-read.md
 [d94]: decisions/0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md
 [d97]: decisions/0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md
-[d161]: decisions/0161-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md
+[d162]: decisions/0162-a-balance-check-reads-the-isracard-and-amex-card-list-and-a-sync-never-does.md
 [d99]: decisions/0099-accounts-on-one-bank-login-share-its-sign-in.md
 [d100]: decisions/0100-accept-onezero-s-one-phone-sign-in-per-account-and-say-so.md
 [d101]: decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md

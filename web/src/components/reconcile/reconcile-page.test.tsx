@@ -249,6 +249,8 @@ describe('Reconcile actions', () => {
       checkedAt: '2026-05-31T12:00:00.000Z',
     }),
   };
+  const STILL_LISTED =
+    'A row changed here is still listed: the lists could not be matched with YNAB again. Check the balance again to refresh them.';
   const withRows = (over: Partial<ReturnType<typeof reconcileCheck>> = {}) =>
     view({ ...MATCH, check: { ...MATCH.check, ...over } });
   const yrow = (ynabId: string, payee: string, amountMilli = -2_000) => ({
@@ -405,7 +407,7 @@ describe('Reconcile actions', () => {
     ]);
     render(<ReconcilePage />);
     const [first] = await screen.findAllByRole('button', { name: 'Mark uncleared' });
-    expect(screen.queryByText(/Rows changed here stay listed/)).toBeNull();
+    expect(screen.queryByText(STILL_LISTED)).toBeNull();
     fireEvent.click(first as HTMLElement);
     expect(await screen.findByText('Marked uncleared')).toBeInTheDocument();
     const [url, init] = itemAt(posts(fn), 0);
@@ -420,16 +422,32 @@ describe('Reconcile actions', () => {
     );
     expect(screen.getAllByRole('button', { name: 'Mark uncleared' })).toHaveLength(1);
     expect(screen.getByText('Marked uncleared')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'Rows changed here stay listed until the next check. Check the balance again to refresh the lists.'
-      )
-    ).toBeInTheDocument();
+    expect(screen.getByText(STILL_LISTED)).toBeInTheDocument();
     // The dialog's count no longer counts the changed row.
     fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
     expect(
       screen.getByText('The balance matches, but 1 row above differs from the bank.')
     ).toBeInTheDocument();
+  });
+
+  it('drops a changed row the refetch no longer lists, with no still-listed note', async () => {
+    let posted = false;
+    const fn = stubRoutes(() => [
+      withRows({
+        clearedInYnabNotAtSource: posted ? [] : [yrow('t1', 'Shop Sam')],
+        pendingAtSource: [yrow('t2', 'Kiosk 7102')],
+      }),
+    ]);
+    render(<ReconcilePage />);
+    const [first] = await screen.findAllByRole('button', { name: 'Mark uncleared' });
+    posted = true;
+    fireEvent.click(first as HTMLElement);
+    await waitFor(() =>
+      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+    );
+    await waitFor(() => expect(screen.queryByText('Shop Sam')).toBeNull());
+    expect(screen.queryByText('Marked uncleared')).toBeNull();
+    expect(screen.queryByText(/still listed|stay listed/)).toBeNull();
   });
 
   it('Mark cleared POSTs cleared and the row reads Marked cleared', async () => {

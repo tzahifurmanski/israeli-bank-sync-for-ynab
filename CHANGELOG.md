@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Balance check: rows you import after a check no longer stay listed as "At the bank, not in
+  YNAB". The account page and "Reconcile all matching" now match the check's bank rows against
+  YNAB as it is now, so the lists follow an import or a row you mark cleared or uncleared,
+  without another bank sign-in.
+
 ### Added
 
 - YNAB's notice, once. YNAB's terms ask every program that uses its API to show that it is not

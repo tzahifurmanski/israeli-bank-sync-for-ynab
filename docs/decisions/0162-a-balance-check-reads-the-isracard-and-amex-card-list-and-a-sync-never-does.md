@@ -1,4 +1,4 @@
-# 161. A balance check reads the Isracard and Amex card list, and a sync never does
+# 162. A balance check reads the Isracard and Amex card list, and a sync never does
 
 - **Status:** Active
 - **Date:** 2026-12-19

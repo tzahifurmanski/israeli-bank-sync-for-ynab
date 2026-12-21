@@ -95,7 +95,7 @@ playwright-report/
 # committed (the MCP servers' example is `.mcp.json.example`); the review workflow also
 # carries an explicit `--disallowedTools` so a deny rule wins over any allow scope regardless.
 #
-# One exception (DECISIONS #159): the /dependabot-triage skill's config, which the skill reads
+# One exception (DECISIONS #160): the /dependabot-triage skill's config, which the skill reads
 # from origin/main. It is data for that skill (gates, holds), not a Claude Code settings file,
 # and no workflow loads it. Everything else under .claude/ stays ignored, at any depth.
 

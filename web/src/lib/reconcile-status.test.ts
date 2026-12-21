@@ -3,9 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { itemAt, reconcileCheck } from '@sync/test-support';
+import { itemAt, providerTx, reconcileCheck, ynabTx } from '@sync/test-support';
 import { CHECKS_DIR, RECONCILED_DIR, writeReconcileRecord } from '@sync/reconcile-check-io';
-import type { ReconcileRecord } from '@sync/reconcile-check';
+import type { ReconcileCheck, ReconcileRecord } from '@sync/reconcile-check';
+import { addDaysYmd } from '@sync/calendar';
+import { HISTORY_LOOKBACK_DAYS } from '@sync/match-criteria';
+import { EMPTY_DECISION_LOOKUP } from '@sync/sync-decisions';
+import type { YnabTransaction } from '@sync/types';
 import type { SyncAccountMapping } from './accounts-config';
 
 const mocks = vi.hoisted(() => ({ root: { dir: '' } }));
@@ -87,5 +91,90 @@ describe('buildReconcileView with a reconcile record', () => {
     writeCheck('2026-12-19T11:00:00.000Z');
 
     expect(itemAt(await view(), 0)).toMatchObject({ state: 'matches', reconciledAt: null });
+  });
+});
+
+describe('buildReconcileView matches the check rows again against YNAB now', () => {
+  const bank = providerTx({ date: '2026-12-10', amount: -15.5, description: 'Bakery' });
+  const imported = ynabTx({ id: 'y-new', date: '2026-12-10', amount: -15500, cleared: 'cleared' });
+  const listed = (checkedAt = '2026-12-19T11:30:00.000Z') =>
+    reconcileCheck({
+      ynabAccountId: 'acct-1',
+      provider: 'hapoalim',
+      checkedAt,
+      window: { start: '2026-12-01', end: '2026-12-19' },
+      ynabClearedAtCheck: -5_000,
+      atSourceNotInYnab: [{ date: '2026-12-10', amountMilli: -15500, payee: 'Bakery' }],
+      source: { rows: [bank], directives: [{ kind: 'regular' }] },
+    });
+
+  const rematchView = (
+    check: ReconcileCheck,
+    rows: () => Promise<YnabTransaction[]>,
+    cleared = -5_000
+  ) => {
+    const getAccountRows = vi.fn((_id: string, _since: string) => rows());
+    const loadDecisions = vi.fn(() => Promise.resolve(EMPTY_DECISION_LOOKUP));
+    const views = buildReconcileView({
+      loadAccounts: () => Promise.resolve({ ok: true, mappings: [mapping] }),
+      getYnabAccounts: () => Promise.resolve([{ id: 'acct-1', cleared_balance: cleared }]),
+      readCheck: () => Promise.resolve(check),
+      readRecord: () => Promise.resolve(null),
+      getAccountRows,
+      loadDecisions,
+      now: () => NOW,
+    });
+    return { views, getAccountRows, loadDecisions };
+  };
+
+  it('drops a listed bank row that YNAB has gained since the check', async () => {
+    const { views, getAccountRows } = rematchView(listed(), () => Promise.resolve([imported]));
+
+    const check = itemAt(await views, 0).check;
+
+    expect(check?.atSourceNotInYnab).toEqual([]);
+    expect(getAccountRows).toHaveBeenCalledWith(
+      'acct-1',
+      addDaysYmd('2026-12-01', -HISTORY_LOOKBACK_DAYS)
+    );
+  });
+
+  it('never sends the stored bank rows to the page', async () => {
+    const { views } = rematchView(listed(), () => Promise.resolve([imported]));
+
+    expect(itemAt(await views, 0).check).not.toHaveProperty('source');
+  });
+
+  it('reads no YNAB rows for a stale check, one with empty lists and an unmoved balance, or one stored without rows', async () => {
+    const stale = rematchView(listed('2026-12-19T09:00:00.000Z'), () => Promise.resolve([]));
+    await stale.views;
+    const empty = rematchView({ ...listed(), atSourceNotInYnab: [] }, () => Promise.resolve([]));
+    await empty.views;
+    const { source: _drop, ...older } = listed();
+    const noRows = rematchView(older, () => Promise.resolve([]));
+    expect(itemAt(await noRows.views, 0).check?.atSourceNotInYnab).toHaveLength(1);
+
+    expect(stale.getAccountRows).not.toHaveBeenCalled();
+    expect(empty.getAccountRows).not.toHaveBeenCalled();
+    expect(noRows.getAccountRows).not.toHaveBeenCalled();
+  });
+
+  it('matches again when the lists are empty but the cleared balance moved', async () => {
+    const extra = ynabTx({ id: 'y-extra', date: '2026-12-12', amount: -1000, cleared: 'cleared' });
+    const { views } = rematchView(
+      { ...listed(), atSourceNotInYnab: [], source: { rows: [], directives: [] } },
+      () => Promise.resolve([extra]),
+      -6_000
+    );
+
+    expect(itemAt(await views, 0).check?.clearedInYnabNotAtSource.map((r) => r.ynabId)).toEqual([
+      'y-extra',
+    ]);
+  });
+
+  it('keeps the stored lists when YNAB cannot be read', async () => {
+    const { views } = rematchView(listed(), () => Promise.reject(new Error('timeout')));
+
+    expect(itemAt(await views, 0).check?.atSourceNotInYnab).toHaveLength(1);
   });
 });

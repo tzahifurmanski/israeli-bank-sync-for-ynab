@@ -18,6 +18,12 @@
  * token it would reach the REAL YNAB API (tests never do), so it is fulfilled with an empty
  * list, which the screens show as no chips. Every non-demo spec that loads the app arms this
  * guard (the demo's stand-in YNAB serves its own accounts, so `demo.spec.ts` does not).
+ *
+ * The reconcile writes are guarded too. `POST /api/reconcile/<account>` marks rows `reconciled`
+ * in YNAB and `POST /api/reconcile/<account>/cleared` changes a row's cleared status, so every
+ * POST under `/api/reconcile/` is fulfilled with 503 (DECISIONS #157). Playwright runs the
+ * route registered LAST first, so this stub goes before the check stub, which keeps its own
+ * message for its path.
  */
 import type { Page } from '@playwright/test';
 
@@ -31,6 +37,16 @@ export async function blockRealSync(page: Page): Promise<void> {
       }),
     })
   );
+  await page.route('**/api/reconcile/**', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    return route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: 'e2e guard: reconcile write blocked (web/e2e/block-real-sync.ts)',
+      }),
+    });
+  });
   await page.route(/\/api\/reconcile\/check(\?|$)/, (route) =>
     route.fulfill({
       status: 503,

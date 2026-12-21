@@ -70,6 +70,7 @@ describes.
 | [140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) | The launcher says when the running app or install lags the checkout | 2026-11-29 | Active |
 | [141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) | Packages, MCP servers and schema ids carry the product name | 2026-11-29 | Active |
 | [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Active |
+| [158](decisions/0158-show-ynab-s-third-party-notice-once-before-any-ynab-call.md) | Show YNAB's third-party notice once, before any YNAB call | 2026-12-19 | Active |
 
 ### Sync and matching
 
@@ -185,7 +186,8 @@ describes.
 | [122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md) | Config errors name the file, the place and the fix | 2026-11-27 | Amended by [#147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) |
 | [124](decisions/0124-read-israel-s-today-for-both-the-fetch-end-and-the-lookback-start.md) | Read Israel's today for both the fetch end and the lookback start | 2026-11-27 | Active |
 | [132](decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md) | The sync worker ends itself once its output has flushed | 2026-11-28 | Active |
-| [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Active |
+| [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Amended by [#157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) |
+| [157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) | A person reconciles a matching account, and the app never un-reconciles | 2026-12-19 | Active |
 
 ### Providers and patches
 

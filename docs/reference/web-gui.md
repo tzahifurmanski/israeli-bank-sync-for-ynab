@@ -79,6 +79,14 @@ Dashboard**.
 - Close-the-loop: the dashboard re-fetches `/api/dashboard` on mount (server truth). It never
   mutates account state on the client.
 
+Before any page, two gates in the root layout. `CredentialsGate` holds the app until the
+credentials note is loaded. Inside it, `YnabAcknowledgementGate` shows YNAB's third-party
+notice (the text YNAB's terms ask every program using its API to show once and have
+acknowledged) until the person clicks "I understand", once per notice: `GET`/`POST
+/api/acknowledgement`, recorded in `data/ynab-acknowledgement.json`. The server holds the same
+rule without the screen: `getYnabToken()` and `startSyncJob()` answer 428 before it. Demo mode
+renders neither the notice nor the check (DECISIONS #158).
+
 ## Error screens
 
 Three screens render `components/error-screen.tsx`:
@@ -338,10 +346,14 @@ fold back into their rows while the others keep their last result. `blocked`, `c
 `kind: 'check'` through `POST /api/reconcile/check`. `/sync?kind=check` follows it with the same
 runner and screen as a sync: the job answers on `GET /api/sync/status`, a 409 carries the running
 job's `kind` and the screen attaches as that kind, and it has no "Review N" step. A chip links to
-`/reconcile/[accountId]`, a read-only page: the state, the difference and both balances through
+`/reconcile/[accountId]`: the state, the difference and both balances through
 `money-format.ts`, and the row differences (at the source and not in YNAB, cleared in YNAB and not
 at the source, pending at the source, completed at the source and uncleared in YNAB, and a count
-of transfers not checked). A broken accounts file is a 409 whose message the dashboard shows.
+of transfers not checked). A matching account has Reconcile (a confirm dialog, then
+`POST /api/reconcile/[accountId]`), and a listed row with a YNAB id has Mark uncleared or Mark cleared
+(`…/cleared`); the rows changed during a visit are kept in component state, since the stored check
+is never rewritten. The dashboard's "Reconcile all matching" posts each matching account with no
+differing row, in turn (DECISIONS #157). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce

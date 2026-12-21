@@ -33,7 +33,9 @@ info:
 
     **A person approves every row.** Approving rows (the row and bulk PATCH routes) and
     importing them (`POST /api/sessions/{id}/import`) are meant for the review screen, where a
-    person looks at every row before it is approved. Import writes to the real YNAB budget. A
+    person looks at every row before it is approved. Import writes to the real YNAB budget. So
+    do the two reconcile routes (`POST /api/reconcile/{accountId}` and its `/cleared`), which a
+    person starts from an account's page and which change only a row's cleared status. A
     client that calls these routes itself takes on that responsibility.
 
     **Conventions.** Bodies are JSON, and a body is parsed field by field, never cast. API
@@ -57,6 +59,10 @@ security: []
 tags:
   - name: Credentials
     description: The one 1Password note the server reads at boot. Status only, never a value.
+  - name: Notice
+    description: >-
+      YNAB's third-party notice, which YNAB's terms ask a program using its API to show once and
+      have acknowledged before it works. Not shown in demo mode.
   - name: Dashboard
     description: The accounts, their sync plan and the state of the config files.
   - name: Sessions
@@ -68,7 +74,10 @@ tags:
   - name: Sync
     description: Starting, following and stopping a bank sync job.
   - name: Reconcile
-    description: Checking each account's provider balance against YNAB's cleared balance. Read only.
+    description: >-
+      Checking each account's provider balance against YNAB's cleared balance (read only), then,
+      on a person's click, marking the matching account's cleared rows reconciled or changing a
+      listed row's cleared status. The app never un-reconciles a row.
   - name: OneZero
     description: Refreshing the OneZero sign-in token with a code read out by phone.
   - name: YNAB
@@ -139,6 +148,76 @@ paths:
                 $ref: '#/components/schemas/PersistResult'
         '403':
           $ref: '#/components/responses/Forbidden'
+
+  /api/acknowledgement:
+    get:
+      operationId: getYnabAcknowledgement
+      tags: [Notice]
+      summary: Whether YNAB's notice is acknowledged
+      description: >-
+        Whether the person has acknowledged YNAB's third-party notice for the text the server
+        holds now, and that text's SHA-256, which the screen sends back to acknowledge it. Always
+        acknowledged in demo mode. Changes nothing.
+      responses:
+        '200':
+          description: The acknowledgement state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/YnabAcknowledgementStatus'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read the acknowledgement`.'
+    post:
+      operationId: acknowledgeYnabNotice
+      tags: [Notice]
+      summary: Acknowledge YNAB's notice
+      description: >-
+        Records, in `data/ynab-acknowledgement.json`, that the person acknowledged the notice
+        whose hash the body carries. Until then, every route that reaches YNAB answers 428.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [textSha256]
+              properties:
+                textSha256:
+                  type: string
+                  description: The `textSha256` from `GET /api/acknowledgement`.
+      responses:
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [acknowledged]
+                properties:
+                  acknowledged:
+                    type: boolean
+                    const: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, a body that is not an object, or no string `textSha256`
+            (`textSha256 (string) is required`).
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            `The notice has changed; read it again`: the hash is not the notice the server holds
+            now. Nothing is recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to record the acknowledgement`.'
 
   /api/dashboard:
     get:
@@ -461,6 +540,8 @@ paths:
           $ref: '#/components/responses/InvalidSessionId'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '404':
           $ref: '#/components/responses/SessionNotFound'
         '409':
@@ -563,8 +644,10 @@ paths:
       description: |
         For every account in `config/accounts.json` that YNAB still lists, the state of its
         stored balance check against YNAB's cleared balance read now: `notChecked`, `stale` (the
-        check is more than an hour old), `noBalance` (the provider gave no balance), `matches` or
-        `mismatch`, with the difference in milliunits and the full stored check for the account's
+        check is more than an hour old), `noBalance` (the provider gave no balance), `matches`,
+        `mismatch` or `reconciled` (the app reconciled the account after its latest check and
+        YNAB's cleared balance has not moved since), with the difference in milliunits, the time
+        of the app's own reconcile (`reconciledAt`) and the full stored check for the account's
         page. Changes nothing: it starts no check and writes no file. One YNAB read per call.
       responses:
         '200':
@@ -575,6 +658,8 @@ paths:
                 $ref: '#/components/schemas/ReconcileView'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '409':
           $ref: '#/components/responses/Conflict'
           description: The accounts file cannot be used; the message names the file and the fix.
@@ -622,6 +707,8 @@ paths:
             (`accountIds (non-empty string[]) is required`).
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '409':
           description: >-
             `A sync is already running` (`A balance check is already running` when the running
@@ -633,6 +720,152 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
           description: '`Failed to start balance check`.'
+
+  /api/reconcile/{accountId}:
+    parameters:
+      - $ref: '#/components/parameters/YnabAccountId'
+    post:
+      operationId: reconcileAccount
+      tags: [Reconcile]
+      summary: Mark an account's cleared rows reconciled
+      description: |
+        Marks every non-deleted `cleared` YNAB row of the account `reconciled`, when its stored
+        balance check is fresh and four numbers are equal now, with no tolerance: the check's
+        provider balance, `expectedClearedBalance` (the balance the page showed), YNAB's cleared
+        balance for the account and the sum of its `cleared` and `reconciled` rows (a split
+        parent counts its own amount once). The request sends YNAB only `{ id, cleared:
+        reconciled }`, in chunks of 200 rows, and checks each answer: every sent row must come
+        back `reconciled`. A row YNAB did not change, or an answer that never arrived, is read
+        back from YNAB before anything is reported. The record of a reconcile is written only
+        when every row is confirmed. The app never changes a `reconciled` row and has no
+        un-reconcile.
+
+        A refusal is a 409 `{ error, reason }`, checked in this order, and nothing is sent to YNAB
+        for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
+        account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
+        is not the stored check's), `stale` (the check is over an hour old), `noBalance`,
+        `expectedMismatch`, then `balanceMismatch` or `sumMismatch` (YNAB changed since the
+        check). A second click, or a second tab, waits for the first (one lock per account), finds
+        no `cleared` rows and answers 200 with `reconciled: 0`; the record is written again.
+
+        Nothing here is reached by the review MCP server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconcileCommit'
+      responses:
+        '200':
+          description: >-
+            Every `cleared` row is `reconciled` now (`reconciled` may be 0). The account's record
+            was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileCommitResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, a body that is not an object, an `expectedClearedBalance` that is not
+            an integer, or a `checkedAt` that is not text.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
+        '404':
+          description: '`Unknown account`: the id is not one in `config/accounts.json`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: A refusal, with its `reason`. The message is fixed text.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileRefusal'
+        '502':
+          description: >-
+            YNAB refused the change (`YNAB refused the change. …`) or did not confirm every row
+            (`YNAB did not confirm every row. …`): `reconciled` rows so far and the `remaining`
+            ones are in the body, and no record is written. Rows already reconciled stay so, the
+            balance still matches, and running it again finishes the rest. When YNAB cannot even be
+            read back (`YNAB did not answer. …`) there are no counts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcilePartial'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to reconcile the account`.'
+
+  /api/reconcile/{accountId}/cleared:
+    parameters:
+      - $ref: '#/components/parameters/YnabAccountId'
+    post:
+      operationId: changeClearedStatus
+      tags: [Reconcile]
+      summary: Mark listed rows uncleared or cleared
+      description: |
+        So an account's balance can match: marks rows of the stored check `uncleared` (rows the
+        check found cleared in YNAB but not at the source, or pending at the source) or `cleared`
+        (rows done at the source but uncleared in YNAB). At most 200 ids. The request sends YNAB
+        one PATCH of `{ id, cleared }` and checks the answer as the reconcile does. Every id must
+        be in the stored check's list for that change and still be in the expected state in YNAB
+        now; a row that is `reconciled`, deleted or not listed refuses the whole request, and
+        nothing is sent. A `reconciled` row is never changed.
+
+        The 409 refusals are the reconcile's first ones, in the same order and with the same
+        reasons: `jobRunning`, `noCheck`, `checkChanged`, `stale` (a waiting session and a missing
+        provider balance do not refuse this route), then one of `notInCheck`, `notInExpectedState`,
+        `empty` or `tooMany`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClearedChange'
+      responses:
+        '200':
+          description: Every id is in the new state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClearedChangeResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, a body that is not an object, `transactionIds` that is not a list of
+            text, a `cleared` that is not `uncleared` or `cleared`, or a `checkedAt` that is not
+            text.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
+        '404':
+          description: '`Unknown account`: the id is not one in `config/accounts.json`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: A refusal, with its `reason`. The message is fixed text.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcileRefusal'
+        '502':
+          description: >-
+            YNAB refused the change or did not confirm every row: `changed` rows so far and the
+            `remaining` ones are in the body. When YNAB cannot be read back there are no counts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconcilePartial'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to change the rows`.'
 
   /api/sync:
     post:
@@ -675,6 +908,8 @@ paths:
             (`accountIds (non-empty string[]) is required`), or `months` outside 1 to 12.
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '409':
           description: >-
             `A sync is already running` (`A balance check is already running` when the running
@@ -881,6 +1116,8 @@ paths:
                   $ref: '#/components/schemas/YnabAccount'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '428':
+          $ref: '#/components/responses/AcknowledgementRequired'
         '500':
           $ref: '#/components/responses/ServerError'
           description: '`Failed to fetch accounts`, also when the credentials are not loaded.'
@@ -908,6 +1145,16 @@ components:
       schema:
         type: string
       example: new-1
+    YnabAccountId:
+      name: accountId
+      in: path
+      required: true
+      description: >-
+        A YNAB account id from `config/accounts.json`. An id that is not safe as a file name (letters,
+        digits, `_` and `-` only), or not configured, is a 404 `Unknown account`.
+      schema:
+        type: string
+        pattern: '^[\w-]+$'
     JobId:
       name: job
       in: query
@@ -986,6 +1233,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorBody'
+    AcknowledgementRequired:
+      description: >-
+        `Acknowledge the notice about YNAB's terms first`: YNAB's third-party notice has not
+        been acknowledged (`POST /api/acknowledgement`), so nothing reaches YNAB. Never in demo
+        mode.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
     CredentialsNotLoaded:
       description: '`Credentials are not loaded — unlock 1Password from the gate and retry`.'
       content:
@@ -994,6 +1250,16 @@ components:
             $ref: '#/components/schemas/OtpErrorBody'
 
   schemas:
+    YnabAcknowledgementStatus:
+      type: object
+      required: [acknowledged, textSha256]
+      properties:
+        acknowledged:
+          type: boolean
+          description: Whether the notice the server holds now has been acknowledged.
+        textSha256:
+          type: string
+          description: SHA-256 (hex) of the notice the server holds now.
     ErrorBody:
       type: object
       description: >-
@@ -1056,7 +1322,8 @@ components:
           format: uuid
           description: The running job. Follow it with `GET /api/sync/status`.
         kind:
-          $ref: '#/components/schemas/JobKind'
+          allOf:
+            - $ref: '#/components/schemas/JobKind'
           description: What the running job is, so the caller follows it as that.
 
     ImportNotSavedError:
@@ -2095,8 +2362,10 @@ components:
       description: >-
         `notChecked`: no stored check. `stale`: the check is more than an hour old. `noBalance`:
         the provider gave no balance. `matches` or `mismatch`: YNAB's cleared balance now against
-        the provider's.
-      enum: [notChecked, stale, noBalance, matches, mismatch]
+        the provider's. `reconciled`: the app's own reconcile record is newer than the latest check
+        and YNAB's cleared balance still equals the one it reconciled (it wins over `stale` and a
+        missing check).
+      enum: [notChecked, stale, noBalance, matches, mismatch, reconciled]
 
     ReconcileCheckRow:
       type: object
@@ -2195,6 +2464,7 @@ components:
         - differenceMilli
         - liveClearedMilli
         - lastReconciledAt
+        - reconciledAt
         - check
       properties:
         ynabAccountId:
@@ -2207,13 +2477,21 @@ components:
           $ref: '#/components/schemas/ReconcileState'
         differenceMilli:
           type: [integer, 'null']
-          description: YNAB's cleared balance now minus the provider's; null unless `matches` or `mismatch`.
+          description: >-
+            YNAB's cleared balance now minus the provider's; 0 for `reconciled`, and null unless
+            `matches`, `mismatch` or `reconciled`.
         liveClearedMilli:
           type: integer
           description: YNAB's cleared balance now, in milliunits.
         lastReconciledAt:
           type: [string, 'null']
           description: YNAB's `last_reconciled_at` for the account.
+        reconciledAt:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            When the app's own reconcile last ran for the account (its record's time), or null when
+            it never did.
         check:
           oneOf:
             - $ref: '#/components/schemas/ReconcileCheck'
@@ -2227,6 +2505,106 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ReconcileAccountView'
+
+    ReconcileCommit:
+      type: object
+      required: [expectedClearedBalance, checkedAt]
+      properties:
+        expectedClearedBalance:
+          type: integer
+          description: >-
+            The provider's balance as the page showed it, in milliunits. It must equal the stored
+            check's `providerBalanceMilli` (`expectedMismatch` otherwise).
+        checkedAt:
+          type: string
+          description: The `checkedAt` of the check the page showed (`checkChanged` otherwise).
+
+    ReconcileCommitResult:
+      type: object
+      required: [reconciled, reconciledAt, clearedBalance]
+      properties:
+        reconciled:
+          type: integer
+          minimum: 0
+          description: How many rows were marked reconciled. 0 when none was `cleared`.
+        reconciledAt:
+          type: string
+          format: date-time
+        clearedBalance:
+          type: integer
+          description: The cleared balance that was reconciled, in milliunits.
+
+    ClearedChange:
+      type: object
+      required: [transactionIds, cleared, checkedAt]
+      properties:
+        transactionIds:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+          description: >-
+            YNAB transaction ids from the stored check's lists. More than 200 ids, or none, is a
+            409 (`tooMany`, `empty`).
+        cleared:
+          type: string
+          enum: [uncleared, cleared]
+          description: >-
+            `uncleared` for a listed row cleared in YNAB but not at the source (or pending there);
+            `cleared` for a listed row done at the source but uncleared in YNAB. Never `reconciled`.
+        checkedAt:
+          type: string
+          description: The `checkedAt` of the check the page showed.
+
+    ClearedChangeResult:
+      type: object
+      required: [changed]
+      properties:
+        changed:
+          type: integer
+          minimum: 1
+
+    ReconcileRefusal:
+      type: object
+      required: [error, reason]
+      description: A 409 from a reconcile route. Nothing was sent to YNAB.
+      properties:
+        error:
+          type: string
+          description: Fixed text for the reason.
+        reason:
+          type: string
+          enum:
+            - jobRunning
+            - waitingSession
+            - noCheck
+            - checkChanged
+            - stale
+            - noBalance
+            - expectedMismatch
+            - balanceMismatch
+            - sumMismatch
+            - notInCheck
+            - notInExpectedState
+            - empty
+            - tooMany
+
+    ReconcilePartial:
+      type: object
+      required: [error]
+      description: A 502 from a reconcile route. The counts are absent when YNAB could not be read back.
+      properties:
+        error:
+          type: string
+        reconciled:
+          type: integer
+          description: Rows now `reconciled` (the reconcile route).
+        changed:
+          type: integer
+          description: Rows now in the requested state (the cleared route).
+        remaining:
+          type: integer
+          description: Rows still to change.
 
     SyncStartResult:
       type: object

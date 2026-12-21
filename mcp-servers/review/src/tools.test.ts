@@ -161,6 +161,7 @@ describe('review_reconcile_status', () => {
           providerBalanceMilli: -250_000,
           liveClearedMilli: -250_000,
           checkedAt: '2026-06-01T09:30:00.000Z',
+          reconciledAt: null,
         },
         {
           ynabAccountName: 'Amex - 7105 (S)',
@@ -170,6 +171,7 @@ describe('review_reconcile_status', () => {
           providerBalanceMilli: -76_500,
           liveClearedMilli: -100_000,
           checkedAt: '2026-06-01T09:31:00.000Z',
+          reconciledAt: null,
         },
         {
           ynabAccountName: 'Checking (OZ)',
@@ -179,10 +181,50 @@ describe('review_reconcile_status', () => {
           providerBalanceMilli: null,
           liveClearedMilli: -250_000,
           checkedAt: null,
+          reconciledAt: null,
         },
       ],
     });
     expect(textOf(result)).not.toContain('EXMPL ROW');
+  });
+
+  it('passes a reconciled account through with its reconciledAt, and no row lists', async () => {
+    const { client } = stubClient({
+      reconcile: [
+        reconcileAccount({
+          state: 'reconciled',
+          differenceMilli: 0,
+          reconciledAt: '2026-12-19T12:05:00.000Z',
+          check: {
+            checkedAt: '2026-12-19T12:00:00.000Z',
+            providerBalanceMilli: -250_000,
+            clearedInYnabNotAtSource: [{ description: 'EXMPL ROW', amount: -23_500 }],
+          },
+        }),
+      ],
+    });
+    const result = await handleToolCall(client, 'review_reconcile_status', {});
+    expect(jsonOf(result)).toEqual({
+      app: 'http://127.0.0.1:3141',
+      accounts: [
+        {
+          ynabAccountName: 'Max - 7101 (A)',
+          provider: 'max',
+          state: 'reconciled',
+          differenceMilli: 0,
+          providerBalanceMilli: -250_000,
+          liveClearedMilli: -250_000,
+          checkedAt: '2026-12-19T12:00:00.000Z',
+          reconciledAt: '2026-12-19T12:05:00.000Z',
+        },
+      ],
+    });
+    expect(textOf(result)).not.toContain('EXMPL ROW');
+  });
+
+  it('names reconciled among the states in the tool description', () => {
+    const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
+    expect(tool?.description).toContain('reconciled');
   });
 
   it('answers an isError with the app’s own text when it refuses', async () => {

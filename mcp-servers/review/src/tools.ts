@@ -170,7 +170,7 @@ export const TOOLS: Tool[] = [
       readOnlyHint: true,
       openWorldHint: false,
     },
-    description: `Read, per account, whether the provider's balance matched YNAB's cleared balance at the last balance check in the running ${PRODUCT_NAME} app: the state (matches, mismatch, noBalance, stale or notChecked), the difference, the provider's balance, YNAB's cleared balance now and when the check ran, all in milliunits (1000 = one shekel). It returns no transaction rows. Reads only: a person starts a check in the app, and this tool cannot start one or change anything.`,
+    description: `Read, per account, whether the provider's balance matched YNAB's cleared balance at the last balance check in the running ${PRODUCT_NAME} app: the state (matches, mismatch, noBalance, stale, notChecked or reconciled), the difference, the provider's balance, YNAB's cleared balance now, when the check ran and, for a reconciled account, when a person reconciled it, all in milliunits (1000 = one shekel). It returns no transaction rows. Reads only: a person starts a check and a reconcile in the app, and this tool cannot start either or change anything.`,
     inputSchema: { type: 'object', properties: {}, required: [] },
   },
 ];

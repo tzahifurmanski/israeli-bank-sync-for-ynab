@@ -1,0 +1,142 @@
+'use client';
+
+import { useState } from 'react';
+import { Scale } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import { RECONCILE_LOCK_SENTENCE, countOf } from '@/components/reconcile/reconcile-account';
+import { differingRows, postReconcile } from '@/lib/reconcile-client';
+import { formatAmount } from '@sync/money-format';
+import type { ReconcileCheck } from '@sync/reconcile-check';
+
+/** The chip data plus what "Reconcile all matching" reads of an account's view. */
+export interface ReconcileAllView extends ReconcileChipData {
+  ynabAccountName?: string;
+  check?: ReconcileCheck | null;
+}
+
+interface Candidate {
+  id: string;
+  name: string;
+  balanceMilli: number;
+  checkedAt: string;
+}
+
+/**
+ * The accounts "Reconcile all matching" would reconcile (state `matches`, no differing row), and
+ * how many matching accounts it leaves out because rows still differ from the bank.
+ */
+export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
+  candidates: Candidate[];
+  leftOut: number;
+} {
+  const candidates: Candidate[] = [];
+  let leftOut = 0;
+  for (const v of views) {
+    const check = v.check ?? null;
+    const balance = check?.providerBalanceMilli ?? null;
+    if (v.state !== 'matches' || check === null || balance === null) continue;
+    if (differingRows(check, new Set()) > 0) {
+      leftOut += 1;
+      continue;
+    }
+    candidates.push({
+      id: v.ynabAccountId,
+      name: v.ynabAccountName ?? v.ynabAccountId,
+      balanceMilli: balance,
+      checkedAt: check.checkedAt,
+    });
+  }
+  return { candidates, leftOut };
+}
+
+/**
+ * "Reconcile all matching (n)" beside "Check balances", with its confirm dialog. On confirm it
+ * posts each account in turn (never in parallel) and lists each failure under the button.
+ */
+export function ReconcileAll({
+  views,
+  onReconciled,
+}: {
+  views: readonly ReconcileAllView[];
+  onReconciled?: (() => void) | undefined;
+}) {
+  const { candidates, leftOut } = reconcileAllPlan(views);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failures, setFailures] = useState<string[]>([]);
+
+  const run = async () => {
+    setBusy(true);
+    setFailures([]);
+    const failed: string[] = [];
+    for (const c of candidates) {
+      const result = await postReconcile(c.id, c.balanceMilli, c.checkedAt);
+      if (!result.ok) failed.push(`${c.name}: ${result.error}`);
+    }
+    setFailures(failed);
+    setBusy(false);
+    onReconciled?.();
+  };
+
+  return (
+    <>
+      {candidates.length > 0 && (
+        <Button size="lg" variant="outline" disabled={busy} onClick={() => setOpen(true)}>
+          <Scale className="size-[18px]" /> Reconcile all matching ({candidates.length})
+        </Button>
+      )}
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reconcile {countOf(candidates.length, 'account')}?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div>
+                <ul className="mb-2 flex flex-col gap-1">
+                  {candidates.map((c) => (
+                    <li key={c.id}>
+                      {c.name}:{' '}
+                      <span dir="ltr" className="font-mono tabular-nums">
+                        {formatAmount(c.balanceMilli).text}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p>{RECONCILE_LOCK_SENTENCE}</p>
+                {leftOut > 0 && (
+                  <p className="mt-2">
+                    {countOf(leftOut, 'matching account')} with rows that differ from the bank{' '}
+                    {leftOut === 1 ? 'is' : 'are'} left out. Reconcile them from their page.
+                  </p>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void run()}>Reconcile</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {failures.length > 0 && (
+        <ul role="alert" className="basis-full text-right text-xs text-[color:var(--warn-ink)]">
+          {failures.map((f) => (
+            <li key={f} className="break-words">
+              {f}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

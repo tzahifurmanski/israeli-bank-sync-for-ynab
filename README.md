@@ -200,7 +200,9 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
    in to a bank or to YNAB. Its 1Password check lists the vault's item titles, never an item's
    content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
 6. **Run:** `npm run app`. It builds the web app when the build is stale, starts it on
-   http://localhost:3141, and opens your browser. 1Password asks once, at start.
+   http://localhost:3141, and opens your browser. 1Password asks once, at start. The first
+   time, the app shows the notice YNAB's terms ask every program using its API to show (it is
+   not officially supported by YNAB) and works once you acknowledge it.
 
 Then: Dashboard → Sync → Review → Import. New transactions arrive in YNAB cleared and
 unapproved, for a last look there.
@@ -245,7 +247,8 @@ hex in UUID shape). Two ways to find it:
   `https://app.ynab.com/<budget id>/accounts/<account id>`, and its last part is the account id.
 - **From this app, once the credentials note is in place:** `npm run setup:credentials` reads
   only each mapping's `provider` and `itemName`, so the ids can be filled in after it. Start
-  `npm run app` and open http://localhost:3141/api/ynab/accounts in the browser it opened: it
+  `npm run app`, acknowledge YNAB's notice if it asks, and open
+  http://localhost:3141/api/ynab/accounts in the browser it opened: it
   lists each open account of the budget (`YNAB_BUDGET_ID`, else your last-used budget) with its
   `id` and `name`. The `transferPayeeId` beside them is not needed here.
 
@@ -265,6 +268,7 @@ Everything the app stores is a file in the checkout you run it from, and git ign
 | `data/logs/` | `ynab-sync.log`, rotated, credentials redacted, readable only by you |
 | `data/sync-timings/` | A timing report per sync |
 | `config/backups/`, `data/backups/` | Daily snapshots of the ledger and the learned renames |
+| `data/ynab-acknowledgement.json` | When you acknowledged YNAB's notice, and for which text; remove it to see the notice again |
 
 Session files are kept until you set `YNAB_SYNC_SESSION_RETENTION_DAYS` (for example `90`); then
 a finished session is removed that many days after it finished, except each account's newest
@@ -473,8 +477,9 @@ every other document, and [docs/STATUS.md](docs/STATUS.md) says what works and w
 
 This is an independent personal project. We are not affiliated, associated, or in any way officially connected with YNAB or any of its subsidiaries or affiliates. The official YNAB website can be found at https://www.ynab.com. The names YNAB and You Need A Budget, as well as related names, tradenames, marks, trademarks, emblems, and images are registered trademarks of YNAB. Nor is the project affiliated with, endorsed by or supported by any bank or card company named here: their names, like YNAB's, are used only to say what it works with.
 
-- **Your own accounts, at your own risk.** Use it only with your own accounts and your own credentials, on your own machine.
+- **Your own accounts, at your own risk.** Use it only with your own accounts and your own credentials, on your own machine, and never run it as a service for anyone else.
 - **Banks may object.** Automated sign-in may conflict with a bank's or card company's terms of use, and it can get your account or your IP address blocked or locked, sometimes for days. Check the terms that apply to you.
+- **YNAB's terms.** YNAB's API terms say a program using its API must never "directly request, handle or store credentials associated with users' financial accounts". This app reads your own bank credentials from your own 1Password, on your own machine, and uses them only to sign in to your own accounts; it never sends them to YNAB or to anyone else. Read YNAB's terms ([API terms](https://api.ynab.com/), [Terms of Service](https://www.ynab.com/terms)) and decide for yourself. YNAB's terms also ask a program using its API to show, once, that it is not officially supported by YNAB: the app does, at first start.
 - **Check what you import.** The software can be wrong: it may offer a wrong or duplicate transaction, or miss one. Nothing is imported until you approve it, and you are responsible for reviewing what you import.
 - **Your data is yours to protect.** Everything it stores stays on your machine ([Where your data lives](#where-your-data-lives)), and session files hold bank rows in plain text. Keeping that machine and those files safe is up to you.
 - **Not a financial service.** It is a tool for your own budget, not a financial service, and nothing in it is financial advice.

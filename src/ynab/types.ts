@@ -198,6 +198,12 @@ export interface SingleTransactionResponse {
   transaction: Transaction;
 }
 
+/** One row of the bulk cleared PATCH (`YnabClient.updateTransactions`): an id and its new status. */
+export interface ClearedPatch {
+  id: string;
+  cleared: ClearedStatus;
+}
+
 /** Response from createTransactions */
 export interface SaveTransactionsResponse {
   transaction_ids: string[];

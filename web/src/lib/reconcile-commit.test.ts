@@ -1,0 +1,856 @@
+// @vitest-environment node
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { itemAt, reconcileCheck } from '@sync/test-support';
+import {
+  CHECKS_DIR,
+  RECONCILED_DIR,
+  readReconcileRecord,
+  writeReconcileCheck,
+} from '@sync/reconcile-check-io';
+import { CHECK_FRESH_MS, type ReconcileCheck } from '@sync/reconcile-check';
+import { MAX_CLEARED_IDS, RECONCILE_PATCH_CHUNK } from '@sync/reconcile-commit';
+import { FakeYnab, CREATE_TIMEOUT_MESSAGE, makeBudget } from '@/scenarios/harness/fake-ynab';
+import { ApiError } from './api-errors';
+
+const logs = vi.hoisted(() => ({ logServer: vi.fn() }));
+vi.mock('@sync/log-file', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@sync/log-file')>()),
+  logServer: logs.logServer,
+}));
+
+import { changeCleared, commitReconcile, type ReconcileServiceDeps } from './reconcile-commit';
+
+const ACCOUNT = 'aa000001-0000-4000-8000-000000000001';
+const NOW = Date.parse('2026-12-19T12:00:00.000Z');
+const CHECKED_AT = new Date(NOW - 10 * 60_000).toISOString();
+const ROW = -1_000;
+
+let root: string;
+let fake: FakeYnab;
+let updateCalls: Array<readonly { id: string; cleared: string }[]>;
+let updateImpl: (
+  items: readonly { id: string; cleared: 'cleared' | 'uncleared' | 'reconciled' }[]
+) => ReturnType<FakeYnab['updateTransactions']>;
+let getTransactionsImpl: FakeYnab['getTransactions'];
+let deps: ReconcileServiceDeps;
+let state: { running: 'sync' | 'check' | null; waiting: boolean; configured: boolean };
+
+function seedRow(
+  id: string,
+  cleared: 'cleared' | 'uncleared' | 'reconciled',
+  extra: { amount?: number; accountId?: string } = {}
+): void {
+  fake.seed({
+    id,
+    account_id: extra.accountId ?? ACCOUNT,
+    date: '2026-12-01',
+    amount: extra.amount ?? ROW,
+    cleared,
+  });
+}
+
+function clearedRows(n: number, prefix = 'c'): string[] {
+  const ids = Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+  for (const id of ids) seedRow(id, 'cleared');
+  return ids;
+}
+
+async function clearedBalance(): Promise<number> {
+  const accounts = (await fake.getAccounts('b')).accounts;
+  return itemAt(
+    accounts.filter((a) => a.id === ACCOUNT),
+    0
+  ).cleared_balance;
+}
+
+async function storeCheck(overrides: Partial<ReconcileCheck> = {}): Promise<ReconcileCheck> {
+  const check = reconcileCheck({
+    ynabAccountId: ACCOUNT,
+    checkedAt: CHECKED_AT,
+    providerBalanceMilli: await clearedBalance(),
+    ...overrides,
+  });
+  await writeReconcileCheck(check, path.join(root, ...CHECKS_DIR));
+  return check;
+}
+
+const recordOf = (): ReturnType<typeof readReconcileRecord> =>
+  readReconcileRecord(path.join(root, ...RECONCILED_DIR), ACCOUNT);
+
+const commitBody = async (
+  overrides: Partial<{ expectedClearedBalance: number; checkedAt: string }> = {}
+): Promise<{ expectedClearedBalance: number; checkedAt: string }> => ({
+  expectedClearedBalance: await clearedBalance(),
+  checkedAt: CHECKED_AT,
+  ...overrides,
+});
+
+/** The ApiError a promise rejects with, or a failure if it resolves. */
+async function refusal(promise: Promise<unknown>): Promise<ApiError> {
+  const error = await promise.then(
+    () => null,
+    (e: unknown) => e
+  );
+  expect(error).toBeInstanceOf(ApiError);
+  return error as ApiError;
+}
+
+async function expectRefused(
+  promise: Promise<unknown>,
+  reason: string,
+  text: string,
+  status = 409
+): Promise<void> {
+  const error = await refusal(promise);
+  expect(error.status).toBe(status);
+  expect(error.message).toBe(text);
+  expect(error.body).toEqual({ reason });
+  expect(updateCalls).toEqual([]);
+}
+
+/** One warn line `[reconcile] <kind> outcome unknown` carrying the error, and nothing else. */
+function expectUnknownOutcomeLogged(kind: 'commit' | 'cleared'): void {
+  const call = logs.logServer.mock.calls.find(
+    (c) => c[1] === `[reconcile] ${kind} outcome unknown`
+  );
+  expect(call).toBeDefined();
+  const [level, , options] = call as unknown[];
+  expect(level).toBe('warn');
+  // A fixed summary, never the raw error: a YNAB error detail can name a row.
+  expect(typeof (options as { error: unknown }).error).toBe('string');
+}
+
+const RUNNING = 'A sync or balance check is running. Wait for it to finish.';
+const WAITING =
+  "Finish reviewing this account's waiting sync first: the balance cannot match while its rows are not in YNAB.";
+const NO_CHECK = "Check this account's balance first.";
+const CHANGED = 'This account was checked again. Reload the page.';
+const STALE = 'The check is over an hour old. Check the balance again.';
+const NO_BALANCE = 'The provider gave no balance, so this account cannot be reconciled.';
+const EXPECTED = 'The balance on screen is not the checked one. Reload the page.';
+const MISMATCH =
+  "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
+const ROW_CHANGED =
+  'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
+const REFUSED_TEXT = 'YNAB refused the change. Open YNAB to see why; rows already changed stay so.';
+const UNCONFIRMED_TEXT =
+  'YNAB did not confirm every row. Run it again: rows already changed stay so.';
+const NO_ANSWER = 'YNAB did not answer. Open YNAB to see which rows changed, then run it again.';
+
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'reconcile-commit-'));
+  fake = new FakeYnab(makeBudget());
+  updateCalls = [];
+  updateImpl = (items) => fake.updateTransactions('b', items);
+  getTransactionsImpl = (budgetId, options) => fake.getTransactions(budgetId, options);
+  state = { running: null, waiting: false, configured: true };
+  deps = {
+    client: {
+      getAccounts: (budgetId) => fake.getAccounts(budgetId),
+      getTransactions: (budgetId, options) => getTransactionsImpl(budgetId, options),
+      updateTransactions: (_budgetId, items) => {
+        updateCalls.push(items.map((i) => ({ ...i })));
+        return updateImpl(items);
+      },
+    },
+    budgetId: 'b',
+    projectRoot: root,
+    isConfiguredAccount: (id) => Promise.resolve(state.configured && id === ACCOUNT),
+    runningJobKind: () => state.running,
+    hasWaitingRows: () => Promise.resolve(state.waiting),
+    now: () => NOW,
+  };
+  logs.logServer.mockReset();
+});
+
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
+  beforeEach(() => {
+    clearedRows(3);
+  });
+
+  it('404s an account id that is not safe or not configured', async () => {
+    await storeCheck();
+    for (const id of ['../x', '']) {
+      const error = await refusal(commitReconcile(id, await commitBody(), deps));
+      expect([error.status, error.message]).toEqual([404, 'Unknown account']);
+    }
+    state.configured = false;
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+    expect([error.status, error.message]).toEqual([404, 'Unknown account']);
+    expect(updateCalls).toEqual([]);
+  });
+
+  it('jobRunning: a sync or a check is running', async () => {
+    await storeCheck();
+    state.running = 'check';
+    await expectRefused(commitReconcile(ACCOUNT, await commitBody(), deps), 'jobRunning', RUNNING);
+    state.running = 'sync';
+    await expectRefused(commitReconcile(ACCOUNT, await commitBody(), deps), 'jobRunning', RUNNING);
+  });
+
+  it('waitingSession: the account has a waiting review session with rows', async () => {
+    await storeCheck();
+    state.waiting = true;
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody(), deps),
+      'waitingSession',
+      WAITING
+    );
+  });
+
+  it('noCheck: nothing was checked', async () => {
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody({ checkedAt: CHECKED_AT }), deps),
+      'noCheck',
+      NO_CHECK
+    );
+  });
+
+  it('checkChanged: the body names another check', async () => {
+    await storeCheck();
+    await expectRefused(
+      commitReconcile(
+        ACCOUNT,
+        await commitBody({ checkedAt: new Date(NOW - 20 * 60_000).toISOString() }),
+        deps
+      ),
+      'checkChanged',
+      CHANGED
+    );
+  });
+
+  it('stale: the check is over an hour old, and exactly an hour is still fresh', async () => {
+    const old = new Date(NOW - CHECK_FRESH_MS - 1).toISOString();
+    await storeCheck({ checkedAt: old });
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody({ checkedAt: old }), deps),
+      'stale',
+      STALE
+    );
+
+    const edge = new Date(NOW - CHECK_FRESH_MS).toISOString();
+    await storeCheck({ checkedAt: edge });
+    const result = await commitReconcile(ACCOUNT, await commitBody({ checkedAt: edge }), deps);
+    expect(result.reconciled).toBe(3);
+  });
+
+  it('stale: a check dated beyond the clock skew in the future is not fresh', async () => {
+    const future = new Date(NOW + 6 * 60_000).toISOString();
+    await storeCheck({ checkedAt: future });
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody({ checkedAt: future }), deps),
+      'stale',
+      STALE
+    );
+  });
+
+  it('stale: a check time that is not a date is not fresh', async () => {
+    await storeCheck({ checkedAt: 'not-a-date' });
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody({ checkedAt: 'not-a-date' }), deps),
+      'stale',
+      STALE
+    );
+  });
+
+  it('noBalance: the provider gave no balance', async () => {
+    await storeCheck({ providerBalanceMilli: null });
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody(), deps),
+      'noBalance',
+      NO_BALANCE
+    );
+  });
+
+  it('expectedMismatch: the balance on screen is not the checked one', async () => {
+    await storeCheck();
+    await expectRefused(
+      commitReconcile(
+        ACCOUNT,
+        await commitBody({ expectedClearedBalance: (await clearedBalance()) + 1 }),
+        deps
+      ),
+      'expectedMismatch',
+      EXPECTED
+    );
+  });
+
+  it('balanceMismatch: YNAB changed after the check (Review Focus 2)', async () => {
+    await storeCheck();
+    // A sync cleared one more row after the check.
+    seedRow('late', 'cleared');
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody({ expectedClearedBalance: 3 * ROW }), deps),
+      'balanceMismatch',
+      MISMATCH
+    );
+  });
+
+  it('sumMismatch: the account balance agrees but the rows do not', async () => {
+    await storeCheck();
+    const expected = await clearedBalance();
+    seedRow('late', 'cleared');
+    deps.client.getAccounts = (budgetId) =>
+      fake.getAccounts(budgetId).then((r) => ({
+        accounts: r.accounts.map((a) => ({ ...a, cleared_balance: expected })),
+      }));
+    await expectRefused(
+      commitReconcile(ACCOUNT, await commitBody({ expectedClearedBalance: expected }), deps),
+      'sumMismatch',
+      MISMATCH
+    );
+  });
+
+  it('checks the refusals in the table order', async () => {
+    // Everything wrong at once → the first row of the table wins, then each next.
+    state.running = 'check';
+    state.waiting = true;
+    await expectRefused(
+      commitReconcile(ACCOUNT, { expectedClearedBalance: 1, checkedAt: 'x' }, deps),
+      'jobRunning',
+      RUNNING
+    );
+    state.running = null;
+    await expectRefused(
+      commitReconcile(ACCOUNT, { expectedClearedBalance: 1, checkedAt: 'x' }, deps),
+      'waitingSession',
+      WAITING
+    );
+    state.waiting = false;
+    await expectRefused(
+      commitReconcile(ACCOUNT, { expectedClearedBalance: 1, checkedAt: 'x' }, deps),
+      'noCheck',
+      NO_CHECK
+    );
+    const old = new Date(NOW - CHECK_FRESH_MS - 1).toISOString();
+    await storeCheck({ checkedAt: old, providerBalanceMilli: null });
+    await expectRefused(
+      commitReconcile(ACCOUNT, { expectedClearedBalance: 1, checkedAt: 'x' }, deps),
+      'checkChanged',
+      CHANGED
+    );
+    await expectRefused(
+      commitReconcile(ACCOUNT, { expectedClearedBalance: 1, checkedAt: old }, deps),
+      'stale',
+      STALE
+    );
+    await storeCheck({ providerBalanceMilli: null });
+    await expectRefused(
+      commitReconcile(ACCOUNT, { expectedClearedBalance: 1, checkedAt: CHECKED_AT }, deps),
+      'noBalance',
+      NO_BALANCE
+    );
+    await storeCheck();
+    await expectRefused(
+      commitReconcile(ACCOUNT, { expectedClearedBalance: 1, checkedAt: CHECKED_AT }, deps),
+      'expectedMismatch',
+      EXPECTED
+    );
+  });
+
+  it('writes no record on a refusal', async () => {
+    await storeCheck();
+    state.running = 'sync';
+    await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+    expect(await recordOf()).toBeNull();
+  });
+});
+
+describe('commitReconcile: the write', () => {
+  it('sends only { id, cleared: "reconciled" } for the cleared rows, and records it', async () => {
+    const ids = clearedRows(3);
+    seedRow('u1', 'uncleared');
+    seedRow('r1', 'reconciled');
+    seedRow('del', 'cleared');
+    await fake.deleteTransaction('b', 'del');
+    seedRow('other', 'cleared', { accountId: 'aa000003-0000-4000-8000-000000000003' });
+    await storeCheck();
+    const before = await clearedBalance();
+
+    const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
+
+    expect(updateCalls).toEqual([ids.map((id) => ({ id, cleared: 'reconciled' }))]);
+    expect(result).toEqual({
+      reconciled: 3,
+      reconciledAt: new Date(NOW).toISOString(),
+      clearedBalance: before,
+    });
+    expect(ids.map((id) => fake.byId(id)?.cleared)).toEqual([
+      'reconciled',
+      'reconciled',
+      'reconciled',
+    ]);
+    expect(fake.byId('u1')?.cleared).toBe('uncleared');
+    expect(fake.byId('other')?.cleared).toBe('cleared');
+    expect(await recordOf()).toEqual({
+      schemaVersion: 1,
+      ynabAccountId: ACCOUNT,
+      reconciledAt: new Date(NOW).toISOString(),
+      clearedBalanceMilli: before,
+    });
+    expect(logs.logServer).toHaveBeenCalledTimes(1);
+    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] commit: 3 row(s) reconciled');
+  });
+
+  it('reconciles 450 cleared rows in three PATCHes of 200, 200 and 50 (Review Focus 1)', async () => {
+    const ids = clearedRows(450);
+    await storeCheck();
+
+    const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
+
+    expect(RECONCILE_PATCH_CHUNK).toBe(200);
+    expect(updateCalls.map((c) => c.length)).toEqual([200, 200, 50]);
+    expect(result.reconciled).toBe(450);
+    expect(ids.every((id) => fake.byId(id)?.cleared === 'reconciled')).toBe(true);
+    expect(await recordOf()).not.toBeNull();
+  });
+
+  it('with no cleared rows sends nothing, answers reconciled 0 and still writes the record', async () => {
+    seedRow('r1', 'reconciled');
+    seedRow('u1', 'uncleared');
+    await storeCheck();
+
+    const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
+
+    expect(updateCalls).toEqual([]);
+    expect(result.reconciled).toBe(0);
+    expect((await recordOf())?.reconciledAt).toBe(new Date(NOW).toISOString());
+    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] commit: 0 row(s) reconciled');
+  });
+
+  it('serialises a double click: the second finds nothing to reconcile (Review Focus 4)', async () => {
+    clearedRows(4);
+    await storeCheck();
+    let inFlight = 0;
+    let most = 0;
+    const base = updateImpl;
+    updateImpl = async (items) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const answer = await base(items);
+      inFlight -= 1;
+      return answer;
+    };
+    const body = await commitBody();
+
+    const [a, b] = await Promise.all([
+      commitReconcile(ACCOUNT, body, deps),
+      commitReconcile(ACCOUNT, body, deps),
+    ]);
+
+    expect([a.reconciled, b.reconciled]).toEqual([4, 0]);
+    expect(updateCalls).toHaveLength(1);
+    expect(most).toBe(1);
+    expect(await recordOf()).not.toBeNull();
+  });
+
+  it('a timeout after YNAB applied it is a success after the read-back (Review Focus 3)', async () => {
+    const ids = clearedRows(3);
+    await storeCheck();
+    const base = updateImpl;
+    updateImpl = async (items) => {
+      await base(items);
+      throw new Error(CREATE_TIMEOUT_MESSAGE);
+    };
+
+    const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
+
+    expect(result.reconciled).toBe(3);
+    expect(ids.every((id) => fake.byId(id)?.cleared === 'reconciled')).toBe(true);
+    expect(await recordOf()).not.toBeNull();
+    expectUnknownOutcomeLogged('commit');
+    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] commit: 3 row(s) reconciled');
+  });
+
+  it('a timeout on a first chunk stops the run even when it applied: no later chunk, a 502', async () => {
+    const ids = clearedRows(450);
+    await storeCheck();
+    const base = updateImpl;
+    updateImpl = async (items) => {
+      await base(items);
+      throw new Error(CREATE_TIMEOUT_MESSAGE);
+    };
+
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(UNCONFIRMED_TEXT);
+    expect(error.body).toEqual({ reconciled: 200, remaining: 250 });
+    expect(updateCalls.map((c) => c.length)).toEqual([200]);
+    expect(ids.filter((id) => fake.byId(id)?.cleared === 'reconciled')).toHaveLength(200);
+    expect(await recordOf()).toBeNull();
+  });
+
+  it('a timeout that applied nothing is a 502 with counts and no record', async () => {
+    clearedRows(3);
+    await storeCheck();
+    updateImpl = () => Promise.reject(new Error(CREATE_TIMEOUT_MESSAGE));
+
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(UNCONFIRMED_TEXT);
+    expect(error.body).toEqual({ reconciled: 0, remaining: 3 });
+    expect(await recordOf()).toBeNull();
+  });
+
+  it('stops after a chunk that did not apply: no later chunk, counts of the rest', async () => {
+    clearedRows(450);
+    await storeCheck();
+    const base = updateImpl;
+    let call = 0;
+    updateImpl = (items) => {
+      call += 1;
+      if (call === 2) return Promise.reject(new Error(CREATE_TIMEOUT_MESSAGE));
+      return base(items);
+    };
+
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.body).toEqual({ reconciled: 200, remaining: 250 });
+    expect(updateCalls.map((c) => c.length)).toEqual([200, 200]);
+    expect(await recordOf()).toBeNull();
+  });
+
+  it('a 4xx from the first chunk is a 502 with the refusal text, no later chunk, no record', async () => {
+    clearedRows(450);
+    await storeCheck();
+    updateImpl = () => Promise.reject(new Error('YNAB API error (400): Bad Request'));
+
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(REFUSED_TEXT);
+    expect(error.body).toEqual({ reconciled: 0, remaining: 450 });
+    expect(updateCalls).toHaveLength(1);
+    expect(await recordOf()).toBeNull();
+  });
+
+  it('logs only the status of a YNAB error, never its detail', async () => {
+    const ids = clearedRows(2);
+    await storeCheck();
+    updateImpl = () =>
+      Promise.reject(new Error(`YNAB API error (400): transaction ${itemAt(ids, 0)} is invalid`));
+
+    await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(logs.logServer).toHaveBeenCalledWith('warn', '[reconcile] commit outcome unknown', {
+      error: 'YNAB API error (400)',
+    });
+    expect(JSON.stringify(logs.logServer.mock.calls)).not.toContain(itemAt(ids, 0));
+  });
+
+  it('a 200 that leaves an id unchanged is a 502, never a success (Review Focus 6)', async () => {
+    const ids = clearedRows(3);
+    await storeCheck();
+    fake.ignoreClearedUpdatesFor([itemAt(ids, 1)]);
+
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(UNCONFIRMED_TEXT);
+    expect(error.body).toEqual({ reconciled: 2, remaining: 1 });
+    expect(fake.byId(itemAt(ids, 1))?.cleared).toBe('cleared');
+    expect(await recordOf()).toBeNull();
+    expectUnknownOutcomeLogged('commit');
+  });
+
+  it('a 200 that names a different cleared value is not verified either', async () => {
+    clearedRows(2);
+    await storeCheck();
+    const base = updateImpl;
+    updateImpl = async (items) => {
+      const answer = await base(items);
+      return {
+        ...answer,
+        transactions: (answer.transactions ?? []).map((t) => ({
+          ...t,
+          cleared: 'cleared' as const,
+        })),
+      };
+    };
+
+    // The model did apply it, so the read-back finds every row done: success.
+    const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
+    expect(result.reconciled).toBe(2);
+    expectUnknownOutcomeLogged('commit');
+  });
+
+  it('says YNAB did not answer when the read-back itself fails, with no record', async () => {
+    clearedRows(2);
+    await storeCheck();
+    updateImpl = () => Promise.reject(new Error(CREATE_TIMEOUT_MESSAGE));
+    let reads = 0;
+    getTransactionsImpl = (budgetId, options) => {
+      reads += 1;
+      if (reads === 1) return fake.getTransactions(budgetId, options);
+      return Promise.reject(new Error('network down'));
+    };
+
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(NO_ANSWER);
+    expect(error.body).toEqual({});
+    expect(await recordOf()).toBeNull();
+  });
+
+  it('never logs an amount, an account id or a row', async () => {
+    clearedRows(2);
+    await storeCheck();
+    await commitReconcile(ACCOUNT, await commitBody(), deps);
+    const text = JSON.stringify(logs.logServer.mock.calls);
+    expect(text).not.toContain(ACCOUNT);
+    expect(text).not.toContain('c0');
+    expect(text).not.toContain(String(ROW));
+  });
+});
+
+describe('changeCleared', () => {
+  let ids: string[];
+  const body = (
+    over: Partial<{
+      transactionIds: string[];
+      cleared: 'uncleared' | 'cleared';
+      checkedAt: string;
+    }> = {}
+  ): { transactionIds: string[]; cleared: 'uncleared' | 'cleared'; checkedAt: string } => ({
+    transactionIds: ids,
+    cleared: 'uncleared',
+    checkedAt: CHECKED_AT,
+    ...over,
+  });
+  const listed = (
+    list: string[]
+  ): { ynabId: string; date: string; amountMilli: number; payee: string }[] =>
+    list.map((ynabId) => ({ ynabId, date: '2026-12-01', amountMilli: ROW, payee: 'Alex' }));
+
+  beforeEach(async () => {
+    ids = clearedRows(2, 'x');
+    seedRow('done', 'uncleared');
+    await storeCheck({
+      providerBalanceMilli: null,
+      clearedInYnabNotAtSource: listed(ids),
+      completedAtSourceUnclearedInYnab: listed(['done']),
+    });
+  });
+
+  it('marks listed cleared rows uncleared, sending only { id, cleared }', async () => {
+    const result = await changeCleared(ACCOUNT, body(), deps);
+
+    expect(result).toEqual({ changed: 2 });
+    expect(updateCalls).toEqual([ids.map((id) => ({ id, cleared: 'uncleared' }))]);
+    expect(ids.map((id) => fake.byId(id)?.cleared)).toEqual(['uncleared', 'uncleared']);
+    expect(await recordOf()).toBeNull();
+    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] cleared: 2 row(s) changed');
+  });
+
+  it('marks a listed done row cleared', async () => {
+    const result = await changeCleared(
+      ACCOUNT,
+      body({ transactionIds: ['done'], cleared: 'cleared' }),
+      deps
+    );
+
+    expect(result).toEqual({ changed: 1 });
+    expect(updateCalls).toEqual([[{ id: 'done', cleared: 'cleared' }]]);
+    expect(fake.byId('done')?.cleared).toBe('cleared');
+  });
+
+  it('allows a check with no provider balance, and a waiting session', async () => {
+    state.waiting = true;
+    await expect(changeCleared(ACCOUNT, body(), deps)).resolves.toEqual({ changed: 2 });
+  });
+
+  it('404s an unknown account', async () => {
+    state.configured = false;
+    const error = await refusal(changeCleared(ACCOUNT, body(), deps));
+    expect(error.status).toBe(404);
+    expect(error.message).toBe('Unknown account');
+    const bad = await refusal(changeCleared('../x', body(), deps));
+    expect(bad.status).toBe(404);
+  });
+
+  it('jobRunning', async () => {
+    state.running = 'sync';
+    await expectRefused(changeCleared(ACCOUNT, body(), deps), 'jobRunning', RUNNING);
+  });
+
+  it('noCheck', async () => {
+    await fs.rm(path.join(root, ...CHECKS_DIR), { recursive: true, force: true });
+    await expectRefused(changeCleared(ACCOUNT, body(), deps), 'noCheck', NO_CHECK);
+  });
+
+  it('checkChanged', async () => {
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ checkedAt: new Date(NOW - 1).toISOString() }), deps),
+      'checkChanged',
+      CHANGED
+    );
+  });
+
+  it('stale', async () => {
+    const old = new Date(NOW - CHECK_FRESH_MS - 1).toISOString();
+    await storeCheck({ checkedAt: old, clearedInYnabNotAtSource: listed(ids) });
+    await expectRefused(changeCleared(ACCOUNT, body({ checkedAt: old }), deps), 'stale', STALE);
+  });
+
+  it('refuses an id that is now reconciled, deleted, or not in the check (Review Focus 5)', async () => {
+    seedRow('rec', 'reconciled');
+    seedRow('gone', 'cleared');
+    await fake.deleteTransaction('b', 'gone');
+    seedRow('unlisted', 'cleared');
+    await storeCheck({
+      providerBalanceMilli: null,
+      clearedInYnabNotAtSource: listed([...ids, 'rec', 'gone']),
+    });
+
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: ['rec'] }), deps),
+      'notInExpectedState',
+      ROW_CHANGED
+    );
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: ['gone'] }), deps),
+      'notInExpectedState',
+      ROW_CHANGED
+    );
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: ['unlisted'] }), deps),
+      'notInCheck',
+      ROW_CHANGED
+    );
+    // One bad id refuses the whole request.
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: [...ids, 'rec'] }), deps),
+      'notInExpectedState',
+      ROW_CHANGED
+    );
+    expect(fake.byId('rec')?.cleared).toBe('reconciled');
+  });
+
+  it('refuses an empty list and more than MAX_CLEARED_IDS ids', async () => {
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: [] }), deps),
+      'empty',
+      ROW_CHANGED
+    );
+    const many = Array.from({ length: MAX_CLEARED_IDS + 1 }, (_, i) => `m${i}`);
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: many }), deps),
+      'tooMany',
+      ROW_CHANGED
+    );
+  });
+
+  it('refuses an empty or oversized request before any YNAB read', async () => {
+    let reads = 0;
+    getTransactionsImpl = (budgetId, options) => {
+      reads += 1;
+      return fake.getTransactions(budgetId, options);
+    };
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: [] }), deps),
+      'empty',
+      ROW_CHANGED
+    );
+    const many = Array.from({ length: MAX_CLEARED_IDS + 1 }, (_, i) => `m${i}`);
+    await expectRefused(
+      changeCleared(ACCOUNT, body({ transactionIds: many }), deps),
+      'tooMany',
+      ROW_CHANGED
+    );
+    expect(reads).toBe(0);
+  });
+
+  it('a 200 that leaves a row unchanged is a 502 with changed and remaining', async () => {
+    fake.ignoreClearedUpdatesFor([itemAt(ids, 0)]);
+
+    const error = await refusal(changeCleared(ACCOUNT, body(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(UNCONFIRMED_TEXT);
+    expect(error.body).toEqual({ changed: 1, remaining: 1 });
+    expectUnknownOutcomeLogged('cleared');
+  });
+
+  it('a 4xx is a 502 with the refusal text', async () => {
+    updateImpl = () => Promise.reject(new Error('YNAB API error (409): Conflict'));
+    const error = await refusal(changeCleared(ACCOUNT, body(), deps));
+    expect(error.status).toBe(502);
+    expect(error.message).toBe(REFUSED_TEXT);
+    expect(error.body).toEqual({ changed: 0, remaining: 2 });
+  });
+
+  it('succeeds after a timeout that applied', async () => {
+    const base = updateImpl;
+    updateImpl = async (items) => {
+      await base(items);
+      throw new Error(CREATE_TIMEOUT_MESSAGE);
+    };
+    await expect(changeCleared(ACCOUNT, body(), deps)).resolves.toEqual({ changed: 2 });
+  });
+
+  it('holds the same lock as a commit: the two never run at once', async () => {
+    await storeCheck({
+      clearedInYnabNotAtSource: listed(ids),
+      completedAtSourceUnclearedInYnab: listed(['done']),
+    });
+    let inFlight = 0;
+    let most = 0;
+    const base = updateImpl;
+    updateImpl = async (items) => {
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const answer = await base(items);
+      inFlight -= 1;
+      return answer;
+    };
+    const commit = commitReconcile(ACCOUNT, await commitBody(), deps);
+    const change = changeCleared(ACCOUNT, body({ transactionIds: [itemAt(ids, 0)] }), deps);
+
+    const [committed, changed] = await Promise.allSettled([commit, change]);
+
+    // The commit ran first and reconciled both rows; the change then found its row reconciled.
+    expect(committed.status).toBe('fulfilled');
+    expect(changed.status).toBe('rejected');
+    expect((changed as PromiseRejectedResult).reason).toMatchObject({
+      status: 409,
+      body: { reason: 'notInExpectedState' },
+    });
+    expect(most).toBe(1);
+    expect(updateCalls).toHaveLength(1);
+    expect(fake.byId(itemAt(ids, 0))?.cleared).toBe('reconciled');
+  });
+
+  it('checks the refusals in the table order', async () => {
+    const attempt = (over: Parameters<typeof body>[0], checkedAt = 'x') =>
+      changeCleared(ACCOUNT, body({ ...over, checkedAt }), deps);
+    state.running = 'check';
+    await expectRefused(attempt({}), 'jobRunning', RUNNING);
+    state.running = null;
+    await fs.rm(path.join(root, ...CHECKS_DIR), { recursive: true, force: true });
+    await expectRefused(attempt({}), 'noCheck', NO_CHECK);
+    const old = new Date(NOW - CHECK_FRESH_MS - 1).toISOString();
+    await storeCheck({ checkedAt: old, clearedInYnabNotAtSource: listed(ids) });
+    await expectRefused(attempt({}), 'checkChanged', CHANGED);
+    await expectRefused(attempt({}, old), 'stale', STALE);
+    await storeCheck({ clearedInYnabNotAtSource: listed(ids) });
+    await expectRefused(attempt({ transactionIds: [] }, CHECKED_AT), 'empty', ROW_CHANGED);
+    await expectRefused(
+      attempt({ transactionIds: ['nope'] }, CHECKED_AT),
+      'notInCheck',
+      ROW_CHANGED
+    );
+  });
+});

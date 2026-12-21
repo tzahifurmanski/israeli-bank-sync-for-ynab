@@ -194,6 +194,42 @@ describe('the writes the import route makes', () => {
   });
 });
 
+describe('the bulk cleared PATCH', () => {
+  it('answers 200 and a later read shows the rows reconciled', async () => {
+    const before = await client.getTransactions('last-used');
+    const ids = before.transactions
+      .filter((t) => t.cleared !== 'reconciled' && t.subtransactions.length === 0)
+      .slice(0, 2)
+      .map((t) => t.id);
+    expect(ids).toHaveLength(2);
+    const res = await raw('/v1/budgets/last-used/transactions', {
+      method: 'PATCH',
+      body: JSON.stringify({ transactions: ids.map((id) => ({ id, cleared: 'reconciled' })) }),
+    });
+    expect(res.status).toBe(200);
+    const after = await client.getTransactions('last-used');
+    expect(after.transactions.filter((t) => ids.includes(t.id)).map((t) => t.cleared)).toEqual([
+      'reconciled',
+      'reconciled',
+    ]);
+  });
+
+  it('works through the real client, and an unknown id is YNAB’s 404', async () => {
+    await expect(
+      client.updateTransactions('last-used', [{ id: 'nope', cleared: 'reconciled' }])
+    ).rejects.toThrow('YNAB API error (404)');
+  });
+
+  it('answers 400 to a body without a transactions array, and 405 to PUT on the collection', async () => {
+    const bad = await raw('/v1/budgets/last-used/transactions', {
+      method: 'PATCH',
+      body: '{"transactions":1}',
+    });
+    expect(bad.status).toBe(400);
+    expect((await raw('/v1/budgets/last-used/transactions', { method: 'PUT' })).status).toBe(405);
+  });
+});
+
 describe('what it refuses', () => {
   it('answers 401 to a request without the demo token, and keeps no token', async () => {
     const none = await raw('/v1/budgets/last-used/accounts', { token: null });

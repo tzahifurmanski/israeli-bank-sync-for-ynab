@@ -31,6 +31,7 @@ import type { YnabClient } from '../ynab/ynab-client.js';
 import type {
   Account,
   CategoryGroup,
+  ClearedPatch,
   ClearedStatus,
   Payee,
   SaveSubTransaction,
@@ -108,6 +109,7 @@ export class YnabModel {
   private readonly reservedImportIds = new Set<string>();
   private readonly createdList: Transaction[] = [];
   private nextTxNum = 1;
+  private readonly ignoredClearedIds = new Set<string>();
   private nextCreateFailure: { when: CreateFailureTiming; error: Error } | undefined;
   readonly calls: YnabModelCall[] = [];
 
@@ -198,6 +200,16 @@ export class YnabModel {
     error: Error = new Error(CREATE_TIMEOUT_MESSAGE)
   ): void {
     this.nextCreateFailure = { when, error };
+  }
+
+  /**
+   * Make `updateTransactions` leave these ids unchanged and out of its answer while it still
+   * answers 200: how YNAB silently ignores a split or a transfer side (decision 0157).
+   *
+   * Test-only, like `failNextCreate`: the demo's HTTP stand-in has no route that reaches it.
+   */
+  ignoreClearedUpdatesFor(ids: readonly string[]): void {
+    for (const id of ids) this.ignoredClearedIds.add(id);
   }
 
   /** The live (mutable-state-safe: shallow-cloned) row for `id`, or `undefined`. */
@@ -485,6 +497,39 @@ export class YnabModel {
     return Promise.resolve({ transaction: { ...next } });
   }
 
+  /**
+   * The bulk cleared PATCH (`PATCH /budgets/{b}/transactions`, decision 0157): all-or-nothing, an
+   * unknown or deleted id rejects with YNAB's 404 and no row changes. `transactions` lists the rows
+   * that changed. `last_reconciled_at` stays null here: whether a real PATCH moves it is measured
+   * by a canary, not assumed.
+   */
+  updateTransactions(
+    budgetId: string,
+    items: readonly ClearedPatch[]
+  ): Promise<SaveTransactionsResponse> {
+    this.calls.push({ method: 'updateTransactions', args: [budgetId, items] });
+    for (const item of items) {
+      const existing = this.transactions.get(item.id);
+      if (!existing || existing.deleted) {
+        return Promise.reject(new Error('YNAB API error (404): Resource not found'));
+      }
+    }
+    const transactions: Transaction[] = [];
+    for (const item of items) {
+      if (this.ignoredClearedIds.has(item.id)) continue;
+      const existing = this.transactions.get(item.id);
+      if (!existing) continue;
+      const next: Transaction = { ...existing, cleared: item.cleared };
+      this.transactions.set(item.id, next);
+      transactions.push({ ...next });
+    }
+    return Promise.resolve({
+      transaction_ids: transactions.map((t) => t.id),
+      duplicate_import_ids: [],
+      transactions,
+    });
+  }
+
   deleteTransaction(budgetId: string, transactionId: string): Promise<SingleTransactionResponse> {
     this.calls.push({ method: 'deleteTransaction', args: [budgetId, transactionId] });
     const existing = this.transactions.get(transactionId);
@@ -507,6 +552,7 @@ export function assertYnabModelTypes(y: YnabModel): {
     YnabClient,
     | 'createTransactions'
     | 'updateTransaction'
+    | 'updateTransactions'
     | 'getTransactionById'
     | 'getTransactions'
     | 'getCategories'

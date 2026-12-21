@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   registerSecretValues: vi.fn(),
   prepareOneZeroClientCert: vi.fn(),
   listSessions: vi.fn(),
+  requireYnabAcknowledged: vi.fn(),
 }));
 
 vi.mock('child_process', () => ({ spawn: mocks.spawn, default: { spawn: mocks.spawn } }));
@@ -41,6 +42,10 @@ vi.mock('./onezero-client-cert', () => ({
   prepareOneZeroClientCert: mocks.prepareOneZeroClientCert,
 }));
 vi.mock('./session-store', () => ({ listSessions: mocks.listSessions }));
+// YNAB's third-party notice (DECISIONS #158): acknowledged unless a test says otherwise.
+vi.mock('./ynab-acknowledgement', () => ({
+  requireYnabAcknowledged: mocks.requireYnabAcknowledged,
+}));
 vi.mock('./credentials', () => ({
   getYnabToken: mocks.getYnabToken,
   getBankCredentialsMap: mocks.getBankCredentialsMap,
@@ -62,6 +67,7 @@ import {
   killRunningJobs,
   pruneJobs,
   SyncAlreadyRunningError,
+  runningJobKind,
   JOB_TTL_MS,
   MAX_STAGGER_MS,
   __resetJobsForTests,
@@ -193,6 +199,7 @@ beforeEach(() => {
   mocks.prepareOneZeroClientCert.mockReset();
   mocks.listSessions.mockReset();
   mocks.listSessions.mockResolvedValue([]);
+  mocks.requireYnabAcknowledged.mockReset();
 });
 
 afterEach(() => {
@@ -311,6 +318,25 @@ describe('orderAccountsForSync', () => {
     const input = [acct('max', '1'), acct('oneZero', '2')];
     expect(orderAccountsForSync(input)).toBe(input);
   });
+});
+
+describe("startSyncJob and YNAB's third-party notice (DECISIONS #158)", () => {
+  it.each(['sync', 'check'] as const)(
+    'a %s refuses before it reserves a job: no job, no config read, no credentials, no spawn',
+    async (kind) => {
+      const refusal = new Error('not acknowledged');
+      mocks.requireYnabAcknowledged.mockImplementation(() => {
+        throw refusal;
+      });
+
+      await expect(startSyncJob(['acct-1'], { kind })).rejects.toBe(refusal);
+
+      expect(runningJobKind()).toBeNull();
+      expect(mocks.loadSyncAccounts).not.toHaveBeenCalled();
+      expect(mocks.getYnabToken).not.toHaveBeenCalled();
+      expect(mocks.spawn).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('startSyncJob', () => {
@@ -2948,6 +2974,22 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     expect(spec).not.toHaveProperty('kind');
     expect(spec).not.toHaveProperty('checksDir');
     expect(mocks.listSessions).not.toHaveBeenCalled();
+  });
+
+  it('runningJobKind names the running job, a check or a sync, and null when none runs', async () => {
+    expect(runningJobKind()).toBeNull();
+    seed([MAPPING_HAPOALIM]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+
+    await startSyncJob(['acct-1'], { kind: 'check' });
+    expect(runningJobKind()).toBe('check');
+
+    __resetJobsForTests();
+    expect(runningJobKind()).toBeNull();
+    seed([MAPPING_HAPOALIM]);
+    mocks.spawn.mockReturnValue(makeFakeChild());
+    await startSyncJob(['acct-1']);
+    expect(runningJobKind()).toBe('sync');
   });
 
   it('a check refuses an account with a waiting session before any spawn', async () => {

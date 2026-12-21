@@ -13,8 +13,10 @@ import { test, expect, type Page } from '@playwright/test';
  *
  * One walk, in order: Dashboard → Sync all (the shared sign-in, the pause countdown) → Review
  * (ignore one, accept a split, categorise one and let it fill its twin, approve the rest) →
- * Import → a calm dashboard → Sync all again, which finds nothing new. The banner is checked on
- * every page.
+ * Import → a calm dashboard → Sync all again, which finds nothing new → Check balances, which
+ * finds one card off by its extra cleared row → Mark uncleared → a second check → Reconcile (the
+ * real routes, the real YNAB client and the stand-in's bulk PATCH; DECISIONS #157). The banner is
+ * checked on every page.
  */
 
 const BANNER = 'Demo data — nothing here is real, nothing is sent anywhere';
@@ -23,14 +25,39 @@ async function expectBanner(page: Page): Promise<void> {
   await expect(page.getByTestId('demo-banner')).toHaveText(BANNER);
 }
 
+/** The demo card whose YNAB has one cleared row the bank does not show (`max7103`). */
+const OFF_CARD = 'Max - 7103 (Alex)';
+
+/** Press "Check balances" on the dashboard and wait for the check job to finish. */
+async function checkBalances(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Check balances' }).click();
+  await expect(page).toHaveURL(/\/sync\?kind=check$/);
+  await expect(page.getByText('Check complete').first()).toBeVisible({ timeout: 120_000 });
+  await page.getByRole('button', { name: 'Back to dashboard' }).click();
+  await expect(page).toHaveURL(/\/$/);
+}
+
+/** Escapes every RegExp metacharacter, backslash included, so `text` matches literally. */
+const escapeRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+
+/** The account's chip on the dashboard: a link named "<account>: <chip text>". */
+const chipOf = (page: Page, text: RegExp) =>
+  page.getByRole('link', {
+    name: new RegExp(`^${escapeRegExp(OFF_CARD)}: ${text.source}`),
+  });
+
 const row = (page: Page, text: string) => page.locator('tr[data-row-id]').filter({ hasText: text });
 
-test('the demo: sync all, review, import, then a re-sync finds nothing new', async ({ page }) => {
+test('the demo: sync all, review, import, re-sync, then check, un-clear and reconcile', async ({
+  page,
+}) => {
   test.setTimeout(240_000);
 
   // ── Dashboard ──
   await page.goto('/');
   await expectBanner(page);
+  // The demo never talks to YNAB's API, so it never shows YNAB's notice (DECISIONS #158).
+  await expect(page.getByTestId('ynab-acknowledgement-gate')).toHaveCount(0);
   await expect(page.getByText('Demo household (invented data)')).toBeVisible();
   await expect(page.getByText('Checking (OZ)')).toBeVisible();
   await expect(page.getByText('Max - 7104 (Sam)')).toBeVisible();
@@ -120,4 +147,38 @@ test('the demo: sync all, review, import, then a re-sync finds nothing new', asy
   // ── Every page carries the banner ──
   await page.goto('/sessions');
   await expectBanner(page);
+
+  // ── Check balances: one card is off by its extra cleared row ──
+  await page.goto('/');
+  await checkBalances(page);
+  await chipOf(page, /Off by/).click();
+  await expect(page).toHaveURL(/\/reconcile\//);
+  await expectBanner(page);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(OFF_CARD);
+  await expect(page.getByText(/Off by/).first()).toBeVisible();
+  // Off by a row, so there is nothing to reconcile yet.
+  await expect(page.getByRole('button', { name: 'Reconcile', exact: true })).toHaveCount(0);
+
+  // ── Mark the listed row uncleared, then check again ──
+  const markUncleared = page.getByRole('button', { name: 'Mark uncleared' });
+  await expect(markUncleared).toHaveCount(1);
+  await markUncleared.click();
+  await expect(page.getByText('Marked uncleared')).toBeVisible();
+  await page.goto('/');
+  await checkBalances(page);
+  await expect(chipOf(page, /Matches/)).toBeVisible();
+
+  // ── Reconcile: the person's click, then the dialog's ──
+  await chipOf(page, /Matches/).click();
+  await expect(page).toHaveURL(/\/reconcile\//);
+  await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm.getByRole('heading', { name: `Reconcile ${OFF_CARD}?` })).toBeVisible();
+  await confirm.getByRole('button', { name: 'Reconcile', exact: true }).click();
+  await expect(page.getByText(/^Reconciled \d+ rows?\.$/)).toBeVisible();
+  await expect(page.getByText(/^Reconciled \d{1,2} [A-Z][a-z]{2,3}$/)).toBeVisible();
+
+  // ── The dashboard chip reads Reconciled <d MMM> ──
+  await page.goto('/');
+  await expect(chipOf(page, /Reconciled \d{1,2} [A-Z][a-z]{2,3}$/)).toBeVisible();
 });

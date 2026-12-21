@@ -53,6 +53,67 @@ describe('YnabModel', () => {
     });
   });
 
+  describe('updateTransactions (bulk cleared PATCH)', () => {
+    const seedTwo = (m: YnabModel): void => {
+      const base = { account_id: checking, date: '2026-06-01', amount: -1000 };
+      m.seed({ ...base, id: 'u1', cleared: 'cleared' });
+      m.seed({ ...base, id: 'u2', cleared: 'cleared' });
+    };
+    const clearedBalance = async (m: YnabModel): Promise<number | undefined> =>
+      (await m.getAccounts('b')).accounts.find((a) => a.id === checking)?.cleared_balance;
+
+    it('reconciles the rows and leaves cleared_balance unchanged', async () => {
+      const m = model();
+      seedTwo(m);
+      const before = await clearedBalance(m);
+      const res = await m.updateTransactions('b', [
+        { id: 'u1', cleared: 'reconciled' },
+        { id: 'u2', cleared: 'reconciled' },
+      ]);
+      expect(res.transactions?.map((t) => [t.id, t.cleared])).toEqual([
+        ['u1', 'reconciled'],
+        ['u2', 'reconciled'],
+      ]);
+      expect(m.byId('u1')?.cleared).toBe('reconciled');
+      expect(m.byId('u2')?.cleared).toBe('reconciled');
+      expect(await clearedBalance(m)).toBe(before);
+    });
+
+    it('is all-or-nothing: one unknown id changes nothing', async () => {
+      const m = model();
+      seedTwo(m);
+      await expect(
+        m.updateTransactions('b', [
+          { id: 'u1', cleared: 'reconciled' },
+          { id: 'nope', cleared: 'reconciled' },
+        ])
+      ).rejects.toThrow('YNAB API error (404)');
+      expect(m.byId('u1')?.cleared).toBe('cleared');
+    });
+
+    it('treats a deleted id as unknown', async () => {
+      const m = model();
+      seedTwo(m);
+      await m.deleteTransaction('b', 'u2');
+      await expect(
+        m.updateTransactions('b', [{ id: 'u2', cleared: 'reconciled' }])
+      ).rejects.toThrow('YNAB API error (404)');
+    });
+
+    it('leaves an id from ignoreClearedUpdatesFor as it was and out of the answer', async () => {
+      const m = model();
+      seedTwo(m);
+      m.ignoreClearedUpdatesFor(['u2']);
+      const res = await m.updateTransactions('b', [
+        { id: 'u1', cleared: 'reconciled' },
+        { id: 'u2', cleared: 'reconciled' },
+      ]);
+      expect(res.transactions?.map((t) => t.id)).toEqual(['u1']);
+      expect(res.transaction_ids).toEqual(['u1']);
+      expect(m.byId('u2')?.cleared).toBe('cleared');
+    });
+  });
+
   it('seeds with defaults and reserves the import id', async () => {
     const m = model();
     const seeded = m.seed({

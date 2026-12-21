@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/select';
 import { MonoTile, PROVIDERS } from '@/components/shared/provider-tile';
 import { ReconcileChip, type ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import { ReconcileAll, type ReconcileAllView } from '@/components/dashboard/reconcile-all';
 import { MONTHS_OPTIONS, monthsLabel } from '@/lib/sync-months';
 import { canCheckBalance, type DashAccount } from '@sync/dashboard-view';
 
@@ -203,6 +204,7 @@ function AcctRow({
           <ReconcileChip
             state={reconcile.state}
             differenceMilli={reconcile.differenceMilli}
+            reconciledAt={reconcile.reconciledAt ?? null}
             accountName={a.name}
             href={`/reconcile/${encodeURIComponent(a.id)}`}
           />
@@ -284,7 +286,9 @@ export interface DashboardProps {
   /** Start a balance check over these accounts. Absent → no "Check balances" button. */
   onCheck?: (ids: string[]) => void;
   /** Each account's balance state (`GET /api/reconcile`); absent → no chips. */
-  reconcile?: readonly ReconcileChipData[];
+  reconcile?: readonly ReconcileAllView[];
+  /** Called once "Reconcile all matching" has finished, so the screen reads the states again. */
+  onReconciled?: () => void;
   /** Why the balance state could not be read (a configuration problem); shown instead of chips. */
   reconcileError?: string;
   /** Quiet content under the accounts (the configuration-files disclosure). */
@@ -302,6 +306,7 @@ export function Dashboard({
   onSyncOne,
   onCheck,
   reconcile,
+  onReconciled,
   reconcileError,
   footer,
 }: DashboardProps) {
@@ -417,6 +422,7 @@ export function Dashboard({
                   <Scale className="size-[18px]" /> Check balances
                 </Button>
               )}
+              {reconcile && <ReconcileAll views={reconcile} onReconciled={onReconciled} />}
               <Button size="lg" onClick={requestSyncAll} className="shadow-[var(--sh-brand)]">
                 <RefreshCw className="size-[18px]" /> Sync all accounts
               </Button>

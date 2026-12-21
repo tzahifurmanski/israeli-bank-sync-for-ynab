@@ -5,7 +5,10 @@ import {
   buildReconcileCheck,
   isReconcileCheck,
   reconcileState,
+  isReconcileRecord,
+  type ReconcileRecord,
   type ReconcileCheck,
+  isCheckFresh,
 } from './reconcile-check.js';
 import { providerTx, ynabTx, itemAt } from './test-support/index.js';
 import { buildDecisionLookup, EMPTY_DECISION_LOOKUP, isIgnored } from './sync-decisions.js';
@@ -253,7 +256,7 @@ describe('reconcileState', () => {
   });
 
   it('is notChecked without a check', () => {
-    expect(reconcileState({ check: null, liveClearedMilli: 0, now: NOW })).toEqual({
+    expect(reconcileState({ check: null, record: null, liveClearedMilli: 0, now: NOW })).toEqual({
       state: 'notChecked',
       differenceMilli: null,
     });
@@ -262,6 +265,7 @@ describe('reconcileState', () => {
   it('is stale past the freshness window', () => {
     const result = reconcileState({
       check: check(),
+      record: null,
       liveClearedMilli: 5_000_000,
       now: NOW + CHECK_FRESH_MS + 1,
     });
@@ -272,11 +276,13 @@ describe('reconcileState', () => {
   it('is stale when the check is more than 5 minutes in the future, fresh within that', () => {
     const farFuture = reconcileState({
       check: check(),
+      record: null,
       liveClearedMilli: 5_000_000,
       now: NOW - 5 * 60 * 1000 - 1,
     });
     const nearFuture = reconcileState({
       check: check(),
+      record: null,
       liveClearedMilli: 5_000_000,
       now: NOW - 5 * 60 * 1000,
     });
@@ -288,6 +294,7 @@ describe('reconcileState', () => {
   it('is fresh exactly at the freshness limit', () => {
     const result = reconcileState({
       check: check(),
+      record: null,
       liveClearedMilli: 5_000_000,
       now: NOW + CHECK_FRESH_MS,
     });
@@ -298,6 +305,7 @@ describe('reconcileState', () => {
   it('is noBalance when the provider gave none, never matches', () => {
     const result = reconcileState({
       check: check({ providerBalanceMilli: null }),
+      record: null,
       liveClearedMilli: 0,
       now: NOW,
     });
@@ -306,31 +314,37 @@ describe('reconcileState', () => {
   });
 
   it('matches when the live cleared balance equals the provider balance', () => {
-    expect(reconcileState({ check: check(), liveClearedMilli: 5_000_000, now: NOW })).toEqual({
+    expect(
+      reconcileState({ check: check(), record: null, liveClearedMilli: 5_000_000, now: NOW })
+    ).toEqual({
       state: 'matches',
       differenceMilli: 0,
     });
   });
 
   it('is a mismatch otherwise', () => {
-    expect(reconcileState({ check: check(), liveClearedMilli: 4_900_000, now: NOW }).state).toBe(
-      'mismatch'
-    );
+    expect(
+      reconcileState({ check: check(), record: null, liveClearedMilli: 4_900_000, now: NOW }).state
+    ).toBe('mismatch');
   });
 
   it('difference is live minus provider', () => {
-    expect(reconcileState({ check: check(), liveClearedMilli: 4_900_000, now: NOW })).toEqual({
+    expect(
+      reconcileState({ check: check(), record: null, liveClearedMilli: 4_900_000, now: NOW })
+    ).toEqual({
       state: 'mismatch',
       differenceMilli: -100_000,
     });
     expect(
-      reconcileState({ check: check(), liveClearedMilli: 5_250_000, now: NOW }).differenceMilli
+      reconcileState({ check: check(), record: null, liveClearedMilli: 5_250_000, now: NOW })
+        .differenceMilli
     ).toBe(250_000);
   });
 
   it('treats an unparseable checkedAt as stale', () => {
     const result = reconcileState({
       check: check({ checkedAt: 'not a date' }),
+      record: null,
       liveClearedMilli: 5_000_000,
       now: NOW,
     });
@@ -361,5 +375,109 @@ describe('isReconcileCheck', () => {
 
   it('refuses a wrongly typed balance', () => {
     expect(isReconcileCheck({ ...build(), providerBalanceMilli: '5' })).toBe(false);
+  });
+});
+
+describe('reconcileState with a reconcile record', () => {
+  const record = (over: Partial<ReconcileRecord> = {}): ReconcileRecord => ({
+    schemaVersion: 1,
+    ynabAccountId: 'acct-1',
+    reconciledAt: '2026-12-19T10:30:00.000Z',
+    clearedBalanceMilli: 5_000_000,
+    ...over,
+  });
+  const check = build();
+
+  it('is reconciled when the live balance equals the record and the record is not older than the check', () => {
+    const now = NOW + 5 * 60_000;
+    expect(reconcileState({ check, record: record(), liveClearedMilli: 5_000_000, now })).toEqual({
+      state: 'reconciled',
+      differenceMilli: 0,
+    });
+    expect(
+      reconcileState({
+        check,
+        record: record({ reconciledAt: check.checkedAt }),
+        liveClearedMilli: 5_000_000,
+        now,
+      }).state
+    ).toBe('reconciled');
+  });
+
+  it('is reconciled with no check at all, and after the check went stale', () => {
+    expect(
+      reconcileState({ check: null, record: record(), liveClearedMilli: 5_000_000, now: NOW }).state
+    ).toBe('reconciled');
+    expect(
+      reconcileState({
+        check,
+        record: record(),
+        liveClearedMilli: 5_000_000,
+        now: NOW + 2 * CHECK_FRESH_MS,
+      }).state
+    ).toBe('reconciled');
+  });
+
+  it('falls back to the check when the live balance moved off the record', () => {
+    expect(
+      reconcileState({ check, record: record(), liveClearedMilli: 4_900_000, now: NOW }).state
+    ).toBe('mismatch');
+  });
+
+  it('falls back to the check when the check is newer than the record', () => {
+    const result = reconcileState({
+      check,
+      record: record({ reconciledAt: '2026-12-19T09:00:00.000Z' }),
+      liveClearedMilli: 5_000_000,
+      now: NOW,
+    });
+    expect(result.state).toBe('matches');
+  });
+
+  it('falls back when the record time is unreadable', () => {
+    expect(
+      reconcileState({
+        check: null,
+        record: record({ reconciledAt: 'soon' }),
+        liveClearedMilli: 5_000_000,
+        now: NOW,
+      }).state
+    ).toBe('notChecked');
+  });
+});
+
+describe('isReconcileRecord', () => {
+  const ok = {
+    schemaVersion: 1,
+    ynabAccountId: 'acct-1',
+    reconciledAt: '2026-12-19T10:30:00.000Z',
+    clearedBalanceMilli: 5_000_000,
+  };
+  it('accepts what the commit writes', () => {
+    expect(isReconcileRecord(ok)).toBe(true);
+  });
+  it('refuses another schema, a missing or mistyped field and a non-object', () => {
+    expect(isReconcileRecord({ ...ok, schemaVersion: 2 })).toBe(false);
+    expect(isReconcileRecord({ ...ok, clearedBalanceMilli: '5' })).toBe(false);
+    expect(isReconcileRecord({ ...ok, reconciledAt: 5 })).toBe(false);
+    expect(isReconcileRecord({ ...ok, ynabAccountId: undefined })).toBe(false);
+    expect(isReconcileRecord(null)).toBe(false);
+  });
+});
+
+describe('isCheckFresh', () => {
+  const now = Date.parse('2026-12-19T12:00:00.000Z');
+  const at = (offsetMs: number): string => new Date(now + offsetMs).toISOString();
+
+  it('is true from the skew allowance ahead to exactly the freshness window back', () => {
+    expect(isCheckFresh(at(0), now)).toBe(true);
+    expect(isCheckFresh(at(-CHECK_FRESH_MS), now)).toBe(true);
+    expect(isCheckFresh(at(5 * 60_000), now)).toBe(true);
+  });
+
+  it('is false past the window, beyond the skew ahead, or for a time that is not a date', () => {
+    expect(isCheckFresh(at(-CHECK_FRESH_MS - 1), now)).toBe(false);
+    expect(isCheckFresh(at(5 * 60_000 + 1), now)).toBe(false);
+    expect(isCheckFresh('not-a-date', now)).toBe(false);
   });
 });

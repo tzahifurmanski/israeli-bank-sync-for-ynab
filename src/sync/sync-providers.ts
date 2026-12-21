@@ -12,8 +12,8 @@
  * the app does not sync.
  *
  * Spelled as `config/accounts.json` spells them (the library's company ids), banks first.
- * Dependency-free. Web code imports only its type (`dashboard-view.ts`), so it needs no
- * `.js→.ts` alias in `web/next.config.ts` until a web module imports a value from it.
+ * Dependency-free. Web code imports the value `isSyncProvider` as well as the type, so
+ * `web/next.config.ts` carries a `.js→.ts` alias for this file.
  */
 export const SYNC_PROVIDERS = [
   'hapoalim',

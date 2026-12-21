@@ -5,7 +5,7 @@ import path from 'path';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { reconcileCheck, itemAt } from '@sync/test-support';
-import { CHECKS_DIR } from '@sync/reconcile-check-io';
+import { CHECKS_DIR, RECONCILED_DIR } from '@sync/reconcile-check-io';
 import type { SyncAccountMapping } from '@/lib/accounts-config';
 
 const mocks = vi.hoisted(() => ({
@@ -100,6 +100,34 @@ describe('GET /api/reconcile', () => {
     });
     expect(first.check?.ynabAccountId).toBe('a-match');
     expect(itemAt(accounts, 3)).toMatchObject({ lastReconciledAt: null, check: null });
+  });
+
+  it('reports a reconciled account with the time of its record', async () => {
+    const dir = path.join(mocks.root.dir, ...RECONCILED_DIR);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'a-done.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        ynabAccountId: 'a-done',
+        reconciledAt: new Date().toISOString(),
+        clearedBalanceMilli: -5_000,
+      })
+    );
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [map('a-done')] });
+    mocks.getAccounts.mockResolvedValue({ accounts: [ynabAccount('a-done', -5_000)] });
+    writeCheck('a-done', {
+      checkedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      providerBalanceMilli: -5_000,
+    });
+
+    const res = await GET(routeRequest('/api/reconcile'));
+
+    const { accounts } = (await res.json()) as {
+      accounts: { state: string; reconciledAt: string | null }[];
+    };
+    expect(itemAt(accounts, 0).state).toBe('reconciled');
+    expect(typeof itemAt(accounts, 0).reconciledAt).toBe('string');
   });
 
   it('reports a check older than an hour as stale', async () => {

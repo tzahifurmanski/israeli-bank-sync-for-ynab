@@ -133,7 +133,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A check refuses every account whose `BALANCE_BASIS` is `cardList` (Isracard, Amex) before any credential or spawn, and the dashboard never sends one (DECISIONS #155).
 - A check stores the rows it compared (`source`), and `GET /api/reconcile` matches its lists again against YNAB now only for a fresh check that lists rows or whose cleared balance moved; `source` never leaves the server, and a failed read keeps the stored lists (DECISIONS #161).
 - A check's timing reports go under `<timingsDir>/checks`, never beside a sync's, and `loadLoginOutcomes` reads both so the Cal retry guard sees a check's sign-ins (DECISIONS #155).
-- A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #157).
+- A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows of the whole history, read from `YNAB_FULL_HISTORY_SINCE`, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #157).
 - Never change a `reconciled` row in any route, and never add an un-reconcile: a person does that in YNAB (DECISIONS #157).
 - The cleared route changes only ids listed in the stored check and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #157).
 - The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs; only the commit also refuses while the account has a waiting review session (DECISIONS #157).
@@ -163,6 +163,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 ### YNAB API
 
+- An account read with no `since_date` lists only about the last year; a read that must see every row (the reconcile commit and cleared routes) passes `YNAB_FULL_HISTORY_SINCE` (DECISIONS #157).
 - Amounts are milliunits (1000 = one unit), negative is an outflow, and an amount becomes text only through `src/sync/money-format.ts`, inside `dir="ltr"` (`amount-text-coverage.test.ts`, DECISIONS #136).
 - An import_id survives deletion. A `duplicate_import_ids` row is marked `skipped` (`duplicateImportId`) and ignored with `reason: 'duplicate_import_id'`, never `imported`; never create it without its import id.
 - Only a 4xx proves a create wrote nothing (`isYnabRefusal`); any other failure marks the batch `createOutcomeUnknown`, and only a live transaction with that import id, read back under the session lock, confirms it (DECISIONS #128).

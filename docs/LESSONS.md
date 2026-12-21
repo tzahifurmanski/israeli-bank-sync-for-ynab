@@ -45,6 +45,11 @@ Each is a rule, then the mechanism of the incident that taught it. Several rules
   catch swallowed its own failure. A guard test built its fixture through a store that already
   filtered the bad value, so the guard under test never ran. Delete the behaviour, watch the test
   fail, and treat a mutation that leaves every test green as a finding.
+- **A fake API answers everything it is asked; the real one may not.** The reconcile gate summed
+  an account's rows and compared the total with YNAB's cleared balance. Every test passed, because
+  the fake listed every row it held. The real API, asked with no `since_date`, lists only about
+  the last year, so the first real account with older history was refused. When code needs all
+  of something, ask for all of it explicitly, and make the fake answer the way the real API does.
 - **Build fixtures from what the producer really emits.** The date conversion added a fixed two
   hours, and its fixtures were invented to fit; the scrapers actually stamp the host's local
   midnight, so every summer transaction was dated a day early, hidden for months by a ±1-day

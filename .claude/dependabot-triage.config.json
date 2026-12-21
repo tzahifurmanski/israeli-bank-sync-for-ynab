@@ -1,0 +1,21 @@
+{
+  "mainBranch": "main",
+  "installCmd": "npm ci",
+  "gates": [
+    "npm run lint",
+    "npm run typecheck",
+    "npm run format:check",
+    "npm run test:coverage",
+    "npm run coverage:drift",
+    "npm run build",
+    "cd web && npx vitest run src/scenarios"
+  ],
+  "hold": [
+    {
+      "package": "israeli-bank-scrapers",
+      "reason": "AGENTS.md: \"A scraper bump is its own pull request and is never merged on green CI alone: the maintainer first syncs real accounts.\" The patch-package patch must also be regenerated (\"On an upgrade, regenerate with `npx patch-package israeli-bank-scrapers` and show `patches.test.ts` red with the patch reversed\"), so the bump is a deliberate migration pull request, never a bot merge."
+    }
+  ],
+  "mergeMethod": "squash",
+  "minReleaseAgeDays": 3
+}

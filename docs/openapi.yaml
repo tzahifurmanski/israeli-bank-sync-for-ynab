@@ -748,8 +748,9 @@ paths:
         for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
         account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
         is not the stored check's), `stale` (the check is over an hour old), `noBalance`,
-        `expectedMismatch`, then `balanceMismatch` or `sumMismatch` (YNAB changed since the
-        check). A second click, or a second tab, waits for the first (one lock per account), finds
+        `expectedMismatch`, then `balanceMismatch` (YNAB's cleared balance changed since the check)
+        or `sumMismatch` (the account's rows, read over its whole history, do not add up to its
+        cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
         no `cleared` rows and answers 200 with `reconciled: 0`; the record is written again.
 
         Nothing here is reached by the review MCP server.

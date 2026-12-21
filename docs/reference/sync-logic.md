@@ -824,9 +824,11 @@ YNAB.
 - **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
   (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
   `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or
-  `sumMismatch`), each a 409 before any write. The gate is the check's balance, the request's
-  balance, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled`
-  rows, all equal (`planReconcile`). The write is `PATCH /transactions` of `{ id, cleared }` only,
+  `sumMismatch`), each a 409 before any write, `sumMismatch` with its own text. The gate is the
+  check's balance, the request's balance, YNAB's `cleared_balance` and the sum of the non-deleted
+  `cleared` and `reconciled` rows, all equal (`planReconcile`). Every account read here passes
+  `YNAB_FULL_HISTORY_SINCE`: with no `since_date` YNAB lists only about the last year while
+  `cleared_balance` counts every row, so the sum fell short by the older rows and refused. The write is `PATCH /transactions` of `{ id, cleared }` only,
   `RECONCILE_PATCH_CHUNK` (200) rows at a time; every sent id must be in the answer with the
   target value, or the account is read back (an unknown outcome, DECISIONS #128): all rows done
   is a success, else a 502 with `{ reconciled, remaining }` and no record. The first unverified
@@ -995,6 +997,14 @@ ends itself explicitly (DECISIONS #132).
 - **Pending transactions**: `matchTransactions()` finds pending YNAB rows and routes them to
   `pendingMatches`, to be updated in place instead of created twice.
 - **An existing `import_id` cannot be changed**; the date and amount tiers handle later runs.
+- **A transaction read with no `since_date` lists only the last year.** YNAB's API documents
+  `since_date` as defaulting to one year ago (its changelog, v1.85), while an account's
+  `cleared_balance` counts every row. A read that must see every row passes an explicit early
+  date: the reconcile routes pass `YNAB_FULL_HISTORY_SINCE`.
+- **The API cannot reconcile an account.** It has no reconcile operation, and an account's
+  `last_reconciled_at` is read-only. Setting a row's `cleared` to `reconciled` locks that row,
+  but YNAB's "Reconciled N days ago" stays where it was; only a reconcile in YNAB itself moves it
+  (measured on a real account, and the API spec has nothing that sets it).
 
 ### An import_id outlives its transaction
 

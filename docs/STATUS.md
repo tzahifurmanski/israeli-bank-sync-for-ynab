@@ -146,6 +146,12 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   outside the app can set or clear `reconciled` with no balance gate: YNAB's own MCP server,
   connected with write access, can. "Never un-reconciles" holds for this app only
   ([decision 157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)).
+- **YNAB's "last reconciled" date does not move.** YNAB's API has no reconcile operation and
+  cannot set an account's `last_reconciled_at`, so the app's Reconcile locks the cleared rows but
+  YNAB still shows its earlier "Reconciled N days ago". The app shows its own reconcile date, and
+  its balance check starts from the newest `reconciled` row as well, so nothing in the app depends
+  on YNAB's date. To move YNAB's date, reconcile the account in YNAB: with every cleared row
+  already locked, it only records the date.
 
 ### Sync and import
 

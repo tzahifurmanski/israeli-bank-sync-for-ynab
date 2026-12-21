@@ -11,7 +11,11 @@ import {
   writeReconcileCheck,
 } from '@sync/reconcile-check-io';
 import { CHECK_FRESH_MS, type ReconcileCheck } from '@sync/reconcile-check';
-import { MAX_CLEARED_IDS, RECONCILE_PATCH_CHUNK } from '@sync/reconcile-commit';
+import {
+  MAX_CLEARED_IDS,
+  RECONCILE_PATCH_CHUNK,
+  YNAB_FULL_HISTORY_SINCE,
+} from '@sync/reconcile-commit';
 import { FakeYnab, CREATE_TIMEOUT_MESSAGE, makeBudget } from '@/scenarios/harness/fake-ynab';
 import { ApiError } from './api-errors';
 
@@ -133,6 +137,8 @@ const NO_BALANCE = 'The provider gave no balance, so this account cannot be reco
 const EXPECTED = 'The balance on screen is not the checked one. Reload the page.';
 const MISMATCH =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
+const ROWS_SUM =
+  "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
 const ROW_CHANGED =
   'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
 const REFUSED_TEXT = 'YNAB refused the change. Open YNAB to see why; rows already changed stay so.';
@@ -304,7 +310,7 @@ describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
     await expectRefused(
       commitReconcile(ACCOUNT, await commitBody({ expectedClearedBalance: expected }), deps),
       'sumMismatch',
-      MISMATCH
+      ROWS_SUM
     );
   });
 
@@ -362,6 +368,23 @@ describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
     expect(await recordOf()).toBeNull();
   });
 });
+
+/**
+ * YNAB's answer to an account read: with no `since_date` it lists only about the last year
+ * (measured 2026-12-21: 347 of 2201 rows, the earliest a year back), so a gate that sums that
+ * list misses every older row while `cleared_balance` still counts them.
+ */
+const YNAB_DEFAULT_WINDOW_START = '2025-12-19';
+function answerLikeYnab(): void {
+  getTransactionsImpl = async (budgetId, options) => {
+    const resp = await fake.getTransactions(budgetId, options);
+    if (options?.sinceDate !== undefined) return resp;
+    return {
+      ...resp,
+      transactions: resp.transactions.filter((t) => t.date >= YNAB_DEFAULT_WINDOW_START),
+    };
+  };
+}
 
 describe('commitReconcile: the write', () => {
   it('sends only { id, cleared: "reconciled" } for the cleared rows, and records it', async () => {
@@ -602,6 +625,65 @@ describe('commitReconcile: the write', () => {
     expect(error.message).toBe(NO_ANSWER);
     expect(error.body).toEqual({});
     expect(await recordOf()).toBeNull();
+  });
+
+  it('reads the whole history, so rows over a year old count and an old cleared row is reconciled', async () => {
+    answerLikeYnab();
+    fake.seed({
+      id: 'old-r',
+      account_id: ACCOUNT,
+      date: '2016-10-01',
+      amount: 37_550_880,
+      cleared: 'reconciled',
+    });
+    fake.seed({
+      id: 'old-c',
+      account_id: ACCOUNT,
+      date: '2024-03-01',
+      amount: -2_000,
+      cleared: 'cleared',
+    });
+    const ids = clearedRows(2);
+    await storeCheck();
+
+    const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
+
+    expect(result.reconciled).toBe(3);
+    expect(fake.byId('old-c')?.cleared).toBe('reconciled');
+    expect(ids.every((id) => fake.byId(id)?.cleared === 'reconciled')).toBe(true);
+    expect(await recordOf()).not.toBeNull();
+  });
+
+  it('asks for the whole history on every read: the gate, the read-back and the cleared route', async () => {
+    const sinces: Array<string | undefined> = [];
+    getTransactionsImpl = (budgetId, options) => {
+      sinces.push(options?.sinceDate);
+      return fake.getTransactions(budgetId, options);
+    };
+    const ids = clearedRows(2);
+    await storeCheck({
+      clearedInYnabNotAtSource: ids.map((ynabId) => ({
+        ynabId,
+        date: '2026-12-01',
+        amountMilli: ROW,
+        payee: 'Alex',
+      })),
+    });
+    updateImpl = () => Promise.reject(new Error(CREATE_TIMEOUT_MESSAGE));
+    await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
+    updateImpl = (items) => fake.updateTransactions('b', items);
+    await changeCleared(
+      ACCOUNT,
+      { transactionIds: ids, cleared: 'uncleared', checkedAt: CHECKED_AT },
+      deps
+    );
+
+    expect(YNAB_FULL_HISTORY_SINCE).toBe('1970-01-01');
+    expect(sinces).toEqual([
+      YNAB_FULL_HISTORY_SINCE,
+      YNAB_FULL_HISTORY_SINCE,
+      YNAB_FULL_HISTORY_SINCE,
+    ]);
   });
 
   it('never logs an amount, an account id or a row', async () => {

@@ -23,7 +23,7 @@ export type LockfileState =
 export interface MissingPatch {
   /** The patched package's directory, e.g. `node_modules/israeli-bank-scrapers`. */
   packageDir: string;
-  /** The patch file, e.g. `patches/israeli-bank-scrapers+6.13.0.patch`. */
+  /** The patch file, e.g. `patches/israeli-bank-scrapers+6.13.3.patch`. */
   patchFile: string;
 }
 

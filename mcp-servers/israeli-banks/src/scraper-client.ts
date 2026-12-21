@@ -217,7 +217,7 @@ export class ScraperClient {
     }
 
     // Create scraper options. endDate isn't in the published ScraperOptions yet
-    // (added via patches/israeli-bank-scrapers+6.13.0.patch), so extend the real
+    // (added via patches/israeli-bank-scrapers+6.13.3.patch), so extend the real
     // options type rather than fall back to `any`.
     type ScraperOptionsWithEndDate = Parameters<typeof createScraper>[0] & { endDate?: Date };
     const scraperOptions: ScraperOptionsWithEndDate = {
@@ -226,7 +226,7 @@ export class ScraperClient {
       ...(this.config.args !== undefined && { args: [...this.config.args] }), // the library wants string[]
     };
 
-    // Pass endDate to scraper (requires patch, see patches/israeli-bank-scrapers+6.13.0.patch)
+    // Pass endDate to scraper (requires patch, see patches/israeli-bank-scrapers+6.13.3.patch)
     if (endDate) {
       scraperOptions.endDate = endDate;
     }

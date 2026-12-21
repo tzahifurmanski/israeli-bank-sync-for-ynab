@@ -46,6 +46,10 @@ All notable changes to this project are recorded here. The format follows
   apart (it was 5 ILS), so a scheduled monthly payment whose amount has changed is offered as
   an update instead of a new row. A refund never pairs with a charge, and when two rows could
   pair either way, both go to review as new.
+- The bank library moves to israeli-bank-scrapers 6.13.3. Max now signs in through its web API
+  instead of filling in its login page, so a wrong Max password is reported as a wrong password
+  rather than as a sign-in that never moved on. The app's own changes to the library are
+  carried over as they were.
 
 ### Removed
 

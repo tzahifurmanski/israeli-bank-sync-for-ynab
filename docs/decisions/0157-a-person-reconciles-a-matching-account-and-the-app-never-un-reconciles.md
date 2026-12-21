@@ -4,7 +4,7 @@
 - **Date:** 2026-12-19
 - **Area:** Worker and jobs
 - **Amends:** [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)
-- **Since then:** The page's lists, and the differing-row count Reconcile and "Reconcile all matching" use, are matched again against YNAB when read, so a row imported or changed after the check drops off ([#161](0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md)).
+- **Since then:** The page's lists, and the differing-row count Reconcile and "Reconcile all matching" use, are matched again against YNAB when read, so a row imported or changed after the check drops off ([#161](0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md)). Every account read of the commit and cleared routes passes `YNAB_FULL_HISTORY_SINCE`: with no `since_date` YNAB lists only about the last year (measured 2026-12-21), so the gate's sum missed the older rows and refused every account with more history; `sumMismatch` now has its own text.
 
 **Context.** The balance check ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)) says whether an account is ready to reconcile and writes nothing. This is the second part: a person's click that marks the account's `cleared` YNAB rows `reconciled`, and two small tools for a mismatch, so the balance can be made to match: mark a listed row uncleared, or a done row cleared. Nothing here is decided by the app alone. A reconcile is the one write that is hard to take back, because YNAB shows a `reconciled` row as locked.
 

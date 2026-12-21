@@ -11,6 +11,13 @@ export const RECONCILE_PATCH_CHUNK = 200;
 /** Most ids one cleared-route request may carry. */
 export const MAX_CLEARED_IDS = 200;
 
+/**
+ * The `since_date` of every account read the commit and cleared routes make. With none, YNAB
+ * lists only about the last year of an account (measured 2026-12-21: 347 of 2201 rows) while
+ * `cleared_balance` counts them all, so the gate's sum came up short and refused (DECISIONS #157).
+ */
+export const YNAB_FULL_HISTORY_SINCE = '1970-01-01';
+
 /** YNAB's `cleared` values (mirrors the YNAB client's type; src/sync does not import it). */
 export type ReconcileCleared = 'cleared' | 'uncleared' | 'reconciled';
 

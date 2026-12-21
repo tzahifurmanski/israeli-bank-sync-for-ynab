@@ -70,9 +70,11 @@ async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>): Promise
 }
 
 async function fetchAcknowledgement(): Promise<GateState> {
-  const res = await withTimeout((signal) => fetch('/api/acknowledgement', { signal }));
-  if (!res.ok) return { kind: 'failed' };
-  const body: unknown = await res.json();
+  // The body is read inside the deadline too: a reply whose body never arrives is no answer.
+  const body = await withTimeout(async (signal): Promise<unknown> => {
+    const res = await fetch('/api/acknowledgement', { signal });
+    return res.ok ? await res.json() : undefined;
+  });
   if (!isPlainObject(body)) return { kind: 'failed' };
   if (body.acknowledged === true) return { kind: 'acknowledged' };
   if (body.acknowledged === false && typeof body.textSha256 === 'string') {

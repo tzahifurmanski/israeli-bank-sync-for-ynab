@@ -162,6 +162,30 @@ describe("YnabAcknowledgementGate: YNAB's third-party notice (DECISIONS #158)", 
     expect(signals.map((signal) => signal.aborted)).toEqual([true]);
   });
 
+  it('a check whose body never arrives ends on the failure text too, not a blank page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: unknown, init?: RequestInit) => {
+        if (init?.signal) signals.push(init.signal);
+        // The headers arrive; the body never does.
+        return Promise.resolve({
+          ok: true,
+          json: () => new Promise<unknown>(() => {}),
+        } as unknown as Response);
+      })
+    );
+    renderGate();
+
+    await advance(ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Could not reach the app to check this. Try again.'
+    );
+    expect(screen.queryByText('the app')).toBeNull();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
   it('an "I understand" that never answers ends on the failure text, not a disabled button', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const signals = stubHangingFetch('POST');

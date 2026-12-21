@@ -16,9 +16,9 @@
    Demo mode renders its children at once and fetches nothing: the demo never talks to YNAB's
    API, and the server says "acknowledged" there anyway.
 
-   Each request is bounded (`ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS`): one that never answers ends
-   on the fixed failure text and its "Try again", never on a blank page or a button left
-   disabled.
+   Each request is bounded (`ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS`, through `withTimeout`): one
+   that never answers ends on the fixed failure text and its "Try again", never on a blank
+   page or a button left disabled.
    ============================================================ */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -26,6 +26,7 @@ import { ExternalLink, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useDemoMode } from '@/lib/demo-context';
 import { isPlainObject } from '@/lib/sanitize-row-update';
+import { withTimeout } from '@/lib/with-timeout';
 import {
   YNAB_ACKNOWLEDGEMENT_CONTEXT,
   YNAB_TERMS_URL,
@@ -48,33 +49,15 @@ const FAILED_TEXT = 'Could not reach the app to check this. Try again.';
 /** How long one request to `/api/acknowledgement` may take before the gate shows the failure. */
 export const ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS = 15_000;
 
-/**
- * One request under the deadline. At the deadline the request's `AbortSignal` fires (a real
- * `fetch` is cut off) and the result rejects, so even a fetch that ignores the signal cannot
- * hang the gate. The timer is always cleared. The same shape as `sync-runner.ts`'s.
- */
-async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error('request timed out'));
-    }, ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([run(controller.signal), timedOut]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function fetchAcknowledgement(): Promise<GateState> {
   // The body is read inside the deadline too: a reply whose body never arrives is no answer.
-  const body = await withTimeout(async (signal): Promise<unknown> => {
-    const res = await fetch('/api/acknowledgement', { signal });
-    return res.ok ? await res.json() : undefined;
-  });
+  const body = await withTimeout(
+    ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS,
+    async (signal): Promise<unknown> => {
+      const res = await fetch('/api/acknowledgement', { signal });
+      return res.ok ? await res.json() : undefined;
+    }
+  );
   if (!isPlainObject(body)) return { kind: 'failed' };
   if (body.acknowledged === true) return { kind: 'acknowledged' };
   if (body.acknowledged === false && typeof body.textSha256 === 'string') {
@@ -104,7 +87,7 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
     async (textSha256: string) => {
       setSending(true);
       try {
-        const res = await withTimeout((signal) =>
+        const res = await withTimeout(ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS, (signal) =>
           fetch('/api/acknowledgement', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },

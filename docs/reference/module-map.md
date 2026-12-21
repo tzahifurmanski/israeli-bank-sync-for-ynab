@@ -237,6 +237,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `sync-runner.ts` | What the sync screen drives: the real runner that posts and polls, and the simulated one | browser |
 | `utils.ts` | `cn` for class names, and a key-event helper for row buttons | browser |
 | `waiting-rows.ts` | `hasWaitingRows` / `accountHasWaitingRows`: whether an account's waiting review session still holds rows, the one rule the balance check and a reconcile commit both refuse on | server |
+| `with-timeout.ts` | `withTimeout`: runs one request under a deadline, aborting it and rejecting when it passes; the sync screen's runner and YNAB's notice gate both use it | browser |
 | `write-lock.ts` | A promise-chain lock for a store that is one file, kept once per store name for the whole process | server |
 | `ynab.ts` | Builds the YNAB client from the loaded token; in demo mode, aimed at the stand-in | server |
 | `ynab-acknowledgement.ts` | YNAB's third-party notice, acknowledged once: `isYnabAcknowledged` (the file under `data/`, matched to the notice's hash; always true in demo mode), `recordYnabAcknowledgement`, and `requireYnabAcknowledged`, the 428 `getYnabToken` and `startSyncJob` throw before it (DECISIONS #158) | server |

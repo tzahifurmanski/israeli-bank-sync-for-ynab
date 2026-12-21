@@ -409,7 +409,10 @@ describe('israeli-bank-scrapers Isracard/Amex hunks — base-isracard-amex.js (b
       {
         accountNumber: '7101',
         txns: [],
-        bills: [expect.objectContaining({ shekel: 1234.5 }), expect.anything()],
+        bills: [
+          expect.objectContaining({ shekel: 1234.5, dollar: '0', euro: null }),
+          expect.objectContaining({ shekel: 1234.5, dollar: '0', euro: null }),
+        ],
         offCycleDebits: [],
       },
     ]);

@@ -157,6 +157,11 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   its balance check starts from the newest `reconciled` row as well, so nothing in the app depends
   on YNAB's date. To move YNAB's date, reconcile the account in YNAB: with every cleared row
   already locked, it only records the date.
+- **A card's bill check can show a false "Off by", never a wrong lock.** A card payment that
+  falls 1–3 days before a later billing date can be counted for the wrong bill; two off-cycle
+  bank debits of equal sum on one day are kept as one (both payments still pair); and a Visa Cal
+  instalment dated after today is listed as at the bank but not in YNAB until a sync can import
+  it. Each shows as a mismatch or an extra listed row, and nothing is reconciled by it.
 
 ### Sync and import
 

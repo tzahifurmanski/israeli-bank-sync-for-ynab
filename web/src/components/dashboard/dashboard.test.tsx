@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react';
 import { Dashboard, ownerHues } from './dashboard';
+import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
 import { buildDashboardAccounts, type DashAccount } from '@sync/dashboard-view';
-import { itemAt, sessionSummary } from '@sync/test-support';
+import { itemAt, reconcileCheck, sessionSummary } from '@sync/test-support';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 // next/link needs the app-router context to render; stub it to a plain anchor.
 vi.mock('next/link', () => import('@/test-support/next-link-stub'));
@@ -261,5 +265,290 @@ describe('Dashboard', () => {
     const option = await screen.findByRole('option', { name: '3 months' });
     fireEvent.keyDown(option, { key: 'Enter' });
     expect(onMonthsChange).toHaveBeenCalledWith(3);
+  });
+});
+
+describe('Dashboard — balance checks', () => {
+  const view = (
+    over: Partial<ReconcileChipData> & Pick<ReconcileChipData, 'ynabAccountId'>
+  ): ReconcileChipData => ({ state: 'matches', differenceMilli: 0, ...over });
+
+  function renderChecked(
+    reconcile: ReconcileChipData[] | undefined,
+    reconcileError?: string,
+    accounts: DashAccount[] = MIXED
+  ) {
+    const onCheck = vi.fn();
+    render(
+      <Dashboard
+        accounts={accounts}
+        budgetName="My Budget"
+        months={1}
+        onSyncAll={vi.fn()}
+        onReviewAll={vi.fn()}
+        onReview={vi.fn()}
+        onSyncOne={vi.fn()}
+        onMonthsChange={vi.fn()}
+        onCheck={onCheck}
+        {...(reconcile ? { reconcile } : {})}
+        {...(reconcileError ? { reconcileError } : {})}
+      />
+    );
+    return { onCheck };
+  }
+
+  it('renders each state as its chip text', () => {
+    renderChecked([
+      view({ ynabAccountId: 'r', state: 'mismatch', differenceMilli: -412_360 }),
+      view({ ynabAccountId: 'f', state: 'matches' }),
+    ]);
+    expect(screen.getByText('Off by ₪412.36')).toBeInTheDocument();
+    expect(screen.getByText('Matches')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['noBalance', 'No balance from provider'],
+    ['stale', 'Check is over an hour old'],
+    ['notChecked', 'Not checked'],
+  ] as const)('shows the %s chip as "%s"', (state, text) => {
+    renderChecked([view({ ynabAccountId: 'r', state, differenceMilli: null })]);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it('links a chip to the account reconcile page', () => {
+    renderChecked([view({ ynabAccountId: 'r' })]);
+    // The link's name carries the account, so chips on a screen reader's link list differ.
+    expect(screen.getByRole('link', { name: 'Visa Review: Matches' })).toHaveAttribute(
+      'href',
+      '/reconcile/r'
+    );
+    expect(screen.getByText('Matches')).toBeInTheDocument();
+  });
+
+  it('shows no chip for an account the view does not carry', () => {
+    renderChecked([view({ ynabAccountId: 'r' })]);
+    expect(screen.getAllByText('Matches')).toHaveLength(1);
+  });
+
+  it('"Check balances" calls onCheck with every account id, and says nothing is written', () => {
+    const { onCheck } = renderChecked([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Check balances' }));
+    expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
+    expect(
+      screen.getByText(
+        'Signs in to each bank once to read its balance. Nothing is written to YNAB.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('sends no Isracard or Amex account id to onCheck', () => {
+    const { onCheck } = renderChecked([], undefined, [
+      ...MIXED,
+      acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
+      acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Check balances' }));
+    expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
+  });
+
+  it('disables "Check balances" when only Isracard and Amex accounts are left', () => {
+    const { onCheck } = renderChecked([], undefined, [
+      acct({ id: 'i', name: 'Isracard 7107', provider: 'isracard' }),
+      acct({ id: 'a', name: 'Amex 7105', provider: 'amex' }),
+    ]);
+    const button = screen.getByRole('button', { name: 'Check balances' });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onCheck).not.toHaveBeenCalled();
+  });
+
+  it('shows no check button when the screen gives no onCheck', () => {
+    renderDash(MIXED);
+    expect(screen.queryByRole('button', { name: 'Check balances' })).toBeNull();
+  });
+
+  it('shows the reconcile message and no chips when the state could not be read', () => {
+    renderChecked(undefined, 'config/accounts.json cannot be used');
+    expect(screen.getByText(/config\/accounts\.json cannot be used/)).toBeInTheDocument();
+    expect(screen.queryByText('Matches')).toBeNull();
+    expect(screen.queryByText('Not checked')).toBeNull();
+  });
+});
+
+describe('Dashboard: Reconcile all matching', () => {
+  const ACCOUNTS: DashAccount[] = [
+    acct({ id: 'a', name: 'Visa 7101' }),
+    acct({ id: 'b', name: 'Visa 7102' }),
+    acct({ id: 'c', name: 'Visa 7103' }),
+    acct({ id: 'd', name: 'Visa 7104' }),
+  ];
+  const item = (
+    id: string,
+    name: string,
+    state: ReconcileChipData['state'],
+    balance: number,
+    over: Parameters<typeof reconcileCheck>[0] = {}
+  ) => ({
+    ynabAccountId: id,
+    ynabAccountName: name,
+    state,
+    differenceMilli: 0,
+    reconciledAt: null,
+    check: reconcileCheck({ ynabAccountId: id, providerBalanceMilli: balance, ...over }),
+  });
+  const row = { ynabId: 'r1', date: '2026-05-10', amountMilli: -100, payee: 'Cafe Alex' };
+
+  function renderAll(
+    views: ReturnType<typeof item>[],
+    onReconciled = vi.fn(),
+    accounts: DashAccount[] = ACCOUNTS
+  ) {
+    render(
+      <Dashboard
+        accounts={accounts}
+        budgetName="My Budget"
+        months={1}
+        onSyncAll={vi.fn()}
+        onReviewAll={vi.fn()}
+        onReview={vi.fn()}
+        onSyncOne={vi.fn()}
+        onMonthsChange={vi.fn()}
+        onCheck={vi.fn()}
+        reconcile={views}
+        onReconciled={onReconciled}
+      />
+    );
+    return { onReconciled };
+  }
+  const stubPosts = (answer: (url: string) => { status: number; body: unknown }) => {
+    const fn = vi.fn(async (url: string) => {
+      const { status, body } = answer(url);
+      return { ok: status < 300, status, json: async () => body };
+    });
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  };
+
+  it('counts only matching accounts with no differing rows, and shows no button at 0', () => {
+    renderAll([
+      item('a', 'Visa 7101', 'matches', -5_000),
+      item('b', 'Visa 7102', 'matches', -6_000, { pendingAtSource: [row] }),
+      item('c', 'Visa 7103', 'mismatch', -7_000),
+      item('d', 'Visa 7104', 'reconciled', -8_000),
+    ]);
+    expect(screen.getByRole('button', { name: 'Reconcile all matching (1)' })).toBeInTheDocument();
+    cleanup();
+    renderAll([item('c', 'Visa 7103', 'mismatch', -7_000)]);
+    expect(screen.queryByRole('button', { name: /Reconcile all matching/ })).toBeNull();
+  });
+
+  it('includes a matching account whose only listed row is ₪0', () => {
+    renderAll([
+      item('a', 'Visa 7101', 'matches', -5_000, {
+        atSourceNotInYnab: [{ date: '2026-05-10', amountMilli: 0, payee: 'Cafe Alex' }],
+      }),
+    ]);
+    expect(screen.getByRole('button', { name: 'Reconcile all matching (1)' })).toBeInTheDocument();
+  });
+
+  it('opens a dialog naming each account and amount in dir="ltr", and how many were left out', () => {
+    renderAll([
+      item('a', 'Visa 7101', 'matches', -5_000),
+      item('b', 'Visa 7102', 'matches', 125_000),
+      item('c', 'Visa 7103', 'matches', -6_000, { clearedInYnabNotAtSource: [row] }),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile all matching (2)' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Reconcile 2 accounts?')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Visa 7101:/)).toBeInTheDocument();
+    expect(within(dialog).getByText('−₪5.00').closest('[dir="ltr"]')).not.toBeNull();
+    expect(within(dialog).getByText('+₪125.00').closest('[dir="ltr"]')).not.toBeNull();
+    expect(
+      within(dialog).getByText(
+        /Reconciled rows lock in YNAB, and this app never un-reconciles them\./
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        '1 matching account with rows that differ from the bank is left out. Reconcile them from their page.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('says nothing about left-out accounts when none was left out', () => {
+    renderAll([item('a', 'Visa 7101', 'matches', -5_000)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile all matching (1)' }));
+    expect(screen.getByText('Reconcile 1 account?')).toBeInTheDocument();
+    expect(screen.queryByText(/left out/)).toBeNull();
+  });
+
+  it('on confirm POSTs each matching account in turn, then calls onReconciled', async () => {
+    const fn = stubPosts(() => ({ status: 200, body: { reconciled: 2 } }));
+    const { onReconciled } = renderAll([
+      item('a', 'Visa 7101', 'matches', -5_000, { checkedAt: 'T-a' }),
+      item('b', 'Visa 7102', 'matches', -6_000, { checkedAt: 'T-b' }),
+      item('c', 'Visa 7103', 'mismatch', -7_000),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile all matching (2)' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+    await waitFor(() => expect(onReconciled).toHaveBeenCalledTimes(1));
+    const calls = fn.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([u]) => u)).toEqual(['/api/reconcile/a', '/api/reconcile/b']);
+    expect(JSON.parse(itemAt(calls, 0)[1].body as string)).toEqual({
+      expectedClearedBalance: -5_000,
+      checkedAt: 'T-a',
+    });
+    expect(JSON.parse(itemAt(calls, 1)[1].body as string)).toEqual({
+      expectedClearedBalance: -6_000,
+      checkedAt: 'T-b',
+    });
+  });
+
+  it('lists each failure as "<name>: <error>" and still tries the next account', async () => {
+    const fn = stubPosts((url) =>
+      url.endsWith('/a')
+        ? { status: 409, body: { error: 'This check is over an hour old.' } }
+        : { status: 200, body: { reconciled: 1 } }
+    );
+    renderAll([
+      item('a', 'Visa 7101', 'matches', -5_000),
+      item('b', 'Visa 7102', 'matches', -6_000),
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile all matching (2)' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+    expect(
+      await screen.findByText('Visa 7101: This check is over an hour old.')
+    ).toBeInTheDocument();
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Dashboard: the reconciled chip', () => {
+  it('shows the reconcile date on an account whose state is reconciled', () => {
+    render(
+      <Dashboard
+        accounts={[acct({ id: 'r', name: 'Visa Review' })]}
+        budgetName="My Budget"
+        months={1}
+        onSyncAll={vi.fn()}
+        onReviewAll={vi.fn()}
+        onReview={vi.fn()}
+        onSyncOne={vi.fn()}
+        onMonthsChange={vi.fn()}
+        reconcile={[
+          {
+            ynabAccountId: 'r',
+            state: 'reconciled',
+            differenceMilli: 0,
+            reconciledAt: '2026-12-12T10:00:00.000Z',
+          },
+        ]}
+      />
+    );
+    expect(screen.getByText('Reconciled 12 Dec')).toBeInTheDocument();
   });
 });

@@ -31,6 +31,7 @@ import {
 import { describeError, redact, registerSecretValues } from '@sync/redact';
 import { demoCredentialBundle, isDemoMode } from '@sync/demo-mode';
 import { activeLogFile } from '@sync/log-file';
+import { requireYnabAcknowledged } from './ynab-acknowledgement';
 
 export type CredentialStatusValue = 'unloaded' | 'loading' | 'ready' | 'error';
 export type CredentialErrorKind = 'read' | 'parse' | 'unknown';
@@ -274,9 +275,15 @@ function getBundle(): CredentialBundle {
   return state.bundle;
 }
 
-/** The loaded YNAB access token. Throws {@link CredentialsNotLoadedError} unless ready. */
+/**
+ * The loaded YNAB access token. Throws {@link CredentialsNotLoadedError} unless ready, then
+ * `ApiError(428)` until YNAB's third-party notice is acknowledged (DECISIONS #158): every call
+ * to YNAB takes its token here, so this is the one place that holds the rule for all of them.
+ */
 export function getYnabToken(): string {
-  return getBundle().ynab.accessToken;
+  const token = getBundle().ynab.accessToken;
+  requireYnabAcknowledged();
+  return token;
 }
 
 /**

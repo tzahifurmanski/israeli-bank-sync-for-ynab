@@ -14,6 +14,7 @@ export { ynabTx, subTx } from './ynab-tx.js';
 export { candidateRow, pendingRow, shopCandidateRow, pendPendingRow } from './rows.js';
 export { session } from './session.js';
 export { sessionSummary } from './session-summary.js';
+export { reconcileCheck } from './reconcile-check.js';
 export { splitLine } from './splits.js';
 export { RTA_ID, RTA_NAME, policyCategories } from './categories.js';
 export { syncDecision, decisionStore } from './decisions.js';

@@ -63,6 +63,12 @@ export interface MatchOptions {
    * it). Absent → matching behaves exactly as before.
    */
   directives?: ReadonlyMap<ProviderTransaction, ResolvedRowDirective>;
+  /**
+   * Skip pass 2: only an exact claim (pass 1) counts, and every other row is new. The
+   * reconciliation check uses it, because it must not call a bank row "in YNAB" on a guess
+   * (a same-payee pending row at another amount). Absent → both passes run, as before.
+   */
+  exactOnly?: boolean;
 }
 
 /** Pass 1, strongest claim first. Every fetched row goes through it. */
@@ -79,7 +85,7 @@ const PASS_2: readonly Tier<Pass2State>[] = [
   legacyIdDateOnlyTier, // 3.3: a legacy id on date alone
   transferPlaceholderTier, // 3.5: a rule's transfer → its pending placeholder, ±3 days
   pendingPayeeTier, // 4: a pending row, same payee, exact amount, ±3 days
-  pendingFuzzyPayeeTier, // 5: a pending row, same payee, ±5 ILS, ±3 days
+  pendingFuzzyPayeeTier, // 5: a pending row, same payee, ±400 ILS, ±3 days, never a guess
   scheduleMergedTier, // 5.5: the row YNAB merged our import into, ±10 days
 ];
 
@@ -129,11 +135,15 @@ export function matchTransactions(
     else leftAfterPass1.push(row);
   }
 
-  const pass2: Pass2State = { ...state, pass2Rows: leftAfterPass1.map((row) => row.tx) };
-  for (const row of leftAfterPass1) {
-    const claim = firstClaim(PASS_2, row, pass2);
-    if (claim) place(row, claim);
-    else newTransactions.push(row.tx); // Priority 6: No match → new transaction
+  if (options.exactOnly) {
+    for (const row of leftAfterPass1) newTransactions.push(row.tx);
+  } else {
+    const pass2: Pass2State = { ...state, pass2Rows: leftAfterPass1.map((row) => row.tx) };
+    for (const row of leftAfterPass1) {
+      const claim = firstClaim(PASS_2, row, pass2);
+      if (claim) place(row, claim);
+      else newTransactions.push(row.tx); // Priority 6: No match → new transaction
+    }
   }
 
   return {

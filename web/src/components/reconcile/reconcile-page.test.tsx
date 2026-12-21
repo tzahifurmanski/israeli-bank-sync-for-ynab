@@ -1,0 +1,521 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen, cleanup, within, fireEvent, waitFor } from '@testing-library/react';
+import { itemAt, reconcileCheck } from '@sync/test-support';
+import type { ReconcileAccountView } from '@/lib/reconcile-status';
+import { ReconcileAccount } from './reconcile-account';
+import ReconcilePage from '@/app/reconcile/[accountId]/page';
+
+const nav = vi.hoisted(() => ({ accountId: 'acct-1' }));
+vi.mock('next/navigation', () => ({ useParams: () => ({ accountId: nav.accountId }) }));
+vi.mock('next/link', () => import('@/test-support/next-link-stub'));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function view(over: Partial<ReconcileAccountView> = {}): ReconcileAccountView {
+  return {
+    ynabAccountId: 'acct-1',
+    ynabAccountName: 'Visa 7101',
+    provider: 'max',
+    state: 'mismatch',
+    differenceMilli: -412_360,
+    liveClearedMilli: -1_000_000,
+    lastReconciledAt: null,
+    reconciledAt: null,
+    check: reconcileCheck({ providerBalanceMilli: -587_640, basis: 'creditUsed' }),
+    ...over,
+  };
+}
+
+const row = (payee: string, amountMilli: number) => ({ date: '2026-05-10', amountMilli, payee });
+
+describe('ReconcileAccount', () => {
+  it('renders the provider balance, YNAB cleared balance and difference, each dir="ltr"', () => {
+    render(<ReconcileAccount account={view()} />);
+    for (const text of ['−₪587.64', '−₪1,000.00', '−₪412.36']) {
+      expect(screen.getByText(text).closest('[dir="ltr"]')).not.toBeNull();
+    }
+    expect(screen.getByText('Off by ₪412.36')).toBeInTheDocument();
+  });
+
+  it('says which balance the provider gave, one line per basis', () => {
+    const lines = {
+      bankBalance: "The bank's current balance.",
+      nextCharge: "The card's next charge.",
+      creditUsed: 'The credit used on the card.',
+      cardList: 'The amount on the card list.',
+    } as const;
+    for (const [basis, line] of Object.entries(lines) as [keyof typeof lines, string][]) {
+      render(<ReconcileAccount account={view({ check: reconcileCheck({ basis }) })} />);
+      expect(screen.getByText(line)).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it('renders each of the four lists under its heading, with its rows', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          check: reconcileCheck({
+            atSourceNotInYnab: [row('Cafe Alex', -42_500)],
+            clearedInYnabNotAtSource: [row('Shop Sam', -9_900)],
+            pendingAtSource: [row('Kiosk 7102', -1_200)],
+            completedAtSourceUnclearedInYnab: [row('Store 7103', 120_000)],
+            transfersNotChecked: 3,
+          }),
+        })}
+      />
+    );
+    const section = (heading: string) =>
+      within(screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement);
+    expect(section('At the bank, not in YNAB').getByText('Cafe Alex')).toBeInTheDocument();
+    expect(section('At the bank, not in YNAB').getByText('−₪42.50')).toBeInTheDocument();
+    expect(section('Cleared in YNAB, not at the bank').getByText('Shop Sam')).toBeInTheDocument();
+    expect(
+      section('Pending at the bank, cleared in YNAB').getByText('Kiosk 7102')
+    ).toBeInTheDocument();
+    expect(
+      section('Done at the bank, uncleared in YNAB').getByText('+₪120.00')
+    ).toBeInTheDocument();
+    expect(screen.getByText('3 transfers not checked')).toBeInTheDocument();
+  });
+
+  it('shows the left-out note when a row is labelled ignored or skipped by a rule', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          check: reconcileCheck({
+            atSourceNotInYnab: [{ ...row('Cafe Alex', -5_000), label: 'ignored' }],
+          }),
+        })}
+      />
+    );
+    expect(screen.getByText(/cannot match while they are left out/i)).toBeInTheDocument();
+    expect(screen.getByText('Ignored')).toBeInTheDocument();
+  });
+
+  it('shows no left-out note when the only labelled row is for ₪0', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          check: reconcileCheck({
+            atSourceNotInYnab: [{ ...row('Cafe Alex', 0), label: 'ignored' }],
+          }),
+        })}
+      />
+    );
+    expect(screen.queryByText(/cannot match while they are left out/i)).toBeNull();
+    expect(screen.getByText('Ignored')).toBeInTheDocument();
+  });
+
+  it('shows the left-out note when a ₪0 labelled row sits beside a non-zero one', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          check: reconcileCheck({
+            atSourceNotInYnab: [
+              { ...row('Cafe Alex', 0), label: 'ignored' },
+              { ...row('Cafe Sam', -5_000), label: 'skippedByRule' },
+            ],
+          }),
+        })}
+      />
+    );
+    expect(screen.getByText(/cannot match while they are left out/i)).toBeInTheDocument();
+  });
+
+  it('says YNAB has changed when its cleared balance is not what the check saw', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          liveClearedMilli: -1_000_000,
+          check: reconcileCheck({ ynabClearedAtCheck: -900_000 }),
+        })}
+      />
+    );
+    expect(screen.getByText('YNAB has changed since this check.')).toBeInTheDocument();
+  });
+
+  it('says nothing about a change when its cleared balance is what the check saw', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          liveClearedMilli: -1_000_000,
+          check: reconcileCheck({ ynabClearedAtCheck: -1_000_000 }),
+        })}
+      />
+    );
+    expect(screen.queryByText('YNAB has changed since this check.')).toBeNull();
+  });
+
+  it('shows no left-out note when no row is labelled', () => {
+    render(
+      <ReconcileAccount
+        account={view({ check: reconcileCheck({ atSourceNotInYnab: [row('Cafe Alex', -5_000)] }) })}
+      />
+    );
+    expect(screen.queryByText(/cannot match while they are left out/i)).toBeNull();
+  });
+
+  it('says "No balance from provider" and has no write buttons', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          state: 'noBalance',
+          differenceMilli: null,
+          check: reconcileCheck({ providerBalanceMilli: null }),
+        })}
+      />
+    );
+    expect(screen.getAllByText('No balance from provider').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('shows "—" for the difference when there is none to show', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          state: 'noBalance',
+          differenceMilli: null,
+          check: reconcileCheck({ providerBalanceMilli: null }),
+        })}
+      />
+    );
+    const difference = screen.getByText('Difference').parentElement as HTMLElement;
+    expect(within(difference).getByText('—')).toBeInTheDocument();
+  });
+
+  it('says a check is needed when the account was never checked', () => {
+    render(
+      <ReconcileAccount
+        account={view({ state: 'notChecked', check: null, differenceMilli: null })}
+      />
+    );
+    expect(screen.getByText(/has not been checked yet/i)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'At the bank, not in YNAB' })).toBeNull();
+  });
+});
+
+describe('Reconcile page', () => {
+  const stubFetch = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: status < 300, status, json: async () => body }))
+    );
+
+  beforeEach(() => {
+    nav.accountId = 'acct-1';
+  });
+
+  it('loads GET /api/reconcile and shows the account named in the address', async () => {
+    stubFetch(200, {
+      accounts: [view(), view({ ynabAccountId: 'other', ynabAccountName: 'Other' })],
+    });
+    render(<ReconcilePage />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Visa 7101' })).toBeInTheDocument();
+  });
+
+  it('shows a plain not-found state for an unknown account id', async () => {
+    nav.accountId = 'nope';
+    stubFetch(200, { accounts: [view()] });
+    render(<ReconcilePage />);
+    expect(await screen.findByText('Account not found')).toBeInTheDocument();
+  });
+
+  it('drops a view whose check has the wrong shape, so the account is not found', async () => {
+    stubFetch(200, { accounts: [view({ check: { checkedAt: 5 } as never })] });
+    render(<ReconcilePage />);
+    expect(await screen.findByText('Account not found')).toBeInTheDocument();
+  });
+
+  it('shows the config message from a 409 and no account', async () => {
+    stubFetch(409, { error: 'config/accounts.json cannot be used: fix it' });
+    render(<ReconcilePage />);
+    expect(await screen.findByText(/config\/accounts\.json cannot be used/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Visa 7101' })).toBeNull();
+  });
+});
+
+describe('Reconcile actions', () => {
+  const MATCH = {
+    state: 'matches' as const,
+    differenceMilli: 0,
+    check: reconcileCheck({
+      providerBalanceMilli: -5_000,
+      ynabClearedAtCheck: -5_000,
+      checkedAt: '2026-05-31T12:00:00.000Z',
+    }),
+  };
+  const withRows = (over: Partial<ReturnType<typeof reconcileCheck>> = {}) =>
+    view({ ...MATCH, check: { ...MATCH.check, ...over } });
+  const yrow = (ynabId: string, payee: string, amountMilli = -2_000) => ({
+    ynabId,
+    date: '2026-05-10',
+    amountMilli,
+    payee,
+  });
+
+  /** A fetch stub that answers GET /api/reconcile with `views` and each POST with `post`. */
+  function stubRoutes(
+    views: () => ReconcileAccountView[],
+    post: (url: string) => { status: number; body: unknown } = () => ({
+      status: 200,
+      body: { reconciled: 3, reconciledAt: 'x', clearedBalance: -5_000, changed: 1 },
+    })
+  ) {
+    const fn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const { status, body } = post(url);
+        return { ok: status < 300, status, json: async () => body };
+      }
+      return { ok: true, status: 200, json: async () => ({ accounts: views() }) };
+    });
+    vi.stubGlobal('fetch', fn);
+    return fn;
+  }
+  const posts = (fn: ReturnType<typeof stubRoutes>): [string, RequestInit][] =>
+    (fn.mock.calls as unknown as [string, RequestInit | undefined][]).filter(
+      (c): c is [string, RequestInit] => c[1]?.method === 'POST'
+    );
+
+  beforeEach(() => {
+    nav.accountId = 'acct-1';
+  });
+
+  it.each(['mismatch', 'noBalance', 'stale', 'notChecked', 'reconciled'] as const)(
+    'has no Reconcile button when the state is %s',
+    (state) => {
+      render(<ReconcileAccount account={view({ state })} />);
+      expect(screen.queryByRole('button', { name: 'Reconcile' })).toBeNull();
+    }
+  );
+
+  it('has a Reconcile button when the state is matches', () => {
+    render(<ReconcileAccount account={view(MATCH)} />);
+    expect(screen.getByRole('button', { name: 'Reconcile' })).toBeInTheDocument();
+  });
+
+  it('shows the reconciled chip with its date', () => {
+    render(
+      <ReconcileAccount
+        account={view({ state: 'reconciled', reconciledAt: '2026-12-12T10:00:00.000Z' })}
+      />
+    );
+    expect(screen.getByText('Reconciled 12 Dec')).toBeInTheDocument();
+  });
+
+  it('opens a dialog with the title, the amount inside dir="ltr" and the lock sentence', () => {
+    render(<ReconcileAccount account={view(MATCH)} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Reconcile Visa 7101?')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Marks every cleared row of this account in YNAB as reconciled/)
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        /Reconciled rows lock in YNAB, and this app never un-reconciles them\./
+      )
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('−₪5.00').closest('[dir="ltr"]')).not.toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Reconcile' })).toBeInTheDocument();
+  });
+
+  it('shows the differ line only when the lists are non-empty', () => {
+    const { unmount } = render(<ReconcileAccount account={view(MATCH)} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    expect(screen.queryByText(/The balance matches, but/)).toBeNull();
+    unmount();
+    render(
+      <ReconcileAccount
+        account={withRows({
+          clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')],
+          pendingAtSource: [yrow('t2', 'Kiosk 7102')],
+        })}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    expect(
+      screen.getByText('The balance matches, but 2 rows above differ from the bank.')
+    ).toBeInTheDocument();
+  });
+
+  it('confirm POSTs the provider balance and checkedAt, then shows the count and refetches', async () => {
+    const fn = stubRoutes(() => [view(MATCH)]);
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconcile' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+    expect(await screen.findByText('Reconciled 3 rows.')).toBeInTheDocument();
+    const [url, init] = itemAt(posts(fn), 0);
+    expect(url).toBe('/api/reconcile/acct-1');
+    expect(JSON.parse(init.body as string)).toEqual({
+      expectedClearedBalance: -5_000,
+      checkedAt: '2026-05-31T12:00:00.000Z',
+    });
+    await waitFor(() =>
+      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+    );
+  });
+
+  it('shows a 409 refusal text as it is', async () => {
+    stubRoutes(
+      () => [view(MATCH)],
+      () => ({ status: 409, body: { error: 'YNAB has changed since this check.', reason: 'x' } })
+    );
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconcile' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'YNAB has changed since this check.'
+    );
+  });
+
+  it('puts Mark uncleared on a row with a ynabId in the two cleared-in-YNAB lists', () => {
+    render(
+      <ReconcileAccount
+        account={withRows({
+          clearedInYnabNotAtSource: [
+            yrow('t1', 'Shop Sam'),
+            { date: '2026-05-10', amountMilli: -3_000, payee: 'No id' },
+          ],
+          pendingAtSource: [yrow('t2', 'Kiosk 7102')],
+          completedAtSourceUnclearedInYnab: [yrow('t3', 'Store 7103')],
+          atSourceNotInYnab: [{ date: '2026-05-10', amountMilli: -1, payee: 'Bank only' }],
+        })}
+      />
+    );
+    expect(screen.getAllByRole('button', { name: 'Mark uncleared' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Mark cleared' })).toHaveLength(1);
+  });
+
+  it('Mark uncleared POSTs to /cleared, then the row reads Marked uncleared across the refetch', async () => {
+    const fn = stubRoutes(() => [
+      withRows({
+        clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')],
+        pendingAtSource: [yrow('t2', 'Kiosk 7102')],
+      }),
+    ]);
+    render(<ReconcilePage />);
+    const [first] = await screen.findAllByRole('button', { name: 'Mark uncleared' });
+    expect(screen.queryByText(/Rows changed here stay listed/)).toBeNull();
+    fireEvent.click(first as HTMLElement);
+    expect(await screen.findByText('Marked uncleared')).toBeInTheDocument();
+    const [url, init] = itemAt(posts(fn), 0);
+    expect(url).toBe('/api/reconcile/acct-1/cleared');
+    expect(JSON.parse(init.body as string)).toEqual({
+      transactionIds: ['t1'],
+      cleared: 'uncleared',
+      checkedAt: '2026-05-31T12:00:00.000Z',
+    });
+    await waitFor(() =>
+      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+    );
+    expect(screen.getAllByRole('button', { name: 'Mark uncleared' })).toHaveLength(1);
+    expect(screen.getByText('Marked uncleared')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Rows changed here stay listed until the next check. Check the balance again to refresh the lists.'
+      )
+    ).toBeInTheDocument();
+    // The dialog's count no longer counts the changed row.
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    expect(
+      screen.getByText('The balance matches, but 1 row above differs from the bank.')
+    ).toBeInTheDocument();
+  });
+
+  it('Mark cleared POSTs cleared and the row reads Marked cleared', async () => {
+    const fn = stubRoutes(() => [
+      withRows({ completedAtSourceUnclearedInYnab: [yrow('t3', 'Store 7103')] }),
+    ]);
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark cleared' }));
+    expect(await screen.findByText('Marked cleared')).toBeInTheDocument();
+    const [, init] = itemAt(posts(fn), 0);
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      transactionIds: ['t3'],
+      cleared: 'cleared',
+    });
+  });
+
+  it('shows a 409 from a row action as it is and keeps the button', async () => {
+    stubRoutes(
+      () => [withRows({ clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')] })],
+      () => ({ status: 409, body: { error: 'Already changed. Check the balance again.' } })
+    );
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Already changed.');
+    expect(screen.getByRole('button', { name: 'Mark uncleared' })).toBeInTheDocument();
+    expect(screen.queryByText('Marked uncleared')).toBeNull();
+  });
+
+  it('refetches after a 502 from a row action and still shows the error', async () => {
+    const fn = stubRoutes(
+      () => [withRows({ clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')] })],
+      () => ({ status: 502, body: { error: 'Some rows changed. Check the balance again.' } })
+    );
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Some rows changed.');
+    await waitFor(() =>
+      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Some rows changed.');
+  });
+
+  it('refetches after a 502 from Reconcile, and not after a 409', async () => {
+    for (const [status, refetches] of [
+      [502, true],
+      [409, false],
+    ] as const) {
+      const fn = stubRoutes(
+        () => [view(MATCH)],
+        () => ({ status, body: { error: 'Refused.' } })
+      );
+      render(<ReconcilePage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Reconcile' }));
+      fireEvent.click(
+        within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+      );
+      expect(await screen.findByRole('alert')).toHaveTextContent('Refused.');
+      await new Promise((r) => setTimeout(r, 20));
+      const gets = fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length;
+      expect(gets > 1).toBe(refetches);
+      cleanup();
+    }
+  });
+
+  it('shows no row actions when the account is reconciled', () => {
+    render(
+      <ReconcileAccount
+        account={withRows({
+          clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')],
+          completedAtSourceUnclearedInYnab: [yrow('t3', 'Store 7103')],
+        })}
+      />
+    );
+    expect(screen.getAllByRole('button', { name: /Mark (un)?cleared/ })).toHaveLength(2);
+    cleanup();
+    render(
+      <ReconcileAccount
+        account={{
+          ...withRows({
+            clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')],
+            completedAtSourceUnclearedInYnab: [yrow('t3', 'Store 7103')],
+          }),
+          state: 'reconciled',
+        }}
+      />
+    );
+    expect(screen.queryByRole('button', { name: /Mark (un)?cleared/ })).toBeNull();
+  });
+});

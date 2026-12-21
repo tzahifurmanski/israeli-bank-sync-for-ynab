@@ -33,7 +33,7 @@ describe('parseOpRef', () => {
     }
   );
 
-  it('pins OP_REF_PATTERN to the shared op:// ref literal (mirrored independently in mcp-servers/ynab/src/ynab-client.ts, which cannot import this cross-workspace module without dragging child_process into its Jest ESM mock setup)', () => {
+  it('pins OP_REF_PATTERN to the shared op:// ref literal (mirrored independently in src/ynab/ynab-client.ts, which does not import this module, to keep child_process out of its Jest ESM mock setup)', () => {
     expect(OP_REF_PATTERN.source).toBe(/^op:\/\/([^/]+)\/([^/]+)\/([^/]+)$/.source);
   });
 });

@@ -18,9 +18,10 @@
   screen.
 - **Local only.** It runs on your own machine and listens on `127.0.0.1`, and your credentials
   stay in 1Password. There is no hosted service. Real syncs run on macOS.
-- **Optional MCP servers for AI agents.** An agent can fetch bank transactions, read or write
-  your budget, and propose a payee, a category and a memo on rows waiting for review. The app
-  does not need them ([For AI agents](#for-ai-agents)).
+- **Optional MCP servers for AI agents.** An agent can fetch bank transactions, propose a
+  payee, a category and a memo on rows waiting for review, and read whether each account's
+  balance matches; for the budget itself it uses YNAB's own MCP server. The app does not need
+  them ([For AI agents](#for-ai-agents)).
 
 ## Try it in four commands
 
@@ -199,7 +200,9 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
    in to a bank or to YNAB. Its 1Password check lists the vault's item titles, never an item's
    content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
 6. **Run:** `npm run app`. It builds the web app when the build is stale, starts it on
-   http://localhost:3141, and opens your browser. 1Password asks once, at start.
+   http://localhost:3141, and opens your browser. 1Password asks once, at start. The first
+   time, the app shows the notice YNAB's terms ask every program using its API to show (it is
+   not officially supported by YNAB) and works once you acknowledge it.
 
 Then: Dashboard → Sync → Review → Import. New transactions arrive in YNAB cleared and
 unapproved, for a last look there.
@@ -227,9 +230,7 @@ code uses the default below. Several accounts on one provider need one item each
 | `YNAB_SYNC_OP_ITEM` | the app and the migration script | `YNAB-Sync-Credentials` |
 | `ISRAELI_BANKS_VAULT` | the `israeli-banks` MCP server | `Finance` |
 | `ISRAELI_BANKS_VAULT` | `scripts/fetch-hapoalim.ts`, `scripts/onezero-get-token.ts` | `YNAB-Automation` |
-| `YNAB_TOKEN_REF` | the `ynab` MCP server | `op://YNAB-Automation/ynab_api_token/password` |
-| `YNAB_MCP_ALLOW_WRITES` | the `ynab` MCP server | unset (read-only); `1` = its two writing tools are on |
-| `YNAB_MCP_READ_ONLY` | the `ynab` MCP server | unset; `1` = read-only even with `YNAB_MCP_ALLOW_WRITES=1` |
+| `YNAB_TOKEN_REF` | the migration script | unset: item `ynab_api_token`, field `password`, in the note's vault. The scripts that call YNAB read `op://YNAB-Automation/ynab_api_token/password` |
 | `YNAB_SYNC_APP_URL` | the `review` MCP server | `http://127.0.0.1:3141` (loopback only) |
 | `YNAB_SYNC_SESSION_RETENTION_DAYS` | the app | unset (keep every session) |
 
@@ -246,7 +247,8 @@ hex in UUID shape). Two ways to find it:
   `https://app.ynab.com/<budget id>/accounts/<account id>`, and its last part is the account id.
 - **From this app, once the credentials note is in place:** `npm run setup:credentials` reads
   only each mapping's `provider` and `itemName`, so the ids can be filled in after it. Start
-  `npm run app` and open http://localhost:3141/api/ynab/accounts in the browser it opened: it
+  `npm run app`, acknowledge YNAB's notice if it asks, and open
+  http://localhost:3141/api/ynab/accounts in the browser it opened: it
   lists each open account of the budget (`YNAB_BUDGET_ID`, else your last-used budget) with its
   `id` and `name`. The `transferPayeeId` beside them is not needed here.
 
@@ -266,6 +268,7 @@ Everything the app stores is a file in the checkout you run it from, and git ign
 | `data/logs/` | `ynab-sync.log`, rotated, credentials redacted, readable only by you |
 | `data/sync-timings/` | A timing report per sync |
 | `config/backups/`, `data/backups/` | Daily snapshots of the ledger and the learned renames |
+| `data/ynab-acknowledgement.json` | When you acknowledged YNAB's notice, and for which text; remove it to see the notice again |
 
 Session files are kept until you set `YNAB_SYNC_SESSION_RETENTION_DAYS` (for example `90`); then
 a finished session is removed that many days after it finished, except each account's newest
@@ -312,26 +315,26 @@ running app's HTTP routes (OpenAPI 3.1; loopback and same-origin only, no authen
 `npm run demo -- --no-open` is a sandbox an agent can drive end to end without touching a bank
 or a budget, and [docs/agents.md](docs/agents.md) walks through it with the review agent.
 
-Three optional MCP servers run from this clone after `npm run build`. They are not published as
+Two optional MCP servers run from this clone after `npm run build`. They are not published as
 npm packages or listed in an MCP registry.
 
 | Server (the name it reports) | What it does | What it needs |
 |---|---|---|
 | `israeli-banks` (`israeli-bank-sync-banks`) | Fetches one bank's or card company's transactions. Every call is a real sign-in | `op` signed in; one 1Password item per provider, in `ISRAELI_BANKS_VAULT` |
-| `ynab` (`israeli-bank-sync-ynab`) | Reads the YNAB budget. Two tools write to it with no review step; they are off unless `YNAB_MCP_ALLOW_WRITES=1` | `op` signed in; the YNAB token at `YNAB_TOKEN_REF` |
-| `review` (`israeli-bank-sync-review`) | Proposes a payee, a category and a memo on rows waiting for review. Cannot approve, import, close or sync | The running app on this machine (`YNAB_SYNC_APP_URL`); no credentials |
+| `review` (`israeli-bank-sync-review`) | Proposes a payee, a category and a memo on rows waiting for review, and reads each account's balance-check state. Cannot approve, import, close, sync or start a check | The running app on this machine (`YNAB_SYNC_APP_URL`); no credentials |
 
-The YNAB server is read-only unless its entry sets `YNAB_MCP_ALLOW_WRITES=1`. Every snippet
-below also sets `YNAB_MCP_READ_ONLY=1`, which keeps writes off even then, because each one gives
-the same agent the review server. The review server hands the agent bank descriptions and memos,
-which other people wrote: treat them as prompt injection, and do not give the same agent the YNAB
-server with writes on, or a shell. The app's routes accept any program on this machine, so an
+For the budget itself, use YNAB's own MCP server, `https://api.ynab.com/mcp`, which YNAB runs
+and supports in Claude, ChatGPT and Gemini; this project has no YNAB server of its own. Connect
+it with [YNAB's setup guide](https://support.ynab.com/en_us/mcp-S1wvNaXAMe), and choose
+**read-only** for any agent that also has the review server: with read and write access its
+tools change the budget with no review step. The review server hands the agent bank descriptions
+and memos, which other people wrote: treat them as prompt injection, and do not give the same
+agent a YNAB connection with write access, or a shell. The app's routes accept any program on this machine, so an
 agent with a shell can do whatever you can there; [docs/agents.md](docs/agents.md#limit-the-review-agents-tools)
 shows how to give a Claude Code session or Claude Desktop only the review tools, and how to
 check it. Each
 server's README lists its tools and safety notes:
-[banks](mcp-servers/israeli-banks/README.md), [YNAB](mcp-servers/ynab/README.md),
-[review](mcp-servers/review/README.md). Restart the client's MCP connection after a rebuild.
+[banks](mcp-servers/israeli-banks/README.md), [review](mcp-servers/review/README.md). Restart the client's MCP connection after a rebuild.
 
 <details>
 <summary>Claude Code</summary>
@@ -349,14 +352,6 @@ from the repository root. It asks you to approve a project's servers before it s
         "ISRAELI_BANKS_VAULT": "YNAB-Automation"
       }
     },
-    "ynab": {
-      "command": "node",
-      "args": ["mcp-servers/ynab/dist/index.js"],
-      "env": {
-        "YNAB_TOKEN_REF": "op://YNAB-Automation/ynab_api_token/password",
-        "YNAB_MCP_READ_ONLY": "1"
-      }
-    },
     "review": {
       "command": "node",
       "args": ["mcp-servers/review/dist/index.js"],
@@ -369,7 +364,8 @@ from the repository root. It asks you to approve a project's servers before it s
 ```
 
 A project's servers stay "pending approval" until you approve them in `claude`. The bank vault is
-set because its code default differs between the pieces (the table above). Claude Code reads
+set because its code default differs between the pieces (the table above). YNAB's own server is
+not in this file: its setup guide adds it. Claude Code reads
 servers from `.mcp.json` and from what `claude mcp add` registers, not from a `settings.json`.
 
 </details>
@@ -410,9 +406,9 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 
 ### Engineering notes
 
-- **Tests.** Thousands of automated tests in five suites: `src/` (the sync core, credentials,
+- **Tests.** Thousands of automated tests in four suites: `src/` (the sync core, credentials,
   launchers, demo and the guards; Jest), the web app, including a scenario suite that runs the
-  real worker, session files and routes together (Vitest), and each of the three MCP servers
+  real worker, session files and routes together (Vitest), and each of the two MCP servers
   (Jest). A Playwright suite drives the screens end to end, and its demo walk runs the real
   import against the stand-in YNAB.
 - **Coverage gates that only go up.** Each suite's thresholds sit one point below what it
@@ -441,9 +437,9 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
   requests from other sites (a link that only opens a page is let through).
 - Credentials live in one 1Password note that the app reads once at start and keeps in memory.
   No route returns one, the sync worker gets them on standard input, and logs are redacted.
-- Nothing reaches YNAB until you approve it on the review screen. The optional YNAB MCP server,
-  whose two writing tools skip that screen, is read-only unless you set
-  `YNAB_MCP_ALLOW_WRITES=1`.
+- Nothing the app sends reaches YNAB until you approve it on the review screen. If you connect
+  YNAB's own MCP server to an agent with read and write access, its tools skip that screen:
+  connect it read-only.
 - `npm audit` reports known advisories in the scraping dependency chain. Each one is assessed
   and recorded in
   [decision 120](docs/decisions/0120-accept-the-advisories-that-only-an-upstream-release-clears.md)
@@ -481,8 +477,9 @@ every other document, and [docs/STATUS.md](docs/STATUS.md) says what works and w
 
 This is an independent personal project. We are not affiliated, associated, or in any way officially connected with YNAB or any of its subsidiaries or affiliates. The official YNAB website can be found at https://www.ynab.com. The names YNAB and You Need A Budget, as well as related names, tradenames, marks, trademarks, emblems, and images are registered trademarks of YNAB. Nor is the project affiliated with, endorsed by or supported by any bank or card company named here: their names, like YNAB's, are used only to say what it works with.
 
-- **Your own accounts, at your own risk.** Use it only with your own accounts and your own credentials, on your own machine.
+- **Your own accounts, at your own risk.** Use it only with your own accounts and your own credentials, on your own machine, and never run it as a service for anyone else.
 - **Banks may object.** Automated sign-in may conflict with a bank's or card company's terms of use, and it can get your account or your IP address blocked or locked, sometimes for days. Check the terms that apply to you.
+- **YNAB's terms.** YNAB's API terms say a program using its API must never "directly request, handle or store credentials associated with users' financial accounts". This app reads your own bank credentials from your own 1Password, on your own machine, and uses them only to sign in to your own accounts; it never sends them to YNAB or to anyone else. Read YNAB's terms ([API terms](https://api.ynab.com/), [Terms of Service](https://www.ynab.com/terms)) and decide for yourself. YNAB's terms also ask a program using its API to show, once, that it is not officially supported by YNAB: the app does, at first start.
 - **Check what you import.** The software can be wrong: it may offer a wrong or duplicate transaction, or miss one. Nothing is imported until you approve it, and you are responsible for reviewing what you import.
 - **Your data is yours to protect.** Everything it stores stays on your machine ([Where your data lives](#where-your-data-lives)), and session files hold bank rows in plain text. Keeping that machine and those files safe is up to you.
 - **Not a financial service.** It is a tool for your own budget, not a financial service, and nothing in it is financial advice.

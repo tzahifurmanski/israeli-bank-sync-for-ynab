@@ -8,6 +8,7 @@ import {
   type CredentialFieldReading,
 } from './migrate-core.js';
 import type { CredentialBundle } from './types.js';
+import { oneZeroJwt } from '../sync/test-support/onezero-tokens.js';
 
 const BUNDLE_NOW = '2026-07-24T00:00:00.000Z';
 // A recognizable sentinel: if this ever shows up in a mismatches string or a carry-over
@@ -518,6 +519,129 @@ describe('carryOverPreviousFields', () => {
     expect(JSON.stringify(fresh)).toBe(freshBefore);
     expect(JSON.stringify(previous)).toBe(previousBefore);
     expect(JSON.stringify(carried)).not.toContain(PHONE);
+  });
+});
+
+describe('carryOverPreviousFields: the OneZero token the app saved in the note', () => {
+  // The in-app Refresh token saves the long-lived idToken to the note only, so the per-item
+  // entry still holds whatever it held before (usually a spent single-use OTP token).
+  const ID_TOKEN = oneZeroJwt();
+  const NEWER_ID_TOKEN = oneZeroJwt({ iat: 1_764_000_000 });
+  const SPENT_OTP_TOKEN = oneZeroJwt({ tokenType: 'otpToken', exp: 1_763_086_400 });
+
+  const oneZero = (otpLongTermToken: string) => ({
+    provider: 'oneZero' as const,
+    fields: { email: 'e', password: SECRET, otpLongTermToken },
+  });
+
+  it("keeps the note's idToken over a per-item OTP token", () => {
+    const fresh = bundle({ OneZero: oneZero(SPENT_OTP_TOKEN) });
+
+    const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+      OneZero: oneZero(ID_TOKEN),
+    });
+
+    expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+    expect(carried).toEqual([{ itemName: 'OneZero', field: 'otpLongTermToken' }]);
+  });
+
+  it("keeps the note's idToken over a per-item value that is not a JWT", () => {
+    const fresh = bundle({ OneZero: oneZero('opaque-legacy-token') });
+
+    const { bundle: merged } = carryOverPreviousFields(fresh, { OneZero: oneZero(ID_TOKEN) });
+
+    expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+  });
+
+  it("keeps the note's idToken over an older per-item idToken", () => {
+    const fresh = bundle({ OneZero: oneZero(ID_TOKEN) });
+
+    const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+      OneZero: oneZero(NEWER_ID_TOKEN),
+    });
+
+    expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(NEWER_ID_TOKEN);
+    expect(carried).toEqual([{ itemName: 'OneZero', field: 'otpLongTermToken' }]);
+  });
+
+  it("takes a per-item idToken issued after the note's (scripts/onezero-get-token.ts)", () => {
+    const fresh = bundle({ OneZero: oneZero(NEWER_ID_TOKEN) });
+
+    const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+      OneZero: oneZero(ID_TOKEN),
+    });
+
+    expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(NEWER_ID_TOKEN);
+    expect(carried).toEqual([]);
+  });
+
+  describe('two idTokens, one without an issue time (iat)', () => {
+    const NO_IAT_ID_TOKEN = oneZeroJwt({ iat: undefined });
+
+    it("keeps the note's dated idToken over an undated per-item one", () => {
+      const fresh = bundle({ OneZero: oneZero(NO_IAT_ID_TOKEN) });
+
+      const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+        OneZero: oneZero(ID_TOKEN),
+      });
+
+      expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+      expect(carried).toEqual([{ itemName: 'OneZero', field: 'otpLongTermToken' }]);
+    });
+
+    it("takes the per-item idToken when the note's has no issue time to compare", () => {
+      const fresh = bundle({ OneZero: oneZero(ID_TOKEN) });
+
+      const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+        OneZero: oneZero(NO_IAT_ID_TOKEN),
+      });
+
+      expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+      expect(carried).toEqual([]);
+    });
+  });
+
+  it('takes the per-item token when the note holds no idToken', () => {
+    const fresh = bundle({ OneZero: oneZero(ID_TOKEN) });
+
+    const { bundle: merged, carried } = carryOverPreviousFields(fresh, {
+      OneZero: oneZero(SPENT_OTP_TOKEN),
+    });
+
+    expect(merged.banks.OneZero!.fields.otpLongTermToken).toBe(ID_TOKEN);
+    expect(carried).toEqual([]);
+  });
+
+  it('reports nothing when both hold the same token', () => {
+    const fresh = bundle({ OneZero: oneZero(ID_TOKEN) });
+
+    const { carried } = carryOverPreviousFields(fresh, { OneZero: oneZero(ID_TOKEN) });
+
+    expect(carried).toEqual([]);
+  });
+
+  it("applies only to OneZero: another provider's otpLongTermToken-named field is not kept", () => {
+    const fresh = bundle({
+      Max: { provider: 'max', fields: { username: 'u', password: 'p', otpLongTermToken: 'x' } },
+    });
+
+    const { bundle: merged } = carryOverPreviousFields(fresh, {
+      Max: {
+        provider: 'max',
+        fields: { username: 'u', password: 'p', otpLongTermToken: ID_TOKEN },
+      },
+    });
+
+    expect(merged.banks.Max!.fields.otpLongTermToken).toBe('x');
+  });
+
+  it('never puts a token value in the report', () => {
+    const fresh = bundle({ OneZero: oneZero(SPENT_OTP_TOKEN) });
+
+    const { carried } = carryOverPreviousFields(fresh, { OneZero: oneZero(ID_TOKEN) });
+
+    expect(JSON.stringify(carried)).not.toContain(ID_TOKEN);
+    expect(JSON.stringify(carried)).not.toContain(SPENT_OTP_TOKEN);
   });
 });
 

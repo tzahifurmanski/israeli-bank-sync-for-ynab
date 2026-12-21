@@ -49,7 +49,7 @@ export function payeeNamesMatch(
   if (!normProvider || !normYnab) return false;
 
   // Same threshold as findMatchingPayee, but unlike that guard (which skips short candidates
-  // entirely) an exact short match is still accepted here — this function gates the ±5 ILS
+  // entirely) an exact short match is still accepted here — this function gates the ±400 ILS
   // fuzzy tier, where a 1–2 char name (`BE`, `bit`'s siblings) is a false-positive magnet as
   // a substring, but two identical short names are still the same payee.
   if (normProvider.length < MIN_PAYEE_MATCH_LENGTH || normYnab.length < MIN_PAYEE_MATCH_LENGTH) {

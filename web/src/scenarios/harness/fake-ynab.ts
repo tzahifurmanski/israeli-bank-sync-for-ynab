@@ -1,6 +1,6 @@
 /**
  * FakeYnab — the scenario suite's YNAB, used by the cross-layer scenarios in place of
- * `mcp-servers/ynab/src/ynab-client.ts`'s `YnabClient`.
+ * `src/ynab/ynab-client.ts`'s `YnabClient`.
  *
  * The model itself is shared product code since demo mode (DECISIONS #129): `src/demo/ynab-model.ts`,
  * which the demo also serves over loopback HTTP. This file keeps the scenario names and the
@@ -12,7 +12,7 @@ import type {
   Category,
   CategoryGroup,
   Payee,
-} from '../../../../mcp-servers/ynab/src/types.js';
+} from '../../../../src/ynab/types.js';
 import type { YnabModelBudget } from '../../../../src/demo/ynab-model';
 
 export {

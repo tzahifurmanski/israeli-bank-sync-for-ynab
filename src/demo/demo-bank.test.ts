@@ -1,6 +1,15 @@
 import { describe, expect, it } from '@jest/globals';
 import { israelDayEndMs, israelDayStartMs, israelYmd } from '../sync/calendar.js';
 import { DemoBank, DEMO_BANK_TIMING, demoLoginAccounts, demoScrapedTxn } from './demo-bank.js';
+import {
+  DEMO_ACCOUNTS,
+  DEMO_BANK_ROWS,
+  DEMO_RECONCILE_EXTRA_MILLI,
+  DEMO_RECONCILE_OFF_ACCOUNT,
+  demoAccountBalance,
+} from './demo-dataset.js';
+import { createDemoYnabModel } from './demo-ynab.js';
+import { toMilliunits } from '../sync/milliunits.js';
 
 /** The demo's bank (DECISIONS #129): a `ScraperPort` that answers each demo login like a bank. */
 
@@ -48,6 +57,45 @@ describe('demoLoginAccounts', () => {
   it('knows no login outside the dataset', () => {
     expect(demoLoginAccounts('visaCal', 'Visa-Real', TODAY)).toBeUndefined();
     expect(demoLoginAccounts('hapoalim', undefined, TODAY)).toBeUndefined();
+  });
+});
+
+describe('demo balances', () => {
+  it('each demo account reports a balance', async () => {
+    const { bank: b } = bank();
+    for (const [provider, itemName, expected] of [
+      ['oneZero', 'Demo-OneZero', ['DEMO-CHECKING']],
+      ['visaCal', 'Demo-VisaCal', ['7101', '7102']],
+      ['max', 'Demo-Max-Alex', ['7103']],
+      ['amex', 'Demo-Amex', ['7105']],
+    ] as const) {
+      const result = await b.fetchTransactions(provider, new Date(0), undefined, itemName);
+      if (!result.success) throw new Error('expected success');
+      expect(result.accounts.map((a) => a.accountNumber)).toEqual(expected);
+      for (const account of result.accounts) {
+        expect(typeof account.balance).toBe('number');
+      }
+    }
+  });
+
+  it('equals YNAB’s cleared balance once every demo row is imported, except on the off card', async () => {
+    const accounts = (await createDemoYnabModel(TODAY).getAccounts('b')).accounts;
+    for (const account of DEMO_ACCOUNTS) {
+      if (!account.sync) continue;
+      const startsAt = accounts.find((a) => a.id === account.id)?.cleared_balance ?? 0;
+      // The import adds every bank row YNAB did not already hold, cleared; a pending row the
+      // bank row updates moves from uncleared to cleared at the bank's amount.
+      const imported = (DEMO_BANK_ROWS[account.key] ?? [])
+        .filter((r) => r.shows !== 'already-in-ynab')
+        .reduce((sum, r) => sum + toMilliunits(r.amount), 0);
+      const extra = account.key === DEMO_RECONCILE_OFF_ACCOUNT ? DEMO_RECONCILE_EXTRA_MILLI : 0;
+      expect(toMilliunits(demoAccountBalance(account.key))).toBe(startsAt - extra + imported);
+    }
+  });
+
+  it('leaves exactly one account whose cleared balance the bank does not match', () => {
+    expect(DEMO_RECONCILE_EXTRA_MILLI).not.toBe(0);
+    expect(DEMO_ACCOUNTS.find((a) => a.key === DEMO_RECONCILE_OFF_ACCOUNT)?.sync).toBeDefined();
   });
 });
 

@@ -43,6 +43,20 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - `Inflow: Ready to Assign` is never suggested or imported on an expense. Hidden and deleted
   categories are never offered.
 
+### Balance check
+
+- "Check balances" on the dashboard signs in to the chosen accounts like a sync, reads each
+  provider's balance and a short window of rows, and compares them with the same account in
+  YNAB. An account is `matches` only when the provider's balance equals YNAB's cleared balance
+  to the milliunit; otherwise it shows the difference, "No balance from provider", "Not checked"
+  or a result older than an hour. A page per account lists the row differences.
+- A check writes nothing to YNAB and creates no session. Isracard and Amex give no balance, and a
+  card's balance may rarely match because of pending authorisations and instalments.
+- On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
+  dashboard) and the app marks the account's `cleared` YNAB rows `reconciled`, with no adjustment
+  row. On a mismatch a listed row can be marked uncleared, or a done row cleared. The app never
+  changes a `reconciled` row and has no un-reconcile; that is done in YNAB.
+
 ### Review and import
 
 - One review screen covers one account or many. On each row you can pick a category, rename the
@@ -82,11 +96,11 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   version; a file from a newer version of the app is left untouched.
 - The server listens on `127.0.0.1` only. It refuses a request with a foreign `Host` header or
   from another site.
-- The optional MCP servers (`mcp-servers/`) let Claude Code fetch transactions and write to
-  YNAB by hand. The app does not need them. They read per-provider 1Password items. Every MCP
-  tool carries annotations, and the YNAB server is read-only unless `YNAB_MCP_ALLOW_WRITES=1`.
+- The optional bank MCP server (`mcp-servers/israeli-banks`) lets an agent fetch transactions
+  by hand. The app does not need it. It reads per-provider 1Password items, and every MCP tool
+  carries annotations. For the budget, agents use YNAB's own MCP server; this project has none.
 - The review MCP server lets an agent propose payees, categories and memos on rows still
-  pending review, through the running app's own routes. Proposals show with an "Agent" chip and
+  pending review, and read each account's balance-check state, through the running app's own routes. Proposals show with an "Agent" chip and
   wait for a person's approval; it cannot approve, import or close anything.
 
 ### Tests and CI
@@ -123,6 +137,14 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   which the repository does not ship ([setup](reference/setup-and-integrations.md)). OneZero
   rotates the certificate about once a year; sign-ins fail until the file holds the new one.
 
+### Reconciling
+
+- **The app's reconcile gate binds the app only.** Agents can read reconcile state
+  (`review_reconcile_status`) but cannot commit or change a row's cleared status. A YNAB writer
+  outside the app can set or clear `reconciled` with no balance gate: YNAB's own MCP server,
+  connected with write access, can. "Never un-reconciles" holds for this app only
+  ([decision 157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)).
+
 ### Sync and import
 
 - If you delete an imported transaction in YNAB, the app cannot import it again: YNAB keeps its
@@ -155,8 +177,7 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - The app's diagnostics go to its terminal and to `data/logs/ynab-sync.log` (owner-only,
   rotated, credentials removed). Messages from Next.js itself reach the terminal only and are
   not redacted. No route serves the log.
-- The YNAB MCP server reads its API token once, on its first call: restart it after you change
-  the token. The israeli-banks server reads each credential on every fetch.
+- The israeli-banks MCP server reads each credential on every fetch.
 - Every 1Password call is bounded at 120 seconds, per call, and the server waits for it. Saving
   the credentials note makes several calls, so a save that times out at several steps can hold
   the server for several minutes.
@@ -184,8 +205,7 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ## Planned
 
-- **A balance check after a sync:** compare each account's balance at the bank with its balance
-  in YNAB, so a missed or doubled row shows up at once.
+- **Reconciling further:** read the card balance Isracard and Amex hide today.
 - **A shorter Isracard pause:** measure whether the pause between Isracard sign-ins can be
   shortened without raising the bank's automation block.
 - **A browser profile kept per provider:** reuse one provider's cookies across syncs, so a bank

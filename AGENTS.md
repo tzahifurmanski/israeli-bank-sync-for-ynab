@@ -37,17 +37,17 @@ Next.js; `npm run app`: Dashboard, Sync, Review, Import; one 1Password prompt at
 in the money path is decided by an AI: matching and categorisation are deterministic (YNAB
 history, learned aliases, config rules), and a person approves every row before it is imported.
 
-Three optional MCP servers live in `mcp-servers/` (`israeli-banks`, `ynab`, `review`), separate
-from the app. They let an AI agent read bank data, write to YNAB or propose on review rows, only
-when the user runs them. `review` is the one for agents doing review work: it reads the running
-app's waiting sessions and proposes payees, categories and memos on pending rows, through the
-app's own routes. A person still approves every row.
+Two optional MCP servers live in `mcp-servers/` (`israeli-banks`, `review`), separate from the
+app. They let an AI agent read bank data or propose on review rows, only when the user runs
+them; for the budget itself an agent uses YNAB's own MCP server (DECISIONS #156). `review` is the one for agents doing review work: it reads the running
+app's waiting sessions, proposes payees, categories and memos on pending rows, and reads each
+account's balance-check state, through the app's own routes. A person still approves every row.
 
 ## Where things are
 
 ### Layout
 
-- npm workspaces: `web/` (Next.js 16) and `mcp-servers/israeli-banks`, `mcp-servers/ynab`, `mcp-servers/review`. The root `src/sync/` holds the mostly pure sync modules, most with a sibling `.test.ts`; shared test builders are in `src/sync/test-support/`.
+- npm workspaces: `web/` (Next.js 16) and `mcp-servers/israeli-banks`, `mcp-servers/review`. The root `src/sync/` holds the mostly pure sync modules, most with a sibling `.test.ts`; shared test builders are in `src/sync/test-support/`.
 - `src/credentials/` is the 1Password note I/O (`op-exec.ts` is the one `op` runner). Also `src/launcher/`, `src/demo/`, `src/ci/` (guard tests), `scripts/` (launchers, the sync worker, fallback CLIs, probes), `config/` (examples and schemas committed, live files gitignored) and `data/` (sessions, ledger, logs; gitignored).
 
 ### Documents
@@ -78,7 +78,7 @@ Node 22 or newer; `.nvmrc` pins the version CI tests. `npm install` applies the 
 npm install                                    # also applies the scraper patch
 npm run build                                  # all workspaces (--workspace=web for one)
 npx tsx <script.ts>                            # a one-shot script; long-running ones run as node --import tsx
-npm test                                       # four workspace suites, then the sync suite
+npm test                                       # three workspace suites, then the sync suite
 npm run test:coverage && npm run coverage:drift   # the coverage gates
 npm run test:sync -- src/sync/matcher.test.ts  # one sync test file (-t "name" for one test)
 npm run test --workspace=web                   # web Vitest
@@ -125,6 +125,20 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Card-payment routing and closed cards live only in the user's live `config/provider-rules.json`; a rule targeting a closed card fails that provider's sync (DECISIONS #80).
 - Scrapers stamp the host's local midnight. Convert instants only through `calendar.ts` (`israelYmd`, `israelDayStartMs`, `israelDayEndMs`), never a hand-coded offset.
 
+### The balance check and reconcile
+
+- A check is a worker job kind (`kind: 'check'`): it never creates a session and never writes YNAB, and an account with a waiting session that still has pending rows is refused before any sign-in (DECISIONS #155).
+- The balance gate is exact: milliunits through `toMilliunits`, no tolerance, and no adjustment row ever created to close a gap; a missing balance is `noBalance`, never a match (DECISIONS #155).
+- A check's window runs from the last reconcile (minus 7 days), clamped to one fetch window per login, so a login signs in once and DECISIONS #99 holds (DECISIONS #155).
+- A check refuses every account whose `BALANCE_BASIS` is `cardList` (Isracard, Amex) before any credential or spawn, and the dashboard never sends one (DECISIONS #155).
+- A check's timing reports go under `<timingsDir>/checks`, never beside a sync's, and `loadLoginOutcomes` reads both so the Cal retry guard sees a check's sign-ins (DECISIONS #155).
+- A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #157).
+- Never change a `reconciled` row in any route, and never add an un-reconcile: a person does that in YNAB (DECISIONS #157).
+- The cleared route changes only ids listed in the stored check and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #157).
+- The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs; only the commit also refuses while the account has a waiting review session (DECISIONS #157).
+- A PATCH answer is verified per id, never trusted: a chunk with a missing or different id, or a thrown error, stops the run before any later chunk and goes to a read-back; a 4xx (`isYnabRefusal`) proves nothing was written; the record is written only when every id is verified (DECISIONS #128, #157).
+- `data/reconcile/reconciled/` is written only by the commit service through `writeJsonAtomic`, and `readReconcileRecord` rejects a file naming another account (DECISIONS #157).
+
 ### The ledger (`data/sync-decisions.json`)
 
 - It records reconciliations (pending rows we updated) and ignores; Skip means Ignore. Never replace it by marking rows `cleared`: YNAB ignores date and amount changes on splits, so a split would be imported again.
@@ -141,7 +155,8 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - `rowIsReadOnly` renders a finished session's rows, and an imported row anywhere, with no controls, and a new row control checks it.
 - `rowIsApprovable(row, { categories })` and `composeRowUpdate` are the one approval and patch rules; every caller passes `categories`.
 - A repeat close re-runs the capture only when `ledgerCaptured !== true`.
-- Propagation fills an approved row's category into same-payee or same-description uncategorised pending rows at `medium`, never persisted, never onto expenses for an income-only category.
+- Propagation fills a picked or approved row's category into same-payee or same-description pending rows that are uncategorised or still hold an untouched fill (`holdsPropagatedFill`), at `medium`, never persisted, never onto expenses for an income-only category (DECISIONS #59, #152).
+- The bulk "Set category" sets a category only on the selected rows `bulkCategoryFor` accepts, one row PATCH each, keeps them pending and selected, and never propagates (DECISIONS #152).
 - `waitingSession` is the one rule for which session waits per account, and every sync writes its own session (DECISIONS #72, #101).
 - `closeSessions` never throws; show each failure it returns (DECISIONS #134).
 
@@ -156,10 +171,10 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 - One 1Password secure note (default `YNAB-Sync-Credentials` in vault `YNAB-Automation`) holds the `CredentialBundle`. `bootServer()` reads it once and registers every value with `redact()`; no route returns a value. `updateBankField` writes through stdin, never argv.
 - `writeNote` sets the old note aside as `<item>-previous`, creates the new one, then deletes the old by id; after any failed step it lists the vault and acts on what is there. Never delete a note before its replacement exists, or a `<item>-new` unread (DECISIONS #130).
-- Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in each MCP server) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
+- Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in the bank MCP server and `src/ynab/ynab-client.ts`) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
 - The israeli-banks server runs `op` by argv `execFileSync` and validates `itemName` against `OP_NAME_PATTERN`.
 - A test runs a stub `op` by absolute path, never the bare name: under Jest a PATH set in a test does not reach the child, and the real 1Password CLI runs.
-- Do not delete the per-item 1Password entries: the MCP servers, fallback scripts and `scripts/migrate-credentials-to-note.ts` read them.
+- Do not delete the per-item 1Password entries: the bank MCP server, fallback scripts and `scripts/migrate-credentials-to-note.ts` read them.
 - The repository holds no OneZero certificate or key, tests included (`src/ci/key-material.test.ts`, DECISIONS #119). The user supplies `config/onezero-client.pem`; tests make a throwaway pair (`throwaway-client-pem.ts`). The app warns once on a key file readable by others, never refuses it.
 - `YNAB_SYNC_FAKE_CREDENTIALS=1` (Playwright only) never calls `op`.
 - `YNAB_SYNC_TEST_YNAB_BASE_URL` is test-only and loopback-only; the worker sends the YNAB token there, so never widen `src/sync/ynab-base-url.ts` (DECISIONS #73).
@@ -187,6 +202,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Hapoalim sends an SMS on a new device's first sign-in, handled in a visible browser (`INTERACTIVE_PROVIDERS`).
 - Visa Cal: a ~30 s sign-in ending "wrong username or password" is Cal rejecting it; "… in session storage" is Cal accepting it with a dashboard that never loaded. Each gets one retry, after the pause, only when that login's last attempt succeeded (`shouldRetrySignIn`).
 - Never widen that retry to Isracard, Amex, Hapoalim or other Cal timeouts; `login-check.ts` records only yes or no (DECISIONS #96, #106).
+- The sync screen's Retry is a person's click, only once the job is over, and never for `blocked`, `config` or `tokenExpired`; `offersManualRetry` is the one rule (DECISIONS #154).
 - OneZero keeps its long-lived `idToken` in `otpLongTermToken`; never store the single-use OTP token there or send an `idToken` to `/getIdToken` (DECISIONS #94).
 - OneZero allows one phone sign-in per account, so a refresh signs the phone app out; never refresh automatically, each one is a phone call (DECISIONS #100).
 - A refused OneZero request can mean a rotated certificate: check upstream and send one anonymous `/devices/token` before waiting (DECISIONS #87).
@@ -220,6 +236,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Error screens show fixed text and Next's `digest`, never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
+- `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).
 - `getBudgetId()` is the one reader of `YNAB_BUDGET_ID`; never write the literal `'last-used'` elsewhere in `web/src` (`budget-id-coverage.test.ts`).
 - Fonts are committed `.woff2` files; never `next/font/google` (`self-hosted-fonts.test.ts`, DECISIONS #88). Each Arial fallback face carries its family's `unicode-range`, so Heebo draws Hebrew (DECISIONS #91).
 
@@ -240,13 +257,13 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ## MCP servers
 
 - Schemas and dispatch live in each server's `src/tools.ts`. Every tool carries `annotations`; the bank fetch is not read-only (a real sign-in).
-- The YNAB writers are listed and run only with `YNAB_MCP_ALLOW_WRITES=1` and without `YNAB_MCP_READ_ONLY=1`, which wins (`writeModeFromEnv`; each server's `tools.test.ts`, DECISIONS #123, #148). They bypass the review screen: never turn them on by default or make them easier to call.
+- This repository has no YNAB MCP server: agents use YNAB's own (`https://api.ynab.com/mcp`), connected read-only beside the review server. Never add one back or register a local YNAB server in an agent document (`src/ci/agent-docs.test.ts`, DECISIONS #156). The YNAB API client is `src/ynab/ynab-client.ts` (`@ynab-client` in web).
 - MCP dates are strict `YYYY-MM-DD`, `endDate` inclusive, Israel wall-clock; `israel-day.ts` copies `calendar.ts`'s helpers, so keep them in step.
-- The review server only proposes: exactly `review_list_sessions`, `review_get_rows`, `review_propose`, over loopback, never following a redirect. Never give it a tool or request that approves, skips, un-ignores, imports, closes, syncs or reaches credentials or files (`mcp-servers/review/src/guards.test.ts`, DECISIONS #131).
+- The review server has exactly 4 tools: `review_list_sessions`, `review_get_rows`, `review_propose` (the only one that writes, and only proposals) and `review_reconcile_status` (states and balances, no rows), over loopback, never following a redirect. Never give it a tool or request that approves, skips, un-ignores, imports, closes, syncs or reaches credentials or files (`mcp-servers/review/src/guards.test.ts`, DECISIONS #131, #155).
 - The proposal rules live in the app (`applyRowPatch`'s agent branch): payee, category and memo on a `pending` row, set but never cleared, unsafe characters refused, confidence `low` or `medium`. Keep them there.
 - `isTrustedSuggestion` is the one high-confidence rule; never compare a confidence with `'high'` elsewhere (`trusted-suggestion-rule.test.ts`). Approving a row with an `agentRevision` carries the rendered revision.
-- `llms.txt` (relative links only, at most 60 lines), the Claude Code snippet in the README, the other clients' snippets in `docs/agents.md` and `docs/agents.md` itself are held to the code by `src/ci/agent-docs.test.ts` (DECISIONS #143). Every snippet that registers the YNAB server sets `YNAB_MCP_READ_ONLY=1`, and none sets `YNAB_MCP_ALLOW_WRITES`.
-- A change to a server's reported name, its tools, the write switches, the review address rule or the demo's flags or port updates those documents in the same diff.
+- `llms.txt` (relative links only, at most 60 lines), the Claude Code snippet in the README, the other clients' snippets in `docs/agents.md` and `docs/agents.md` itself are held to the code by `src/ci/agent-docs.test.ts` (DECISIONS #143). Each points at YNAB's own server for the budget and names it read-only for an agent that reads review rows.
+- A change to a server's reported name, its tools, the review address rule or the demo's flags or port updates those documents in the same diff.
 - Check a client's configuration format against that client, never from memory; Claude Code does not read `mcpServers` from a `settings.json` (DECISIONS #143).
 
 ## Configuration and demo mode
@@ -268,6 +285,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A package the running app loads is in `dependencies` (`runtime-dependencies.test.ts`).
 - The display name lives in `src/sync/product.ts`. The old working name appears in no tracked file outside the allow-list in `src/ci/product-name.test.ts`; MCP servers report `israeli-bank-sync-<role>` (DECISIONS #141).
 - AGPL-3.0-only in every manifest (`license-metadata.test.ts`). The AGPL allows commercial use and the copyright holder offers a separate commercial licence; never write that the AGPL forbids it. A new dependency licence or vendored code is checked and named in `THIRD_PARTY_NOTICES.md` (DECISIONS #109, #139).
+- Every non-demo e2e spec arms `blockRealSync`, which also stubs `GET /api/reconcile` and every `POST /api/reconcile/**` (the check and both commit routes); only `demo.spec.ts` reconciles for real, against the stand-in (DECISIONS #155, #157).
 - Playwright runs with `workers: 1` on its own project root (`e2e-root-guard.test.ts`). An import e2e stubs `POST /api/sessions/:id/import`, or it writes to the real budget; only `demo.spec.ts` on the demo server is exempt. After a run, `git checkout -- web/next-env.d.ts`.
 - A test that passes only on retry is a product bug (`failOnFlakyTests`): read the first attempt's error.
 - After merging a change to shared `src/sync` code, run the scenario suite.

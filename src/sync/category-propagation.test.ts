@@ -1,6 +1,9 @@
 import {
   buildPropagationSource,
   buildPropagationTargets,
+  bulkCategoryFor,
+  holdsPropagatedFill,
+  isFillTarget,
   isSiblingRow,
   propagationUpdate,
   type PropagationSession,
@@ -251,6 +254,95 @@ describe('isSiblingRow', () => {
   it('excludes rows that already have a category', () => {
     const row = candidate({ rowId: 'new-6', categoryId: 'cat-fuel', categoryName: '🚗 Fuel' });
     expect(isSiblingRow(source, row, 'sess-a')).toBe(false);
+  });
+
+  describe('re-spreading over an earlier fill', () => {
+    /** A row still holding what an earlier propagation wrote: category + matching suggestion. */
+    function filled(over: Partial<SyncSessionCandidate> = {}): SyncSessionCandidate {
+      return candidate({
+        rowId: 'new-20',
+        categoryId: 'cat-fuel',
+        categoryName: '🚗 Fuel',
+        categorySuggestion: {
+          categoryId: 'cat-fuel',
+          categoryName: '🚗 Fuel',
+          source: 'session_learned',
+          confidence: 'medium',
+          reason: 'Same payee as "x", categorized earlier in this review',
+        },
+        ...over,
+      });
+    }
+
+    it('replaces an untouched fill of a different category (the person changed their pick)', () => {
+      expect(holdsPropagatedFill(filled())).toBe(true);
+      expect(isSiblingRow(source, filled(), 'sess-a')).toBe(true);
+    });
+
+    it('never replaces a category the person picked over a fill (chip "Manual")', () => {
+      const repicked = filled({
+        categoryId: 'cat-mine-uncat',
+        categoryName: 'Everyday / Uncategorized',
+      });
+      expect(holdsPropagatedFill(repicked)).toBe(false);
+      expect(isSiblingRow(source, repicked, 'sess-a')).toBe(false);
+    });
+
+    it('never replaces a category from another source (history, an agent)', () => {
+      const fromHistory = filled({
+        categorySuggestion: {
+          categoryId: 'cat-fuel',
+          categoryName: '🚗 Fuel',
+          source: 'payee_history',
+          confidence: 'low',
+          reason: 'history',
+        },
+      });
+      expect(isSiblingRow(source, fromHistory, 'sess-a')).toBe(false);
+    });
+
+    it('skips a fill that already holds the source category (nothing to write)', () => {
+      const same = filled({
+        categoryId: 'cat-groceries',
+        categoryName: '🍎 Groceries',
+        categorySuggestion: {
+          categoryId: 'cat-groceries',
+          categoryName: '🍎 Groceries',
+          source: 'session_learned',
+          confidence: 'medium',
+          reason: 'r',
+        },
+      });
+      expect(isFillTarget(source, same, 'sess-a', 'cat-groceries')).toBe(false);
+      expect(isFillTarget(source, filled(), 'sess-a', 'cat-groceries')).toBe(true);
+      // …also in another session that holds it under its own id: compared to the resolved id.
+      const otherIds: SyncSessionCategory[] = [
+        {
+          groupName: 'Everyday',
+          groupId: 'grp-9',
+          categories: [{ id: 'cat-groceries-B', name: 'Groceries', fullName: '🍎 Groceries' }],
+        },
+      ];
+      const sameB = filled({
+        categoryId: 'cat-groceries-B',
+        categorySuggestion: {
+          categoryId: 'cat-groceries-B',
+          categoryName: '🍎 Groceries',
+          source: 'session_learned',
+          confidence: 'medium',
+          reason: 'r',
+        },
+      });
+      expect(
+        buildPropagationTargets(source, [
+          session({ id: 'sess-b', categories: otherIds, newTransactions: [sameB] }),
+        ])
+      ).toEqual([]);
+    });
+
+    it('never replaces an approved fill', () => {
+      expect(isSiblingRow(source, filled({ reviewStatus: 'approved' }), 'sess-a')).toBe(false);
+    });
   });
 
   it.each(['approved', 'skipped', 'imported'] as const)(
@@ -594,5 +686,115 @@ describe('propagationUpdate', () => {
     const update = propagationUpdate(source, target!);
     expect(update.categoryId).toBe('cat-groceries-B');
     expect(update.categorySuggestion.categoryId).toBe('cat-groceries-B');
+  });
+});
+
+// ── bulkCategoryFor ──────────────────────────────────────────────────────────
+
+describe('bulkCategoryFor', () => {
+  const groceries = { categoryId: 'cat-groceries', categoryName: '🍎 Groceries' };
+
+  it('gives a pending uncategorized row the category', () => {
+    expect(bulkCategoryFor(candidate({ rowId: 'new-1' }), groceries, CATEGORIES)).toEqual(
+      groceries
+    );
+  });
+
+  it('overwrites a category the row already carries (the person chose these rows)', () => {
+    const row = candidate({ rowId: 'new-1', categoryId: 'cat-fuel', categoryName: '🚗 Fuel' });
+    expect(bulkCategoryFor(row, groceries, CATEGORIES)).toEqual(groceries);
+  });
+
+  it('works for a pending-update row', () => {
+    expect(bulkCategoryFor(pending(), groceries, CATEGORIES)).toEqual(groceries);
+  });
+
+  it.each(['approved', 'skipped', 'imported'] as const)('skips a %s row', (reviewStatus) => {
+    expect(bulkCategoryFor(candidate({ reviewStatus }), groceries, CATEGORIES)).toBeNull();
+  });
+
+  it('skips a transfer row', () => {
+    expect(
+      bulkCategoryFor(candidate({ transferPayeeId: 'xfer-1' }), groceries, CATEGORIES)
+    ).toBeNull();
+  });
+
+  it('skips a row with a split', () => {
+    const row = candidate({
+      splitLines: [
+        {
+          lineId: 'sl-1',
+          amount: -60000,
+          categoryId: 'cat-groceries',
+          categoryName: '🍎 Groceries',
+          memo: null,
+        },
+        {
+          lineId: 'sl-2',
+          amount: -40000,
+          categoryId: 'cat-fuel',
+          categoryName: '🚗 Fuel',
+          memo: null,
+        },
+      ],
+    });
+    expect(bulkCategoryFor(row, groceries, CATEGORIES)).toBeNull();
+  });
+
+  it('skips an update to an existing YNAB split (categoryLocked)', () => {
+    expect(bulkCategoryFor(pending({ categoryLocked: true }), groceries, CATEGORIES)).toBeNull();
+  });
+
+  it('skips a row whose create may already have reached YNAB', () => {
+    expect(
+      bulkCategoryFor(candidate({ createOutcomeUnknown: true }), groceries, CATEGORIES)
+    ).toBeNull();
+  });
+
+  it('never puts an income-only category on an outflow, whatever the label says', () => {
+    const rta = { categoryId: 'cat-rta', categoryName: '🍎 Groceries' };
+    expect(bulkCategoryFor(candidate(), rta, CATEGORIES)).toBeNull();
+    const inflow = candidate({
+      provider: { date: '2026-02-01', amount: 90, description: 'x', type: 'normal' },
+    });
+    expect(bulkCategoryFor(inflow, rta, CATEGORIES)).toEqual({
+      categoryId: 'cat-rta',
+      categoryName: RTA_FULL,
+    });
+  });
+
+  it('refuses YNABs internal Uncategorized', () => {
+    expect(
+      bulkCategoryFor(
+        candidate(),
+        { categoryId: 'cat-uncat', categoryName: 'Uncategorized' },
+        CATEGORIES
+      )
+    ).toBeNull();
+  });
+
+  it('re-resolves by name in a session that knows the category under another id', () => {
+    const other: SyncSessionCategory[] = [
+      {
+        groupName: 'Everyday',
+        groupId: 'grp-9',
+        categories: [{ id: 'cat-groceries-B', name: 'Groceries', fullName: '🍎 Groceries' }],
+      },
+    ];
+    expect(bulkCategoryFor(candidate(), groceries, other)).toEqual({
+      categoryId: 'cat-groceries-B',
+      categoryName: '🍎 Groceries',
+    });
+  });
+
+  it('skips a row in a session that knows neither the id nor the name', () => {
+    const unrelated: SyncSessionCategory[] = [
+      {
+        groupName: 'Other',
+        groupId: 'grp-9',
+        categories: [{ id: 'cat-other', name: 'Other', fullName: '📦 Other' }],
+      },
+    ];
+    expect(bulkCategoryFor(candidate(), groceries, unrelated)).toBeNull();
   });
 });

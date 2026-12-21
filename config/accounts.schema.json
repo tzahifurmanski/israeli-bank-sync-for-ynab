@@ -32,7 +32,7 @@
       "properties": {
         "ynabAccountId": {
           "type": "string",
-          "description": "YNAB account UUID (from ynab_get_accounts tool) — lowercase hex in UUID shape (e.g. 00000000-0000-0000-0000-000000000000); a placeholder must use hex digits too, not letters like x/y/z",
+          "description": "YNAB account UUID (from GET /v1/budgets/last-used/accounts) — lowercase hex in UUID shape (e.g. 00000000-0000-0000-0000-000000000000); a placeholder must use hex digits too, not letters like x/y/z",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
         },
         "ynabAccountName": {

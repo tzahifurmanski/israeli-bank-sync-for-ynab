@@ -11,8 +11,8 @@
  * start a new one to record again.
  *
  * The walk is the README's story, in one take: the dashboard → Sync all (filmed in real time
- * and played about four times faster) → review: pick a category for a row that needs one,
- * approve it, then "Approve high-confidence" → the import dialog → the import → the calm
+ * and played about four times faster) → review: pick a category for a row that needs one (it
+ * fills the same shop's other row), approve it, then "Approve high-confidence" → the import dialog → the import → the calm
  * dashboard. Between the bulk approval and the import dialog the script settles the rest off
  * camera (a split, an ignore, the last approvals), so the import reads 21 rows as in the
  * end-to-end walk. The import goes to the demo's stand-in YNAB: the script refuses a server
@@ -218,9 +218,9 @@ async function walk(page: Page, reel: Reel): Promise<void> {
   await option.waitFor();
   await reel.hold(400);
   await reel.click(option);
-  await reel.hold(300);
+  await reel.hold(800); // the pick fills the shop's other row, with an undo
   await reel.click(toys.getByRole('button', { name: 'Approve' }));
-  await reel.hold(800); // the category fills the shop's other row, with an undo
+  await reel.hold(300);
   await reel.click(page.getByRole('button', { name: 'Approve high-confidence' }));
   await reel.hold(800);
 

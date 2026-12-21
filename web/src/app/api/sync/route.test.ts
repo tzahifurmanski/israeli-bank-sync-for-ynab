@@ -14,6 +14,11 @@ vi.mock('@/lib/sync-jobs', async (importOriginal) => ({
 }));
 
 import { POST } from './route';
+import { ApiError } from '@/lib/api-errors';
+import {
+  ACKNOWLEDGEMENT_REQUIRED_MESSAGE,
+  ACKNOWLEDGEMENT_REQUIRED_STATUS,
+} from '@/lib/ynab-acknowledgement';
 import { SyncAlreadyRunningError } from '@/lib/sync-jobs';
 
 function req(body?: unknown, headers?: Record<string, string>): Request {
@@ -29,6 +34,17 @@ beforeEach(() => {
 });
 
 describe('POST /api/sync', () => {
+  it("shows startSyncJob's 428 as is while YNAB's notice is not acknowledged (DECISIONS #158)", async () => {
+    mocks.startSyncJob.mockRejectedValue(
+      new ApiError(ACKNOWLEDGEMENT_REQUIRED_STATUS, ACKNOWLEDGEMENT_REQUIRED_MESSAGE)
+    );
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(428);
+    expect(await res.json()).toEqual({ error: ACKNOWLEDGEMENT_REQUIRED_MESSAGE });
+  });
+
   it('rejects a cross-site request before starting a job', async () => {
     const res = await POST(req({ accountIds: ['a'] }, { 'sec-fetch-site': 'cross-site' }));
 
@@ -152,6 +168,23 @@ describe('POST /api/sync', () => {
     const res = await POST(req({ accountIds: ['a'] }));
 
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: 'A sync is already running', jobId: 'j-running' });
+    expect(await res.json()).toEqual({
+      error: 'A sync is already running',
+      jobId: 'j-running',
+      kind: 'sync',
+    });
+  });
+
+  it('409s with the kind of the running job, so a check is attached as a check', async () => {
+    mocks.startSyncJob.mockRejectedValue(new SyncAlreadyRunningError('j-check', 'check'));
+
+    const res = await POST(req({ accountIds: ['a'] }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'A balance check is already running',
+      jobId: 'j-check',
+      kind: 'check',
+    });
   });
 });

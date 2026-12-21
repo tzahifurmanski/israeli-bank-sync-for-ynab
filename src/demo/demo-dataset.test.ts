@@ -22,9 +22,13 @@ import {
   DEMO_CATEGORY_RULES,
   DEMO_PAYEE_ALIASES,
   DEMO_PROVIDER_RULES,
+  DEMO_RECONCILE_OFF_ACCOUNT,
   DEMO_YNAB_TRANSACTIONS,
   type DemoRowKind,
 } from './demo-dataset.js';
+import { checkWindowStart } from '../sync/reconcile-check-io.js';
+import { BALANCE_BASIS } from '../sync/provider-balance.js';
+import { isSyncProvider, type SyncProvider } from '../sync/sync-providers.js';
 import { DemoBank } from './demo-bank.js';
 import { createDemoYnabModel, demoBudget } from './demo-ynab.js';
 import { createDemoRoot, demoAccountsConfig } from './demo-root.js';
@@ -69,6 +73,39 @@ describe('the dataset is invented and well formed', () => {
       .flat()
       .map((r) => r.identifier);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('lists no cleared YNAB row in a synced account’s check window that its bank does not list, bar the off card’s one', async () => {
+    const { transactions } = await createDemoYnabModel(TODAY).getTransactions('b');
+    for (const account of DEMO_ACCOUNTS.filter((a) => a.sync)) {
+      const rows = transactions.filter((t) => t.account_id === account.id);
+      const reconciled = rows.filter((t) => t.cleared === 'reconciled').map((t) => t.date);
+      const start = checkWindowStart({
+        jobStart: addDaysYmd(TODAY, -365),
+        today: TODAY,
+        lastReconciledAt: null,
+        newestReconciledDate:
+          reconciled.length > 0 ? reconciled.reduce((a, b) => (a > b ? a : b)) : null,
+      });
+      const atBank = new Set(
+        (DEMO_BANK_ROWS[account.key] ?? []).map(
+          (r) => `${addDaysYmd(TODAY, -r.daysAgo)}|${Math.round(r.amount * 1000)}`
+        )
+      );
+      const unlisted = rows
+        .filter((t) => t.cleared === 'cleared' && t.date >= start)
+        .filter((t) => !atBank.has(`${t.date}|${t.amount}`))
+        .map((t) => t.id);
+      expect(unlisted).toEqual(account.key === DEMO_RECONCILE_OFF_ACCOUNT ? ['extra-cleared'] : []);
+    }
+  });
+
+  it('puts the off card on a provider a check signs in to, never Isracard or Amex', () => {
+    const provider = DEMO_ACCOUNTS.find((a) => a.key === DEMO_RECONCILE_OFF_ACCOUNT)?.sync
+      ?.provider;
+    expect(provider).toBeDefined();
+    expect(isSyncProvider(provider ?? '')).toBe(true);
+    expect(BALANCE_BASIS[provider as SyncProvider]).not.toBe('cardList');
   });
 
   it('balances every split', () => {

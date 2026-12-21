@@ -79,6 +79,14 @@ Dashboard**.
 - Close-the-loop: the dashboard re-fetches `/api/dashboard` on mount (server truth). It never
   mutates account state on the client.
 
+Before any page, two gates in the root layout. `CredentialsGate` holds the app until the
+credentials note is loaded. Inside it, `YnabAcknowledgementGate` shows YNAB's third-party
+notice (the text YNAB's terms ask every program using its API to show once and have
+acknowledged) until the person clicks "I understand", once per notice: `GET`/`POST
+/api/acknowledgement`, recorded in `data/ynab-acknowledgement.json`. The server holds the same
+rule without the screen: `getYnabToken()` and `startSyncJob()` answer 428 before it. Demo mode
+renders neither the notice nor the check (DECISIONS #158).
+
 ## Error screens
 
 Three screens render `components/error-screen.tsx`:
@@ -325,6 +333,27 @@ does not know which one it has:
 and "Back to dashboard" (`onComplete([])`), never "Sync complete / Review N" over a job that
 never ran. A 409 carrying a `jobId` is not a failure: the runner attaches to that running job
 (see [One job at a time](#one-job-at-a-time)).
+
+**Retry a failed account** (DECISIONS #154). Once the job is over (`onDone`, no `onError`, no
+`jobError`), each failed row whose error type `offersManualRetry` accepts shows a "Retry" button,
+and with two or more, "Retry failed (N)" sits beside the main button. A retry runs through the same
+path as the OneZero "Sync again" (`rerunRows`): a new job for those accounts alone, whose snapshots
+fold back into their rows while the others keep their last result. `blocked`, `config` and
+`tokenExpired` get no Retry; nothing retries on its own.
+
+**Balance checks** (DECISIONS #155). The dashboard shows each account's balance chip from
+`GET /api/reconcile` (`loadReconcile`) and a "Check balances" button that starts a job of
+`kind: 'check'` through `POST /api/reconcile/check`. `/sync?kind=check` follows it with the same
+runner and screen as a sync: the job answers on `GET /api/sync/status`, a 409 carries the running
+job's `kind` and the screen attaches as that kind, and it has no "Review N" step. A chip links to
+`/reconcile/[accountId]`: the state, the difference and both balances through
+`money-format.ts`, and the row differences (at the source and not in YNAB, cleared in YNAB and not
+at the source, pending at the source, completed at the source and uncleared in YNAB, and a count
+of transfers not checked). A matching account has Reconcile (a confirm dialog, then
+`POST /api/reconcile/[accountId]`), and a listed row with a YNAB id has Mark uncleared or Mark cleared
+(`…/cleared`); the rows changed during a visit are kept in component state, since the stored check
+is never rewritten. The dashboard's "Reconcile all matching" posts each matching account with no
+differing row, in turn (DECISIONS #157). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce
@@ -644,6 +673,13 @@ session-scoped. Every bulk action goes through one `runBulk`:
   the selection) or from a single-row edit made with other rows checked.
 - The six bulk actions are `async` and resolve once every PATCH settled.
 
+**Set category.** The bulk bar's "Set category" (`bulk-category-button.tsx`) opens the row
+`CategoryPicker` (through its `trigger` prop) with the first selected row's session categories and
+the selection's most restrictive amount, so one outflow greys out income-only categories. It is
+not a `runBulk` action: `bulkSetCategorySelected` / `bulkSetCategorySelectedReview` write each row
+through `updateTransaction`, which reverts and reports a refused row on its own. The selection is
+kept, and a toast counts what was set and skipped, with Undo (DECISIONS #152).
+
 **Rendering.** The merged view is computed once in `/review` and passed to
 `AggregatedTransactionTable` as the `newTransactions`/`pendingUpdates` props. Each row subscribes
 to `selectedRows.has(key)`, so a checkbox toggle re-renders one row; `transaction-table.tsx`'s
@@ -696,8 +732,9 @@ search and selection.
 
 ### Category propagation
 
-`handleToggleApprove` on both review screens fills a just-approved row's category into the other
-uncategorised rows for the same expense; see
+`handleToggleApprove` on both review screens, and each row's `onCategoryPicked` (run once a pick
+from the row's category picker is saved), fill the row's category into the other rows for the
+same expense; see
 [Category propagation](sync-logic.md#category-propagation). The two screens differ only in how
 they address a row in the DOM (`rowId` or `gid`), which is the `keyOf` argument to
 `useCategoryPropagation`.

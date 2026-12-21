@@ -40,7 +40,7 @@ Three properties shape everything else:
   blocks an IP address for days after too many logins. The design keeps as much logic as
   possible in pure modules that can be tested without a bank. [28][d28] [61][d61]
 
-Three MCP servers also exist, for driving a sync or a review from an AI agent's MCP client.
+Two MCP servers also exist, for driving a sync or a review from an AI agent's MCP client.
 They are optional and are described in [section 13](#13-the-optional-mcp-servers). A demo mode
 runs the same app on invented data with no bank and no YNAB, and connects to nothing off the
 machine while it runs, described in [section 3](#demo-mode). [129][d129]
@@ -594,6 +594,37 @@ ledger is moved aside first, a file that cannot be read fails the write, and a f
 damaged part is copied before that part is dropped. The learned aliases follow the same
 rules. [69][d69]
 
+### The balance check
+
+A person can check whether an account is ready to reconcile. `POST /api/reconcile/check` starts a
+worker job of `kind: 'check'`. It runs through the same lanes, pauses and shared sign-ins as a
+sync, reads each account's provider balance and a short window of rows, and compares them with
+the same account in YNAB (`src/sync/reconcile-check.ts`, exact match tiers only). It writes one
+result file per account and nothing else: no session, and nothing to YNAB. `GET /api/reconcile`
+turns the files and YNAB's cleared balance now into a state per account: matches, mismatch,
+no balance, stale (older than an hour), not checked, or reconciled. The gate is exact, in
+milliunits, with no adjustment row. An account whose review still has pending rows is refused
+before any sign-in. [155][d155]
+
+### Reconciling an account
+
+A matching account is reconciled by a person's click. `POST /api/reconcile/[accountId]`
+(`web/src/lib/reconcile-commit.ts`, the rules in `src/sync/reconcile-commit.ts`) runs under one
+lock per account. It refuses, in a fixed order and before anything is sent, a running job, a
+waiting review session, a missing, changed or stale check, a missing or different balance and
+a YNAB balance that moved since the check. It then reads the account once and requires four
+numbers to be equal: the check's provider balance, the balance the page showed, YNAB's cleared
+balance and the sum of the `cleared` and `reconciled` rows. The write is a bulk
+`PATCH /transactions` of `{ id, cleared: 'reconciled' }` only, in chunks of 200, and each answer
+is verified: every sent id must come back `reconciled`. A chunk that is not confirmed, or that
+failed, stops the run and the account is read back; only a read-back that finds every row
+reconciled turns it into a success, and otherwise the answer is a 502 with the counts. A success
+writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconcile` say
+`reconciled` while it is newer than the check and YNAB's balance has not moved.
+`POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
+`cleared`, for at most 200 ids from the stored check. The app never changes a `reconciled` row
+and has no un-reconcile. [157][d157]
+
 ## 7. State models
 
 **A session** is one account's sync, waiting for review.
@@ -649,6 +680,8 @@ has both. [68][d68]
 | GET | `/api/credentials/status` | Credential status and item names, never a value; the build it runs | nothing |
 | POST | `/api/credentials/reload` | Reads the credentials note again | memory |
 | POST | `/api/credentials/persist` | Retries a failed write to the note | 1Password |
+| GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
+| POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |
@@ -660,6 +693,10 @@ has both. [68][d68]
 | POST | `/api/sync` | Starts a sync job | spawns the worker |
 | GET | `/api/sync/status` | The job's state | nothing |
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
+| GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance | nothing |
+| POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
+| POST | `/api/reconcile/[accountId]` | Marks the account's cleared YNAB rows reconciled, when its check is fresh and the balances agree | YNAB, reconcile record |
+| POST | `/api/reconcile/[accountId]/cleared` | Marks listed rows uncleared or cleared so the balance can match | YNAB |
 | POST | `/api/onezero/otp/request` | Asks OneZero to phone a code through | OneZero, memory |
 | POST | `/api/onezero/otp/verify` | Checks the code and stores the new token | OneZero, 1Password |
 | GET | `/api/ynab/accounts` | YNAB accounts, for the transfer picker | nothing |
@@ -685,10 +722,10 @@ does not compare the shapes with the code. [127][d127]
 | Sync core | `src/sync/` | nothing outside itself, except provider types from the banks server and the OneZero certificate from the scraper library |
 | Credentials | `src/credentials/` | the `op` command |
 | Launcher logic | `src/launcher/` | nothing |
-| Entry points | `scripts/` | all of the above, and both MCP server clients |
+| YNAB client | `src/ynab/` | the YNAB API, the `op` command |
+| Entry points | `scripts/` | all of the above, and the bank MCP server's client |
 | Web server and UI | `web/` | sync core, credentials, the YNAB client |
 | Banks server | `mcp-servers/israeli-banks/` | `israeli-bank-scrapers` |
-| YNAB server | `mcp-servers/ynab/` | the YNAB API |
 
 The full list of modules is in the [module map](reference/module-map.md).
 
@@ -722,6 +759,8 @@ is ignored by git.
 |---|---|---|---|---|
 | `data/sessions/` | One file per account per sync: the rows to review, the suggestions, and a copy of the categories and payees at sync time | The worker creates; the server updates, and removes old finished ones | Server, worker | Sync again. Edits not yet imported are gone |
 | `data/sync-decisions.json` | The ledger: reconciliations and ignores | Server | Server, worker | Reconciled rows are offered once more. **Ignored rows all come back**. Restore from `data/backups/` |
+| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window and the row differences) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
+| `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
 | `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
 | `config/accounts.json` | Which YNAB account maps to which provider and card | The user, by hand | Server | No account can be synced |
@@ -885,7 +924,7 @@ Rules the code relies on. "Held by" says what stops a change from breaking the r
 
 ## 13. The optional MCP servers
 
-Three servers let an AI agent drive a sync or a review by hand, from any MCP client. The app does
+Two servers let an AI agent drive a sync or a review by hand, from any MCP client. The app does
 not need them. They share code or routes with it, which is why they are here. [1][d1]
 
 **`mcp-servers/israeli-banks/`** has two tools: `israeli_banks_list_providers` and
@@ -893,24 +932,23 @@ not need them. They share code or routes with it, which is why they are here. [1
 fetch, from per-provider items, not from the app's note. Dates are `YYYY-MM-DD` in Israel time
 and the end date is inclusive. [2][d2] [3][d3]
 
-**`mcp-servers/ynab/`** has eight tools: `ynab_get_budgets`, `ynab_get_accounts`,
-`ynab_get_categories`, `ynab_get_transactions`, `ynab_get_payees`,
-`ynab_get_payee_transactions`, `ynab_create_transactions` and `ynab_update_transaction`. An
-update may set only an allow-listed set of fields. Every tool carries MCP annotations. The two
-writing tools are listed and callable only with `YNAB_MCP_ALLOW_WRITES=1`, and
-`YNAB_MCP_READ_ONLY=1` keeps them off even then. [123][d123] [148][d148]
+There is no YNAB server here. An agent that needs the budget uses YNAB's own MCP server
+(`https://api.ynab.com/mcp`), connected read-only when it also has the review server; the
+project's earlier YNAB server was removed. Its API client moved to `src/ynab/`, where the app,
+the worker, the demo and the scripts use it. [156][d156]
 
-**`mcp-servers/review/`** has three tools: `review_list_sessions` and `review_get_rows` read the
-running app's waiting review sessions, and `review_propose` proposes a payee, a category (by id,
+**`mcp-servers/review/`** has four tools: `review_list_sessions` and `review_get_rows` read the
+running app's waiting review sessions, `review_reconcile_status` reads each account's balance
+check (states and balances, no rows), and `review_propose` proposes a payee, a category (by id,
 from the session's own list) and a memo on rows still pending review, at most 25 per call, each
 with a reason. It is the one server that works through the app: its only requests are
-`GET /api/sessions?waiting=1`, `GET /api/sessions/[id]` and the row PATCH, on loopback
+`GET /api/sessions?waiting=1`, `GET /api/sessions/[id]`, the row PATCH and `GET /api/reconcile`, on loopback
 (`YNAB_SYNC_APP_URL`, default `http://127.0.0.1:3141`), so the guards, the session lock and
 `applyRowPatch` apply to it as to the browser. The PATCH carries an `agentProposal` marker; the
 agent branch of `applyRowPatch` holds the rules in the app, and records each value as the
 agent's (`categorySuggestion.source: 'agent'`, `agentPayee`, `agentMemo`), which review shows as
 a neutral "Agent" chip and the import never learns as an alias. Nothing approves, skips or
-imports but a person. [131][d131]
+imports but a person. [131][d131] [155][d155]
 
 The app reuses two classes from them: `YnabClient` and `ScraperClient`. Given a token or
 credentials directly, neither calls `op`.
@@ -1038,16 +1076,17 @@ account.
 [d129]: decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md
 [d119]: decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md
 [d122]: decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md
-[d123]: decisions/0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md
 [d124]: decisions/0124-read-israel-s-today-for-both-the-fetch-end-and-the-lookback-start.md
 [d125]: decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md
 [d127]: decisions/0127-describe-the-api-routes-in-openapi-held-equal-to-the-route-files.md
 [d128]: decisions/0128-hold-back-unanswered-creates-without-an-import-id-ignore-duplicate-ids.md
 [d130]: decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md
 [d131]: decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md
+[d155]: decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md
+[d157]: decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md
 [d132]: decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md
 [d133]: decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md
 [d134]: decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md
 [d135]: decisions/0135-split-the-import-route-into-stage-modules-the-route-is-the-sequence.md
 [d140]: decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md
-[d148]: decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md
+[d156]: decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md

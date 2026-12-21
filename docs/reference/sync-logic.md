@@ -66,9 +66,14 @@ YNAB row.
 | 3.3 | `legacyIdDateOnlyTier` | 2 | A legacy import id on date alone | ±3 days | any |
 | 3.5 | `transferPlaceholderTier` | 2 | A rule transfer's pending placeholder in the target account | ±3 days | none; same sign, ₪0 either |
 | 4 | `pendingPayeeTier` | 2 | A pending row with the same payee | ±3 days | exact |
-| 5 | `pendingFuzzyPayeeTier` | 2 | A pending row with the same payee | ±3 days | ±5 ILS |
+| 5 | `pendingFuzzyPayeeTier` | 2 | The one pending row with the same payee in reach, when no other bank row reaches it | ±3 days | ±`FUZZY_PAYEE_AMOUNT_TOLERANCE` (400 ILS), same sign; ₪0 either |
 | 5.5 | `scheduleMergedTier` | 2 | The row YNAB merged our import into | ±`SCHEDULE_MATCH_DRIFT_DAYS` (10) days | exact |
 | — | none | — | New | — | — |
+
+Tier 5 is wide enough for a monthly payment scheduled in YNAB at an amount the bank has since
+changed, so it never guesses (DECISIONS #153): with two YNAB rows in its reach, or two bank rows
+that reach the same YNAB row, every row involved goes to review as new. A claim rewrites the YNAB
+row to the bank's date and amount, and the review shows the old values.
 
 Every pending tier applies the ledger's `isSettledWithOther` guard. YNAB history for matching is
 fetched from the window start minus `HISTORY_LOOKBACK_DAYS` (10, the widest tier's reach), so no
@@ -246,8 +251,8 @@ memo back.
   differs from its history in spacing, a company suffix or a Hebrew quote mark still gets it. The
   search and the "Use …" check stay plain case-insensitive text comparisons.
 - A row is approvable with a category or a transfer. The import route imports such rows by
-  `payee_id`: new ones through `toYnabTransferTransactions`, pending ones as a
-  `ynab_update_transaction`-shaped update through `toYnabTransferUpdates` (`ynab-payloads.ts`).
+  `payee_id`: new ones through `toYnabTransferTransactions`, pending ones as an
+  update through `toYnabTransferUpdates` (`ynab-payloads.ts`).
 - Optional row fields: `transferPayeeId`, `transferAccountId`, `transferAccountName` (in the shared
   patch type `RowUpdate`).
 - **Pending transfer updates carry the bank's `date` and `amount`** (`toYnabTransferUpdates`): a
@@ -784,14 +789,58 @@ whose category was the unassignable Split id) can be triaged.
   pseudo-category id (handled by `categoryLocked` / `isLockedSplit`), never a bare `null`, so the
   rule leaves a split alone without knowing that splits exist.
 
+## The balance check
+
+A check (DECISIONS #155) compares a provider's fresh balance and a window of its rows with one
+account in YNAB. It runs as a worker job of `kind: 'check'` (`src/sync/run-account-check.ts`) and
+writes `data/reconcile/checks/<ynabAccountId>.json`; it never creates a session and never writes
+YNAB.
+
+- **Balance.** `providerBalance` (`src/sync/provider-balance.ts`) gives milliunits through
+  `toMilliunits`, with a basis per provider: `bankBalance` (Hapoalim, OneZero), `nextCharge`
+  (Visa Cal), `creditUsed` (Max), `cardList` (Isracard, Amex: no balance while patch hunk 7
+  disables the card list). A provider with none is `noBalance`.
+- **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now:
+  `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
+  `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file, and `reconciled` while the app's
+  reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
+  and still equals the live balance (DECISIONS #157).
+- **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
+  row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
+  Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
+- **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
+  `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
+  start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
+  `syncLookbackStart(maxMonths)` for the provider's cap, which wins over the today minus 30
+  ceiling), so a login signs in once. A login's accounts share the earliest start.
+- **Refused.** An account whose `BALANCE_BASIS` is `cardList` is refused as `config` before any
+  credential, token or spawn; the dashboard sends none.
+- **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
+  (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
+  `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or
+  `sumMismatch`), each a 409 before any write. The gate is the check's balance, the request's
+  balance, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled`
+  rows, all equal (`planReconcile`). The write is `PATCH /transactions` of `{ id, cleared }` only,
+  `RECONCILE_PATCH_CHUNK` (200) rows at a time; every sent id must be in the answer with the
+  target value, or the account is read back (an unknown outcome, DECISIONS #128): all rows done
+  is a success, else a 502 with `{ reconciled, remaining }` and no record. The first unverified
+  chunk (an id missing or different, or a thrown error) stops the run: no later chunk is sent, and
+  a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is `isCheckFresh` in
+  `src/sync/reconcile-check.ts` (60 minutes plus the clock-skew bound), used by the status view
+  and both routes; `readReconcileRecord` rejects a file naming another account. The cleared route
+  (which refuses a running job but not a waiting session; `planClearedChange`) accepts at most `MAX_CLEARED_IDS` (200) ids the stored check lists and
+  that are still in the expected state; a `reconciled`, deleted or unlisted row refuses all.
+- **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both
+  folders.
+
 ## Category propagation
 
 Reviewing several months at once, a merchant YNAB has no history for appears many times, and every
 occurrence lands with `categoryId: null`. Propagation lets the user categorise such a merchant once.
 
-- **Behaviour.** Approving a row that has a category fills that category into the other
-  still-uncategorised, still-pending rows for the same expense, in every session the review has
-  loaded. The filled rows stay `pending` with a `session_learned` suggestion (a neutral "Same
+- **Behaviour.** Picking a category on a row (once the pick is saved), or approving a row that
+  has one, fills that category into the other still-pending rows for the same expense that are
+  uncategorised or still hold an untouched fill, in every session the review has loaded. The filled rows stay `pending` with a `session_learned` suggestion (a neutral "Same
   payee" chip, `confidence: 'medium'`): it suggests, it does not decide. The filled rows pulse, and
   a toast offers Undo.
 - **Why `medium`, not `high`.** A row needs review unless its suggestion is trusted
@@ -801,9 +850,11 @@ occurrence lands with `categoryId: null`. Propagation lets the user categorise s
   `rowIsApprovable` row, propagated ones included; only `approve-auto-categorized` excludes them (it
   wants `high` and `payee_history`).
 - **Written under a live re-check.** The fill awaits one PATCH per row while the user keeps working,
-  so `propagateCategoryToSiblings` re-runs `isSiblingRow` against live store state just before each
-  write. Otherwise a row the user categorised meanwhile would be overwritten, and if they had
-  approved it, the category they did not choose would be imported.
+  so `propagateCategoryToSiblings` re-runs `isFillTarget` (the predicate that built the targets)
+  against live store state just before each write, through the store's `writeCategoryWithUndo`
+  loop that the bulk "Set category" shares. Otherwise a row the user categorised meanwhile would be
+  overwritten, and if they had approved it, the category they did not choose would be imported. A
+  write the server refused is left out of the toast's count and of Undo.
 - **Matching.** The same normalised payee name **or** the same normalised bank description
   (`normalizePayeeName` on both). The payee arm catches rows the user already renamed and the
   description arm the ones not yet renamed, so renaming the row you approve does not strand the
@@ -818,8 +869,13 @@ occurrence lands with `categoryId: null`. Propagation lets the user categorise s
   provider rule rewrites a generic description (every Hapoalim `לטובת:` transfer shares one) into a
   specific payee, so matching those by description would fuse unrelated transactions. The same
   reasoning is behind the `payeeSource !== 'rule'` filter on alias capture.
-- **Never overwrites.** A row that already has a category (including one the user just chose) is
-  left alone, and so are transfers, skipped, approved and imported rows, and the source row itself.
+- **Never overwrites a person's choice.** A row that holds an untouched fill
+  (`holdsPropagatedFill`: its category equals its `session_learned` suggestion) follows a later
+  spread of another category, so a corrected pick moves the earlier fills with it. Any other row
+  that already has a category is left alone: picking a category changes the category but not the
+  suggestion, so a row the person picked on no longer counts as a fill. A fill that already holds
+  the source's category is not written again (approving after a pick spreads nothing more).
+  Transfers, skipped, approved and imported rows and the source row itself are never filled.
   Un-approving does not un-fill; Undo does.
 - **Nothing is persisted.** The scope is the current review. Once the rows are imported the category
   is in YNAB, and `buildPayeeCategoryMap` and the learned-alias store pick it up on the next sync. A
@@ -830,10 +886,17 @@ occurrence lands with `categoryId: null`. Propagation lets the user categorise s
   `assignableCategoryIds` is kept, else an exact `fullName` match is used, else that session gets
   nothing rather than an id it does not know.
 - **Code.** Pure `src/sync/category-propagation.ts` (`buildPropagationSource`, `isSiblingRow`,
-  `buildPropagationTargets`, `propagationUpdate`; it has the `.js→.ts` alias in `web/next.config.ts`
+  `isFillTarget`, `buildPropagationTargets`, `propagationUpdate`; it has the `.js→.ts` alias in `web/next.config.ts`
   because the store imports it) → the store action `propagateCategoryToSiblings` →
   `web/src/hooks/use-category-propagation.ts` (toast, pulse, Undo) → called from
-  `handleToggleApprove` on both `/session/[id]` and `/review`.
+  `handleToggleApprove` and from each row's `onCategoryPicked` on both `/session/[id]` and
+  `/review`.
+- **Bulk "Set category".** The selection bar sets one category on the selected rows that can take
+  it (`bulkCategoryFor` in the same module: pending, not a transfer, split or `categoryLocked`
+  update, not `createOutcomeUnknown`, the category allowed for the amount and known to the row's
+  session, its name resolved from the id first). Each row is written through its own row PATCH
+  (`bulkSetCategorySelected` / `bulkSetCategorySelectedReview`), the rows stay pending and
+  selected, and nothing propagates from it (DECISIONS #152).
 - **Plumbing.** `RowUpdate` carries `categorySuggestion`, so a category written by the UI can say
   where it came from. It is validated on the way to disk by `sanitizeCategorySuggestion`
   (`web/src/lib/row-patch.ts`) against `CATEGORY_SUGGESTION_SOURCES` and
@@ -924,7 +987,7 @@ ends itself explicitly (DECISIONS #132).
 - **Scheduled transaction matching**: YNAB matches an import to an existing scheduled transaction
   by amount and date (the schedule-merge tier handles the result).
 - **Pending transactions**: `matchTransactions()` finds pending YNAB rows and routes them to
-  `pendingMatches`, to be updated (as `ynab_update_transaction` does) instead of created twice.
+  `pendingMatches`, to be updated in place instead of created twice.
 - **An existing `import_id` cannot be changed**; the date and amount tiers handle later runs.
 
 ### An import_id outlives its transaction
@@ -992,7 +1055,7 @@ Only a 4xx answer proves a create wrote nothing (DECISIONS #128).
 
 ### Client resilience
 
-The YNAB client (`mcp-servers/ynab/src/ynab-client.ts`, imported by the web app as `@ynab-client`):
+The YNAB client (`src/ynab/ynab-client.ts`, imported by the web app as `@ynab-client`):
 
 - every request carries a 30 s `AbortSignal.timeout` (`timeoutMs`); a timeout surfaces as
   `YNAB API request timed out after Nms`;

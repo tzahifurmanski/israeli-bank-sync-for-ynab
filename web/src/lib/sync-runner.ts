@@ -20,6 +20,16 @@ export const SYNC_STEPS = [
   { key: 'categorize', label: 'Categorizing', verb: 'Categorizing', dur: 0.8 },
 ] as const;
 
+/**
+ * The steps a balance check shows: the sync's first three (same keys and indices), with the last
+ * one worded as what a check does there. A check never categorizes.
+ */
+export const CHECK_STEPS = [
+  SYNC_STEPS[0],
+  SYNC_STEPS[1],
+  { key: 'match', label: 'Comparing', verb: 'Comparing', dur: SYNC_STEPS[2].dur },
+] as const;
+
 const STEP_TOTAL = SYNC_STEPS.reduce((s, x) => s + x.dur, 0);
 const STAGGER = 0.5; // seconds between accounts starting
 
@@ -288,8 +298,10 @@ export interface RealRunnerDeps {
   fetcher: (input: string, init?: RequestInit) => Promise<Response>;
   pollMs: number;
   schedule: (cb: () => void, ms: number) => () => void;
-  /** Months lookback forwarded in the POST /api/sync body; omitted → server default. */
+  /** Months lookback forwarded in the POST /api/sync body; omitted → server default. A check has none. */
   months?: number;
+  /** What the job does: a sync (default) or a balance check, which starts at its own route. */
+  kind?: JobKind;
   /** Per-request bounds (default the exported constants); a request that outlives its bound is aborted. */
   pollTimeoutMs?: number;
   startTimeoutMs?: number;
@@ -304,6 +316,9 @@ const defaultRealDeps: RealRunnerDeps = {
     return () => clearTimeout(id);
   },
 };
+
+/** What a job does; the same two values as `JobState.kind` (an absent one is a sync). */
+export type JobKind = NonNullable<JobState['kind']>;
 
 /** Consecutive failed status polls before the real runner gives up on a job. */
 export const POLL_FAILURE_LIMIT = 5;
@@ -350,6 +365,8 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
   const deps: RealRunnerDeps = { ...defaultRealDeps, ...overrides };
   return {
     start(plan, { onProgress, onDone, onError }) {
+      const kind: JobKind = deps.kind ?? 'sync';
+      const startLabel = kind === 'check' ? 'Balance check' : 'Sync';
       let cancelled = false;
       // Set by a cancel({ evenBeforeStart }) that landed before the start POST returned.
       let cancelOnStart = false;
@@ -427,36 +444,54 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
 
       const startJob = async (): Promise<void> => {
         let res: Response;
-        let body: { jobId?: unknown; error?: unknown } | null;
+        let body: { jobId?: unknown; error?: unknown; kind?: unknown } | null;
         try {
           ({ res, body } = await withTimeout(
             deps.startTimeoutMs ?? START_REQUEST_TIMEOUT_MS,
             async (signal) => {
-              const response = await deps.fetcher('/api/sync', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                // JSON.stringify drops undefined-valued keys, so an unset months is
-                // simply absent from the wire body (→ server default).
-                body: JSON.stringify({ accountIds: plan.map((p) => p.acct), months: deps.months }),
-                signal,
-              });
+              const response = await deps.fetcher(
+                kind === 'check' ? '/api/reconcile/check' : '/api/sync',
+                {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  // JSON.stringify drops undefined-valued keys, so an unset months is
+                  // simply absent from the wire body (→ server default). A check has no window.
+                  body: JSON.stringify({
+                    accountIds: plan.map((p) => p.acct),
+                    months: kind === 'check' ? undefined : deps.months,
+                  }),
+                  signal,
+                }
+              );
               const parsed = (await response.json().catch(() => null)) as {
                 jobId?: unknown;
                 error?: unknown;
+                kind?: unknown;
               } | null;
               return { res: response, body: parsed };
             }
           ));
         } catch {
-          fail('Sync could not start: the server did not respond');
+          fail(`${startLabel} could not start: the server did not respond`);
           return;
         }
-        // 409 + jobId: a sync is ALREADY running (a double-click, a Strict-Mode remount, a
-        // second tab). ATTACH to it instead of failing — one screen, one job.
+        // 409 + jobId: a job of OUR kind is ALREADY running (a double-click, a Strict-Mode
+        // remount, a second tab). ATTACH to it instead of failing — one screen, one job. A job of
+        // the other kind is not ours to show: a check never attaches to a sync, nor the reverse.
+        // A 409 with no `kind` is a sync's (the field is absent for one).
+        const runningKind = body?.kind === 'check' ? 'check' : 'sync';
+        if (res.status === 409 && typeof body?.jobId === 'string' && runningKind !== kind) {
+          fail(
+            runningKind === 'check'
+              ? 'A balance check is already running'
+              : 'A sync is already running'
+          );
+          return;
+        }
         const attachable = res.status === 409 && typeof body?.jobId === 'string';
         if (res.ok || attachable) {
           if (typeof body?.jobId !== 'string') {
-            fail('Sync could not start: the server returned no job id');
+            fail(`${startLabel} could not start: the server returned no job id`);
             return;
           }
           jobId = body.jobId;
@@ -465,7 +500,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
           return;
         }
         const detail = typeof body?.error === 'string' ? body.error : 'no details';
-        fail(`Sync could not start (HTTP ${res.status}): ${detail}`);
+        fail(`${startLabel} could not start (HTTP ${res.status}): ${detail}`);
       };
 
       // Paint "queued" immediately, then start the job and begin polling.

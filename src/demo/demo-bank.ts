@@ -16,7 +16,12 @@ import type {
   ScrapedTransaction,
 } from '../../mcp-servers/israeli-banks/src/types.js';
 import { addDaysYmd, israelDayStartMs, israelYmd } from '../sync/calendar.js';
-import { DEMO_ACCOUNTS, DEMO_BANK_ROWS, type DemoBankRow } from './demo-dataset.js';
+import {
+  DEMO_ACCOUNTS,
+  DEMO_BANK_ROWS,
+  demoAccountBalance,
+  type DemoBankRow,
+} from './demo-dataset.js';
 
 /** How long a demo sign-in takes: short, but long enough to watch. */
 export interface DemoBankTiming {
@@ -65,6 +70,7 @@ export function demoLoginAccounts(
   if (accounts.length === 0) return undefined;
   return accounts.map((account) => ({
     accountNumber: account.sync?.accountNumber ?? '',
+    balance: demoAccountBalance(account.key),
     txns: (DEMO_BANK_ROWS[account.key] ?? []).map((row) => demoScrapedTxn(row, today)),
   }));
 }

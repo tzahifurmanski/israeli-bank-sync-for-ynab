@@ -98,6 +98,61 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('TransactionRow', () => {
+  // A picked category spreads to the other rows of the same expense — but only once it is
+  // saved (the screen's propagation reads the store), and addressed by session + bare rowId.
+  describe('spread on pick', () => {
+    it('calls onCategoryPicked with the session and bare rowId after the pick is saved', async () => {
+      let save!: (saved: boolean) => void;
+      mocks.store.updateTransaction.mockReturnValueOnce(
+        new Promise<boolean>((resolve) => {
+          save = resolve;
+        })
+      );
+      const onCategoryPicked = vi.fn();
+      renderRow(
+        <TransactionRow
+          row={makeRow({ categoryId: null, categoryName: null, categorySuggestion: null })}
+          {...PROPS}
+          gid="s1::r1"
+          onCategoryPicked={onCategoryPicked}
+        />
+      );
+
+      fireEvent.click(screen.getByText('Select category...'));
+      fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+      expect(mocks.store.updateTransaction).toHaveBeenCalledWith(
+        's1',
+        'r1',
+        expect.objectContaining({ categoryId: 'c1' })
+      );
+      expect(onCategoryPicked).not.toHaveBeenCalled(); // not before the save lands
+      save(true);
+      await vi.waitFor(() => expect(onCategoryPicked).toHaveBeenCalledWith('s1', 'r1'));
+    });
+
+    // A refused save reverts the row to the category it had, which must not spread.
+    it('does not spread when the save was refused', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(false);
+      const onCategoryPicked = vi.fn();
+      renderRow(
+        <TransactionRow
+          row={makeRow({ categoryId: null, categoryName: null, categorySuggestion: null })}
+          {...PROPS}
+          gid="s1::r1"
+          onCategoryPicked={onCategoryPicked}
+        />
+      );
+
+      fireEvent.click(screen.getByText('Select category...'));
+      fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(onCategoryPicked).not.toHaveBeenCalled();
+    });
+  });
+
   it('renders outflow in neutral ink with a U+2212 minus and a ₪ sign', () => {
     renderRow(<TransactionRow row={makeRow()} {...PROPS} />);
     const amt = screen.getByText('−₪42.50');
@@ -133,6 +188,20 @@ describe('TransactionRow', () => {
   it('renders the provider monogram tile', () => {
     renderRow(<TransactionRow row={makeRow()} {...PROPS} />);
     expect(screen.getByText('OZ')).toHaveClass('mono-tile', 'pv-onezero');
+  });
+
+  it('names the account on the monogram tile and shows it when hovered', async () => {
+    renderRow(<TransactionRow row={makeRow()} {...PROPS} accountName="Isracard - 7105 (A)" />);
+    const tile = screen.getByRole('img', { name: 'Isracard - 7105 (A)' });
+    expect(tile).toHaveTextContent('OZ');
+    fireEvent.pointerMove(tile);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Isracard - 7105 (A)');
+  });
+
+  it('keeps the monogram tile decorative when no account name is known', () => {
+    renderRow(<TransactionRow row={makeRow()} {...PROPS} />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByText('OZ')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('shows the source chip inside the category cell', () => {
@@ -181,6 +250,7 @@ describe('TransactionRow', () => {
   it('falls back to activeSession for data when props are absent', () => {
     mocks.store.activeSession = {
       provider: 'max',
+      ynabAccountName: 'Max - 7102',
       categories,
       existingPayees,
       payeeCategoryMap,
@@ -192,6 +262,8 @@ describe('TransactionRow', () => {
     expect(screen.getByText('סופרפארם')).toBeInTheDocument();
     // provider tile resolves from the session ("max" → MX).
     expect(screen.getByText('MX')).toHaveClass('mono-tile', 'pv-max');
+    // …and so does the account name it is labelled with.
+    expect(screen.getByRole('img', { name: 'Max - 7102' })).toHaveTextContent('MX');
   });
 
   describe('gid seam', () => {

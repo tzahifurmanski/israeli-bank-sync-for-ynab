@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { clearLedger, readLedger, readSession, removeSession, seedSession } from './e2e-root';
+import { blockRealSync } from './block-real-sync';
+
+test.beforeEach(async ({ page }) => blockRealSync(page));
 
 /**
  * The stuck-review regression (VISA-7102): every row rejected → nothing to import →

@@ -1,0 +1,175 @@
+/**
+ * The browser's one reader of `GET /api/reconcile` and its one caller of the two reconcile POST
+ * routes (DECISIONS #157), shared by the dashboard (chips, "Reconcile all matching") and the
+ * reconcile page. It fetches, tells a refusal (the route's 409 carries a configuration message)
+ * from a failure, and checks the shape of every view before a screen reads it. Client-safe:
+ * `reconcile-status.ts` reaches Node fs, so only its TYPES are imported here.
+ */
+import type { ReconcileAccountView } from '@/lib/reconcile-status';
+import type { ReconcileCheck } from '@sync/reconcile-check';
+
+export type ReconcileLoad =
+  | { ok: true; accounts: ReconcileAccountView[] }
+  /** `message` is the route's own text for a 409; any other failure has none to show. */
+  | { ok: false; status: number; message: string | null };
+
+const STATES: ReadonlySet<string> = new Set([
+  'matches',
+  'mismatch',
+  'noBalance',
+  'stale',
+  'notChecked',
+  'reconciled',
+]);
+const BASES: ReadonlySet<string> = new Set(['bankBalance', 'nextCharge', 'creditUsed', 'cardList']);
+const LISTS = [
+  'atSourceNotInYnab',
+  'clearedInYnabNotAtSource',
+  'pendingAtSource',
+  'completedAtSourceUnclearedInYnab',
+] as const;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const isRows = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  (v as unknown[]).every(
+    (r) =>
+      isRecord(r) &&
+      typeof r.date === 'string' &&
+      typeof r.amountMilli === 'number' &&
+      typeof r.payee === 'string'
+  );
+
+/** A stored check the page can render: its fields have the types the page reads them as. */
+function isCheck(v: unknown): boolean {
+  if (!isRecord(v)) return false;
+  const window = v.window;
+  return (
+    typeof v.checkedAt === 'string' &&
+    typeof v.basis === 'string' &&
+    BASES.has(v.basis) &&
+    (v.providerBalanceMilli === null || typeof v.providerBalanceMilli === 'number') &&
+    typeof v.transfersNotChecked === 'number' &&
+    isRecord(window) &&
+    typeof window.start === 'string' &&
+    typeof window.end === 'string' &&
+    LISTS.every((list) => isRows(v[list]))
+  );
+}
+
+function isView(v: unknown): v is ReconcileAccountView {
+  return (
+    isRecord(v) &&
+    typeof v.ynabAccountId === 'string' &&
+    typeof v.ynabAccountName === 'string' &&
+    typeof v.provider === 'string' &&
+    typeof v.state === 'string' &&
+    STATES.has(v.state) &&
+    (v.differenceMilli === null || typeof v.differenceMilli === 'number') &&
+    typeof v.liveClearedMilli === 'number' &&
+    (v.reconciledAt === null || typeof v.reconciledAt === 'string') &&
+    (v.check === null || isCheck(v.check))
+  );
+}
+
+/** The views in a `GET /api/reconcile` body; an entry of any other shape is dropped. */
+export function parseReconcileViews(body: unknown): ReconcileAccountView[] {
+  if (!isRecord(body) || !Array.isArray(body.accounts)) return [];
+  return (body.accounts as unknown[]).filter(isView);
+}
+
+/** Read `GET /api/reconcile`. Never throws: a network failure is `{ ok: false, status: 0 }`. */
+export async function loadReconcile(): Promise<ReconcileLoad> {
+  try {
+    const res = await fetch('/api/reconcile');
+    const body: unknown = await res.json().catch(() => null);
+    if (res.ok) return { ok: true, accounts: parseReconcileViews(body) };
+    const message =
+      res.status === 409 && isRecord(body) && typeof body.error === 'string' && body.error !== ''
+        ? body.error
+        : null;
+    return { ok: false, status: res.status, message };
+  } catch {
+    return { ok: false, status: 0, message: null };
+  }
+}
+
+const UNREACHABLE = 'Could not reach the app.';
+
+async function post(
+  url: string,
+  body: unknown
+): Promise<{ ok: boolean; status: number; body: unknown }> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
+}
+
+/** The route's own `error` text, or the fixed one when it sent none. */
+function errorText(body: unknown): string {
+  return isRecord(body) && typeof body.error === 'string' && body.error !== ''
+    ? body.error
+    : UNREACHABLE;
+}
+
+const fixedCount = (v: unknown, key: string): number =>
+  isRecord(v) && typeof v[key] === 'number' ? v[key] : 0;
+
+/** `POST /api/reconcile/<id>`: mark the account's cleared rows reconciled. Never throws. */
+export async function postReconcile(
+  accountId: string,
+  expectedClearedBalance: number,
+  checkedAt: string
+): Promise<{ ok: true; reconciled: number } | { ok: false; error: string; status: number }> {
+  try {
+    const r = await post(`/api/reconcile/${encodeURIComponent(accountId)}`, {
+      expectedClearedBalance,
+      checkedAt,
+    });
+    return r.ok
+      ? { ok: true, reconciled: fixedCount(r.body, 'reconciled') }
+      : { ok: false, error: errorText(r.body), status: r.status };
+  } catch {
+    return { ok: false, error: UNREACHABLE, status: 0 };
+  }
+}
+
+/** `POST /api/reconcile/<id>/cleared`: mark rows uncleared or cleared. Never throws. */
+export async function postClearedChange(
+  accountId: string,
+  transactionIds: string[],
+  cleared: 'uncleared' | 'cleared',
+  checkedAt: string
+): Promise<{ ok: true; changed: number } | { ok: false; error: string; status: number }> {
+  try {
+    const r = await post(`/api/reconcile/${encodeURIComponent(accountId)}/cleared`, {
+      transactionIds,
+      cleared,
+      checkedAt,
+    });
+    return r.ok
+      ? { ok: true, changed: fixedCount(r.body, 'changed') }
+      : { ok: false, error: errorText(r.body), status: r.status };
+  } catch {
+    return { ok: false, error: UNREACHABLE, status: 0 };
+  }
+}
+
+/**
+ * How many listed rows still differ from the bank: the bank-only, YNAB-only and pending lists,
+ * less the YNAB rows this visit already changed. Rows with no `ynabId` cannot be changed here. A ₪0 row cannot keep the balance from
+ * matching, so it is never counted.
+ */
+export function differingRows(check: ReconcileCheck, changedIds: ReadonlySet<string>): number {
+  const left = (rows: ReconcileCheck['atSourceNotInYnab']) =>
+    rows.filter((r) => r.amountMilli !== 0 && (r.ynabId === undefined || !changedIds.has(r.ynabId)))
+      .length;
+  return (
+    left(check.atSourceNotInYnab) +
+    left(check.clearedInYnabNotAtSource) +
+    left(check.pendingAtSource)
+  );
+}

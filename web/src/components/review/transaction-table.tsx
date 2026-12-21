@@ -8,6 +8,7 @@ import { useSessionStore } from '@/stores/session-store';
 import { TransactionRow } from './transaction-row';
 import { PendingUpdateRow } from './pending-update-row';
 import { SectionHeader } from './section-header';
+import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
 import { getSessionView } from '@sync/review-merge';
 import type { SyncSessionCategory, PayeeCategoryMapping } from '@sync/types';
@@ -31,6 +32,8 @@ interface TransactionTableProps {
   onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
+  /** See `TransactionRow`'s `onCategoryPicked`. */
+  onCategoryPicked?: ((sessionId: string, rowId: string) => void) | undefined;
   /** The session is finished (`isSessionDone`): no row, bulk action or selection can change
    *  anything, so none is offered. */
   readOnly?: boolean | undefined;
@@ -47,6 +50,7 @@ export function TransactionTable({
   onEditPayee,
   onToggleApprove,
   onToggleSkip,
+  onCategoryPicked,
   readOnly = false,
 }: TransactionTableProps) {
   const activeSession = useSessionStore((s) => s.activeSession);
@@ -57,6 +61,7 @@ export function TransactionTable({
   const selectAllVisible = useSessionStore((s) => s.selectAllVisible);
   const bulkApproveSelected = useSessionStore((s) => s.bulkApproveSelected);
   const bulkSkipSelected = useSessionStore((s) => s.bulkSkipSelected);
+  const bulkSetCategorySelected = useSessionStore((s) => s.bulkSetCategorySelected);
   const notification = useSessionStore((s) => s.notification);
 
   // The pure view on the store's inputs, as the multi-account path calls getMergedView.
@@ -126,6 +131,19 @@ export function TransactionTable({
               <Check className="h-3.5 w-3.5" />
               Approve Selected
             </button>
+            <BulkCategoryButton
+              categories={activeSession.categories}
+              amount={
+                [...activeSession.newTransactions, ...activeSession.pendingUpdates].some(
+                  (r) => selectedRows.has(r.rowId) && r.provider.amount < 0
+                )
+                  ? -1
+                  : 1
+              }
+              onPick={(categoryId, categoryName) =>
+                bulkSetCategorySelected(activeSession.id, categoryId, categoryName)
+              }
+            />
             <button
               onClick={() => bulkSkipSelected(activeSession.id)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium border border-error/40 text-error hover:bg-error/10 transition-colors"
@@ -159,6 +177,7 @@ export function TransactionTable({
                       focused={focusedRowId === row.rowId}
                       sessionId={activeSession.id}
                       provider={activeSession.provider}
+                      accountName={activeSession.ynabAccountName}
                       categories={categories}
                       existingPayees={existingPayees}
                       payeeCategoryMap={payeeCategoryMap}
@@ -168,6 +187,7 @@ export function TransactionTable({
                       onEditPayee={onEditPayee}
                       onToggleApprove={onToggleApprove}
                       onToggleSkip={onToggleSkip}
+                      onCategoryPicked={onCategoryPicked}
                       readOnly={readOnly}
                     />
                   ))}
@@ -191,6 +211,7 @@ export function TransactionTable({
                       focused={focusedRowId === row.rowId}
                       sessionId={activeSession.id}
                       provider={activeSession.provider}
+                      accountName={activeSession.ynabAccountName}
                       categories={categories}
                       existingPayees={existingPayees}
                       payeeCategoryMap={payeeCategoryMap}
@@ -200,6 +221,7 @@ export function TransactionTable({
                       onEditPayee={onEditPayee}
                       onToggleApprove={onToggleApprove}
                       onToggleSkip={onToggleSkip}
+                      onCategoryPicked={onCategoryPicked}
                       readOnly={readOnly}
                     />
                   ))}

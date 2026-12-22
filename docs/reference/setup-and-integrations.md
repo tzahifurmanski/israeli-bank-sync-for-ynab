@@ -115,7 +115,7 @@ build (148.0.7778.97 for puppeteer 24.43.1) even with that setting. Then check t
 `npm run doctor` launches and closes it headless, the worker's way (DECISIONS #149). A sync that
 finds no Chrome stops with a `config` error naming the install command.
 
-### The nine hunks
+### The ten hunks
 
 | Hunk | File | What it does |
 |---|---|---|
@@ -127,6 +127,7 @@ finds no Chrome stops with a `config` error naming the install command.
 | 7 | `lib/scrapers/base-isracard-amex.js` | Skip the Isracard/Amex card-balance page |
 | 8 | `lib/scrapers/base-isracard-amex.js` | Keep each card's bills (`bills` on the account) |
 | 9 | `lib/scrapers/visa-cal.js` | Keep the card-level bill (`bills` on the account) |
+| 10 | `lib/scrapers/base-isracard-amex.js` | Say what a refused first sign-in step answered |
 
 **Hunks 1–2: `endDate`.** Without them the library always fetches from `startDate` through
 **today + 1 month**, which wastes calls and raises the 429 risk.
@@ -198,6 +199,13 @@ hunk 6's wait) and a `waitForFunction` that can wait 30 s. The hunk replaces tha
 empty `Map`, so Isracard and Amex accounts carry no `balance`. The app never reads card balances,
 and each request feeds the bot score (DECISIONS #97). `patches.test.ts` runs the real `fetchData`
 on a fake page to prove it never navigates there.
+
+**Hunk 10: the first sign-in step.** Isracard and Amex sign in with two in-page requests:
+`ValidateIdData` (ID and card digits), then `performLogonI` (the password). When the first answer
+is not the expected one, the library threw a bare "unknown error during login" and dropped it. The
+hunk adds the answer's shape or its numeric `Header.Status`, never the bank's text, and
+`describeScraperError` puts it at the end of a readable message (DECISIONS #167). The type stays
+`unknown`, so the sync screen still offers Retry.
 
 **The library's own block message.** The in-page fetch (since 6.13.0) throws
 `Automation detected and blocked by server. Status: N, …` on a 429 or a "block automation" body.

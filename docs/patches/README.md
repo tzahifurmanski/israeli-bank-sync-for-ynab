@@ -4,7 +4,7 @@ This directory contains documentation for patches applied to third-party librari
 
 ## israeli-bank-scrapers endDate Patch
 
-We maintain one patch for `israeli-bank-scrapers` v6.13.3, the exact version `mcp-servers/israeli-banks/package.json` pins (DECISIONS #97, #159). It started as an optional `endDate` parameter that reduces unnecessary API calls, and the same file now carries nine hunks:
+We maintain one patch for `israeli-bank-scrapers` v6.13.3, the exact version `mcp-servers/israeli-banks/package.json` pins (DECISIONS #97, #159). It started as an optional `endDate` parameter that reduces unnecessary API calls, and the same file now carries ten hunks:
 
 1. `lib/helpers/dates.js`: the `endDate` parameter.
 2. `lib/scrapers/base-isracard-amex.js`: pass `endDate` through.
@@ -15,6 +15,7 @@ We maintain one patch for `israeli-bank-scrapers` v6.13.3, the exact version `mc
 7. `lib/scrapers/base-isracard-amex.js`: skip the card-balance page.
 8. `lib/scrapers/base-isracard-amex.js`: keep each card's bills.
 9. `lib/scrapers/visa-cal.js`: keep the card-level bill.
+10. `lib/scrapers/base-isracard-amex.js`: say what a refused first sign-in step answered.
 
 [UPSTREAM.md](./UPSTREAM.md) says for each one whether upstream has the change and when ours can be dropped. The file structure is in the [technical documentation](./israeli-bank-scrapers-enddate.md#patch-file-structure). There is no second patch: the `@puppeteer/browsers` one was retired with 6.13.0.
 

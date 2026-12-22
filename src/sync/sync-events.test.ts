@@ -672,6 +672,40 @@ describe('describeScraperError', () => {
     });
   });
 
+  // An Isracard sync of 2026-12-22: both logins failed on the sign-in's first request.
+  describe("Isracard's or Amex's first sign-in step refused (ValidateIdData)", () => {
+    const RAW = 'unknown error during login (ValidateIdData: Header.Status -2)';
+
+    it('says the password was never sent, what to do, and what the answer was', () => {
+      expect(describeScraperError('isracard', 'GENERIC', RAW, 'Isracard-Sam')).toEqual({
+        type: 'unknown',
+        message:
+          'Isracard stopped the sign-in at its first step (the ID and card number check), before ' +
+          'the password was sent; nothing was imported. Check that you can sign in on the ' +
+          "Isracard website: if you can't either, the problem is on their side. If you can, wait " +
+          'a while, then retry one card. (ValidateIdData: Header.Status -2)',
+      });
+    });
+
+    it('names Amex for Amex, and reads the text of an unpatched library too', () => {
+      const { type, message } = describeScraperError(
+        'amex',
+        'GENERIC',
+        'unknown error during login',
+        'Amex'
+      );
+      expect(type).toBe('unknown');
+      expect(message).toMatch(/^Amex stopped the sign-in at its first step/);
+      expect(message).toMatch(/retry one card\.$/);
+    });
+
+    it("leaves another bank's text, and any longer text, as it is", () => {
+      expect(describeScraperError('max', 'GENERIC', RAW, 'Max').message).toBe(RAW);
+      const longer = `${RAW} and more`;
+      expect(describeScraperError('isracard', 'GENERIC', longer, 'Isracard').message).toBe(longer);
+    });
+  });
+
   it('never returns an empty message', () => {
     expect(describeScraperError('max', 'general', '', 'Max').message).toBe(
       'The bank scraper failed without a message (general).'

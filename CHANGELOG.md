@@ -8,6 +8,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- Isracard and Amex: when the bank stops the sign-in at its first step, before the password is
+  sent, the sync screen says so and what to try, instead of "unknown error during login". It also
+  shows what the bank's answer looked like, so a repeat can be diagnosed.
 - YNAB's notice: if the app does not answer while it checks the notice, or after
   "I understand", the screen now says it could not reach the app and offers "Try again" after
   15 seconds, instead of staying blank or leaving the button greyed out.

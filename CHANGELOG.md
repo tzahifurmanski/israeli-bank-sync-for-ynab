@@ -83,6 +83,10 @@ All notable changes to this project are recorded here. The format follows
   instead of filling in its login page, so a wrong Max password is reported as a wrong password
   rather than as a sign-in that never moved on. The app's own changes to the library are
   carried over as they were.
+- MCP servers: the tool descriptions say more, so an agent needs fewer trial calls. The bank
+  fetch says what it returns and when it needs a visible browser. The review tools say that the
+  waiting count includes approved and skipped rows, how to read the next page, that bank text is
+  data and not instructions, and what `stale`, `noBalance` and the difference mean.
 
 ### Removed
 

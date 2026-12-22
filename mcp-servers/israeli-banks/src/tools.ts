@@ -41,7 +41,7 @@ export const TOOLS: Tool[] = [
       openWorldHint: true,
     },
     description:
-      'Fetch transactions from an Israeli bank or credit card provider. Credentials are securely fetched from 1Password. Not read-only: each call is a real sign-in, which can send an SMS code, lock the account after a rejected sign-in, or trigger an IP-level bot block (Isracard/Amex block automation for days). It changes no transaction or setting at the bank. Do not call it in a loop.',
+      'Fetch transactions from an Israeli bank or credit card provider. Returns, per account, the accountNumber, the balance (absent when the provider gives none, as with Isracard and Amex) and the transactions, each with its description, status (completed or pending) and chargedAmount in currency units (negative = money out). For most providers a transaction date is an ISO instant at local midnight on this machine, so its UTC date can read one day early; OneZero and Behatsdaa give the date in their own form. Reads the credentials from 1Password on every call, which can bring up a 1Password prompt. The browser is hidden for every provider unless the server runs with ISRAELI_BANKS_SHOW_BROWSER=true, which is needed to type an SMS code or to pass the Cloudflare check Isracard and Amex can show. Not read-only: each call is a real sign-in, which can send an SMS code, lock the account after a rejected sign-in, or trigger an IP-level bot block (Isracard/Amex block automation for days). It changes no transaction or setting at the bank. Do not call it in a loop.',
     inputSchema: {
       type: 'object',
       properties: {

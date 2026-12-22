@@ -3,9 +3,10 @@ name: CI
 on:
   # No path filter on either trigger, docs-only changes included: this is the only workflow that
   # runs src/ci, whose guards read the docs, the decision index, the module map, the route table
-  # and the instruction files. A separate docs-only workflow used to cover the changes skipped
-  # here; only 3 of the last 100 commits on main were docs-only, so it cost more than it saved
-  # (DECISIONS #98). src/ci/ci-gates.test.ts fails if a path filter comes back.
+  # and the instruction files (DECISIONS #98). A workflow that never starts would also leave the
+  # checks main requires pending for ever. The `changes` job below skips the heavy jobs instead,
+  # and unit-gates always runs (DECISIONS #165). src/ci/ci-gates.test.ts fails if a path filter
+  # comes back.
   pull_request:
   push:
     branches: [main]
@@ -31,6 +32,61 @@ env:
   NEXT_TELEMETRY_DISABLED: '1'
 
 jobs:
+  # Says whether a pull request to main touches only documents, README images and the two scripts
+  # that make them. If so, every job but unit-gates is skipped (DECISIONS #165).
+  #
+  # GitHub reads a skipped job as passed, so every doubtful case must run the jobs: they run unless
+  # this job wrote docs_only=true, and a failed or skipped `changes` writes nothing. It is skipped
+  # on a push to main, on workflow_dispatch, and for a pull request to another branch, which must
+  # not carry a skip along when it is retargeted to main.
+  # src/ci/ci-gates.test.ts pins the wiring and runs the script on real merge commits.
+  changes:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing here pushes; keep GITHUB_TOKEN out of .git/config
+          fetch-depth: 2 # the merge commit and both its parents
+
+      # HEAD is GitHub's merge commit, so the diff with its first parent is the pull request.
+      # The list goes through a file, not a pipe, so a git failure fails the step. --no-renames
+      # lists both ends of a move (code moved into docs/ is a code change). -z and quotePath=false
+      # keep non-ASCII and odd names as they are. File names are never printed: they are untrusted.
+      - name: Does the change touch anything but documents?
+        id: scope
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify --quiet 'HEAD^2' > /dev/null; then
+            echo '::error::HEAD is not a merge commit, so the changed files cannot be listed.'
+            exit 1
+          fi
+          changed="$RUNNER_TEMP/changed-files"
+          git -c core.quotePath=false diff --no-renames --name-only -z HEAD^1 HEAD > "$changed"
+          count=0
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *.md | docs/* | scripts/demo-screenshots.ts | scripts/demo-recording.ts) ;;
+              *)
+                echo 'Something other than documents changed: every job runs.'
+                exit 0
+                ;;
+            esac
+            count=$((count + 1))
+          done < "$changed"
+          if [ "$count" -eq 0 ]; then
+            echo 'No changed file was found: every job runs.'
+            exit 0
+          fi
+          echo "Only documents changed ($count files): the heavy jobs are skipped."
+          echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+
+  # Runs on every change, whatever `changes` says: no `needs:` and no `if:`.
   unit-gates:
     runs-on: ubuntu-latest
     permissions:
@@ -120,9 +176,13 @@ jobs:
   # America/Los_Angeles; this keeps a host-local date assumption from creeping into a test.
   # `npm test` = the three workspace suites, then the sync suite.
   #
-  # Its own job, so it runs alongside unit-gates instead of after it: no job here declares
-  # `needs:`, and a PR waits for the slowest job, not for the sum (DECISIONS #95).
+  # Its own job, so it runs alongside unit-gates instead of after it: the heavy jobs wait only for
+  # the short `changes` job, and a PR waits for the slowest job, not for the sum (DECISIONS #95).
+  # In each heavy job's `if:`, `!cancelled()` replaces the implied `success()`, so a failed or
+  # skipped `changes` runs the job instead of skipping it (DECISIONS #165).
   unit-utc:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -148,6 +208,8 @@ jobs:
   # Node 22 leg: the declared minimum in `engines`; every other job runs the .nvmrc Node.
   # The unit suites only, so a newer-Node-only API in the code shows up here (DECISIONS #146).
   unit-node22:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -172,9 +234,11 @@ jobs:
   # macOS-only break (a path, a tool in the PATH, a case-insensitive file system) shows up in CI.
   # Unit suites, the build and the MCP boot smoke only: no coverage run, no Playwright (macOS
   # minutes cost about 10x Linux's), and no gitleaks (the pinned binary is the linux_x64 build and
-  # unit-gates already scans the same tree). Its own job, so it starts with the others and no job
-  # declares `needs:` (DECISIONS #95, #138, #146).
+  # unit-gates already scans the same tree). Its own job, so it starts with the other heavy jobs
+  # (DECISIONS #95, #138, #146).
   unit-macos:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: macos-latest
     permissions:
       contents: read
@@ -211,11 +275,12 @@ jobs:
   # per webServer in that config, and every spec stubs its bank/YNAB edges.
   #
   # PR-only: a push to main is the same commit a green PR just proved. Use workflow_dispatch
-  # to run it on main by hand. It starts with the other jobs; waiting for unit-gates so that a
+  # to run it on main by hand. It starts with the other heavy jobs; waiting for unit-gates so that a
   # red lint would not spend e2e minutes cost every PR ~6 minutes for a gate that fired once in
   # 64 measured runs (DECISIONS #95).
   e2e:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -1,5 +1,7 @@
-import { describe, it, expect } from '@jest/globals';
+import { afterAll, beforeAll, describe, it, expect } from '@jest/globals';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { parse as parseYamlDocument } from 'yaml';
@@ -16,9 +18,8 @@ import { isRecord } from '../credentials/op-exec.js';
  *      runs, the coverage drift check (after them) and the build, and some job runs the UTC
  *      leg. It asserts on what the steps RUN (the command text), never on step names, so a
  *      rename neither passes nor fails by accident.
- *   2. `ci.yml` still has an `e2e` job that runs Playwright, no job declares `needs` (they all
- *      start at once, so a PR waits for the slowest job, not the sum: DECISIONS #95), and every
- *      job has a bounded `timeout-minutes`.
+ *   2. `ci.yml` still has an `e2e` job that runs Playwright, and every job has a bounded
+ *      `timeout-minutes`.
  *   3. `web/playwright.config.ts` still turns `failOnFlakyTests` and `forbidOnly` on in the CI
  *      profile (read as text, comments stripped).
  *   4. `ci.yml` runs on every change, docs included: neither trigger filters by path. It is the
@@ -32,6 +33,11 @@ import { isRecord } from '../credentials/op-exec.js';
  *   8. The unit job boots every built MCP server, each under `timeout`, after the build: every
  *      `mcp-servers/<name>/` with a `src/index.ts`, so a new server (the review server,
  *      DECISIONS #131) fails this until CI boots it too.
+ *   9. The heavy jobs are skipped only for a pull request to main that touches nothing but
+ *      `SKIP_PATTERNS` (DECISIONS #165). GitHub reads a skipped job as passed, so the exact
+ *      `needs` and `if:` of every job are pinned: `unit-gates` waits for nothing and always runs,
+ *      `changes` waits for nothing, and every other job waits for `changes` alone and runs unless
+ *      it said `docs_only=true`. The script in `changes` is run here on real merge commits.
  *
  * Every check is a pure function of parsed YAML / text, and each has negative controls below that
  * delete or break exactly one thing and expect the exact problem.
@@ -45,6 +51,7 @@ const UTC_JOB = 'unit-utc';
 const E2E_JOB = 'e2e';
 const MACOS_JOB = 'unit-macos';
 const NODE22_JOB = 'unit-node22';
+const CHANGES_JOB = 'changes';
 const TRIGGERS = ['pull_request', 'push'] as const;
 
 type JsonRecord = Record<string, unknown>;
@@ -205,10 +212,100 @@ function findCiGateProblems(ci: unknown): string[] {
       problems.push(`${name}: not a job`);
       continue;
     }
-    if (job.needs !== undefined) {
-      problems.push(`${CI_FILE}:${name}: must not declare needs (every job starts at once)`);
-    }
     problems.push(...timeoutProblem(`${CI_FILE}:${name}`, job));
+  }
+  return problems;
+}
+
+/** The only changed paths that skip the heavy jobs, as the shell patterns of the script's `case`. */
+const SKIP_PATTERNS = [
+  '*.md',
+  'docs/*',
+  'scripts/demo-screenshots.ts',
+  'scripts/demo-recording.ts',
+];
+
+/** Push to main and workflow_dispatch skip `changes`, so its output is empty and all jobs run. */
+const CHANGES_IF = "github.event_name == 'pull_request' && github.base_ref == 'main'";
+/** `!cancelled()` replaces the implied `success()`: a failed or skipped `changes` skips nothing. */
+const HEAVY_CONDITION = "!cancelled() && needs.changes.outputs.docs_only != 'true'";
+const E2E_EVENTS =
+  "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')";
+
+/** The `needs` and `if:` a job must have. A job added later is a heavy job until this says not. */
+function expectedWiring(name: string): { needs: unknown; if: unknown } {
+  if (name === UNIT_JOB) {
+    return { needs: undefined, if: undefined };
+  }
+  if (name === CHANGES_JOB) {
+    return { needs: undefined, if: CHANGES_IF };
+  }
+  const condition = name === E2E_JOB ? `${HEAVY_CONDITION} && ${E2E_EVENTS}` : HEAVY_CONDITION;
+  return { needs: CHANGES_JOB, if: `\${{ ${condition} }}` };
+}
+
+/** The one `run:` step of the `changes` job, or `undefined` when it has none or several. */
+function changesScript(ci: unknown): string | undefined {
+  const job = jobOf(ci, CHANGES_JOB);
+  const steps = job === undefined ? [] : runStepsOf(job);
+  return steps.length === 1 ? steps[0]?.run : undefined;
+}
+
+/** The patterns of the script's skip arm (`a | b) ;;`), or none when there is not exactly one. */
+function skipPatternsOf(script: string): string[] {
+  const arms = [...script.matchAll(/^\s*([^\n#]+)\)\s*;;\s*$/gm)];
+  return arms.length === 1 ? (arms[0]?.[1] ?? '').split('|').map((entry) => entry.trim()) : [];
+}
+
+/** Guard 9: which jobs may be skipped, and on what. */
+function findSkipProblems(ci: unknown): string[] {
+  const problems: string[] = [];
+  const jobs = isRecord(ci) && isRecord(ci.jobs) ? Object.entries(ci.jobs) : [];
+  for (const [name, job] of jobs) {
+    if (!isRecord(job)) {
+      continue;
+    }
+    const label = `${CI_FILE}:${name}`;
+    const expected = expectedWiring(name);
+    for (const key of ['needs', 'if'] as const) {
+      if (job[key] !== expected[key]) {
+        problems.push(
+          `${label}: ${key} must be ${JSON.stringify(expected[key])}, got ${JSON.stringify(job[key])}`
+        );
+      }
+    }
+    if ([job, ...stepsOf(job)].some((entry) => 'continue-on-error' in entry)) {
+      problems.push(`${label}: must not use continue-on-error`);
+    }
+  }
+
+  const label = `${CI_FILE}:${CHANGES_JOB}`;
+  const changes = jobOf(ci, CHANGES_JOB);
+  if (changes === undefined) {
+    return [...problems, `${CI_FILE}: no ${CHANGES_JOB} job`];
+  }
+  // The script compares the merge commit with its first parent, so the parents must be there.
+  const checkouts = stepsOf(changes).filter(isCheckout);
+  const depths = checkouts.map((step) => (isRecord(step.with) ? step.with['fetch-depth'] : null));
+  if (depths.length !== 1 || depths[0] !== 2) {
+    problems.push(`${label}: must check out once with fetch-depth: 2`);
+  }
+  const scope = stepsOf(changes).find((step) => typeof step.run === 'string');
+  const output = isRecord(changes.outputs) ? changes.outputs.docs_only : undefined;
+  if (scope?.id !== 'scope' || output !== '${{ steps.scope.outputs.docs_only }}') {
+    problems.push(`${label}: docs_only must be the output of the step with id scope`);
+  }
+  if (stepsOf(changes).some((step) => 'if' in step)) {
+    problems.push(`${label}: no step may be conditional`);
+  }
+  const script = changesScript(ci);
+  if (script === undefined) {
+    problems.push(`${label}: must have exactly one run step`);
+  } else if (skipPatternsOf(script).join('\n') !== SKIP_PATTERNS.join('\n')) {
+    problems.push(
+      `${label}: the skip list must be exactly ${JSON.stringify(SKIP_PATTERNS)}, ` +
+        `got ${JSON.stringify(skipPatternsOf(script))}`
+    );
   }
   return problems;
 }
@@ -596,6 +693,10 @@ describe('the real workflows satisfy the CI gate guards', () => {
     expect(findCiGateProblems(CI)).toEqual([]);
   });
 
+  it('ci.yml skips the heavy jobs only when changes says docs_only=true', () => {
+    expect(findSkipProblems(CI)).toEqual([]);
+  });
+
   it('web/playwright.config.ts fails on flaky tests and forbids .only in CI', () => {
     expect(findPlaywrightProblems(PLAYWRIGHT_TEXT)).toEqual([]);
   });
@@ -905,18 +1006,6 @@ describe('findCiGateProblems — negative controls', () => {
     ]);
   });
 
-  it.each<[string, string, string]>([
-    ['e2e on the unit job (the old serial layout)', E2E_JOB, UNIT_JOB],
-    ['the UTC leg on the unit job', UTC_JOB, UNIT_JOB],
-  ])('flags a job that waits on another: %s', (_name, job, needs) => {
-    const ci = mutatedCi((c) => {
-      jobRecord(c, job).needs = needs;
-    });
-    expect(findCiGateProblems(ci)).toEqual([
-      `${CI_FILE}:${job}: must not declare needs (every job starts at once)`,
-    ]);
-  });
-
   it('flags a job with no, or an unbounded, timeout-minutes', () => {
     const none = mutatedCi((c) => {
       delete jobRecord(c, UNIT_JOB)['timeout-minutes'];
@@ -942,6 +1031,338 @@ describe('findCiGateProblems — negative controls', () => {
       `${CI_FILE}: no jobs`,
     ]);
   });
+});
+
+describe('findSkipProblems — negative controls', () => {
+  const HEAVY_IF = `\${{ ${HEAVY_CONDITION} }}`;
+
+  it('flags an if: without !cancelled(), which a failed changes job would turn into a skip', () => {
+    const weak = "${{ needs.changes.outputs.docs_only != 'true' }}";
+    const ci = mutatedCi((c) => {
+      jobRecord(c, UTC_JOB).if = weak;
+    });
+    expect(findSkipProblems(ci)).toEqual([
+      `${CI_FILE}:${UTC_JOB}: if must be ${JSON.stringify(HEAVY_IF)}, got ${JSON.stringify(weak)}`,
+    ]);
+  });
+
+  it('flags needs and if: on the unit job, which runs on every change', () => {
+    const ci = mutatedCi((c) => {
+      jobRecord(c, UNIT_JOB).needs = CHANGES_JOB;
+    });
+    expect(findSkipProblems(ci)).toEqual([
+      `${CI_FILE}:${UNIT_JOB}: needs must be undefined, got "changes"`,
+    ]);
+    const conditional = mutatedCi((c) => {
+      jobRecord(c, UNIT_JOB).if = HEAVY_IF;
+    });
+    expect(findSkipProblems(conditional)).toEqual([
+      `${CI_FILE}:${UNIT_JOB}: if must be undefined, got ${JSON.stringify(HEAVY_IF)}`,
+    ]);
+  });
+
+  it('flags a heavy job that waits on the unit job too, and a new job with no wiring', () => {
+    const serial = mutatedCi((c) => {
+      jobRecord(c, E2E_JOB).needs = [CHANGES_JOB, UNIT_JOB];
+    });
+    expect(findSkipProblems(serial)).toEqual([
+      `${CI_FILE}:${E2E_JOB}: needs must be "changes", got ["changes","unit-gates"]`,
+    ]);
+    const added = mutatedCi((c) => {
+      if (isRecord(c.jobs)) {
+        c.jobs.extra = { steps: [] };
+      }
+    });
+    expect(findSkipProblems(added)).toEqual([
+      `${CI_FILE}:extra: needs must be "changes", got undefined`,
+      `${CI_FILE}:extra: if must be ${JSON.stringify(HEAVY_IF)}, got undefined`,
+    ]);
+  });
+
+  it('flags changes running for a pull request to another branch', () => {
+    const ci = mutatedCi((c) => {
+      jobRecord(c, CHANGES_JOB).if = "github.event_name == 'pull_request'";
+    });
+    expect(findSkipProblems(ci)).toEqual([
+      expect.stringContaining(`${CI_FILE}:${CHANGES_JOB}: if must be`),
+    ]);
+  });
+
+  it.each<[string, string]>([
+    ['a wider pattern', 'docs/* | scripts/*'],
+    ['a fifth pattern', 'docs/* | config/*'],
+  ])('flags a skip list with %s', (_name, patterns) => {
+    const ci = mutatedCi((c) => {
+      for (const step of stepsOf(jobRecord(c, CHANGES_JOB))) {
+        if (typeof step.run === 'string') {
+          step.run = step.run.replace('docs/*', patterns);
+        }
+      }
+    });
+    expect(findSkipProblems(ci)).toEqual([
+      expect.stringContaining(`${CI_FILE}:${CHANGES_JOB}: the skip list must be exactly`),
+    ]);
+  });
+
+  it('flags a shallow checkout, continue-on-error, a lost output and a deleted changes job', () => {
+    const shallow = mutatedCi((c) => {
+      for (const step of stepsOf(jobRecord(c, CHANGES_JOB))) {
+        if (isRecord(step.with)) {
+          delete step.with['fetch-depth'];
+        }
+      }
+    });
+    expect(findSkipProblems(shallow)).toEqual([
+      `${CI_FILE}:${CHANGES_JOB}: must check out once with fetch-depth: 2`,
+    ]);
+    const lenient = mutatedCi((c) => {
+      for (const step of stepsOf(jobRecord(c, MACOS_JOB))) {
+        step['continue-on-error'] = true;
+      }
+    });
+    expect(findSkipProblems(lenient)).toEqual([
+      `${CI_FILE}:${MACOS_JOB}: must not use continue-on-error`,
+    ]);
+    const noOutput = mutatedCi((c) => {
+      delete jobRecord(c, CHANGES_JOB).outputs;
+    });
+    expect(findSkipProblems(noOutput)).toEqual([
+      `${CI_FILE}:${CHANGES_JOB}: docs_only must be the output of the step with id scope`,
+    ]);
+    const gone = mutatedCi((c) => {
+      if (isRecord(c.jobs)) {
+        delete c.jobs[CHANGES_JOB];
+      }
+    });
+    expect(findSkipProblems(gone)).toEqual([`${CI_FILE}: no ${CHANGES_JOB} job`]);
+  });
+});
+
+/**
+ * The script of the `changes` job, run as GitHub runs a `run:` step (`bash -e <file>`) on real
+ * merge commits in a throwaway repository. GitHub reads a skipped job as passed, so a wrong
+ * `docs_only=true` would merge untested code: every doubtful case must end without it.
+ */
+describe('the changes script, on real merge commits', () => {
+  const GIT_TIMEOUT_MS = 60_000;
+  let root = '';
+  let repo = '';
+  let baseSha = '';
+  let runs = 0;
+
+  /** No GIT_* variable (a hook sets GIT_DIR) and no user or system config (signing, hooks). */
+  function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+    const inherited = Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'));
+    return {
+      ...Object.fromEntries(inherited),
+      GIT_CONFIG_GLOBAL: os.devNull,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Gate Test',
+      GIT_AUTHOR_EMAIL: 'gate@example.invalid',
+      GIT_COMMITTER_NAME: 'Gate Test',
+      GIT_COMMITTER_EMAIL: 'gate@example.invalid',
+      ...extra,
+    };
+  }
+
+  function git(...args: string[]): string {
+    const result = spawnSync('git', args, { cwd: repo, env: cleanEnv(), encoding: 'utf8' });
+    if (result.status !== 0) {
+      throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
+    }
+    return result.stdout.trim();
+  }
+
+  function write(file: string, text: string): void {
+    fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    fs.writeFileSync(path.join(repo, file), text);
+  }
+
+  /** Commits `edit` on a branch off the base, then merges it into main as GitHub does. */
+  function mergePullRequest(edit: () => void): void {
+    git('checkout', '-q', '--detach', baseSha);
+    edit();
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', 'pull request');
+    const head = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '--detach', 'main');
+    git('merge', '-q', '--no-ff', '-m', 'merge', head);
+  }
+
+  function runScript(extraEnv: Record<string, string> = {}): {
+    status: number | null;
+    output: string;
+    log: string;
+  } {
+    const script = changesScript(CI);
+    if (script === undefined) {
+      throw new Error(`${CI_FILE}: no single run step in the ${CHANGES_JOB} job`);
+    }
+    runs += 1;
+    const temp = path.join(root, `run-${runs}`);
+    fs.mkdirSync(temp);
+    const scriptFile = path.join(temp, 'step.sh');
+    const outputFile = path.join(temp, 'github-output');
+    fs.writeFileSync(scriptFile, script);
+    fs.writeFileSync(outputFile, '');
+    const result = spawnSync('bash', ['-e', scriptFile], {
+      cwd: repo,
+      env: cleanEnv({ RUNNER_TEMP: temp, GITHUB_OUTPUT: outputFile, ...extraEnv }),
+      encoding: 'utf8',
+    });
+    return {
+      status: result.status,
+      output: fs.readFileSync(outputFile, 'utf8'),
+      log: `${result.stdout}${result.stderr}`,
+    };
+  }
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-changes-'));
+    repo = path.join(root, 'repo');
+    fs.mkdirSync(repo);
+    git('init', '-q', '--template=', '-b', 'main');
+    write('README.md', 'readme\n');
+    write('docs/old.md', 'old\n');
+    write('src/moved.ts', 'export const moved = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    baseSha = git('rev-parse', 'HEAD');
+    // main moves on after the branch: its code must not count as the pull request's.
+    write('web/main-only.ts', 'export const later = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'main moves on');
+  }, GIT_TIMEOUT_MS);
+
+  afterAll(() => {
+    if (root !== '') {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each<[string, string[]]>([
+    ['Markdown at the root', ['README.md']],
+    ['Markdown in a source directory', ['src/sync/notes.md']],
+    ['a file under docs/', ['docs/openapi.yaml']],
+    ['the screenshots script', ['scripts/demo-screenshots.ts']],
+    ['the recording script', ['scripts/demo-recording.ts']],
+    [
+      'regenerated README images and their script',
+      [
+        'docs/images/demo-dashboard.png',
+        'docs/images/demo-import.png',
+        'docs/images/demo-review.png',
+        'docs/images/demo-sync.png',
+        'docs/images/demo.gif',
+        'scripts/demo-screenshots.ts',
+      ],
+    ],
+    ['Hebrew names', ['docs/סקירה.png', 'סקירה.md']],
+    ['a quoted name', ['docs/a "quoted" name.png', 'a "quoted" name.md']],
+    ['a name with a newline', ['docs/two\nlines.png', 'two\nlines.md']],
+  ])(
+    'skips for %s',
+    (_name, files) => {
+      mergePullRequest(() => files.forEach((file) => write(file, 'changed\n')));
+      const result = runScript();
+      expect(result).toMatchObject({ status: 0, output: 'docs_only=true\n' });
+    },
+    GIT_TIMEOUT_MS
+  );
+
+  it(
+    'skips for a deleted document',
+    () => {
+      mergePullRequest(() => fs.rmSync(path.join(repo, 'docs/old.md')));
+      expect(runScript()).toMatchObject({ status: 0, output: 'docs_only=true\n' });
+    },
+    GIT_TIMEOUT_MS
+  );
+
+  it.each<[string, string[]]>([
+    ['code', ['src/sync/a.ts']],
+    ['code sorted after documents', ['README.md', 'docs/a.md', 'web/src/a.ts']],
+    ['code sorted before documents', ['a.ts', 'docs/a.md']],
+    ['a directory that only starts like docs/', ['docsx/a.ts']],
+    ['docs/ below another directory', ['web/docs/a.ts']],
+    ['a code file with .md inside its name', ['a.md.ts']],
+    ['the browser helper the demo scripts share', ['scripts/demo-browser.ts']],
+    ['the workflow itself', ['.github/workflows/ci.yml']],
+    ['a newline name whose second line looks like a document', ['src/a.ts\nREADME.md/b.ts']],
+  ])(
+    'runs everything for %s',
+    (_name, files) => {
+      mergePullRequest(() => files.forEach((file) => write(file, 'changed\n')));
+      expect(runScript()).toMatchObject({ status: 0, output: '' });
+    },
+    GIT_TIMEOUT_MS
+  );
+
+  it(
+    'runs everything for code moved into docs/, which a rename would hide',
+    () => {
+      mergePullRequest(() => {
+        git('mv', 'src/moved.ts', 'docs/moved.ts');
+      });
+      expect(runScript()).toMatchObject({ status: 0, output: '' });
+    },
+    GIT_TIMEOUT_MS
+  );
+
+  it(
+    'runs everything for an empty diff',
+    () => {
+      mergePullRequest(() => undefined);
+      expect(runScript()).toMatchObject({ status: 0, output: '' });
+    },
+    GIT_TIMEOUT_MS
+  );
+
+  it(
+    'fails with no output when HEAD is not a merge commit',
+    () => {
+      git('checkout', '-q', '--detach', baseSha);
+      write('README.md', 'changed\n');
+      git('commit', '-q', '-a', '-m', 'not a merge');
+      const result = runScript();
+      expect(result.status).not.toBe(0);
+      expect(result.output).toBe('');
+      expect(result.log).toContain('not a merge commit');
+    },
+    GIT_TIMEOUT_MS
+  );
+
+  it(
+    'fails with no output when git diff fails after listing only documents',
+    () => {
+      mergePullRequest(() => write('README.md', 'changed\n'));
+      const bin = path.join(root, 'failing-git');
+      fs.mkdirSync(bin);
+      const realGit = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' });
+      fs.writeFileSync(
+        path.join(bin, 'git'),
+        `#!/bin/sh\nfor arg in "$@"; do\n  if [ "$arg" = diff ]; then\n` +
+          `    printf 'README.md\\0'\n    exit 128\n  fi\ndone\n` +
+          `exec "${realGit.stdout.trim()}" "$@"\n`,
+        { mode: 0o755 }
+      );
+      const result = runScript({ PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` });
+      expect(result.status).toBe(128);
+      expect(result.output).toBe('');
+    },
+    GIT_TIMEOUT_MS
+  );
+
+  it(
+    'prints no file name',
+    () => {
+      mergePullRequest(() => write('docs/zorblax.md', 'changed\n'));
+      expect(runScript().log).not.toContain('zorblax');
+      mergePullRequest(() => write('src/zorblax.ts', 'changed\n'));
+      expect(runScript().log).not.toContain('zorblax');
+    },
+    GIT_TIMEOUT_MS
+  );
 });
 
 describe('findPlaywrightProblems — negative controls', () => {

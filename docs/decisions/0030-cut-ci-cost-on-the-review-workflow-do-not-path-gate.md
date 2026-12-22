@@ -1,10 +1,10 @@
 # 30. Cut CI cost on the review workflow; do not path-gate tests
 
-- **Status:** Amended by [#51](0051-run-the-plugin-review-on-opus-and-add-a-broad-review.md), [#112](0112-make-the-workflows-fit-for-a-public-repository.md)
+- **Status:** Amended by [#51](0051-run-the-plugin-review-on-opus-and-add-a-broad-review.md), [#112](0112-make-the-workflows-fit-for-a-public-repository.md), [#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)
 - **Date:** 2026-09-02
 - **Area:** CI and process
 - **Original title:** CI cost cut on the review workflow, not by path-gating the test workflow (2026-09-02)
-- **Since then:** The review job's time cap was raised from 25 to 40 minutes ([#51](0051-run-the-plugin-review-on-opus-and-add-a-broad-review.md)). The job now also skips a fork's pull request, and the SHA pinning deferred below is done ([#112](0112-make-the-workflows-fit-for-a-public-repository.md)).
+- **Since then:** The review job's time cap was raised from 25 to 40 minutes ([#51](0051-run-the-plugin-review-on-opus-and-add-a-broad-review.md)). The job now also skips a fork's pull request, and the SHA pinning deferred below is done ([#112](0112-make-the-workflows-fit-for-a-public-repository.md)). A small `changes` job, rejected here on cost, now skips the heavy jobs for a pull request to main that changes only documents ([#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)).
 
 **Decision:** `claude-code-review.yml` gets a `concurrency` group and a draft-PR guard; `ci.yml` is left alone. The change that was originally planned — replacing `ci.yml`'s `paths-ignore` with a `changes` job that computes per-area booleans and gates `unit-gates`/`e2e` via `if:` — was designed, prototyped, validated against live data, and then **rejected on its own measurements**.
 

@@ -1,10 +1,10 @@
 # 95. Start every CI job at once and cut the test runners' overhead
 
-- **Status:** Amended by [#98](0098-run-ci-on-every-change-and-drop-the-docs-only.md), [#138](0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md)
+- **Status:** Amended by [#98](0098-run-ci-on-every-change-and-drop-the-docs-only.md), [#138](0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md), [#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)
 - **Date:** 2026-11-14
 - **Area:** CI and process
 - **Amends:** [#26](0026-run-the-e2e-suite-in-ci-on-pull-requests-against-next.md), [#77](0077-gate-docs-only-changes-guard-the-ci-workflow-itself-and-enforce-the-coverage-ratchet.md)
-- **Since then:** The docs-guards skip (point 4) is gone with the whole docs-only workflow. `ci.yml` now runs on every change ([#98](0098-run-ci-on-every-change-and-drop-the-docs-only.md)). A fourth job, `unit-macos`, also starts with the others ([#138](0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md)).
+- **Since then:** The docs-guards skip (point 4) is gone with the whole docs-only workflow. `ci.yml` now runs on every change ([#98](0098-run-ci-on-every-change-and-drop-the-docs-only.md)). A fourth job, `unit-macos`, also starts with the others ([#138](0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md)). Every job except `unit-gates` now waits for the short `changes` job, and for nothing else ([#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)).
 
 **Context.** The owner asked how long a PR takes from opening (or from a follow-up push) until every check is green, and what to optimize. The answer was measured from the GitHub API: run, job and step timestamps for 21 merged PRs. That is the 14 human PRs merged on 2026-11-14 (#177 to #190) and 7 from October, covering 64 CI runs, 58 review runs and 54 docs-guards runs. Billed minutes count each job rounded up to a whole minute, the way GitHub bills.
 

@@ -1,9 +1,10 @@
 # 98. Run CI on every change and drop the docs-only workflow
 
-- **Status:** Active
+- **Status:** Amended by [#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)
 - **Date:** 2026-11-15
 - **Area:** CI and process
 - **Amends:** [#77](0077-gate-docs-only-changes-guard-the-ci-workflow-itself-and-enforce-the-coverage-ratchet.md), [#95](0095-start-every-ci-job-at-once-and-cut-the-test.md)
+- **Since then:** `ci.yml` still starts on every change and `unit-gates` always runs, but a pull request to main that changes only documents skips the other jobs ([#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)).
 
 **Context.** `ci.yml` skipped docs-only changes (`paths-ignore` on `**.md`, `docs/**` and `design_handoff_ynab_sync/**`). [#77](0077-gate-docs-only-changes-guard-the-ci-workflow-itself-and-enforce-the-coverage-ratchet.md) added `docs-guards.yml` so those changes still ran `src/ci`, the tests that read the docs, the decision index, the module map, the route table and the instruction files. [#95](0095-start-every-ci-job-at-once-and-cut-the-test.md) then made that workflow skip its tests on a mixed PR, where `ci.yml` runs them anyway.
 

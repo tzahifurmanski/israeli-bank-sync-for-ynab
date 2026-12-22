@@ -60,7 +60,10 @@ async function capture(page: Page, outDir: string, name: string): Promise<void> 
 const row = (page: Page, text: string): Locator =>
   page.locator('tr[data-row-id]').filter({ hasText: text });
 
-/** Re-encodes a PNG with a 256-colour palette when `sharp` is installed; keeps it otherwise. */
+/**
+ * Re-encodes a PNG with a 256-colour palette when `sharp` is installed; keeps it otherwise. No
+ * dithering, as for the GIF: with it, a long white list came out as a beige-and-blue weave.
+ */
 async function optimise(file: string): Promise<void> {
   const sharp = await loadSharp();
   if (sharp === null) {
@@ -69,7 +72,7 @@ async function optimise(file: string): Promise<void> {
   }
   const temporary = `${file}.tmp.png`;
   await sharp(readFileSync(file))
-    .png({ palette: true, quality: 90, effort: 10, compressionLevel: 9 })
+    .png({ palette: true, quality: 90, effort: 10, compressionLevel: 9, dither: 0 })
     .toFile(temporary);
   renameSync(temporary, file);
 }

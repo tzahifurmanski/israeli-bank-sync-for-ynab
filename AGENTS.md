@@ -221,7 +221,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 ## The scraper library and its patch
 
-- `israeli-bank-scrapers` is pinned exactly and patched by `patch-package`; [docs/patches/UPSTREAM.md](docs/patches/UPSTREAM.md) lists the nine hunks and their upstream status (DECISIONS #97). Never bump it casually: read this section and [setup-and-integrations.md](docs/reference/setup-and-integrations.md) first.
+- `israeli-bank-scrapers` is pinned exactly and patched by `patch-package`; [docs/patches/UPSTREAM.md](docs/patches/UPSTREAM.md) lists the ten hunks and their upstream status (DECISIONS #97). Never bump it casually: read this section and [setup-and-integrations.md](docs/reference/setup-and-integrations.md) first.
 - `src/sync/onezero-mtls-fetch.ts` imports the OneZero loader, User-Agent and TLS options from the patch; never copy them.
 - On an upgrade, regenerate with `npx patch-package israeli-bank-scrapers` and show `patches.test.ts` red with the patch reversed; its child script requires patch-created files by absolute path.
 - After a patch file changes, `rm -rf node_modules/israeli-bank-scrapers && npm install`; the web build cache follows the patches by itself (DECISIONS #93).

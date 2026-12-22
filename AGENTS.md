@@ -128,6 +128,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ### The balance check and reconcile
 
 - A check is a worker job kind (`kind: 'check'`): it never creates a session and never writes YNAB, and an account with a waiting session that still has pending rows is refused before any sign-in (DECISIONS #155).
+- A stored check is reused for a day (`CHECK_FRESH_MS`): a screen signs in again only on a person's click, and the dashboard's check button covers only the accounts `planBalanceCheck` finds due (DECISIONS #168).
 - The balance gate is exact: milliunits through `toMilliunits`, no tolerance, and no adjustment row ever created to close a gap; a missing balance is `noBalance`, never a match (DECISIONS #155).
 - A check's window runs from the last reconcile (minus 7 days), clamped to one fetch window per login, so a login signs in once and DECISIONS #99 holds (DECISIONS #155).
 - A check of an Isracard or Amex card signs in like any other and is judged by the card's bill; a sync never opens the card-list page, and hunk 7 still skips it (DECISIONS #163).

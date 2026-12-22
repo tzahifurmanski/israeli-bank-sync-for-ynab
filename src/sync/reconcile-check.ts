@@ -14,8 +14,8 @@ import type { ProviderBill, ProviderOffCycleDebit } from './provider-bills.js';
 import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
 
 export const RECONCILE_CHECK_SCHEMA_VERSION = 2;
-/** How long a stored check stays current. */
-export const CHECK_FRESH_MS = 60 * 60_000;
+/** How long a stored check stays current: a day, so a person can come back to it (decision 0168). */
+export const CHECK_FRESH_MS = 24 * 60 * 60_000;
 /** YNAB rows this close to the window start are not judged: the provider may not show them. */
 export const RECONCILE_EDGE_MARGIN_DAYS = 3;
 

@@ -26,6 +26,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Balance check: results are kept for a day instead of an hour, so you can check once, leave and
+  come back to work through the differences and reconcile. The dashboard says when the balances
+  were checked and signs in only for accounts with no current result ("Check balances (2)");
+  "Check again" there, and on each account's page, reads the balance anew.
 - Balance check: Isracard, Amex and Visa Cal cards are now checked against their bill, the way
   you reconcile against a statement, instead of a balance that never matched. The chip names the
   bill ("Matches the 10 Jan bill", "Off by ₪X from the 10 Jan bill"), and its page lists the bills

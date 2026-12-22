@@ -146,7 +146,7 @@ describe('buildReconcileView matches the check rows again against YNAB now', () 
   });
 
   it('reads no YNAB rows for a stale check, one with empty lists and an unmoved balance, or one stored without rows', async () => {
-    const stale = rematchView(listed('2026-12-19T09:00:00.000Z'), () => Promise.resolve([]));
+    const stale = rematchView(listed('2026-12-18T09:00:00.000Z'), () => Promise.resolve([]));
     await stale.views;
     const empty = rematchView({ ...listed(), atSourceNotInYnab: [] }, () => Promise.resolve([]));
     await empty.views;

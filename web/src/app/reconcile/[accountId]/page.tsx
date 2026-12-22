@@ -1,11 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ReconcileAccount } from '@/components/reconcile/reconcile-account';
 import { loadReconcile } from '@/lib/reconcile-client';
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
+import { useJourneyStore } from '@/stores/journey-store';
+import { toProviderKey } from '@sync/dashboard-view';
+import { planItemFor } from '@sync/sync-plan';
 
 type Loaded =
   | { kind: 'loading' }
@@ -15,11 +18,13 @@ type Loaded =
 /**
  * /reconcile/<accountId>: one account's balance check. Loaded client-side from
  * `GET /api/reconcile`, the way the dashboard loads its own data; Reconcile and the row actions
- * post to the two reconcile routes and read it again. A broken `config/accounts.json`
+ * post to the two reconcile routes and read it again. Check again starts a check of this account. A broken `config/accounts.json`
  * answers 409 with its message, which is shown in place of the account.
  */
 export default function ReconcilePage() {
   const { accountId } = useParams<{ accountId: string }>();
+  const router = useRouter();
+  const setSyncPlan = useJourneyStore((s) => s.setSyncPlan);
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
 
   useEffect(() => {
@@ -86,5 +91,19 @@ export default function ReconcilePage() {
       </div>
     );
   }
-  return <ReconcileAccount account={account} onChanged={refetch} />;
+
+  // A new check of this account alone, through the same /sync screen as the dashboard's.
+  const checkAgain = () => {
+    const provider = toProviderKey(account.provider);
+    if (provider === null) return;
+    const item = planItemFor(
+      [],
+      [{ id: accountId, name: account.ynabAccountName, provider }],
+      accountId
+    );
+    if (item === null) return;
+    setSyncPlan([item], [accountId]);
+    router.push('/sync?kind=check');
+  };
+  return <ReconcileAccount account={account} onChanged={refetch} onCheckAgain={checkAgain} />;
 }

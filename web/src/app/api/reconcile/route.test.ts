@@ -133,7 +133,7 @@ describe('GET /api/reconcile', () => {
   it('reports a check older than an hour as stale', async () => {
     mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [map('a-old')] });
     mocks.getAccounts.mockResolvedValue({ accounts: [ynabAccount('a-old', -5_000)] });
-    writeCheck('a-old', { checkedAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString() });
+    writeCheck('a-old', { checkedAt: new Date(Date.now() - 25 * 60 * 60_000).toISOString() });
 
     const res = await GET(routeRequest('/api/reconcile'));
 

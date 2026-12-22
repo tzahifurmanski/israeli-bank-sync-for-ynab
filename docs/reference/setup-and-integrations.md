@@ -204,7 +204,7 @@ on a fake page to prove it never navigates there.
 `ValidateIdData` (ID and card digits), then `performLogonI` (the password). When the first answer
 is not the expected one, the library threw a bare "unknown error during login" and dropped it. The
 hunk adds the answer's shape or its numeric `Header.Status`, never the bank's text, and
-`describeScraperError` puts it at the end of a readable message (DECISIONS #167). The type stays
+`describeScraperError` puts it at the end of a readable message (DECISIONS #166). The type stays
 `unknown`, so the sync screen still offers Retry.
 
 **The library's own block message.** The in-page fetch (since 6.13.0) throws

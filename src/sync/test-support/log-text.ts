@@ -35,3 +35,8 @@ export function logRecord(overrides: Partial<LogRecord> = {}): LogRecord {
     ...overrides,
   };
 }
+
+/** The record in a line of the worker's stderr (`workerRecordLine`), or null for a line of text. */
+export function workerRecordOf(line: string): LogRecord | null {
+  return line.startsWith('@log ') ? parseLogRecord(line.slice('@log '.length)) : null;
+}

@@ -1,7 +1,9 @@
 import { describe, it, expect } from '@jest/globals';
 import { matchTransactions } from './match-transactions.js';
 import { generateImportId } from './import-id.js';
-import { providerTx, ynabTx } from './test-support/index.js';
+import { providerKey } from './match-criteria.js';
+import { buildDecisionLookup } from './sync-decisions.js';
+import { decisionStore, providerTx, syncDecision, ynabTx } from './test-support/index.js';
 import type { ProviderTransaction } from './types.js';
 
 /**
@@ -53,6 +55,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     const result = matchTransactions([bank], [pending, cleared], OPTS);
 
     expect(result.matchedTransactions).toEqual([{ provider: bank, ynab: cleared }]);
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-cleared', rule: 'clearedDateAmount' }]);
     expect(result.pendingMatches).toEqual([]);
   });
 
@@ -79,6 +82,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     const result = matchTransactions([bank], [legacy, restated], OPTS);
 
     expect(result.matchedTransactions).toEqual([{ provider: bank, ynab: restated }]);
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-restated', rule: 'restatementRepair' }]);
   });
 
   it("takes a legacy id on date alone (3.3) before a rule transfer's placeholder (3.5)", () => {
@@ -86,7 +90,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     const legacy = ynabTx({
       id: 'y-legacy',
       date: '2026-08-02',
-      amount: -600000,
+      amount: -599000, // another amount, or tier 1 takes it by the same id
       import_id: 'ys:hapoalim:7101',
       cleared: 'cleared',
       category_id: 'cat-1',
@@ -99,6 +103,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     });
 
     expect(result.matchedTransactions).toEqual([{ provider: bank, ynab: legacy }]);
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-legacy', rule: 'legacyIdDateOnly' }]);
     expect(result.pendingMatches).toEqual([]);
   });
 
@@ -119,6 +124,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     });
 
     expect(result.pendingMatches).toEqual([{ provider: bank, ynab: placeholder }]);
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-placeholder', rule: 'transferPlaceholder' }]);
   });
 
   it('takes a same-payee row at the exact amount (4) before one within ±400 ILS (5)', () => {
@@ -141,6 +147,7 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     const result = matchTransactions([bank], [near, exact], OPTS);
 
     expect(result.pendingMatches).toEqual([{ provider: bank, ynab: exact }]);
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-exact', rule: 'pendingPayee' }]);
   });
 
   it('takes a same-payee row within ±400 ILS (5) before a schedule-merged row (5.5)', () => {
@@ -164,7 +171,49 @@ describe('matchTransactions — the tiers run in their documented order', () => 
     const result = matchTransactions([bank], [merged, near], OPTS);
 
     expect(result.pendingMatches).toEqual([{ provider: bank, ynab: near }]);
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-near', rule: 'pendingFuzzyPayee' }]);
     expect(result.matchedTransactions).toEqual([]);
+  });
+});
+
+describe('matchTransactions — the rule behind each match', () => {
+  const OPTS = { provider: 'hapoalim' } as const;
+  const bank = providerTx({ date: '2026-08-10', amount: -100, description: 'Music Co' });
+  const row = (over: Parameters<typeof ynabTx>[0]) =>
+    ynabTx({ id: 'y-1', date: '2026-08-10', amount: -100_000, payee_name: 'Music Co', ...over });
+
+  it.each([
+    [
+      'importId',
+      row({ import_id: generateImportId({ ...bank, identifier: '7' }, 'hapoalim') ?? null }),
+    ],
+    ['pendingDateAmount', row({ cleared: 'uncleared' })],
+    [
+      'scheduleMerged',
+      row({ date: '2026-08-18', cleared: 'cleared', matched_transaction_id: 'y-hidden' }),
+    ],
+  ])('names %s', (rule, ynab) => {
+    const result = matchTransactions([{ ...bank, identifier: '7' }], [ynab], OPTS);
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-1', rule }]);
+  });
+
+  it('names ledger', () => {
+    const tx = { ...bank, identifier: '7' };
+    const ynab = row({ amount: -95_000, cleared: 'uncleared' });
+    const decisions = buildDecisionLookup(
+      decisionStore([
+        syncDecision({
+          ynabTransactionId: 'y-1',
+          providerKey: providerKey(tx),
+        }),
+      ])
+    );
+    const result = matchTransactions([tx], [ynab], { ...OPTS, decisions });
+    expect(result.matchedBy).toEqual([{ ynabId: 'y-1', rule: 'ledger' }]);
+  });
+
+  it('names nothing for a new row', () => {
+    expect(matchTransactions([bank], [], OPTS).matchedBy).toEqual([]);
   });
 });
 

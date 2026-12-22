@@ -1784,6 +1784,36 @@ components:
           description: The budget's visible categories at sync time, by group.
           items:
             $ref: '#/components/schemas/CategoryGroup'
+        traceId:
+          type: string
+          description: The trace of the sync that wrote the file, in the app's log. Absent on older files.
+        jobId:
+          type: string
+          description: The job of that sync. Absent on older files.
+        matchedBy:
+          type: array
+          description: >-
+            Which matching rule tied a bank row to each YNAB transaction, for explaining a match.
+            Absent when nothing matched and on older files.
+          items:
+            type: object
+            required: [ynabId, rule]
+            properties:
+              ynabId:
+                type: string
+              rule:
+                type: string
+                enum:
+                  - importId
+                  - ledger
+                  - clearedDateAmount
+                  - pendingDateAmount
+                  - restatementRepair
+                  - legacyIdDateOnly
+                  - transferPlaceholder
+                  - pendingPayee
+                  - pendingFuzzyPayee
+                  - scheduleMerged
         payeeCategoryMap:
           type: array
           description: The payee history the suggestions came from.

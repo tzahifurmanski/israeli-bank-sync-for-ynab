@@ -138,7 +138,7 @@ describe('recordRunTimings', () => {
     expect(lines).toEqual([]);
   });
 
-  it('saves the report with the job id, request time and lookback start, and logs the summary', async () => {
+  it('saves the report with the job id, request time and lookback start, and logs where it is', async () => {
     const lines: string[] = [];
     const spec = jobSpec({
       jobId: 'feedbeef-1234',
@@ -156,7 +156,10 @@ describe('recordRunTimings', () => {
     });
     expect(summarizeReport(saved).metrics.start).toMatchObject({ ms: 800 });
     expect(lines.join('\n')).toContain(`timings → ${path.join(dir, file!)}`);
-    expect(lines.join('\n')).toMatch(/Whole sync\s+1m 30\.0s/);
+    // One line: the table is in the report, and `npm run logs -- job` prints it from there.
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('1m 30.0s');
+    expect(lines[0]).not.toContain('\n');
   });
 
   it("saves a check job's report in checks/, where no sync run list sees it", async () => {

@@ -113,6 +113,40 @@ describe('trace and job', () => {
   });
 });
 
+describe('the steps of a job', () => {
+  const step = (
+    event: 'worker.step_started' | 'worker.step_ended',
+    spanId: string,
+    name: string,
+    over: Partial<LogRecord> = {}
+  ): LogRecord =>
+    logRecord({ service: 'worker', event, jobId: JOB, spanId, attrs: { step: name }, ...over });
+
+  it('names the steps that never ended, outermost first: where a killed worker was', async () => {
+    await writeLog([
+      step('worker.step_started', 'a'.repeat(16), 'job'),
+      step('worker.step_started', 'b'.repeat(16), 'setup'),
+      step('worker.step_ended', 'b'.repeat(16), 'setup'),
+      step('worker.step_started', 'c'.repeat(16), 'account', { provider: 'max' }),
+      step('worker.step_started', 'd'.repeat(16), 'fetch', {
+        attrs: { step: 'fetch', login: 'Max-A' },
+      }),
+    ]);
+    const { out } = await run('job', JOB);
+    expect(out).toContain(`Steps of job ${JOB} with no end: job, account (max), fetch (Max-A)`);
+  });
+
+  it('says nothing of it when every step ended, and shows how long each took', async () => {
+    await writeLog([
+      step('worker.step_started', 'a'.repeat(16), 'job'),
+      step('worker.step_ended', 'a'.repeat(16), 'job', { durationMs: 1234 }),
+    ]);
+    const { out } = await run('job', JOB);
+    expect(out).not.toContain('with no end');
+    expect(out).toContain('took=1234ms');
+  });
+});
+
 describe('session', () => {
   const bankRow = {
     date: '2026-12-20',
@@ -151,6 +185,23 @@ describe('session', () => {
     expect(code).toBe(0);
     expect(out).toContain('no record that names it');
     expect(out).not.toContain('No matching records');
+  });
+
+  it('brings the records of the sync that wrote it, and counts its matches by rule', async () => {
+    const matchedBy = (['importId', 'importId', 'ledger'] as const).map((rule, i) => ({
+      ynabId: `y-${i}`,
+      rule,
+    }));
+    await save(JSON.stringify({ ...saved, jobId: JOB, traceId: TRACE, matchedBy }));
+    await writeLog([
+      logRecord({ msg: 'signed in', service: 'worker', jobId: JOB }),
+      logRecord({ msg: 'asked', traceId: TRACE }),
+      logRecord({ msg: 'another job', jobId: '9'.repeat(8) }),
+    ]);
+    const { out } = await run('session', SESSION);
+    expect(out).toContain(`written by job ${JOB}`);
+    expect(out).toContain('matched by: importId 2, ledger 1');
+    expect(await messages('session', SESSION)).toEqual(['signed in', 'asked']);
   });
 
   it('does not quote a damaged session file', async () => {

@@ -18,6 +18,8 @@ import type { ProviderRules } from '../provider-rules.js';
 import type { CategoryRules } from '../category-rules.js';
 import type { PayeeAliasStore } from '../payee-aliases.js';
 import { EMPTY_DECISION_LOOKUP } from '../sync-decisions.js';
+import type { EventFields, WorkerLog } from '../log-file.js';
+import type { WorkerEventName } from '../log-events.js';
 import type { ScrapedTransaction } from '../../../mcp-servers/israeli-banks/src/types.js';
 
 /** The fixed run clock the job builders use: "today" is 2026-05-31 in Israel. */
@@ -119,8 +121,21 @@ export function scrapedTxn(overrides: Partial<ScrapedTransaction> = {}): Scraped
   };
 }
 
+/** One record the worker logged, as its code gave it. */
+export interface WorkerLogged {
+  event: WorkerEventName;
+  fields: EventFields<WorkerEventName>;
+}
+
+/** A `WorkerLog` that keeps what it is given. */
+export function workerLogRecorder(): { log: WorkerLog; logged: WorkerLogged[] } {
+  const logged: WorkerLogged[] = [];
+  return { logged, log: (event, fields) => logged.push({ event, fields }) };
+}
+
 /** What `runJob` saw: every event, each pause asked for, the server log and the spans. */
 export interface JobRun {
+  logged: WorkerLogged[];
   events: SyncEvent[];
   sleeps: number[];
   diag: string[];
@@ -141,15 +156,19 @@ export async function runJob(
     isCancelled?: () => boolean;
     onSleep?: () => void;
     runAccount?: SyncJobDeps['runAccount'];
+    /** Over everything else, for a port the options above do not name. */
+    deps?: Partial<SyncJobDeps>;
+    spec?: Partial<JobSpec>;
   } = {}
 ): Promise<JobRun> {
   const events: SyncEvent[] = [];
   const sleeps: number[] = [];
   const diag: string[] = [];
+  const { log, logged } = workerLogRecorder();
   let t = 0;
   const timer = createTimingRecorder(() => t);
   await runSyncJob(
-    jobSpec({ accounts, staggerMs: options.staggerMs ?? 45_000 }),
+    jobSpec({ accounts, staggerMs: options.staggerMs ?? 45_000, ...options.spec }),
     jobDeps({
       scraperFor: () => bank,
       loadLoginOutcomes: () => Promise.resolve(options.history ?? new Map()),
@@ -160,11 +179,13 @@ export async function runJob(
         return Promise.resolve();
       },
       logDiag: (line) => diag.push(line),
+      log,
       ...(options.isCancelled ? { isCancelled: options.isCancelled } : {}),
       ...(options.runAccount ? { runAccount: options.runAccount } : {}),
       timer,
+      ...options.deps,
     }),
     (e) => events.push(e)
   );
-  return { events, sleeps, diag, spans: timer.spans() };
+  return { events, sleeps, diag, logged, spans: timer.spans() };
 }

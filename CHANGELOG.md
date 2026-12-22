@@ -45,6 +45,11 @@ All notable changes to this project are recorded here. The format follows
   errors in the page itself, which are recorded without their message because it could quote a
   transaction. A failure on the screen shows a short reference, and `npm run logs -- trace` with
   that reference shows what happened.
+- The log now follows a sync or a balance check from your click to its end: each step of the sync,
+  the bank's own error text when a sign-in fails, how the sync process ended if it stopped early,
+  and each request to YNAB with its status and time. Cases that used to pass without a word are
+  recorded too, such as a sign-in that lists no account. A review session records which matching
+  rule tied each bank row to its YNAB transaction, and `npm run logs -- session` counts them.
 - Balance check: results are kept for a day instead of an hour, so you can check once, leave and
   come back to work through the differences and reconcile. The dashboard says when the balances
   were checked and signs in only for accounts with no current result ("Check balances (2)");

@@ -99,6 +99,95 @@ export const ERROR_CODES = {
     likelyCause: 'A typing mistake: the file is not valid JSON or breaks its schema.',
     check: 'The message names the file and the place; its .example.json file shows the format.',
   },
+  JOB_FAILED: {
+    meaning: 'A sync or a balance check failed as a whole.',
+    likelyCause:
+      'A file in config/ or the credentials could not be used, or the worker ended early.',
+    check: 'Read the error text, then the other records of the same job: npm run logs -- job.',
+  },
+  JOB_ACCOUNT_FAILED: {
+    meaning: 'One account of a job failed. Any other account of the job goes on.',
+    likelyCause: 'The bank refused or did not answer; the errorType says which kind it was.',
+    check:
+      "Read that account's worker.account_failed record, and bank.fetch_failed if there is one.",
+  },
+  WORKER_SPAWN_FAILED: {
+    meaning: 'The server could not start the sync worker or hand it its job.',
+    likelyCause: 'The install is incomplete, or the worker ended before it read its job.',
+    check: 'Run npm install, then read the worker lines of the same job.',
+  },
+  WORKER_DIED: {
+    meaning: 'The worker process ended before it reported the end of its job.',
+    likelyCause:
+      'It crashed (an exitCode), or something killed it (a signal; SIGKILL can be a machine out of memory).',
+    check: "Find the job's last worker.step_started with no worker.step_ended: it ended there.",
+  },
+  WORKER_SILENT: {
+    meaning: 'The worker reported nothing for too long, so the server stopped it.',
+    likelyCause: 'A browser window waited for a person who did not answer, or a page hung.',
+    check: "Find the job's last worker.step_started with no worker.step_ended: it hung there.",
+  },
+  WORKER_OUTPUT_UNUSABLE: {
+    meaning: 'The server could not use a line the worker reported.',
+    likelyCause:
+      'A library printed to the output that carries the events, or a defect in an event.',
+    check: 'Read the why of the record, then the worker records just before it.',
+  },
+  WORKER_LEFTOVER_KEPT: {
+    meaning: "A worker's temporary browser folder is still there.",
+    likelyCause: 'A browser was still writing to it, or its permissions changed.',
+    check: 'Close any leftover Chrome for Testing, then delete the folder the error names.',
+  },
+  WORKER_CRASHED: {
+    meaning: 'An error nothing caught ended the worker.',
+    likelyCause: 'A defect, or a failure of the machine such as a closed pipe or a full disk.',
+    check: 'Read the stack for the first frame in this repository.',
+  },
+  WORKER_LANE_FAILED: {
+    meaning: "One bank's accounts stopped part way, outside any single account.",
+    likelyCause: 'A defect in how the worker orders sign-ins and pauses.',
+    check: 'Read the stack. Accounts of that bank with no account_failed record never ran.',
+  },
+  WORKER_SETUP_FAILED: {
+    meaning: 'The worker stopped before any sign-in.',
+    likelyCause: 'A rules file in config/ could not be used, or YNAB refused or did not answer.',
+    check: 'Read the error, then the ynab.call_failed records of the same job.',
+  },
+  ACCOUNT_FAILED: {
+    meaning: "An account's sync or check stopped on an error.",
+    likelyCause: 'The bank failed, YNAB failed, or a defect: the stack says where.',
+    check: "Read the stack, and the job's bank.fetch_failed record for the same account.",
+  },
+  LOGIN_HISTORY_UNREADABLE: {
+    meaning: 'The results of earlier sign-ins could not be read.',
+    likelyCause: 'data/sync-timings or a file in it is damaged or belongs to another user.',
+    check: 'Look at the files and permissions of data/sync-timings.',
+  },
+  BANK_FETCH_FAILED: {
+    meaning: "The bank's site or service did not let the app sign in or download.",
+    likelyCause: 'A wrong password, a block, a page that changed, or a bank that is down.',
+    check: 'Read scraperError and the text; AGENTS.md has what each bank does.',
+  },
+  BANK_NO_ACCOUNT: {
+    meaning: 'The bank accepted the sign-in and listed no account.',
+    likelyCause: 'The login has no active account or card, or the bank changed its answer.',
+    check: "Sign in to the bank's site with the same login and see what it lists.",
+  },
+  BANK_ENTRIES_DROPPED: {
+    meaning: 'The bank sent entries the app could not use, so they were left out.',
+    likelyCause: 'A date or a sum in a form the app does not know.',
+    check: 'If a bill or a row is missing, compare with the bank and look at the parser.',
+  },
+  YNAB_CALL_FAILED: {
+    meaning: 'A request to YNAB did not succeed.',
+    likelyCause: 'YNAB was down, slow or out of reach, or refused the request.',
+    check: 'outcome and status say which: 401 is the token, 429 the hourly limit, 5xx is YNAB.',
+  },
+  YNAB_RATE_LIMITED: {
+    meaning: "YNAB's limit of requests an hour was reached.",
+    likelyCause: 'Many syncs or checks in one hour, or another app with the same token.',
+    check: 'Count the ynab.call records of the last hour; wait for the hour to pass.',
+  },
   LOG_UNREADABLE: {
     meaning: 'The server could not read its own earlier log.',
     likelyCause: 'data/logs or a file in it belongs to another user, or is a symbolic link.',

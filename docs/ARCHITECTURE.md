@@ -199,7 +199,7 @@ a session file.
 
 Every run is timed (`src/sync/sync-timings.ts`): the job, setup, each pause, each account and
 each login, the login split by the scraper library's progress events. The worker writes one
-report per run and prints a summary on standard error; `scripts/sync-timings.ts` shows runs,
+report per run and says on standard error where it is; `scripts/sync-timings.ts` shows runs,
 builds a baseline and compares a run against it. [90][d90]
 
 ### Logs
@@ -211,10 +211,15 @@ record, the events, the error codes and how to investigate a failure.
 - Server code logs through `logEvent`: an event of the catalogue (`log-events.ts`), which fixes
   its level and the attributes it may carry, and for a failure a code (`error-codes.ts`) that says
   what to check. `logServer` is the older helper, a text with no event name or code. Both print
-  text to the terminal and append the record. The worker's stderr, which the server already reads,
-  is appended by the server through `logWorkerLine`, with the job id. The worker never opens the
-  file: only the server configures one, at boot, so a log call inside the worker only prints, and
-  reaches the file as a worker record.
+  text to the terminal and append the record.
+- The worker never opens the file: only the server configures one, at boot. The worker prints each
+  of its records on stderr as one marked line (`workerRecordLine`), and the server, which reads that
+  stream anyway, checks it and writes it under the job's ids (`logWorkerOutput`). Any other line is
+  kept as text. [173][d173]
+- A sync or a check is a step of the request that started it: the job carries a `traceparent`, and
+  each timed step of the worker (`step-log.ts`) and each YNAB call (`ynab-call-log.ts`) is logged
+  inside it. The session file names the job and the trace that wrote it, and the rule behind each
+  match. [173][d173]
 - A record takes its trace from the running code (`trace-context.ts`), so nothing passes it along.
   The boot is one trace.
 - A page calls the app only through `apiFetch` (`web/src/lib/api-fetch.ts`), which starts a trace
@@ -858,7 +863,7 @@ they stop:
   worker, since they are separate processes. Text sent to the browser passes through `redact`
   or is a fixed message, and the worker's stderr and the sync status messages are redacted
   before they are shown.
-- The server's own diagnostics go through `logServer` (`src/sync/log-file.ts`), which redacts
+- The server's own diagnostics go through `src/sync/log-file.ts`, which redacts
   the message and the error's stack before it prints them and again as it writes the log file.
   The registry of secret values is one per process (on `globalThis`), so the values the boot
   hook registers are known to every route. A test parses the server code and fails on any
@@ -1139,3 +1144,4 @@ account.
 [d164]: decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md
 [d170]: decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md
 [d172]: decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md
+[d173]: decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md

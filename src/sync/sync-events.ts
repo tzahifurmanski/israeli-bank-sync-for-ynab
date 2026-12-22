@@ -776,6 +776,11 @@ export interface JobSpec {
   credentials: JobCredentials; // YNAB token + bank credentials — see doc comment above
   /** The web job id, so the run's timing report can be matched to it. */
   jobId?: string;
+  /**
+   * The job's place in the trace of the request that started it (a W3C `traceparent`), so what
+   * the worker logs is found by the same id (DECISIONS #173). Absent: the worker starts its own.
+   */
+  traceparent?: string;
   /** Server clock (ms) when the sync was requested — the report's start latency. */
   requestedAt?: number;
   /** Where the worker writes its timing report (`<root>/data/sync-timings`); absent → none. */

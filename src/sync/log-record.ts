@@ -111,15 +111,20 @@ export function escapeControls(text: string): string {
 const MAX_CAUSES = 3;
 const ERRNO = /^[A-Z][A-Z0-9_]{1,63}$/;
 
-/** The stack's frames only: its first lines repeat the name and the message. */
-function framesOf(stack: string | undefined): string | undefined {
-  const at = stack?.search(/^\s+at /m) ?? -1;
-  return at === -1 ? undefined : stack?.slice(at);
+/**
+ * The stack's frames only: its first lines repeat the name and the message. The message is stepped
+ * over first, because one that quotes another error's stack has frames of its own, with text after.
+ */
+function framesOf({ stack = '', message }: Error): string | undefined {
+  const from = stack.indexOf(message);
+  const rest = from === -1 ? stack : stack.slice(from + message.length);
+  const at = rest.search(/^\s+at /m);
+  return at === -1 ? undefined : rest.slice(at);
 }
 
 function describeOne(thrown: unknown): LoggedCause {
   if (thrown instanceof Error) {
-    const stack = framesOf(thrown.stack);
+    const stack = framesOf(thrown);
     const errno = (thrown as { code?: unknown }).code;
     return {
       name: thrown.name,
@@ -148,6 +153,33 @@ export function describeThrown(thrown: unknown, code: ErrorCode): LoggedError {
   return { code, ...describeOne(thrown), ...(causes.length > 0 ? { causes } : {}) };
 }
 
+/**
+ * What YNAB itself wrote after its status (`apiErrorMessage`, `src/ynab/ynab-client.ts`), up to an
+ * error's frames. The screen shows it; it can name a payee or quote a row, so the log keeps the
+ * status, and `ynab.call_failed` keeps YNAB's name for the refusal.
+ */
+const YNAB_DETAIL = /(YNAB API error \(\d{3}\)): [\s\S]*?(?=\n\s+at |$)/g;
+
+/** An address's query. Hapoalim's holds the account number, and the library quotes the address. */
+const URL_QUERY = /(https?:\/\/[^\s?#"']+[?#])[^\s"']+/g;
+
+/**
+ * What the scraper library sent and what the bank answered, which it quotes whole in the error of
+ * an answer it could not parse (`lib/helpers/fetch.js`): the rows themselves, perhaps.
+ */
+const SCRAPER_BODY =
+  /(fetch(?:Get|Post)WithinPage parse error: [\s\S]*?), (?:data|extraHeaders|result): [\s\S]*?(?=\n\s+at |$)/g;
+
+/** A text as the log may hold it: redacted, and without what a bank or YNAB wrote about a row. */
+export function redactForLog(text: string): string {
+  return redact(
+    text
+      .replace(YNAB_DETAIL, "$1: [YNAB's text left out]")
+      .replace(SCRAPER_BODY, '$1 [request and answer left out]')
+      .replace(URL_QUERY, '$1[left out]')
+  );
+}
+
 /** An id as it is written: a machine id whole, unless all of it is a secret; else as text. */
 function sealId(value: string, text: (value: string) => string): string {
   if (!isMachineId(value)) return text(value);
@@ -159,7 +191,7 @@ function sealId(value: string, text: (value: string) => string): string {
 function textSealer(limit: number): (text: string) => string {
   let left = limit;
   return (text) => {
-    const safe = escapeControls(redact(text)); // redact before any cut
+    const safe = escapeControls(redactForLog(text)); // redact before any cut
     if (safe.length <= left) {
       left -= safe.length;
       return safe;
@@ -214,7 +246,7 @@ const CUT_NOTE = / … \[cut \d+ characters\]$/;
  */
 export function resealRecord(record: LogRecord): LogRecord {
   return seal(record, (text) => {
-    const safe = escapeControls(redact(text));
+    const safe = escapeControls(redactForLog(text));
     const note = CUT_NOTE.exec(safe);
     return note ? redactCutEnd(safe.slice(0, note.index)) + note[0] : safe;
   });
@@ -263,6 +295,12 @@ const isCause = (value: unknown): value is Record<string, unknown> =>
   typeof value.message === 'string' &&
   ['name', 'errno', 'stack'].every((k) => value[k] === undefined || typeof value[k] === 'string');
 
+/** The one form a record's time has. `Date.parse` alone lets a text in parentheses through. */
+function isIsoTime(ts: string): boolean {
+  const ms = Date.parse(ts);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === ts;
+}
+
 /**
  * A line read back as a record, or null for anything else: a line cut short by a crash, a line
  * from another program, a record of a newer format. The event need not be in the catalogue: an
@@ -279,7 +317,7 @@ export function parseLogRecord(line: string): LogRecord | null {
   const { ts, level, event, msg, service, bootId, error } = value;
   const strings = [ts, level, event, msg, service, bootId];
   if (!strings.every((s) => typeof s === 'string')) return null;
-  if (!Number.isFinite(Date.parse(ts as string))) return null;
+  if (!isIsoTime(ts as string)) return null;
   if (error !== undefined && !(isCause(error) && typeof error.code === 'string')) return null;
   const causes = error?.causes;
   if (causes !== undefined && !(Array.isArray(causes) && causes.every(isCause))) return null;
@@ -329,6 +367,7 @@ export function formatRecord(record: LogRecord, { ids = false } = {}): string {
     ([name, value]: [string, unknown]) =>
       `${name}=${typeof value === 'string' ? value : JSON.stringify(value)}`
   );
+  if (ids && record.durationMs !== undefined) attrs.push(`took=${record.durationMs}ms`);
   const { error } = record;
   const code = error && error.code !== 'UNCODED' ? ` [${error.code}]` : '';
   // A record with a code and no caught value repeats its message as the error's.

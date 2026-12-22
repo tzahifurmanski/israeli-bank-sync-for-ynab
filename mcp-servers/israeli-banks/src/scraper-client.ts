@@ -302,10 +302,13 @@ async function scrapeOnce(
     if (result.success && endDate && result.accounts) {
       const endTime = endDate.getTime();
       for (const account of result.accounts) {
+        const before = account.txns.length;
         account.txns = account.txns.filter((txn) => {
           const txnDate = new Date(txn.date).getTime();
           return txnDate <= endTime;
         });
+        const rowsAfterEnd = before - account.txns.length;
+        if (rowsAfterEnd > 0) Object.assign(account, { rowsAfterEnd });
       }
     }
 
@@ -322,6 +325,7 @@ async function scrapeOnce(
       success: false,
       errorType: 'generic',
       errorMessage: error instanceof Error ? error.message : String(error),
+      thrown: error,
     };
   }
 }

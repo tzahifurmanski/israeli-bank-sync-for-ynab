@@ -36,10 +36,24 @@ export interface EventInfo {
    * in no record, so the reference would lead nowhere.
    */
   readonly repeats?: number;
+  /**
+   * The sync worker may write it. The server takes a worker's record only for these, so nothing
+   * the worker prints can pass for a record about the server itself.
+   */
+  readonly worker?: true;
 }
 
 /** A bulk edit is one request a row, so this many can be the same but for their trace. */
 const TRACED_REPEATS = 300;
+
+/** What a step of the worker is about, on the record that opens it and the one that ends it. */
+const STEP_ATTRS = {
+  step: 'text',
+  login: 'text',
+  window: 'text',
+  waitsOnUser: 'boolean',
+  reason: 'text',
+} as const;
 
 export const LOG_EVENTS = {
   'log.message': {
@@ -66,6 +80,214 @@ export const LOG_EVENTS = {
     level: 'info',
     meaning: "One line of the sync worker's error output, with its job id.",
     attrs: {},
+  },
+  'job.started': {
+    level: 'info',
+    meaning: 'A sync or a balance check started, with its worker about to be spawned.',
+    attrs: { kind: 'text', accounts: 'number', providers: 'text' },
+  },
+  'job.completed': {
+    level: 'info',
+    meaning: 'A job reached its end; the accounts that failed have records of their own.',
+    attrs: { kind: 'text', synced: 'number', failed: 'number' },
+  },
+  'job.cancelled': {
+    level: 'info',
+    meaning: 'A job ended because a person cancelled it.',
+    attrs: { kind: 'text', synced: 'number', failed: 'number' },
+  },
+  'job.failed': {
+    level: 'error',
+    meaning: 'A job as a whole failed: it could not start, or its worker did not finish.',
+    attrs: { kind: 'text', errorType: 'text', synced: 'number', failed: 'number' },
+  },
+  'job.account_failed': {
+    level: 'warn',
+    meaning: 'One account of a job failed, with the text the screen shows for it.',
+    attrs: { errorType: 'text' },
+  },
+  'job.cancel_requested': {
+    level: 'info',
+    meaning: 'A person asked for a running job to stop.',
+    attrs: { workerRunning: 'boolean' },
+  },
+  'worker.spawned': {
+    level: 'info',
+    meaning: 'The server started a worker process for a job.',
+    attrs: { pid: 'number' },
+    fileOnly: true,
+  },
+  'worker.spawn_failed': {
+    level: 'error',
+    meaning: 'The worker process could not be started, or could not be given its job.',
+    attrs: { stage: 'text' },
+  },
+  'worker.exited': {
+    level: 'info',
+    meaning: 'A worker process ended after its job was over.',
+    attrs: { pid: 'number', exitCode: 'number', signal: 'text' },
+    fileOnly: true,
+  },
+  'worker.died': {
+    level: 'error',
+    meaning: 'A worker process ended before its job was over.',
+    attrs: { pid: 'number', exitCode: 'number', signal: 'text' },
+  },
+  'worker.silent': {
+    level: 'error',
+    meaning: 'A worker reported nothing for too long and was stopped.',
+    attrs: { limitMs: 'number' },
+  },
+  'worker.signalled': {
+    level: 'info',
+    meaning: 'The server sent a signal to a worker, or to a browser it left behind.',
+    attrs: { target: 'text', pid: 'number', signal: 'text', delivered: 'boolean' },
+    fileOnly: true,
+  },
+  'worker.output_unusable': {
+    level: 'error',
+    meaning: 'A line the worker reported could not be used; its content is never logged.',
+    attrs: { why: 'text' },
+  },
+  'worker.leftover_kept': {
+    level: 'warn',
+    meaning: "A worker's temporary browser folder could not be removed.",
+    attrs: {},
+  },
+  'worker.started': {
+    level: 'info',
+    meaning: 'The worker process read its job and is starting on it.',
+    attrs: { pid: 'number', node: 'text', kind: 'text', accounts: 'number' },
+    fileOnly: true,
+    worker: true,
+  },
+  'worker.step_started': {
+    level: 'info',
+    meaning: 'The worker began a step. With no step_ended beside it, the worker ended inside it.',
+    attrs: STEP_ATTRS,
+    fileOnly: true,
+    repeats: TRACED_REPEATS,
+    worker: true,
+  },
+  'worker.step_ended': {
+    level: 'info',
+    meaning: 'A step of the worker ended: how, and after how long.',
+    attrs: {
+      ...STEP_ATTRS,
+      outcome: 'text',
+      rows: 'number',
+      loginSubmitted: 'boolean',
+      loginMatchesSaved: 'boolean',
+      loginStatus: 'number',
+    },
+    fileOnly: true,
+    repeats: TRACED_REPEATS,
+    worker: true,
+  },
+  'worker.stopping': {
+    level: 'warn',
+    meaning: 'The worker was told to stop, or the server that started it is gone.',
+    attrs: { reason: 'text' },
+    worker: true,
+  },
+  'worker.forced_exit': {
+    level: 'warn',
+    meaning: 'The worker did not reach the end of its step in time after it was told to stop.',
+    attrs: { graceMs: 'number' },
+    worker: true,
+  },
+  'worker.crashed': {
+    level: 'error',
+    meaning: 'An error nothing caught ended the worker.',
+    attrs: { origin: 'text' },
+    worker: true,
+  },
+  'worker.lane_failed': {
+    level: 'error',
+    meaning: "An error outside any account ended one bank's turn; the other banks went on.",
+    attrs: {},
+    worker: true,
+  },
+  'worker.setup_failed': {
+    level: 'error',
+    meaning: 'The worker could not begin: a rules file or the first reads from YNAB failed.',
+    attrs: { stage: 'text' },
+    worker: true,
+  },
+  'worker.account_failed': {
+    level: 'warn',
+    meaning: 'Why an account failed, as the worker caught it: the stack and the causes.',
+    attrs: { errorType: 'text' },
+    fileOnly: true,
+    worker: true,
+  },
+  'worker.history_unreadable': {
+    level: 'warn',
+    meaning: 'The results of earlier sign-ins could not be read, so no sign-in is repeated.',
+    attrs: {},
+    worker: true,
+  },
+  'bank.fetch_failed': {
+    level: 'warn',
+    meaning: "A bank's sign-in or download failed, in the scraper's own words.",
+    attrs: { scraperError: 'text', errorType: 'text', login: 'text', retryable: 'text' },
+    fileOnly: true,
+    worker: true,
+  },
+  'bank.no_account': {
+    level: 'warn',
+    meaning: 'A sign-in worked but the bank returned no account, so no row was read.',
+    attrs: { login: 'text', window: 'text' },
+    worker: true,
+  },
+  'bank.rows_after_window': {
+    level: 'info',
+    meaning: 'Rows dated after the last day asked for were left out, as they should be.',
+    attrs: { count: 'number' },
+    fileOnly: true,
+    worker: true,
+  },
+  'bank.entries_dropped': {
+    level: 'warn',
+    meaning: 'Entries the bank sent could not be read and were left out.',
+    attrs: { what: 'text', count: 'number' },
+    worker: true,
+  },
+  'match.completed': {
+    level: 'info',
+    meaning: "How an account's rows were matched to YNAB, counted by the rule that matched them.",
+    attrs: {
+      rules: 'text',
+      fetched: 'number',
+      new: 'number',
+      matched: 'number',
+      pending: 'number',
+      ignored: 'number',
+      skipped: 'number',
+    },
+    fileOnly: true,
+    worker: true,
+  },
+  'ynab.call': {
+    level: 'info',
+    meaning: 'YNAB answered a request. The path has its ids left out.',
+    attrs: { method: 'text', path: 'text', status: 'number' },
+    fileOnly: true,
+    repeats: TRACED_REPEATS,
+    worker: true,
+  },
+  'ynab.call_failed': {
+    level: 'warn',
+    meaning: 'A request to YNAB was refused, failed or was not answered.',
+    attrs: { method: 'text', path: 'text', status: 'number', outcome: 'text', refusal: 'text' },
+    repeats: TRACED_REPEATS,
+    worker: true,
+  },
+  'ynab.rate_limited': {
+    level: 'warn',
+    meaning: 'YNAB asked the app to wait (429). The request is sent once more after the wait.',
+    attrs: { method: 'text', path: 'text', waitMs: 'number' },
+    worker: true,
   },
   'server.started': {
     level: 'info',
@@ -160,6 +382,11 @@ export const LOG_EVENTS = {
 } as const satisfies Record<string, EventInfo>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;
+
+/** The events the sync worker may write (`worker: true`). */
+export type WorkerEventName = {
+  [E in LogEventName]: (typeof LOG_EVENTS)[E] extends { worker: true } ? E : never;
+}[LogEventName];
 
 type AttrValue<K extends AttrKind> = K extends 'number'
   ? number

@@ -18,14 +18,14 @@ import {
   readTimingReport,
 } from './sync-timings-io.js';
 import { formatSummary, summarizeReport, TIMINGS_DIR } from './sync-timings.js';
-import type { SyncSession, SyncSessionCandidate } from './types.js';
+import type { MatchedBy, SyncSession, SyncSessionCandidate } from './types.js';
 
 export const LOGS_USAGE = `Usage: npm run logs -- <command> [--json]
   failures [n]      the last n warnings and errors (default 50), and what each code means
   recent [n]        the last n records of any kind (default 50)
   trace <id>        one operation, end to end: its records and the timings of its jobs
   job <id>          one sync or check job, with every record of its traces
-  session <id>      one review session: its counts and its records
+  session <id>      one review session: its counts, its records and its sync's
   run [id]          one server run, by its boot id (default: the newest)
 An id may be cut to its first 8 characters or more, except a session's.
 --json prints the matching records alone, one JSON object per line.
@@ -89,8 +89,16 @@ function withRelated(all: LogRecord[], matching: LogRecord[]): Findings {
   return { records, jobIds: jobs };
 }
 
-/** What a session file says without its rows: who, when, the state and the counts. */
-async function sessionHeading(root: string, id: string): Promise<string[] | null> {
+/** What a session file says without its rows. */
+interface SessionFacts {
+  /** Who, when, the state and the counts. */
+  heading: string[];
+  /** The sync that wrote it, when the file names it. */
+  jobId?: string;
+  traceId?: string;
+}
+
+async function sessionFacts(root: string, id: string): Promise<SessionFacts | null> {
   let text: string;
   try {
     text = await readFile(path.join(root, 'data', 'sessions', `${id}.json`), 'utf8');
@@ -103,7 +111,8 @@ async function sessionHeading(root: string, id: string): Promise<string[] | null
   try {
     session = JSON.parse(text) as typeof session;
   } catch {
-    return [`Session ${id}: the file is there but is not valid JSON.`]; // the parser quotes content
+    // Said without the parser's message, which quotes content.
+    return { heading: [`Session ${id}: the file is there but is not valid JSON.`] };
   }
   const field = (name: keyof SyncSession): string => {
     const value = session[name];
@@ -123,13 +132,28 @@ async function sessionHeading(root: string, id: string): Promise<string[] | null
     const states = [...byState].map(([state, n]) => `${state} ${n}`).join(', ');
     return `  ${list}: ${rows.length}${states ? ` (${states})` : ''}`;
   });
-  return [
+  const { jobId, traceId } = session;
+  const byRule = new Map<string, number>();
+  for (const match of Array.isArray(session.matchedBy) ? session.matchedBy : []) {
+    const rule = String((match as Partial<MatchedBy> | null)?.rule);
+    byRule.set(rule, (byRule.get(rule) ?? 0) + 1);
+  }
+  const heading = [
     `Session ${id}: ${field('status')}`,
     `  provider ${field('provider')}, YNAB account ${field('ynabAccountId')}`,
     `  created ${field('createdAt')}, finished ${field('finishedAt')}`,
     `  counts at creation: ${counts.length > 0 ? counts.join(', ') : '(none)'}`,
     ...rowStates,
+    ...(byRule.size > 0
+      ? [`  matched by: ${[...byRule].map(([rule, n]) => `${rule} ${n}`).join(', ')}`]
+      : []),
+    ...(typeof jobId === 'string' ? [`  written by job ${jobId}`] : []),
   ];
+  return {
+    heading,
+    ...(typeof jobId === 'string' ? { jobId } : {}),
+    ...(typeof traceId === 'string' ? { traceId } : {}),
+  };
 }
 
 async function find(argv: string[], all: LogRecord[], root: string): Promise<Findings> {
@@ -159,12 +183,17 @@ async function find(argv: string[], all: LogRecord[], root: string): Promise<Fin
     case 'session': {
       if (arg === undefined || !SESSION_ID.test(arg))
         throw new UsageError('a session id is needed');
-      const heading = await sessionHeading(root, arg);
-      const matching = all.filter((r) => r.sessionId === arg);
+      const facts = await sessionFacts(root, arg);
+      const matching = all.filter(
+        (r) =>
+          r.sessionId === arg ||
+          (facts?.jobId !== undefined && r.jobId === facts.jobId) ||
+          (facts?.traceId !== undefined && r.traceId === facts.traceId)
+      );
       return {
         ...withRelated(all, matching),
-        heading: heading ?? [`There is no session file ${arg}.`],
-        found: heading !== null,
+        heading: facts?.heading ?? [`There is no session file ${arg}.`],
+        found: facts !== null,
       };
     }
     case 'run': {
@@ -200,6 +229,26 @@ async function timingLines(root: string, ids: Iterable<string>): Promise<string[
     }
   }
   return lines;
+}
+
+/** Per job, the worker's steps that began and never ended: where a killed worker was. */
+function openStepLines(records: LogRecord[]): string[] {
+  const ended = new Set(
+    records.flatMap((r) => (r.event === 'worker.step_ended' ? (r.spanId ?? []) : []))
+  );
+  const open = new Map<string, string[]>();
+  for (const { event, jobId, spanId, attrs, provider } of records) {
+    if (event !== 'worker.step_started' || jobId === undefined || spanId === undefined) continue;
+    if (ended.has(spanId)) continue;
+    const whose = attrs?.login ?? provider; // banks run side by side, so several can be open
+    const step = String(attrs?.step) + (whose === undefined ? '' : ` (${String(whose)})`);
+    open.set(jobId, [...(open.get(jobId) ?? []), step]);
+  }
+  return [...open].flatMap(([jobId, steps]) => [
+    '',
+    `Steps of job ${jobId} with no end: ${steps.join(', ')}`,
+    '  The worker was in the last one, of each bank, when it ended, unless the job still runs.',
+  ]);
 }
 
 /** Each code among `records` once, with what it means and what to look at. */
@@ -239,16 +288,19 @@ export async function runLogsCommand(argv: string[], { root, print }: LogsIo): P
     print(`${error.message}\n\n${LOGS_USAGE}`);
     return 2;
   }
-  const { records, heading = [], jobIds = [], found = false } = findings;
+  const { records, heading = [], jobIds, found = false } = findings;
+  const timed = jobIds !== undefined;
   if (json) {
     for (const record of records) print(JSON.stringify(record));
     return records.length > 0 ? 0 : 1;
   }
 
-  const timings = await timingLines(root, jobIds);
+  const timings = await timingLines(root, jobIds ?? []);
   for (const line of heading) print(escapeControls(line));
   for (const record of records) print(formatRecord(record, { ids: true }));
-  for (const line of [...timings, ...codeLines(records)]) print(escapeControls(line));
+  // Only where a whole job is shown: a list cut to its newest records has ends without starts.
+  const openSteps = timed ? openStepLines(records) : [];
+  for (const line of [...openSteps, ...timings, ...codeLines(records)]) print(escapeControls(line));
 
   const nothing = records.length === 0;
   if (nothing && found) print('The log has no record that names it.');

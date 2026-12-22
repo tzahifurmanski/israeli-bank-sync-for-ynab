@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { YnabCall } from '@ynab-client';
 import { CredentialsNotLoadedError } from '@credentials/types';
+import { logCapture } from './test-support/log-capture';
 
 const mocks = vi.hoisted(() => ({
   getYnabToken: vi.fn(),
@@ -56,7 +58,10 @@ describe('getYnabClient', () => {
     const client = getYnabClient();
 
     expect(mocks.ctorSpy).toHaveBeenCalledTimes(1);
-    expect(mocks.ctorSpy).toHaveBeenCalledWith({ accessToken: 'TOKEN_A' });
+    expect(mocks.ctorSpy).toHaveBeenCalledWith({
+      accessToken: 'TOKEN_A',
+      onCall: expect.any(Function) as unknown,
+    });
     // Calling again with the same token reuses the singleton — no second construction.
     const again = getYnabClient();
     expect(again).toBe(client);
@@ -74,10 +79,31 @@ describe('getYnabClient', () => {
 
     expect(rebuilt).not.toBe(client);
     expect(mocks.ctorSpy).toHaveBeenCalledTimes(2);
-    expect(mocks.ctorSpy).toHaveBeenLastCalledWith({ accessToken: 'TOKEN_B' });
+    expect(mocks.ctorSpy).toHaveBeenLastCalledWith({
+      accessToken: 'TOKEN_B',
+      onCall: expect.any(Function) as unknown,
+    });
     expect((rebuilt as unknown as { config: unknown }).config).toEqual({
       accessToken: 'TOKEN_B',
+      onCall: expect.any(Function) as unknown,
     });
+  });
+});
+
+describe('what the server logs of its YNAB calls (DECISIONS #173)', () => {
+  const log = logCapture();
+  beforeEach(() => log.start());
+  afterEach(() => log.stop());
+
+  it('writes a failed call to the log', async () => {
+    mocks.getYnabToken.mockReturnValue('TOKEN_A');
+    const { getYnabClient } = await import('./ynab');
+    getYnabClient();
+    const { onCall } = mocks.ctorSpy.mock.calls[0]?.[0] as { onCall: (call: YnabCall) => void };
+    onCall({ method: 'GET', path: '/budgets', status: 500, durationMs: 3, outcome: 'refused' });
+    expect(await log.records()).toMatchObject([
+      { event: 'ynab.call_failed', service: 'server', error: { code: 'YNAB_CALL_FAILED' } },
+    ]);
   });
 });
 
@@ -113,6 +139,7 @@ describe('getYnabClient in demo mode (DECISIONS #129)', () => {
     expect(mocks.ctorSpy).toHaveBeenCalledWith({
       accessToken: TOKEN,
       baseUrl: 'http://127.0.0.1:4100/v1',
+      onCall: expect.any(Function) as unknown,
     });
   });
 
@@ -142,6 +169,9 @@ describe('getYnabClient in demo mode (DECISIONS #129)', () => {
 
     getYnabClient();
 
-    expect(mocks.ctorSpy).toHaveBeenCalledWith({ accessToken: 'REAL_TOKEN' });
+    expect(mocks.ctorSpy).toHaveBeenCalledWith({
+      accessToken: 'REAL_TOKEN',
+      onCall: expect.any(Function) as unknown,
+    });
   });
 });

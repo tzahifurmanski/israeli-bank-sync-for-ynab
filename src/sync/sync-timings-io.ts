@@ -14,6 +14,7 @@ import {
   buildTimingReport,
   compareSummaries,
   formatComparison,
+  formatSeconds,
   formatSummary,
   lastLoginOutcomes,
   medianSummary,
@@ -148,7 +149,7 @@ export async function saveBaseline(dir: string, summary: TimingSummary): Promise
 
 /**
  * The worker's last step: build the run's report from its recorder, save it under the job's
- * `timingsDir`, and log where it went plus the summary table (stderr → the server terminal).
+ * `timingsDir`, and log where it went, in one line (stderr → the server terminal and the log).
  * No `timingsDir` → nothing. A failed write is one diagnostic line, never a failed sync.
  */
 export async function recordRunTimings(
@@ -171,7 +172,8 @@ export async function recordRunTimings(
     const dir =
       spec.kind === 'check' ? path.join(spec.timingsDir, CHECK_TIMINGS_SUBDIR) : spec.timingsDir;
     const file = await save(dir, report);
-    logDiag(`[sync] timings → ${file}\n${formatSummary(summarizeReport(report))}`);
+    const { job } = summarizeReport(report).metrics;
+    logDiag(`[sync] timings → ${file}${job ? ` (${formatSeconds(job.ms)})` : ''}`);
   } catch (err) {
     logDiag(`[sync] could not write the timing report: ${describeError(err)}`);
   }

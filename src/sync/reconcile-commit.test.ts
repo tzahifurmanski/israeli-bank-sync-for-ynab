@@ -89,11 +89,13 @@ describe('planClearedChange', () => {
     clearedInYnabNotAtSource: [rowOf('c1')],
     pendingAtSource: [rowOf('p1')],
     completedAtSourceUnclearedInYnab: [rowOf('u1')],
+    paymentsToClear: [{ id: 'pay1', date: '2026-12-01', amountMilli: 5_000, payee: 'Alex' }],
   });
   const live = [
     txn('c1'),
     txn('p1'),
     txn('u1', { cleared: 'uncleared' }),
+    txn('pay1', { cleared: 'uncleared' }),
     txn('r1', { cleared: 'reconciled' }),
     txn('del', { deleted: true }),
   ];
@@ -106,6 +108,21 @@ describe('planClearedChange', () => {
 
   it('accepts cleared ids from the completed-uncleared list', () => {
     expect(plan(['u1'], 'cleared')).toEqual({ kind: 'ok', ids: ['u1'] });
+  });
+
+  it('accepts a payment to clear for cleared, but never for uncleared', () => {
+    expect(plan(['pay1'], 'cleared')).toEqual({ kind: 'ok', ids: ['pay1'] });
+    expect(plan(['u1', 'pay1'], 'cleared')).toEqual({ kind: 'ok', ids: ['u1', 'pay1'] });
+    expect(plan(['pay1'], 'uncleared')).toEqual({ kind: 'refused', reason: 'notInCheck' });
+  });
+
+  it('refuses a payment to clear that is no longer uncleared', () => {
+    const refused = { kind: 'refused', reason: 'notInExpectedState' };
+    expect(plan(['pay1'], 'cleared', [txn('pay1', { cleared: 'cleared' })])).toEqual(refused);
+    expect(plan(['pay1'], 'cleared', [txn('pay1', { cleared: 'reconciled' })])).toEqual(refused);
+    expect(
+      plan(['pay1'], 'cleared', [txn('pay1', { cleared: 'uncleared', deleted: true })])
+    ).toEqual(refused);
   });
 
   it('refuses an id from the wrong list as notInCheck', () => {

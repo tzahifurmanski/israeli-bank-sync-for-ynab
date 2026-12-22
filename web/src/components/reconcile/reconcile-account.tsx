@@ -100,7 +100,8 @@ function BillsCompared({ account }: { account: ReconcileAccountView }) {
       <h2 className="text-base font-bold tracking-tight">Bills compared</h2>
       <ul className="mt-2 divide-y divide-border">
         {account.billCandidates.map((c) => {
-          const difference = c.upToMilli === null ? null : c.upToMilli + c.amountMilli;
+          const difference =
+            c.upToMilli === null ? null : c.upToMilli + c.pendingPaymentsMilli + c.amountMilli;
           return (
             <li
               key={c.billingDate}
@@ -270,6 +271,7 @@ export function ReconcileAccount({
       ...check.clearedInYnabNotAtSource,
       ...check.pendingAtSource,
       ...check.completedAtSourceUnclearedInYnab,
+      ...check.paymentsToClear.map((p) => ({ ynabId: p.id })),
     ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId));
 
   const reconcile = async () => {
@@ -339,6 +341,7 @@ export function ReconcileAccount({
           differenceMilli={account.differenceMilli}
           reconciledAt={account.reconciledAt}
           billingDate={account.billingDate}
+          paymentsToClear={check?.paymentsToClear.length ?? 0}
         />
         {canReconcile && (
           <Button disabled={busy} onClick={() => setConfirm(true)}>
@@ -504,6 +507,21 @@ export function ReconcileAccount({
             busy={busy}
             onAct={(id, target) => void changeRow(id, target)}
           />
+          {bill && rowActionsOn && check.paymentsToClear.length > 0 && (
+            <RowList
+              title="Card payments to clear"
+              rows={check.paymentsToClear.map((p) => ({
+                ynabId: p.id,
+                date: p.date,
+                amountMilli: p.amountMilli,
+                payee: p.payee,
+              }))}
+              action={MARK_CLEARED}
+              changed={changed}
+              busy={busy}
+              onAct={(id, target) => void changeRow(id, target)}
+            />
+          )}
           <RowList
             title="Done at the bank, uncleared in YNAB"
             rows={check.completedAtSourceUnclearedInYnab}

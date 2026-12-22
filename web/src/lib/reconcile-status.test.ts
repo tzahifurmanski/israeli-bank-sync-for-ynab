@@ -190,7 +190,7 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
       providerBalanceMilli: null,
       checkedAt: '2026-12-19T11:30:00.000Z',
       bill: BILL,
-      billCandidates: [{ ...BILL }],
+      billCandidates: [{ ...BILL, pendingPaymentsMilli: 0 }],
       laterBillCleared: 3,
       paymentsNotCleared: 1,
       ynabClearedAtCheck: -9_000,
@@ -212,7 +212,7 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
       differenceMilli: 0,
       billingDate: '2026-12-12',
       bill: BILL,
-      billCandidates: [BILL],
+      billCandidates: [{ ...BILL, pendingPaymentsMilli: 0 }],
       laterBillCleared: 3,
       laterBillReconciled: 0,
       paymentsNotCleared: 1,
@@ -232,6 +232,29 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
     expect(v.laterBillReconciled).toBe(2);
     expect(JSON.stringify(v)).not.toContain('y-r1');
     expect(JSON.stringify(v)).not.toContain('y-a');
+  });
+
+  it('counts the payments to clear in the difference and sends them to the page', async () => {
+    const pay = { id: 'y-pay', date: '2026-12-01', amountMilli: 50_000, payee: 'Transfer : Bank' };
+    const check = billCheck({
+      bill: { ...BILL, upToMilli: -1_250_000 },
+      paymentsToClear: [pay],
+      reconcileIds: [{ id: 'y-a', amountMilli: -1_250_000 }],
+    });
+
+    const v = itemAt(await billView(check, null), 0);
+
+    expect(v).toMatchObject({ state: 'matches', differenceMilli: 0 });
+    expect(v.check?.paymentsToClear).toEqual([pay]);
+    expect(v.check).not.toHaveProperty('reconcileIds');
+    const off = itemAt(
+      await billView(
+        billCheck({ bill: { ...BILL, upToMilli: -1_260_000 }, paymentsToClear: [pay] }),
+        null
+      ),
+      0
+    );
+    expect(off).toMatchObject({ state: 'mismatch', differenceMilli: -10_000 });
   });
 
   it('has no bill fields for a check without a bill', async () => {

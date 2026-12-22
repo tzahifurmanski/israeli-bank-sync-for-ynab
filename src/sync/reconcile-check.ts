@@ -9,7 +9,7 @@ import { isIgnoredBankRow } from './match-criteria.js';
 import { matchTransactions } from './match-transactions.js';
 import type { DecisionLookup } from './sync-decisions.js';
 import { BALANCE_BASIS, type BalanceBasis, type ProviderBalance } from './provider-balance.js';
-import { evaluateBills, type BillCandidate } from './reconcile-bill.js';
+import { evaluateBills, type BillCandidate, type PaymentToClear } from './reconcile-bill.js';
 import type { ProviderBill, ProviderOffCycleDebit } from './provider-bills.js';
 import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
 
@@ -66,6 +66,11 @@ export interface ReconcileCheck {
   laterBillCleared: number;
   /** Uncleared transfers that would be a payment of a bill. */
   paymentsNotCleared: number;
+  /**
+   * The `uncleared` card payments `bill` waits for: it matches once a person clears them. Sent to
+   * the page (its Mark cleared button needs the ids). A file written before it was kept has none.
+   */
+  paymentsToClear: PaymentToClear[];
   /** The account's cleared_balance, read in the same job. */
   ynabClearedAtCheck: number;
   atSourceNotInYnab: CheckRow[];
@@ -147,6 +152,7 @@ type BillFields = Pick<
   | 'laterBillReconciledIds'
   | 'laterBillCleared'
   | 'paymentsNotCleared'
+  | 'paymentsToClear'
 >;
 
 /** What every check but a bill check stores for the bill fields. */
@@ -157,6 +163,7 @@ const NO_BILL: BillFields = {
   laterBillReconciledIds: [],
   laterBillCleared: 0,
   paymentsNotCleared: 0,
+  paymentsToClear: [],
 };
 
 /**
@@ -200,6 +207,7 @@ function billFieldsOf(input: {
     laterBillReconciledIds: evaluation.laterBillReconciledIds,
     laterBillCleared: evaluation.laterBillCleared,
     paymentsNotCleared: evaluation.paymentsNotCleared,
+    paymentsToClear: evaluation.paymentsToClear,
   };
 }
 
@@ -383,7 +391,9 @@ function billState(
   if (check === null) return { state: 'notChecked', differenceMilli: null };
   if (!isCheckFresh(check.checkedAt, now)) return { state: 'stale', differenceMilli: null };
   if (check.bill === null) return { state: 'noBalance', differenceMilli: null };
-  const differenceMilli = check.bill.upToMilli + check.bill.amountMilli;
+  // The payments still to clear count: the bill matches once a person clears them.
+  const pendingMilli = check.paymentsToClear.reduce((sum, p) => sum + p.amountMilli, 0);
+  const differenceMilli = check.bill.upToMilli + pendingMilli + check.bill.amountMilli;
   return { state: differenceMilli === 0 ? 'matches' : 'mismatch', differenceMilli };
 }
 
@@ -477,7 +487,16 @@ function isBillCandidate(value: unknown): value is BillCandidate {
     isString(c['billingDate']) &&
     isNumber(c['amountMilli']) &&
     isNullable(c['upToMilli'], isNumber) &&
+    isNumber(c['pendingPaymentsMilli']) &&
     (c['skipped'] === undefined || c['skipped'] === 'foreignCurrency')
+  );
+}
+
+function isPaymentToClear(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const p = value as Record<string, unknown>;
+  return (
+    isString(p['id']) && isString(p['date']) && isNumber(p['amountMilli']) && isString(p['payee'])
   );
 }
 
@@ -513,6 +532,7 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     isStringList(c['laterBillReconciledIds']) &&
     isNumber(c['laterBillCleared']) &&
     isNumber(c['paymentsNotCleared']) &&
+    isList(c['paymentsToClear'], isPaymentToClear) &&
     isNumber(c['ynabClearedAtCheck']) &&
     isRowList(c['atSourceNotInYnab']) &&
     isRowList(c['clearedInYnabNotAtSource']) &&
@@ -549,10 +569,32 @@ const V1_UPGRADABLE_BASES: ReadonlySet<string> = new Set<BalanceBasis>([
  * wrote) compared something this version cannot judge, so it is no check, never upgraded.
  */
 export function upgradeReconcileCheck(value: unknown): ReconcileCheck | null {
-  if (isReconcileCheck(value)) return value;
   if (typeof value !== 'object' || value === null) return null;
   const v = value as Record<string, unknown>;
+  if (v['schemaVersion'] === RECONCILE_CHECK_SCHEMA_VERSION) {
+    const filled = withBillDefaults(v);
+    return isReconcileCheck(filled) ? filled : null;
+  }
   if (v['schemaVersion'] !== 1 || !V1_UPGRADABLE_BASES.has(String(v['basis']))) return null;
   const upgraded: unknown = { ...v, ...NO_BILL, schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION };
   return isReconcileCheck(upgraded) ? upgraded : null;
+}
+
+/**
+ * A version 2 file written before `paymentsToClear` and each candidate's `pendingPaymentsMilli`
+ * were kept: no payment to clear, and none pending. The version does not change.
+ */
+function withBillDefaults(v: Record<string, unknown>): Record<string, unknown> {
+  const candidates = v['billCandidates'];
+  return {
+    ...v,
+    paymentsToClear: v['paymentsToClear'] ?? [],
+    billCandidates: Array.isArray(candidates)
+      ? candidates.map((c: unknown) =>
+          typeof c === 'object' && c !== null && !('pendingPaymentsMilli' in c)
+            ? { ...c, pendingPaymentsMilli: 0 }
+            : c
+        )
+      : candidates,
+  };
 }

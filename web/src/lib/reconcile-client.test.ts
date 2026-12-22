@@ -47,6 +47,24 @@ describe('parseReconcileViews, reconciledAt is required', () => {
   });
 });
 
+describe('parseReconcileViews, the payments to clear', () => {
+  it('keeps a check that lists a payment to clear, with its fields', () => {
+    const pay = { id: 'p1', date: '2026-12-01', amountMilli: 5_000, payee: 'Transfer : Bank' };
+    const parsed = parseReconcileViews({
+      accounts: [
+        view({
+          check: reconcileCheck({
+            basis: 'bill',
+            providerBalanceMilli: null,
+            paymentsToClear: [pay],
+          }),
+        }),
+      ],
+    });
+    expect(parsed[0]?.check?.paymentsToClear).toEqual([pay]);
+  });
+});
+
 describe('parseReconcileViews, the bill fields (decision 0163)', () => {
   const BILL = { billingDate: '2026-12-12', amountMilli: 1_200_000, upToMilli: -1_200_000 };
   const billView = (over: Record<string, unknown> = {}) =>
@@ -55,8 +73,14 @@ describe('parseReconcileViews, the bill fields (decision 0163)', () => {
       billingDate: BILL.billingDate,
       bill: BILL,
       billCandidates: [
-        BILL,
-        { billingDate: '2026-11-12', amountMilli: 1, upToMilli: null, skipped: 'foreignCurrency' },
+        { ...BILL, pendingPaymentsMilli: 0 },
+        {
+          billingDate: '2026-11-12',
+          amountMilli: 1,
+          upToMilli: null,
+          pendingPaymentsMilli: 0,
+          skipped: 'foreignCurrency',
+        },
       ],
       laterBillCleared: 2,
       laterBillReconciled: 1,
@@ -76,9 +100,28 @@ describe('parseReconcileViews, the bill fields (decision 0163)', () => {
     ['bill', { billingDate: '2026-12-12', amountMilli: 1 }],
     ['bill', 'yes'],
     ['billCandidates', null],
-    ['billCandidates', [{ billingDate: '2026-12-12', amountMilli: 1, upToMilli: 'x' }]],
-    ['billCandidates', [{ billingDate: '2026-12-12', amountMilli: 1, upToMilli: 0, skipped: 'x' }]],
-    ['billCandidates', [{ amountMilli: 1, upToMilli: 0 }]],
+    [
+      'billCandidates',
+      [{ billingDate: '2026-12-12', amountMilli: 1, upToMilli: 'x', pendingPaymentsMilli: 0 }],
+    ],
+    [
+      'billCandidates',
+      [
+        {
+          billingDate: '2026-12-12',
+          amountMilli: 1,
+          upToMilli: 0,
+          pendingPaymentsMilli: 0,
+          skipped: 'x',
+        },
+      ],
+    ],
+    ['billCandidates', [{ amountMilli: 1, upToMilli: 0, pendingPaymentsMilli: 0 }]],
+    ['billCandidates', [{ billingDate: '2026-12-12', amountMilli: 1, upToMilli: 0 }]],
+    [
+      'billCandidates',
+      [{ billingDate: '2026-12-12', amountMilli: 1, upToMilli: 0, pendingPaymentsMilli: '0' }],
+    ],
     ['laterBillCleared', '2'],
     ['laterBillCleared', undefined],
     ['laterBillReconciled', null],
@@ -94,6 +137,10 @@ describe('parseReconcileViews, the bill fields (decision 0163)', () => {
     ['billCandidates', 'none'],
     ['laterBillCleared', '0'],
     ['paymentsNotCleared', null],
+    ['paymentsToClear', undefined],
+    ['paymentsToClear', 'pay'],
+    ['paymentsToClear', [{ id: 'p', date: '2026-12-01', amountMilli: '5', payee: 'x' }]],
+    ['paymentsToClear', [{ date: '2026-12-01', amountMilli: 5, payee: 'x' }]],
   ])("drops a view whose check's %s is %j", (key, value) => {
     const check = {
       ...reconcileCheck({ basis: 'bill', providerBalanceMilli: null }),

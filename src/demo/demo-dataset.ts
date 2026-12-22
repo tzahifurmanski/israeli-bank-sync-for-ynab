@@ -316,8 +316,9 @@ const history = (
  * `billingDay` is its charge date in days from today (negative: already charged), a row's
  * `billingDay` the bill it is on, and `daysAgo` its purchase date.
  *
- *   - 7106 (Visa Cal): its one upcoming bill, 10 days away, is the sum of its three rows. It
- *     matches.
+ *   - 7106 (Visa Cal): its upcoming bill, 10 days away, is the sum of its three rows. It
+ *     matches once the bank's payment of the earlier bill, uncleared on the card's side, is
+ *     cleared by hand.
  *   - 7107 (Amex): the bill charged 8 days ago is the sum of its two rows and matches; the
  *     upcoming one (22 days away) lists 95.00 where YNAB holds 100.00 on it, so it is off. The
  *     bank paid the charged bill the next day: a cleared transfer from checking sits between
@@ -331,10 +332,15 @@ export const DEMO_BILL_CARDS = {
   cal7106: {
     bills: [{ billingDay: 10, shekel: 255.25 }],
     rows: [
+      // On the bill charged 14 days ago, which the bank paid: the payment below is still
+      // uncleared on the card's side.
+      { id: 'bill-cal-0', daysAgo: 25, amount: -50, payee: 'Harbor Pizza', billingDay: -14 },
       { id: 'bill-cal-1', daysAgo: 12, amount: -150, payee: 'Harbor Pizza', billingDay: 10 },
       { id: 'bill-cal-2', daysAgo: 6, amount: -75.25, payee: 'סופר השכונה', billingDay: 10 },
       { id: 'bill-cal-3', daysAgo: 2, amount: -30, payee: 'תחנת דלק הצפון', billingDay: 10 },
     ],
+    /** Checking paid the earlier bill; the card's side is created `uncleared`, so it is cleared by hand. */
+    payment: { id: 'bill-cal-payment', daysAgo: 13, amount: 50 },
   },
   amex7107: {
     bills: [
@@ -366,6 +372,7 @@ function billCardTransactions(): DemoYnabTransaction[] {
     cleared: 'cleared',
   });
   const payment = DEMO_BILL_CARDS.amex7107.payment;
+  const calPayment = DEMO_BILL_CARDS.cal7106.payment;
   return [
     ...DEMO_BILL_CARDS.cal7106.rows.map((r) => cleared('cal7106', r)),
     ...DEMO_BILL_CARDS.amex7107.rows.map((r) => cleared('amex7107', r)),
@@ -376,6 +383,15 @@ function billCardTransactions(): DemoYnabTransaction[] {
       amount: payment.amount,
       payee: 'Transfer : Checking (OZ)',
       cleared: 'cleared',
+      transferTo: 'checking',
+    },
+    {
+      id: calPayment.id,
+      account: 'cal7106',
+      daysAgo: calPayment.daysAgo,
+      amount: calPayment.amount,
+      payee: 'Transfer : Checking (OZ)',
+      cleared: 'uncleared',
       transferTo: 'checking',
     },
   ];

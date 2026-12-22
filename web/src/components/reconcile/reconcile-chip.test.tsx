@@ -45,6 +45,37 @@ describe('the bill chip (decision 0163)', () => {
     });
   });
 
+  it('says the bill matches once its payment is cleared, only for a match', () => {
+    expect(reconcileChipFor('matches', 0, null, '2026-12-12', 1)).toEqual({
+      text: 'Matches the 12 Dec bill once its payment is cleared',
+      tone: 'pos',
+    });
+    expect(reconcileChipFor('matches', 0, null, '2026-12-12', 0).text).toBe(
+      'Matches the 12 Dec bill'
+    );
+    expect(reconcileChipFor('mismatch', -5_000, null, '2026-12-12', 1).text).toBe(
+      'Off by ₪5.00 from the 12 Dec bill'
+    );
+    expect(reconcileChipFor('reconciled', 0, null, '2026-12-12', 1).text).toBe(
+      'Reconciled to the 12 Dec bill'
+    );
+    expect(reconcileChipFor('matches', 0, null, null, 1).text).toBe('Matches');
+  });
+
+  it('shows that copy on the chip', () => {
+    render(
+      <ReconcileChip
+        state="matches"
+        differenceMilli={0}
+        billingDate="2026-12-12"
+        paymentsToClear={2}
+      />
+    );
+    expect(
+      screen.getByText('Matches the 12 Dec bill once its payment is cleared')
+    ).toBeInTheDocument();
+  });
+
   it('names the bill and the amount an account is off by, the amount in dir="ltr"', () => {
     expect(reconcileChipFor('mismatch', -412_360, null, '2026-12-12').text).toBe(
       'Off by ₪412.36 from the 12 Dec bill'

@@ -43,6 +43,14 @@ const isRows = (v: unknown): boolean =>
 const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
 const isNumberOrNull = (v: unknown): boolean => v === null || isCount(v);
 
+/** A card payment the bill waits for: its YNAB id, date, amount and payee. */
+const isPaymentToClear = (v: unknown): boolean =>
+  isRecord(v) &&
+  typeof v.id === 'string' &&
+  typeof v.date === 'string' &&
+  isCount(v.amountMilli) &&
+  typeof v.payee === 'string';
+
 /** A bill the check compared: its date, the bill and YNAB's rows up to it. */
 const isBill = (v: unknown): boolean =>
   isRecord(v) &&
@@ -56,6 +64,7 @@ const isBillCandidate = (v: unknown): boolean =>
   typeof v.billingDate === 'string' &&
   isCount(v.amountMilli) &&
   isNumberOrNull(v.upToMilli) &&
+  isCount(v.pendingPaymentsMilli) &&
   (v.skipped === undefined || v.skipped === 'foreignCurrency');
 
 const isBillCandidates = (v: unknown): boolean =>
@@ -75,6 +84,8 @@ function isCheck(v: unknown): boolean {
     isBillCandidates(v.billCandidates) &&
     isCount(v.laterBillCleared) &&
     isCount(v.paymentsNotCleared) &&
+    Array.isArray(v.paymentsToClear) &&
+    (v.paymentsToClear as unknown[]).every(isPaymentToClear) &&
     isCount(v.ynabClearedAtCheck) &&
     isRecord(window) &&
     typeof window.start === 'string' &&

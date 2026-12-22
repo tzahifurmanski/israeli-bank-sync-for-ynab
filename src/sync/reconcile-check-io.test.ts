@@ -113,7 +113,17 @@ describe('reconcile check files', () => {
       basis: 'bill',
       providerBalanceMilli: -100_000,
       bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 },
-      billCandidates: [{ billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 }],
+      billCandidates: [
+        {
+          billingDate: '2026-12-10',
+          amountMilli: 100_000,
+          upToMilli: -100_000,
+          pendingPaymentsMilli: 0,
+        },
+      ],
+      paymentsToClear: [
+        { id: 'y-pay', date: '2026-12-09', amountMilli: 5_000, payee: 'Transfer : Bank' },
+      ],
       reconcileIds: [{ id: 'y-a', amountMilli: -100_000 }],
       laterBillReconciledIds: ['y-r'],
       laterBillCleared: 2,
@@ -121,6 +131,35 @@ describe('reconcile check files', () => {
     });
     await writeReconcileCheck(billCheck, dir);
     expect(await readReconcileCheck(dir, 'acct-1')).toEqual(billCheck);
+  });
+
+  it('reads a version 2 file written before paymentsToClear as having none', async () => {
+    const {
+      paymentsToClear: _none,
+      billCandidates: _candidates,
+      ...rest
+    } = check({ basis: 'bill', providerBalanceMilli: -100_000 });
+    const old = {
+      ...rest,
+      billCandidates: [{ billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 }],
+    };
+    await fs.writeFile(path.join(dir, 'acct-1.json'), JSON.stringify(old));
+
+    expect(await readReconcileCheck(dir, 'acct-1')).toEqual(
+      check({
+        basis: 'bill',
+        providerBalanceMilli: -100_000,
+        billCandidates: [
+          {
+            billingDate: '2026-12-10',
+            amountMilli: 100_000,
+            upToMilli: -100_000,
+            pendingPaymentsMilli: 0,
+          },
+        ],
+        paymentsToClear: [],
+      })
+    );
   });
 
   describe('a version 1 file', () => {
@@ -132,6 +171,7 @@ describe('reconcile check files', () => {
         laterBillReconciledIds: _later,
         laterBillCleared: _cleared,
         paymentsNotCleared: _payments,
+        paymentsToClear: _toClear,
         ...rest
       } = check();
       return { ...rest, schemaVersion: 1, basis };

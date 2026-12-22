@@ -304,19 +304,35 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
       0
     );
 
-    // 7106: the upcoming bill matches, and the chip says so.
+    // 7106: the upcoming bill matches once the bank's payment of the earlier bill (uncleared on
+    // the card's side) is cleared, and the chip says so.
     expect(cal.state).toBe('matches');
     expect(cal.billingDate).toBe('2026-06-11');
-    expect(
-      reconcileChipFor(cal.state, cal.differenceMilli, cal.reconciledAt, cal.billingDate)
-    ).toEqual({ text: 'Matches the 11 Jun bill', tone: 'pos' });
     const calCheck = await storedCheck(CAL.id);
+    expect(calCheck?.paymentsToClear).toEqual([
+      {
+        id: 'bill-cal-payment',
+        date: '2026-05-19',
+        amountMilli: 50_000,
+        payee: 'Transfer : Checking (OZ)',
+      },
+    ]);
+    expect(
+      reconcileChipFor(
+        cal.state,
+        cal.differenceMilli,
+        cal.reconciledAt,
+        cal.billingDate,
+        calCheck?.paymentsToClear.length
+      )
+    ).toEqual({ text: 'Matches the 11 Jun bill once its payment is cleared', tone: 'pos' });
     expect(calCheck?.bill).toEqual({
       billingDate: '2026-06-11',
       amountMilli: 255_250,
-      upToMilli: -255_250,
+      upToMilli: -305_250,
     });
     expect(calCheck?.reconcileIds.map((r) => r.id).sort()).toEqual([
+      'bill-cal-0',
       'bill-cal-1',
       'bill-cal-2',
       'bill-cal-3',

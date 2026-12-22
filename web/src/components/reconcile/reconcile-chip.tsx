@@ -11,6 +11,8 @@ export interface ReconcileChipData {
   reconciledAt?: string | null;
   /** A bill account: the Israel date (YYYY-MM-DD) of the bill the state is about; else null. */
   billingDate?: string | null;
+  /** How many card payments the bill waits for to be cleared (decision 0163). */
+  paymentsToClear?: number;
 }
 
 type Tone = 'pos' | 'warn' | 'neutral';
@@ -38,7 +40,8 @@ export function reconcileChipFor(
   state: ReconcileState,
   differenceMilli: number | null,
   reconciledAt?: string | null,
-  billingDate?: string | null
+  billingDate?: string | null,
+  paymentsToClear = 0
 ): { text: string; tone: Tone } {
   const bill = billingDate ? billDayLabel(billingDate) : null;
   if (bill !== null) {
@@ -46,7 +49,13 @@ export function reconcileChipFor(
       case 'reconciled':
         return { text: `Reconciled to the ${bill} bill`, tone: 'pos' };
       case 'matches':
-        return { text: `Matches the ${bill} bill`, tone: 'pos' };
+        return {
+          text:
+            paymentsToClear > 0
+              ? `Matches the ${bill} bill once its payment is cleared`
+              : `Matches the ${bill} bill`,
+          tone: 'pos',
+        };
       case 'mismatch':
         return {
           text: `Off by ${formatShekels(Math.abs(differenceMilli ?? 0))} from the ${bill} bill`,
@@ -86,6 +95,7 @@ export function ReconcileChip({
   differenceMilli,
   reconciledAt,
   billingDate,
+  paymentsToClear = 0,
   href,
   accountName,
 }: {
@@ -93,11 +103,19 @@ export function ReconcileChip({
   differenceMilli: number | null;
   reconciledAt?: string | null;
   billingDate?: string | null;
+  /** How many card payments the bill waits for to be cleared. */
+  paymentsToClear?: number;
   href?: string;
   /** Names the account in a link's accessible name, so a screen reader can tell the chips apart. */
   accountName?: string;
 }) {
-  const { text, tone } = reconcileChipFor(state, differenceMilli, reconciledAt, billingDate);
+  const { text, tone } = reconcileChipFor(
+    state,
+    differenceMilli,
+    reconciledAt,
+    billingDate,
+    paymentsToClear
+  );
   const className = cn(
     'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold',
     TONE[tone],

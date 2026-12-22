@@ -17,6 +17,7 @@ export function reconcileCheck(overrides: Partial<ReconcileCheck> = {}): Reconci
     laterBillReconciledIds: [],
     laterBillCleared: 0,
     paymentsNotCleared: 0,
+    paymentsToClear: [],
     ynabClearedAtCheck: -5_000,
     atSourceNotInYnab: [],
     clearedInYnabNotAtSource: [],

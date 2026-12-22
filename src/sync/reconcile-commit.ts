@@ -73,7 +73,8 @@ export function clearedIdsRefusal(ids: readonly string[]): 'empty' | 'tooMany' |
 /**
  * Which ids may change `cleared`: to `uncleared` only a row the check listed as cleared in YNAB
  * but not at the source, or pending at the source, and still `cleared` now; to `cleared` only a
- * row listed as completed at the source but uncleared in YNAB, and still `uncleared` now. A
+ * row listed as completed at the source but uncleared in YNAB, or a card payment its bill waits
+ * for (`paymentsToClear`), and still `uncleared` now. A
  * `reconciled`, deleted or missing row is never accepted. Repeated ids count once.
  */
 export function planClearedChange(input: {
@@ -94,6 +95,7 @@ export function planClearedChange(input: {
   for (const list of lists) {
     for (const row of list) if (row.ynabId !== undefined) allowed.add(row.ynabId);
   }
+  if (input.target === 'cleared') for (const p of input.check.paymentsToClear) allowed.add(p.id);
   if (!ids.every((id) => allowed.has(id))) return { kind: 'refused', reason: 'notInCheck' };
 
   const from: ReconcileCleared = input.target === 'uncleared' ? 'cleared' : 'uncleared';

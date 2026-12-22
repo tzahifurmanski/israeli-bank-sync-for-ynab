@@ -46,6 +46,8 @@ export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
     const check = v.check ?? null;
     const balance = check?.providerBalanceMilli ?? null;
     if (v.state !== 'matches' || check === null || balance === null) continue;
+    // A bill that waits for a payment to be cleared is never reconciled by this button.
+    if (check.paymentsToClear.length > 0) continue;
     // A bill check is never reconciled through the balance gate (decision 0163).
     if (check.basis === 'bill') continue;
     if (differingRows(check, new Set()) > 0) {

@@ -255,12 +255,23 @@ describe('a bill account (decision 0163)', () => {
       billingDate: BILL.billingDate,
       bill: BILL,
       billCandidates: [
-        { billingDate: '2026-12-12', amountMilli: 1_200_000, upToMilli: -1_200_000 },
-        { billingDate: '2026-11-12', amountMilli: 900_000, upToMilli: -862_500 },
+        {
+          billingDate: '2026-12-12',
+          amountMilli: 1_200_000,
+          upToMilli: -1_200_000,
+          pendingPaymentsMilli: 0,
+        },
+        {
+          billingDate: '2026-11-12',
+          amountMilli: 900_000,
+          upToMilli: -862_500,
+          pendingPaymentsMilli: 0,
+        },
         {
           billingDate: '2026-10-12',
           amountMilli: 700_000,
           upToMilli: null,
+          pendingPaymentsMilli: 0,
           skipped: 'foreignCurrency',
         },
       ],
@@ -298,6 +309,58 @@ describe('a bill account (decision 0163)', () => {
     expect(items[1]).toHaveTextContent('Off by ₪37.50');
     expect(items[2]).toHaveTextContent('12 Oct');
     expect(items[2]).toHaveTextContent('skipped: foreign currency');
+  });
+
+  const PAYMENT = { id: 'pay1', date: '2026-12-01', amountMilli: 50_000, payee: 'Transfer : Bank' };
+  const withPayment = (over: Partial<ReconcileAccountView> = {}) =>
+    billView({
+      state: 'matches',
+      differenceMilli: 0,
+      bill: { ...BILL, upToMilli: -1_250_000 },
+      billCandidates: [
+        {
+          billingDate: '2026-12-12',
+          amountMilli: 1_200_000,
+          upToMilli: -1_250_000,
+          pendingPaymentsMilli: 50_000,
+        },
+      ],
+      check: reconcileCheck({
+        basis: 'bill',
+        providerBalanceMilli: null,
+        bill: { ...BILL, upToMilli: -1_250_000 },
+        paymentsToClear: [PAYMENT],
+        ynabClearedAtCheck: -9_000_000,
+      }),
+      ...over,
+    });
+
+  it('lists the card payments to clear, and counts them in the candidate bill', () => {
+    render(<ReconcileAccount account={withPayment()} />);
+    const section = within(
+      screen
+        .getByRole('heading', { name: 'Card payments to clear' })
+        .closest('section') as HTMLElement
+    );
+    expect(section.getByText('Transfer : Bank')).toBeInTheDocument();
+    expect(section.getByText('+₪50.00').closest('[dir="ltr"]')).not.toBeNull();
+    expect(section.getByRole('button', { name: 'Mark cleared' })).toBeInTheDocument();
+    // The bill matches once the payment clears: the candidate list agrees with the chip.
+    const compared = within(
+      screen.getByRole('heading', { name: 'Bills compared' }).closest('section') as HTMLElement
+    );
+    expect(compared.getByRole('listitem')).toHaveTextContent('Matches');
+    expect(
+      screen.getByText('Matches the 12 Dec bill once its payment is cleared')
+    ).toBeInTheDocument();
+  });
+
+  it('shows no payments section when none waits, or on a reconciled account', () => {
+    render(<ReconcileAccount account={billView()} />);
+    expect(screen.queryByRole('heading', { name: 'Card payments to clear' })).toBeNull();
+    cleanup();
+    render(<ReconcileAccount account={withPayment({ state: 'reconciled' })} />);
+    expect(screen.queryByRole('heading', { name: 'Card payments to clear' })).toBeNull();
   });
 
   it('says how many rows on later bills stay cleared and how many card payments are not cleared', () => {
@@ -577,7 +640,7 @@ describe('Reconcile actions', () => {
         differenceMilli: 0,
         billingDate: BILL.billingDate,
         bill: BILL,
-        billCandidates: [BILL],
+        billCandidates: [{ ...BILL, pendingPaymentsMilli: 0 }],
         check: reconcileCheck({
           basis: 'bill',
           providerBalanceMilli: null,
@@ -629,6 +692,36 @@ describe('Reconcile actions', () => {
       transactionIds: ['t3'],
       cleared: 'cleared',
     });
+  });
+
+  it('Mark cleared on a card payment POSTs its id and it reads Marked cleared', async () => {
+    const pay = { id: 'pay1', date: '2026-12-01', amountMilli: 50_000, payee: 'Transfer : Bank' };
+    const BILL = { billingDate: '2026-12-12', amountMilli: 1_200_000, upToMilli: -1_250_000 };
+    const fn = stubRoutes(() => [
+      view({
+        provider: 'isracard',
+        state: 'matches',
+        differenceMilli: 0,
+        billingDate: BILL.billingDate,
+        bill: BILL,
+        billCandidates: [{ ...BILL, pendingPaymentsMilli: 50_000 }],
+        check: reconcileCheck({
+          basis: 'bill',
+          providerBalanceMilli: null,
+          bill: BILL,
+          paymentsToClear: [pay],
+        }),
+      }),
+    ]);
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark cleared' }));
+    expect(await screen.findByText('Marked cleared')).toBeInTheDocument();
+    expect(JSON.parse(itemAt(posts(fn), 0)[1].body as string)).toMatchObject({
+      transactionIds: ['pay1'],
+      cleared: 'cleared',
+    });
+    // A bill check is never matched again, so the payment stays listed and says why.
+    expect(screen.getByText(/keeps the lists as of the check/)).toBeInTheDocument();
   });
 
   it('shows a 409 from a row action as it is and keeps the button', async () => {

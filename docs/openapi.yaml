@@ -2413,6 +2413,7 @@ components:
         - billCandidates
         - laterBillCleared
         - paymentsNotCleared
+        - paymentsToClear
         - ynabClearedAtCheck
         - atSourceNotInYnab
         - clearedInYnabNotAtSource
@@ -2468,6 +2469,13 @@ components:
         paymentsNotCleared:
           type: integer
           description: Uncleared transfers that would be a payment of a bill.
+        paymentsToClear:
+          type: array
+          description: >-
+            The uncleared card payments `bill` waits for: it matches once they are cleared. The
+            cleared route accepts their ids for `cleared`.
+          items:
+            $ref: '#/components/schemas/ReconcilePaymentToClear'
         ynabClearedAtCheck:
           type: integer
           description: YNAB's cleared balance when the check ran, in milliunits.
@@ -2506,9 +2514,24 @@ components:
           type: integer
           description: YNAB's cleared rows up to the bill (an outflow is negative).
 
+    ReconcilePaymentToClear:
+      type: object
+      required: [id, date, amountMilli, payee]
+      properties:
+        id:
+          type: string
+          description: The YNAB transaction id.
+        date:
+          type: string
+          format: date
+        amountMilli:
+          type: integer
+        payee:
+          type: string
+
     ReconcileBillCandidate:
       type: object
-      required: [billingDate, amountMilli, upToMilli]
+      required: [billingDate, amountMilli, upToMilli, pendingPaymentsMilli]
       properties:
         billingDate:
           type: string
@@ -2518,6 +2541,11 @@ components:
         upToMilli:
           type: [integer, 'null']
           description: YNAB's rows up to this bill; null when it was skipped.
+        pendingPaymentsMilli:
+          type: integer
+          description: >-
+            The uncleared payments that would count for this bill if they were cleared; the bill
+            matches when `upToMilli + pendingPaymentsMilli` equals its negation.
         skipped:
           type: string
           enum: [foreignCurrency]

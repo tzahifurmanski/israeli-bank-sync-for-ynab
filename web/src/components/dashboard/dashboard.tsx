@@ -206,6 +206,7 @@ function AcctRow({
             differenceMilli={reconcile.differenceMilli}
             reconciledAt={reconcile.reconciledAt ?? null}
             billingDate={reconcile.billingDate ?? null}
+            paymentsToClear={reconcile.paymentsToClear ?? 0}
             accountName={a.name}
             href={`/reconcile/${encodeURIComponent(a.id)}`}
           />

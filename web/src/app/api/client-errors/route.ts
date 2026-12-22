@@ -21,11 +21,13 @@ export async function POST(request: Request) {
 
   return observeRoute(request, 'POST /api/client-errors', async () => {
     try {
-      if (!takeReportSlot()) return refusal(429, 'Too many error reports');
       const size = Number(request.headers.get('content-length') ?? NaN);
-      if (!(size <= MAX_REPORT_BYTES)) return refusal(413, 'The report is too large');
+      if (!(size <= MAX_REPORT_BYTES))
+        return refusal(413, 'The report is too large, or does not say its size');
       const report = parseClientErrorReport(await parseJsonObjectBody(request));
       if (!report) return refusal(400, 'Not an error report');
+      // Last: only a real report uses up the minute's number.
+      if (!takeReportSlot()) return refusal(429, 'Too many error reports');
       const { kind, name, page, frames } = report;
       logEvent('browser.error', {
         msg: `[browser] ${name} on ${page} (${kind})`,

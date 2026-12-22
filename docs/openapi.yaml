@@ -1144,13 +1144,13 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '413':
-          description: '`The report is too large`, or it has no `Content-Length`.'
+          description: '`The report is too large, or does not say its size` (no `Content-Length`).'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
         '429':
-          description: '`Too many error reports`: the server takes 30 a minute.'
+          description: '`Too many error reports`: the server takes 30 valid ones a minute.'
           content:
             application/json:
               schema:

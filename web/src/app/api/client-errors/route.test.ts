@@ -62,6 +62,14 @@ it.each([
   expect((await log.records()).map((r) => r.event)).toEqual(['route.refused']);
 });
 
+it('a body that is no report takes none of the minute', async () => {
+  for (let i = 0; i < MAX_REPORTS_PER_MINUTE; i++) {
+    expect((await send({ ...REPORT, kind: 'x' })).status).toBe(400);
+    expect((await send(REPORT, { 'content-length': '999999' })).status).toBe(413);
+  }
+  expect((await send(REPORT)).status).toBe(204);
+});
+
 it('takes a limited number a minute, then again', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   for (let i = 0; i < MAX_REPORTS_PER_MINUTE; i++) expect((await send(REPORT)).status).toBe(204);

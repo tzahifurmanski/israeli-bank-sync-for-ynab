@@ -357,9 +357,12 @@ cleared on a later bill, are reconciled on a later bill (`laterBillReconciled`; 
 counts, never the row ids a reconcile would lock) and are card payments not cleared in YNAB
 (decision 0163). A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
-the {d MMM} bill?", n counting `reconcileCount` and the payments to clear, and shows the server's
-`paymentNotCleared` refusal when a payment is not cleared yet), and a listed row with a YNAB id has Mark uncleared or Mark cleared
-(`…/cleared`). The view matches a fresh check's lists again against YNAB now when they name rows
+the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear, and
+the server's `paymentNotCleared` or `billRowsChanged` refusal shown as it comes), and a listed row
+with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
+payments to clear", its payments still `uncleared` in YNAB, each with Mark cleared; they are
+listed when the chosen bill does not match too, and the bill matches once they count (decision
+0164). The view matches a fresh check's lists again against YNAB now when they name rows
 or the cleared balance moved (DECISIONS #161), never a bill check's (decision 0163), so an imported or changed row drops off after the
 refetch; the rows changed during a visit are also kept in component state, and a note shows only
 while a changed row is still listed (the lists could not be matched again; for a bill check, the

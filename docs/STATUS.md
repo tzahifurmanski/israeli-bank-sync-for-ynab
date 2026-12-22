@@ -54,15 +54,18 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   compared by its whole cleared balance. An Isracard, Amex or Visa Cal card is compared by its
   bill: the check takes the newest bill (the upcoming one, else the last charged) that equals
   YNAB's rows up to it, and the chip says which ("Matches the 10 Jan bill"). A bill with a
-  foreign-currency part is skipped.
+  foreign-currency part is skipped. A card payment made from the bank stays uncleared on the
+  card's side, so it counts toward the bill and is listed under "Card payments to clear", where a
+  person marks it cleared.
 - **Known limits.** Max gives only credit used, so it keeps that basis and usually shows "Off by".
-  A rare
-  case of equal sums (an off-cycle debit and another transfer) can show a false "Off by", never a
-  locked row.
-- On a matching, fresh check of a bank account a person clicks Reconcile (or "Reconcile all matching" on the
-  dashboard) and the app marks the account's `cleared` YNAB rows `reconciled`, with no adjustment
-  row. On a mismatch a listed row can be marked uncleared, or a done row cleared. The app never
-  changes a `reconciled` row and has no un-reconcile; that is done in YNAB.
+  A rare case of equal sums (an off-cycle debit and another transfer) can show a false "Off by",
+  never a locked row.
+- On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
+  dashboard). For a bank account the app marks the account's `cleared` YNAB rows `reconciled`; for
+  a card checked by its bill it marks the rows up to that bill and the bill's payments, once those
+  payments are cleared and no row the bill covers has changed. Neither adds an adjustment row. On
+  a mismatch a listed row can be marked uncleared, or a done row cleared. The app never changes a
+  `reconciled` row and has no un-reconcile; that is done in YNAB.
 
 ### Review and import
 

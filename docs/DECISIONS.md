@@ -188,9 +188,10 @@ describes.
 | [124](decisions/0124-read-israel-s-today-for-both-the-fetch-end-and-the-lookback-start.md) | Read Israel's today for both the fetch end and the lookback start | 2026-11-27 | Active |
 | [132](decisions/0132-the-sync-worker-ends-itself-once-its-output-has-flushed.md) | The sync worker ends itself once its output has flushed | 2026-11-28 | Active |
 | [155](decisions/0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md) | An account is reconciled when the provider's fresh balance equals YNAB's cleared balance | 2026-12-19 | Amended by [#157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md), [#161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md), [#163](decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md) |
-| [157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) | A person reconciles a matching account, and the app never un-reconciles | 2026-12-19 | Amended by [#161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md), [#163](decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md) |
+| [157](decisions/0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md) | A person reconciles a matching account, and the app never un-reconciles | 2026-12-19 | Amended by [#161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md), [#163](decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md), [#164](decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md) |
 | [161](decisions/0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md) | A check's row lists are matched again against YNAB when read | 2026-12-21 | Active |
-| [163](decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md) | A card is reconciled against its bill, not its cleared balance | 2026-12-21 | Active |
+| [163](decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md) | A card is reconciled against its bill, not its cleared balance | 2026-12-21 | Amended by [#164](decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md) |
+| [164](decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md) | A card is reconciled up to its bill, after its payment is cleared | 2026-12-22 | Active |
 
 ### Providers and patches
 

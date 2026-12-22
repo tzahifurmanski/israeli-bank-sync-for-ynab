@@ -354,8 +354,8 @@ at the source, pending at the source, completed at the source and uncleared in Y
 of transfers not checked, which a card checked by its bill leaves out: its bill rules count the
 card's payments). A card checked by its bill also shows the bills compared and how many rows stay
 cleared on a later bill, are reconciled on a later bill (`laterBillReconciled`; the view sends
-counts, never the row ids a reconcile would lock) and are card payments not cleared in YNAB
-(decision 0163). A matching account has Reconcile (a confirm dialog, then
+counts, never the row ids a reconcile would lock) and are card payments toward a later bill not
+cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
 the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear, and
 the server's `paymentNotCleared` or `billRowsChanged` refusal shown as it comes), and a listed row

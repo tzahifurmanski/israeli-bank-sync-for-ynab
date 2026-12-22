@@ -264,6 +264,12 @@ export function ReconcileAccount({
   // click made before the payments are cleared (`paymentNotCleared`) and the page shows why.
   const billDate = bill ? (check?.bill?.billingDate ?? account.billingDate) : null;
   const billRows = account.reconcileCount + (check?.paymentsToClear.length ?? 0);
+  // The payments listed to clear are among those counted as not cleared (one rule, stopped at
+  // this bill); the rest pay a later bill, and the page has nothing to do about them yet.
+  const laterBillPayments = Math.max(
+    0,
+    account.paymentsNotCleared - (check?.paymentsToClear.length ?? 0)
+  );
   const differ = check ? differingRows(check, new Set(changed.keys())) : 0;
   // The server matches the lists again after a change, so a changed row normally drops off; one
   // still listed means that could not be done (YNAB unreadable, or a check kept without its rows).
@@ -477,11 +483,11 @@ export function ReconcileAccount({
                 : `${account.laterBillReconciled} rows reconciled on a later bill`}
             </p>
           )}
-          {bill && account.paymentsNotCleared > 0 && (
+          {bill && laterBillPayments > 0 && (
             <p className="text-sm text-text-secondary">
-              {account.paymentsNotCleared === 1
-                ? '1 card payment is not cleared in YNAB'
-                : `${account.paymentsNotCleared} card payments are not cleared in YNAB`}
+              {laterBillPayments === 1
+                ? '1 card payment toward a later bill is not cleared in YNAB'
+                : `${laterBillPayments} card payments toward later bills are not cleared in YNAB`}
             </p>
           )}
           {changedStillListed && (

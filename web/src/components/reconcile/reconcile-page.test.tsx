@@ -380,10 +380,32 @@ describe('a bill account (decision 0163)', () => {
     expect(screen.queryByText('Payments to clear')).toBeNull();
   });
 
-  it('says how many rows on later bills stay cleared and how many card payments are not cleared', () => {
-    render(<ReconcileAccount account={billView({ laterBillCleared: 4, paymentsNotCleared: 2 })} />);
+  it('says how many rows on later bills stay cleared and how many card payments toward later bills are not cleared', () => {
+    const { unmount } = render(
+      <ReconcileAccount account={billView({ laterBillCleared: 4, paymentsNotCleared: 2 })} />
+    );
     expect(screen.getByText('4 rows on later bills stay cleared')).toBeInTheDocument();
-    expect(screen.getByText('2 card payments are not cleared in YNAB')).toBeInTheDocument();
+    expect(
+      screen.getByText('2 card payments toward later bills are not cleared in YNAB')
+    ).toBeInTheDocument();
+    unmount();
+    render(<ReconcileAccount account={billView({ paymentsNotCleared: 1 })} />);
+    expect(
+      screen.getByText('1 card payment toward a later bill is not cleared in YNAB')
+    ).toBeInTheDocument();
+  });
+
+  it('leaves the payments it lists to clear out of the later-bill payment note', () => {
+    // Every listed payment is among those counted: only the rest count toward a later bill.
+    const { unmount } = render(
+      <ReconcileAccount account={withPayment({ paymentsNotCleared: 1 })} />
+    );
+    expect(screen.queryByText(/not cleared in YNAB/)).toBeNull();
+    unmount();
+    render(<ReconcileAccount account={withPayment({ paymentsNotCleared: 2 })} />);
+    expect(
+      screen.getByText('1 card payment toward a later bill is not cleared in YNAB')
+    ).toBeInTheDocument();
   });
 
   it('says how many rows are reconciled on a later bill', () => {

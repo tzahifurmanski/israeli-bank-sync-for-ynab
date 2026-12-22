@@ -214,7 +214,7 @@ describes.
 | [119](decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md) | Load OneZero's client certificate from a local file, not the patch | 2026-11-27 | Amended by [#122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md), [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) | The app syncs six providers, Amex first-class; any other is a config error | 2026-11-29 | Active |
 | [159](decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md) | Move the scraper to 6.13.3 with the patch unchanged | 2026-12-21 | Active |
-| [166](decisions/0166-say-what-isracard-answered-when-its-first-sign-in-step-fails.md) | Say what Isracard answered when its first sign-in step fails | 2026-12-22 | Active |
+| [167](decisions/0167-say-what-isracard-answered-when-its-first-sign-in-step-fails.md) | Say what Isracard answered when its first sign-in step fails | 2026-12-22 | Active |
 
 ### CI and process
 

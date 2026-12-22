@@ -503,7 +503,7 @@ The patch file (`patches/israeli-bank-scrapers+6.13.3.patch`) has ten hunks:
 7. `lib/scrapers/base-isracard-amex.js`: never call `fetchCardBalances` (DECISIONS #97).
 8. `lib/scrapers/base-isracard-amex.js`: keep each card's `billingSum*` figures and put every bill seen on the account as `bills` (decision 0163).
 9. `lib/scrapers/visa-cal.js`: put the card-level frame's upcoming bill on the account as `bills`, never the shared account total (decision 0163).
-10. `lib/scrapers/base-isracard-amex.js`: add the shape of a refused `ValidateIdData` answer to the login error (decision 0166).
+10. `lib/scrapers/base-isracard-amex.js`: add the shape of a refused `ValidateIdData` answer to the login error (decision 0167).
 
 The regenerated 6.13.3 patch has no file-mode changes; its diff body, apart from hunks 8 to 10, is the 6.13.0 patch's, line for line.
 

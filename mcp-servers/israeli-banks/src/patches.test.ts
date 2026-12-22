@@ -527,7 +527,7 @@ function runIsracardLogin(body: unknown): { error?: string; result?: unknown; se
   ) as { error?: string; result?: unknown; sent: string[] };
 }
 
-// patches/israeli-bank-scrapers+6.13.3.patch, hunk 10 (base-isracard-amex.js, decision 0166): the
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 10 (base-isracard-amex.js, decision 0167): the
 // refused first step of the sign-in says what the answer looked like, and never quotes it.
 describe('israeli-bank-scrapers Isracard/Amex first sign-in step — base-isracard-amex.js (behavioral, hunk 10)', () => {
   const failure = (answer: string): string =>

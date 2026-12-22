@@ -1,10 +1,24 @@
 import path from 'path';
-import { configureLogFile, logServer } from '@sync/log-file';
-import { LOG_DIR_RELATIVE, LOG_FILE_RELATIVE_PATH } from '@sync/log-path';
+import { configureLogFile, logEvent, logServer } from '@sync/log-file';
+import { LOG_DIR_RELATIVE } from '@sync/log-path';
+import { newTrace, runWithTrace } from '@sync/trace-context';
 import { getProjectRoot } from './project-root';
 import { getCredentialStatus, loadCredentials } from './credentials';
 import { scheduleSessionPrune } from './session-store';
 import { bootDemoMode } from './demo-boot';
+import {
+  previousServerRun,
+  reportPreviousRun,
+  reportServerStart,
+  watchServerProcess,
+  type ProcessEvents,
+} from './server-run';
+
+/** Tests only: stand-ins for ending the process and for its events. */
+export interface BootDeps {
+  exit?: (code: number) => void;
+  events?: ProcessEvents;
+}
 
 /**
  * What the server does once at boot, called by `src/instrumentation.ts` in the Node runtime only
@@ -18,39 +32,55 @@ import { bootDemoMode } from './demo-boot';
  *      with the root. Off, this step does nothing.
  *   1. Point the log file at `<project root>/data/logs` (DECISIONS #125), first, so every later
  *      line of the boot is in it. A project root that cannot be found leaves the server logging
- *      to its terminal only; it never stops the boot.
+ *      to its terminal only; it never stops the boot. Then the run's own records
+ *      (`./server-run.ts`, DECISIONS #170): what started and with which configuration, whether
+ *      the run before it ended cleanly, and listeners for how this one ends.
  *   2. The ONE `op read` of the credentials note (`loadCredentials`, which never throws).
  *   3. Start the session retention prune in the background: the boot does not wait for it and
  *      a failure is only logged.
+ *
+ * The whole boot is one trace, so `npm run logs -- trace <id>` shows it together.
  */
-export async function bootServer(
-  deps: { exit: (code: number) => void } = { exit: (code) => process.exit(code) }
-): Promise<void> {
-  let demoLine: string | false;
-  try {
-    demoLine = await bootDemoMode();
-  } catch (error) {
-    logServer(
-      'error',
-      `[demo] refusing to start: ${error instanceof Error ? error.message : String(error)}`
-    );
-    deps.exit(1);
-    return;
-  }
+export async function bootServer({
+  exit = (code) => process.exit(code),
+  events = process,
+}: BootDeps = {}): Promise<void> {
+  await runWithTrace(newTrace(), async () => {
+    let demoLine: string | false;
+    try {
+      demoLine = await bootDemoMode();
+    } catch (error) {
+      logServer(
+        'error',
+        `[demo] refusing to start: ${error instanceof Error ? error.message : String(error)}`
+      );
+      exit(1);
+      return;
+    }
 
-  configureServerLogFile();
-  logServer('info', `[server] starting; diagnostics are also written to ${LOG_FILE_RELATIVE_PATH}`);
-  if (demoLine) logServer('info', demoLine);
+    const logDir = configureServerLogFile();
+    const previous = logDir === null ? null : await previousServerRun(logDir);
+    watchServerProcess(events);
+    await reportServerStart();
+    reportPreviousRun(previous);
+    if (demoLine) logServer('info', demoLine);
 
-  const result = await loadCredentials(); // never throws; failure leaves status 'error' and the server boots
-  if (result.status === 'ready') {
-    const count = getCredentialStatus().bankItemNames?.length ?? 0;
-    logServer('info', `[credentials] loaded OK (${count} bank item(s))`);
-  } else {
-    logServer('error', `[credentials] failed to load: ${result.errorMessage ?? 'unknown error'}`);
-  }
+    const result = await loadCredentials(); // never throws; failure leaves status 'error' and the server boots
+    if (result.status === 'ready') {
+      const count = getCredentialStatus().bankItemNames?.length ?? 0;
+      logEvent('credentials.loaded', {
+        msg: `[credentials] loaded OK (${count} bank item(s))`,
+        attrs: { bankItems: count },
+      });
+    } else {
+      logEvent('credentials.load_failed', {
+        msg: `[credentials] failed to load: ${result.errorMessage ?? 'unknown error'}`,
+        code: 'CREDENTIALS_LOAD_FAILED',
+      });
+    }
 
-  scheduleSessionPrune('boot');
+    scheduleSessionPrune('boot');
+  });
 }
 
 /** What `logRequestError` reads of Next's request and context (`Instrumentation.onRequestError`). */
@@ -65,11 +95,11 @@ export interface FailedRequestContext {
 }
 
 /**
- * One log line for a request that failed on the server, called by Next through
+ * One `request.failed` record for a request that failed on the server, called by Next through
  * `instrumentation.ts`'s `onRequestError`: a page that failed to render, a route handler that
  * threw past its own catch, the proxy. It carries the route's pattern, where it failed, Next's
  * `digest` (the reference the error screen shows, so the two can be matched) and the error, which
- * `logServer` redacts. Never the request's path, query or headers. Next prints its own copy of
+ * the log redacts. Never the request's path, query or headers. Next prints its own copy of
  * the error to the terminal as well; this is the one that reaches the log file.
  */
 export function logRequestError(
@@ -79,23 +109,29 @@ export function logRequestError(
 ): void {
   const digest =
     typeof error === 'object' && error !== null && 'digest' in error ? error.digest : undefined;
-  const where = context.renderSource
-    ? `${context.routeType}, ${context.renderSource}`
-    : context.routeType;
+  const { routePath, routeType, renderSource } = context;
+  const where = renderSource ? `${routeType}, ${renderSource}` : routeType;
   const reference = typeof digest === 'string' ? `; reference ${digest}` : '';
-  logServer(
-    'error',
-    `[request] ${request.method} ${context.routePath} failed (${where})${reference}`,
-    {
-      error,
-    }
-  );
+  logEvent('request.failed', {
+    msg: `[request] ${request.method} ${routePath} failed (${where})${reference}`,
+    code: 'REQUEST_UNHANDLED',
+    error,
+    attrs: {
+      method: request.method,
+      route: routePath,
+      routeType,
+      renderSource,
+      digest: typeof digest === 'string' ? digest : undefined,
+    },
+  });
 }
 
-/** Configure this process's log file under the project root. Never throws. */
-export function configureServerLogFile(): void {
+/** Configure this process's log file under the project root: its directory, or null. Never throws. */
+export function configureServerLogFile(): string | null {
   try {
-    configureLogFile({ dir: path.join(getProjectRoot(), ...LOG_DIR_RELATIVE.split('/')) });
+    const dir = path.join(getProjectRoot(), ...LOG_DIR_RELATIVE.split('/'));
+    configureLogFile({ dir });
+    return dir;
   } catch (error) {
     logServer(
       'error',
@@ -104,5 +140,6 @@ export function configureServerLogFile(): void {
         error,
       }
     );
+    return null;
   }
 }

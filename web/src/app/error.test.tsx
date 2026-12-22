@@ -83,7 +83,7 @@ describe('app/error.tsx — a render error inside a page', () => {
     renderPage(<ThrowValue value={serverError('2786353142')} />);
 
     expect(screen.getByText('2786353142')).toBeVisible();
-    expect(screen.getByText(/data\/logs\/ynab-sync\.log/)).toBeVisible();
+    expect(screen.getByText(/data\/logs\/events\.jsonl/)).toBeVisible();
     expect(document.body.innerHTML).not.toContain('sentinel-3f9a');
   });
 

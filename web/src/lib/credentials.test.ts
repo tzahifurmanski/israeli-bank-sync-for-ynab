@@ -103,7 +103,7 @@ describe('getCredentialStatus — the log file (DECISIONS #125)', () => {
     await loadCredentials();
     configureLogFile({ dir: '/nonexistent-dir-for-this-test' }); // nothing is written here
     try {
-      expect(getCredentialStatus().logFile).toBe('data/logs/ynab-sync.log');
+      expect(getCredentialStatus().logFile).toBe('data/logs/events.jsonl');
     } finally {
       configureLogFile(null);
     }

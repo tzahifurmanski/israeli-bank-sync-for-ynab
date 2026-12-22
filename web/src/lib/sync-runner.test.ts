@@ -402,8 +402,8 @@ describe('mapJobStateToSnapshot — durations', () => {
 
   it("carries the server's log file, and nothing when the server named none (DECISIONS #125)", () => {
     const plan = [item({ acct: 'a' })];
-    expect(mapJobStateToSnapshot(plan, job({ logFile: 'data/logs/ynab-sync.log' })).logFile).toBe(
-      'data/logs/ynab-sync.log'
+    expect(mapJobStateToSnapshot(plan, job({ logFile: 'data/logs/events.jsonl' })).logFile).toBe(
+      'data/logs/events.jsonl'
     );
     expect(mapJobStateToSnapshot(plan, job({}))).not.toHaveProperty('logFile');
   });

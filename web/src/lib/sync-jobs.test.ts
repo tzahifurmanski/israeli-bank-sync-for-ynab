@@ -10,7 +10,7 @@ import { jobErrorEvent, type SyncEvent, type WorkerChildReport } from '@sync/syn
 import { splitDateRange, maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { workerCommand } from '@sync/worker-command';
 import { isWorkerEnvName } from '@sync/worker-env';
-import { oneZeroJwt, itemAt, sessionSummary } from '@sync/test-support';
+import { oneZeroJwt, itemAt, readableLog, sessionSummary } from '@sync/test-support';
 import { SYNC_MONTHS_MAX } from './sync-months';
 import { getProjectRoot } from './project-root';
 import { createDemoRoot } from '../../../src/demo/demo-root';
@@ -758,7 +758,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
       expect(account.phase).toBe('error');
       expect(account.error?.type).toBe('unknown');
       expect(account.error?.message).toContain('code 1');
-      expect(account.error?.message).toContain('the crash output is in data/logs/ynab-sync.log');
+      expect(account.error?.message).toContain('the crash output is in data/logs/events.jsonl');
     }
   });
 
@@ -781,7 +781,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
     expect(done?.error).toBeUndefined();
     expect(dead?.phase).toBe('error');
     expect(dead?.error?.message).toContain('code 0');
-    expect(dead?.error?.message).toContain('the crash output is in data/logs/ynab-sync.log');
+    expect(dead?.error?.message).toContain('the crash output is in data/logs/events.jsonl');
   });
 
   it('a worker job-error (a rules file it cannot use) ends the job as a config error; its clean exit changes nothing (DECISIONS #122)', async () => {
@@ -2709,7 +2709,7 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
   let logDir: string;
   const logText = async (): Promise<string> => {
     await flushLogFile();
-    return fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8');
+    return readableLog(await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8'));
   };
 
   beforeEach(async () => {
@@ -2822,7 +2822,7 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
 
   it('tells the screen where the log is while the server writes one, and only then', async () => {
     const { jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
-    expect(getJob(jobId)?.logFile).toBe('data/logs/ynab-sync.log');
+    expect(getJob(jobId)?.logFile).toBe('data/logs/events.jsonl');
 
     configureLogFile(null);
     expect(getJob(jobId)).not.toHaveProperty('logFile');

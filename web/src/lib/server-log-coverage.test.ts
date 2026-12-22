@@ -3,7 +3,7 @@
  * DECISIONS #125).
  *
  * `logServer` / `logWorkerLine` (`src/sync/log-file.ts`) print as before AND append the line,
- * redacted and with its control characters escaped, to `data/logs/ynab-sync.log`. Anything that
+ * redacted and with its control characters escaped, to `data/logs/events.jsonl`. Anything that
  * reaches the terminal another way reaches it only there, and unredacted: the two gaps that
  * decision closed.
  *

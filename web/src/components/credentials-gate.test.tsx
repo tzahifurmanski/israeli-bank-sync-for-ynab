@@ -184,7 +184,7 @@ describe('CredentialsGate', () => {
 
     expect(await screen.findByText('Connecting to 1Password…')).toBeInTheDocument();
     expect(screen.queryByText('App Content')).not.toBeInTheDocument();
-    expect(screen.queryByText('data/logs/ynab-sync.log')).toBeNull(); // only on an error
+    expect(screen.queryByText('data/logs/events.jsonl')).toBeNull(); // only on an error
   });
 
   it('shows a blocking overlay with the "read" headline + redacted message on error, and retries via POST reload', async () => {
@@ -193,7 +193,7 @@ describe('CredentialsGate', () => {
       status: 'error',
       errorKind: 'read',
       errorMessage: 'op is locked',
-      logFile: 'data/logs/ynab-sync.log',
+      logFile: 'data/logs/events.jsonl',
     });
 
     render(
@@ -206,7 +206,7 @@ describe('CredentialsGate', () => {
       await screen.findByText('1Password is locked or the credentials note is missing')
     ).toBeInTheDocument();
     expect(screen.getByText('op is locked')).toBeInTheDocument();
-    expect(screen.getByText('data/logs/ynab-sync.log')).toBeInTheDocument(); // DECISIONS #125
+    expect(screen.getByText('data/logs/events.jsonl')).toBeInTheDocument(); // DECISIONS #125
     expect(screen.queryByText('App Content')).not.toBeInTheDocument();
 
     // Simulate the server-side effect of a successful reload, then click retry.

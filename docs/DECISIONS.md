@@ -129,12 +129,13 @@ describes.
 | [74](decisions/0074-tighten-the-origin-fallback-do-not-cache-api-responses.md) | Tighten the Origin fallback; do not cache API responses; record the guard's limits | 2026-10-06 | Active |
 | [89](decisions/0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md) | Keep the app-captured OneZero phone when the note is rebuilt | 2026-11-14 | Amended by [#151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md), [#162](decisions/0162-keep-onezero-s-token-in-its-own-1password-item.md) |
 | [123](decisions/0123-annotate-every-mcp-tool-and-let-the-ynab-server-run-read-only.md) | Annotate every MCP tool and let the YNAB server run read-only | 2026-11-27 | Amended by [#148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md), [#156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) |
-| [125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md) | Log to a redacted rotating file, prune finished sessions, version session files | 2026-11-27 | Amended by [#129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md) |
+| [125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md) | Log to a redacted rotating file, prune finished sessions, version session files | 2026-11-27 | Amended by [#129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md), [#170](decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md) |
 | [130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) | Bound op, save the note crash-safely, allow-list worker variables, flag readable keys | 2026-11-28 | Amended by [#162](decisions/0162-keep-onezero-s-token-in-its-own-1password-item.md) |
 | [148](decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md) | The YNAB MCP server is read-only by default; writes are opt-in | 2026-11-29 | Superseded by [#156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) |
 | [151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) | A rebuilt note keeps the OneZero idToken the app saved | 2026-12-15 | Active |
 | [156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) | Agents use YNAB's own MCP server for the budget | 2026-12-19 | Active |
 | [162](decisions/0162-keep-onezero-s-token-in-its-own-1password-item.md) | Keep OneZero's token in its own 1Password item | 2026-12-19 | Active |
+| [170](decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md) | Log JSON records with event names, error codes and traces | 2026-12-22 | Active |
 
 ### Web app and review
 
@@ -178,7 +179,7 @@ describes.
 | [84](decisions/0084-kill-the-browsers-own-process-group-when-the-sync-worker.md) | Kill the browser's own process group when the sync worker closes | 2026-11-14 | Amended by [#85](decisions/0085-chromium-talks-to-the-worker-over-a-pipe-and-dies.md), [#86](decisions/0086-the-server-removes-the-browser-profiles-a-killed-worker-leaves.md) |
 | [85](decisions/0085-chromium-talks-to-the-worker-over-a-pipe-and-dies.md) | Chromium talks to the worker over a pipe and dies with it | 2026-11-14 | Active |
 | [86](decisions/0086-the-server-removes-the-browser-profiles-a-killed-worker-leaves.md) | The server removes the browser profiles a killed worker leaves behind | 2026-11-14 | Amended by [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
-| [90](decisions/0090-time-every-sync-run-and-measure-speed-changes-against-a-baseline.md) | Time every sync run and measure speed changes against a baseline | 2026-11-14 | Active |
+| [90](decisions/0090-time-every-sync-run-and-measure-speed-changes-against-a-baseline.md) | Time every sync run and measure speed changes against a baseline | 2026-11-14 | Amended by [#170](decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md) |
 | [99](decisions/0099-accounts-on-one-bank-login-share-its-sign-in.md) | Accounts on one bank login share its sign-in | 2026-11-15 | Amended by [#102](decisions/0102-sync-every-bank-at-once-one-lane-per-bank.md) |
 | [101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) | Every sync writes its own session, never reusing an open one | 2026-11-15 | Active |
 | [102](decisions/0102-sync-every-bank-at-once-one-lane-per-bank.md) | Sync every bank at once, one lane per bank | 2026-11-15 | Amended by [#103](decisions/0103-the-sync-screen-shows-a-bank-s-pause-between-sign-ins.md) |

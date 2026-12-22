@@ -1,9 +1,9 @@
 # 90. Time every sync run and measure speed changes against a baseline
 
-- **Status:** Active
+- **Status:** Amended by [#170](0170-log-json-records-with-event-names-error-codes-and-traces.md)
 - **Date:** 2026-11-14
 - **Area:** Worker and jobs
-- **Since then:** The baseline was taken from real runs, one per scraper version (6.7.1 and 6.13.0), and the benchmark's costs were calibrated from it. Both are in [docs/perf/sync-all-baseline-2026-11.md](../perf/sync-all-baseline-2026-11.md).
+- **Since then:** The baseline was taken from real runs, one per scraper version (6.7.1 and 6.13.0), and the benchmark's costs were calibrated from it. Both are in [docs/perf/sync-all-baseline-2026-11.md](../perf/sync-all-baseline-2026-11.md). `npm run logs` now shows a job's report beside its log records, joined by job id ([#170](0170-log-json-records-with-event-names-error-codes-and-traces.md)).
 
 **Context.** A "Sync all" of a nine-account setup takes several minutes, and it was to be made faster. Two changes were proposed: log in once per 1Password item instead of once per account (5 of the 9 accounts are cards on two Isracard logins), and run different banks at the same time. Nothing in the real pipeline measured time. The only estimate came from the write times of untouched session files. They suggested an Isracard login and download take 15–20 s, against the 45 s `SYNC_STAGGER_MS` pause before every same-bank login after the first (225 s per 1-month Sync all), but every session of a job shares one `createdAt` and a reviewed session is rewritten, so those times could not serve as a baseline. The owner also asked that the later changes be justified by measured numbers, not estimates.
 

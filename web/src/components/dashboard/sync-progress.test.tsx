@@ -616,12 +616,12 @@ describe('SyncProgress — every account failed', () => {
       handlers?.onProgress({
         statuses: [statusFor('done'), BLOCKED],
         overall: 100,
-        logFile: 'data/logs/ynab-sync.log',
+        logFile: 'data/logs/events.jsonl',
       })
     );
-    expect(screen.queryByText('data/logs/ynab-sync.log')).toBeNull(); // not while it runs
+    expect(screen.queryByText('data/logs/events.jsonl')).toBeNull(); // not while it runs
     act(() => handlers?.onDone());
-    expect(screen.getByText('data/logs/ynab-sync.log')).toBeInTheDocument();
+    expect(screen.getByText('data/logs/events.jsonl')).toBeInTheDocument();
     expect(screen.getByText(/Details are in/)).toBeInTheDocument();
   });
 

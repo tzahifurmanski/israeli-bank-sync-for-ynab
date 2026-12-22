@@ -645,7 +645,7 @@ paths:
       description: |
         For every account in `config/accounts.json` that YNAB still lists, the state of its
         stored balance check against YNAB's cleared balance read now: `notChecked`, `stale` (the
-        check is more than an hour old), `noBalance` (the provider gave no balance), `matches`,
+        check is more than a day old), `noBalance` (the provider gave no balance), `matches`,
         `mismatch` or `reconciled` (the app reconciled the account after its latest check and
         YNAB's cleared balance has not moved since), with the difference in milliunits, the time
         of the app's own reconcile (`reconciledAt`) and the stored check for the account's page,
@@ -748,7 +748,7 @@ paths:
         A refusal is a 409 `{ error, reason }`, checked in this order, and nothing is sent to YNAB
         for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
         account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
-        is not the stored check's), `stale` (the check is over an hour old),
+        is not the stored check's), `stale` (the check is over a day old),
         `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
         cleared balance changed since the check) or `sumMismatch` (the account's rows, read over
         its whole history, do not add up to its cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
@@ -2378,7 +2378,7 @@ components:
     ReconcileState:
       type: string
       description: >-
-        `notChecked`: no stored check. `stale`: the check is more than an hour old. `noBalance`:
+        `notChecked`: no stored check. `stale`: the check is more than a day old. `noBalance`:
         the provider gave no balance. `matches` or `mismatch`: YNAB's cleared balance now against
         the provider's. `reconciled`: the app's own reconcile record is newer than the latest check
         and YNAB's cleared balance still equals the one it reconciled (it wins over `stale` and a

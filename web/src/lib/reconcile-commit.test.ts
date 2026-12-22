@@ -132,7 +132,7 @@ const WAITING =
   "Finish reviewing this account's waiting sync first: the balance cannot match while its rows are not in YNAB.";
 const NO_CHECK = "Check this account's balance first.";
 const CHANGED = 'This account was checked again. Reload the page.';
-const STALE = 'The check is over an hour old. Check the balance again.';
+const STALE = 'The check is over a day old. Check the balance again.';
 const NO_BALANCE = 'The provider gave no balance, so this account cannot be reconciled.';
 const EXPECTED = 'The balance on screen is not the checked one. Reload the page.';
 const MISMATCH =
@@ -233,7 +233,7 @@ describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
     );
   });
 
-  it('stale: the check is over an hour old, and exactly an hour is still fresh', async () => {
+  it('stale: the check is over a day old, and exactly a day is still fresh', async () => {
     const old = new Date(NOW - CHECK_FRESH_MS - 1).toISOString();
     await storeCheck({ checkedAt: old });
     await expectRefused(

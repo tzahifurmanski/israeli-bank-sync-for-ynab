@@ -27,6 +27,10 @@ interface DashboardData {
 /** What the dashboard keeps of `GET /api/reconcile`: the chip data, or why there is none. */
 interface ReconcileData {
   chips: ReconcileAllView[];
+  /** When the states were read; absent while the read runs or when it failed. */
+  readAt?: number;
+  /** The first read has not answered yet, so it is not known which accounts need a check. */
+  loading?: boolean;
   /** A configuration message (the route's 409), shown instead of chips. */
   error?: string;
 }
@@ -76,7 +80,7 @@ export default function Home() {
   const syncMonths = useJourneyStore((s) => s.syncMonths);
   const setSyncMonths = useJourneyStore((s) => s.setSyncMonths);
   const [data, setData] = useState<DashboardData | null>(null);
-  const [reconcile, setReconcile] = useState<ReconcileData>({ chips: [] });
+  const [reconcile, setReconcile] = useState<ReconcileData>({ chips: [], loading: true });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -106,12 +110,14 @@ export default function Home() {
     if (isCancelled()) return;
     if (result.ok) {
       setReconcile({
+        readAt: Date.now(),
         chips: result.accounts.map((a) => ({
           ...a,
           paymentsToClear: a.check?.paymentsToClear.length ?? 0,
         })),
       });
     } else if (result.message !== null) setReconcile({ chips: [], error: result.message });
+    else setReconcile((prev) => ({ ...prev, loading: false }));
   }, []);
 
   useEffect(() => {
@@ -196,6 +202,8 @@ export default function Home() {
         }}
         onCheck={startCheck}
         reconcile={reconcile.chips}
+        reconcileLoading={reconcile.loading === true}
+        {...(reconcile.readAt !== undefined ? { reconcileReadAt: reconcile.readAt } : {})}
         onReconciled={() => void refreshReconcile()}
         {...(reconcile.error !== undefined ? { reconcileError: reconcile.error } : {})}
         onReview={(id) => reviewScope([id])}

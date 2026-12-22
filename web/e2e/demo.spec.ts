@@ -34,9 +34,12 @@ const AMEX_CARD = 'Amex - 7107 (Sam)';
 const CAL_CARD = 'Visa Cal - 7106 (Alex)';
 const BILL_DAY = '\\d{1,2} [A-Z][a-z]{2,3}';
 
-/** Press "Check balances" on the dashboard and wait for the check job to finish. */
-async function checkBalances(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Check balances' }).click();
+/**
+ * Press the dashboard's check button and wait for the check job to finish: "Check balances" the
+ * first time, "Check again" once every account has a current result (DECISIONS #168).
+ */
+async function checkBalances(page: Page, button: 'Check balances' | 'Check again'): Promise<void> {
+  await page.getByRole('button', { name: button, exact: true }).click();
   await expect(page).toHaveURL(/\/sync\?kind=check$/);
   await expect(page.getByText('Check complete').first()).toBeVisible({ timeout: 120_000 });
   await page.getByRole('button', { name: 'Back to dashboard' }).click();
@@ -160,7 +163,7 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
 
   // ── Check balances: one card is off by its extra cleared row ──
   await page.goto('/');
-  await checkBalances(page);
+  await checkBalances(page, 'Check balances');
   await chipOf(page, /Off by/).click();
   await expect(page).toHaveURL(/\/reconcile\//);
   await expectBanner(page);
@@ -178,7 +181,7 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   await expect(page.getByText('YNAB has changed since this check.')).toBeVisible();
   await expect(markUncleared).toHaveCount(0);
   await page.goto('/');
-  await checkBalances(page);
+  await checkBalances(page, 'Check again');
   await expect(chipOf(page, /Matches/)).toBeVisible();
 
   // ── Reconcile: the person's click, then the dialog's ──

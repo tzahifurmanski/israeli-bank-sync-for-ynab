@@ -819,7 +819,7 @@ YNAB.
   with `bill.amountMilli`, never the live balance, and a record counts as `reconciled` only with
   a `billingDate`):
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
-  `CHECK_FRESH_MS` (60 minutes), `notChecked` with no file, and `reconciled` while the app's
+  `CHECK_FRESH_MS` (24 hours, DECISIONS #168), `notChecked` with no file, and `reconciled` while the app's
   reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
   and still equals the live balance (DECISIONS #157).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
@@ -851,7 +851,7 @@ YNAB.
   #128): all rows done is a success, else a 502 with `{ reconciled, remaining }` and no record.
   The first unverified chunk (an id missing or different, or a thrown error) stops the run: no
   later chunk is sent, and a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is
-  `isCheckFresh` in `src/sync/reconcile-check.ts` (60 minutes plus the clock-skew bound), used by
+  `isCheckFresh` in `src/sync/reconcile-check.ts` (24 hours plus the clock-skew bound), used by
   the status view and both routes; `readReconcileRecord` rejects a file naming another account.
 - **Bill commit** (DECISIONS #164). A bill check runs the same refusals up to `expectedMismatch`
   and then reads the whole history and commits through the bill gate (`planBillReconcile`), with

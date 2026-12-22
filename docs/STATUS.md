@@ -49,7 +49,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   provider's balance and a short window of rows, and compares them with the same account in
   YNAB. An account is `matches` only when the provider's balance equals YNAB's cleared balance
   to the milliunit; otherwise it shows the difference, "No balance from provider", "Not checked"
-  or a result older than an hour. A page per account lists the row differences.
+  or a result older than a day. A result is
+  reused for a day: the dashboard checks only the accounts without one, and "Check again" (there
+  and on each account's page) reads the balance anew. A page per account lists the row differences.
 - A check writes nothing to YNAB and creates no session. A bank account (Hapoalim, OneZero) is
   compared by its whole cleared balance. An Isracard, Amex or Visa Cal card is compared by its
   bill: the check takes the newest bill (the upcoming one, else the last charged) that equals

@@ -246,9 +246,12 @@ function checkedLine(check: Pick<ReconcileCheck, 'checkedAt' | 'window'>): strin
 export function ReconcileAccount({
   account,
   onChanged,
+  onCheckAgain,
 }: {
   account: ReconcileAccountView;
   onChanged?: () => void;
+  /** Start a new check of this account alone (a bank sign-in). Absent → no button. */
+  onCheckAgain?: () => void;
 }) {
   const { check } = account;
   const [confirm, setConfirm] = useState(false);
@@ -350,6 +353,11 @@ export function ReconcileAccount({
           billingDate={account.billingDate}
           paymentsToClear={check?.paymentsToClear.length ?? 0}
         />
+        {onCheckAgain && providerKey && (
+          <Button variant="outline" disabled={busy} onClick={onCheckAgain}>
+            {check === null ? 'Check balance' : 'Check again'}
+          </Button>
+        )}
         {canReconcile && (
           <Button disabled={busy} onClick={() => setConfirm(true)}>
             Reconcile
@@ -402,8 +410,8 @@ export function ReconcileAccount({
 
       {check === null ? (
         <p className="rounded-2xl border border-border bg-surface p-5 text-sm text-text-secondary shadow-[var(--sh-1)]">
-          This account has not been checked yet. Use Check balances on the dashboard to read its
-          balance.
+          This account has not been checked yet. Check it to read its balance; that signs in to the
+          bank once.
         </p>
       ) : (
         <>
@@ -461,9 +469,18 @@ export function ReconcileAccount({
             {account.liveClearedMilli !== check.ynabClearedAtCheck && (
               <p className="mt-1 text-xs text-text-muted">YNAB has changed since this check.</p>
             )}
+            {/* A bank balance is the one read at the check: rows imported later are not in it. */}
+            {!bill &&
+              account.state === 'mismatch' &&
+              account.liveClearedMilli !== check.ynabClearedAtCheck && (
+                <p className="mt-1 text-xs text-text-muted">
+                  Rows you imported after it are not in the provider balance above. Check again to
+                  read the balance now.
+                </p>
+              )}
             {account.state === 'stale' && (
               <p className="mt-1 text-xs text-text-muted">
-                This check is over an hour old, so YNAB may have changed since.
+                This check is over a day old, so YNAB may have changed since.
               </p>
             )}
           </div>

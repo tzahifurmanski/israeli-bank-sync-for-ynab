@@ -301,8 +301,10 @@ job is green without a review when:
   requests. The job's first step records whether the secret is set, reading only that through
   `env` because a job-level `if:` cannot read `secrets`, and every later step is gated on it, so
   the job ends green with a notice instead of failing (DECISIONS #142);
-- the pull request edits `.github/workflows/**`: the action refuses to run on a change to its own
-  workflow and exits successfully. Review such a change locally and say so in the pull request;
+- the pull request edits `.github/workflows/claude-code-review.yml`: the action refuses to run
+  unless its own workflow file is identical to main's, and exits successfully. Review such a
+  change locally and say so in the pull request. A change to any other workflow is reviewed as
+  usual;
 - the plugin's first step finds that Claude has already commented. It reads issue comments and
   review summaries, not inline comments, so a clean pull request is not reviewed again after a
   later push (re-read the review against the final diff), while one with findings is reviewed in
@@ -320,9 +322,21 @@ the action runs in print mode, which ends with the main agent's turn, so a backg
 findings were never posted (DECISIONS #49). The prompt passes `--comment`, without which the
 plugin computes a review and posts nothing (DECISIONS #39), and tells the agent to post through a
 stdin heredoc, because the permission checker refuses a code span inside a quoted argument
-(DECISIONS #45). The allow list equals the vendor's pull-request review example, and the deny
+(DECISIONS #45). Both prompts also carry a restored-files note, explained below. The allow list equals the vendor's pull-request review example, and the deny
 list (`curl`, `wget`, `nc`, `WebFetch`, `WebSearch`) is the repository's own.
 `src/ci/workflow-guards.test.ts` pins each of these.
+
+**The rule files it sees are main's.** Before each agent step the action replaces the root
+`AGENTS.md`, `CLAUDE.md`, `.claude/` and a few other configuration files with main's versions, so
+that a pull request cannot give the agent instructions. That is a security measure and stays. Its
+side effect is that `git diff` in the job's workspace shows a pull request's additions to those
+files as removals, and the broad review reported them so. The restored-files note in each prompt
+therefore says that only `gh pr diff` shows the change. The action also copies the files it
+replaces to `.claude-pr/`, and the notes forbid opening anything there. Claude Code loads a
+directory's `CLAUDE.md` as instructions once a file beside it is read, so opening those copies
+could give the agent the pull request's own rules, which is what the restore prevents. The copies
+are no use to the broad review anyway: each run rebuilds the directory from the workspace, so by
+the job's second run it holds main's versions.
 
 **Diagnosing a silent review.** The run log's result summary prints `permission_denials_count`; a
 non-zero count on a green run is a bug report. The agent's final `result` text says why it

@@ -61,6 +61,62 @@ export function planReconcile(input: {
   return { kind: 'ok', ids };
 }
 
+export type BillCommitRefusal = 'billRowsChanged' | 'paymentNotCleared' | 'sumMismatch';
+
+/**
+ * The bill-basis gate: a card checked against its bill. The reconciled rows (less those a later
+ * bill already reconciled), plus the chosen bill rows (`reconcileIds`) and the card payments the
+ * bill waits for (`paymentsToClear`), must sum to the provider balance (minus the bill) exactly;
+ * `cleared_balance` is not read and a `null` balance never matches. A split parent counts once,
+ * at its own amount. Checked in order: a bill row or payment missing, deleted or of another
+ * amount, or a bill row no longer `cleared` (`billRowsChanged`; a payment someone reconciled in
+ * YNAB is that too); a payment still `uncleared` (`paymentNotCleared`); the sum (`sumMismatch`).
+ * On success the ids are the bill rows then the payments, each once.
+ */
+export function planBillReconcile(input: {
+  transactions: readonly ReconcileTxn[];
+  check: Pick<
+    ReconcileCheck,
+    'reconcileIds' | 'laterBillReconciledIds' | 'providerBalanceMilli' | 'paymentsToClear'
+  >;
+}): { kind: 'ok'; ids: string[] } | { kind: 'refused'; reason: BillCommitRefusal } {
+  const { check } = input;
+  const live = new Map<string, ReconcileTxn>();
+  for (const t of input.transactions) if (!t.deleted) live.set(t.id, t);
+
+  for (const r of check.reconcileIds) {
+    const t = live.get(r.id);
+    if (t?.cleared !== 'cleared' || t.amount !== r.amountMilli) {
+      return { kind: 'refused', reason: 'billRowsChanged' };
+    }
+  }
+  for (const p of check.paymentsToClear) {
+    const t = live.get(p.id);
+    if (t?.amount !== p.amountMilli || t.cleared === 'reconciled') {
+      return { kind: 'refused', reason: 'billRowsChanged' };
+    }
+  }
+  for (const p of check.paymentsToClear) {
+    if (live.get(p.id)?.cleared === 'uncleared') {
+      return { kind: 'refused', reason: 'paymentNotCleared' };
+    }
+  }
+
+  const ids = [
+    ...new Set([...check.reconcileIds.map((r) => r.id), ...check.paymentsToClear.map((p) => p.id)]),
+  ];
+  const later = new Set(check.laterBillReconciledIds);
+  let sum = 0;
+  for (const t of live.values()) {
+    if (t.cleared === 'reconciled' && !later.has(t.id)) sum += t.amount;
+  }
+  for (const id of ids) sum += live.get(id)?.amount ?? 0;
+  if (check.providerBalanceMilli === null || sum !== check.providerBalanceMilli) {
+    return { kind: 'refused', reason: 'sumMismatch' };
+  }
+  return { kind: 'ok', ids };
+}
+
 export type ClearedRefusal = 'empty' | 'tooMany' | 'notInCheck' | 'notInExpectedState';
 
 /** The refusals that need no read of YNAB: no ids, or more than the cap (counted before de-duplicating). */

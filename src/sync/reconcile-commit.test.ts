@@ -3,6 +3,7 @@ import {
   RECONCILE_PATCH_CHUNK,
   chunk,
   planClearedChange,
+  planBillReconcile,
   planReconcile,
   type ReconcileTxn,
 } from './reconcile-commit.js';
@@ -149,6 +150,231 @@ describe('planClearedChange', () => {
 
   it('de-duplicates repeated ids', () => {
     expect(plan(['c1', 'c1', 'p1'], 'uncleared')).toEqual({ kind: 'ok', ids: ['c1', 'p1'] });
+  });
+});
+
+describe('planBillReconcile', () => {
+  const pay = (id: string, amountMilli: number) => ({
+    id,
+    date: '2026-12-01',
+    amountMilli,
+    payee: 'Card payment',
+  });
+  const plan = (
+    transactions: ReconcileTxn[],
+    over: {
+      reconcileIds?: { id: string; amountMilli: number }[];
+      laterBillReconciledIds?: string[];
+      providerBalanceMilli?: number | null;
+      paymentsToClear?: ReturnType<typeof pay>[];
+    } = {}
+  ) =>
+    planBillReconcile({
+      transactions,
+      check: {
+        reconcileIds: [],
+        laterBillReconciledIds: [],
+        providerBalanceMilli: 0,
+        paymentsToClear: [],
+        ...over,
+      },
+    });
+  const bill = [txn('b1', { amount: -3_000 }), txn('b2', { amount: -1_000 })];
+  const billIds = [
+    { id: 'b1', amountMilli: -3_000 },
+    { id: 'b2', amountMilli: -1_000 },
+  ];
+
+  it('is ok when reconciled plus the bill equals the balance, ids in reconcileIds order', () => {
+    const rows = [txn('r1', { cleared: 'reconciled', amount: 10_000 }), ...bill];
+    expect(plan(rows, { reconcileIds: billIds, providerBalanceMilli: 6_000 })).toEqual({
+      kind: 'ok',
+      ids: ['b1', 'b2'],
+    });
+  });
+
+  it('never lists a cleared row outside reconcileIds (a later bill)', () => {
+    const rows = [
+      txn('r1', { cleared: 'reconciled', amount: 10_000 }),
+      ...bill,
+      txn('later', { amount: -500 }),
+    ];
+    expect(plan(rows, { reconcileIds: billIds, providerBalanceMilli: 6_000 })).toEqual({
+      kind: 'ok',
+      ids: ['b1', 'b2'],
+    });
+  });
+
+  it('is ok with no ids when the reconciled sum already matches', () => {
+    const rows = [txn('r1', { cleared: 'reconciled', amount: 7_000 })];
+    expect(plan(rows, { providerBalanceMilli: 7_000 })).toEqual({ kind: 'ok', ids: [] });
+  });
+
+  it('leaves out the later-bill reconciled rows', () => {
+    const rows = [
+      txn('r1', { cleared: 'reconciled', amount: 10_000 }),
+      txn('r2', { cleared: 'reconciled', amount: -4_000 }),
+    ];
+    expect(plan(rows, { laterBillReconciledIds: ['r2'], providerBalanceMilli: 10_000 })).toEqual({
+      kind: 'ok',
+      ids: [],
+    });
+    expect(plan(rows, { providerBalanceMilli: 10_000 })).toEqual({
+      kind: 'refused',
+      reason: 'sumMismatch',
+    });
+  });
+
+  it('counts a split parent once, at its own amount', () => {
+    const rows = [
+      txn('split', { cleared: 'reconciled', amount: 10_000 }),
+      txn('b1', { amount: -4_000 }),
+    ];
+    const one = [{ id: 'b1', amountMilli: -4_000 }];
+    expect(plan(rows, { reconcileIds: one, providerBalanceMilli: 6_000 }).kind).toBe('ok');
+    expect(plan(rows, { reconcileIds: one, providerBalanceMilli: 16_000 })).toEqual({
+      kind: 'refused',
+      reason: 'sumMismatch',
+    });
+  });
+
+  describe('billRowsChanged', () => {
+    const base = [txn('r1', { cleared: 'reconciled', amount: 10_000 })];
+    const refuse = (rows: ReconcileTxn[]) =>
+      plan([...base, ...rows], { reconcileIds: billIds, providerBalanceMilli: 6_000 });
+    it('refuses a missing bill row', () => {
+      expect(refuse([txn('b1', { amount: -3_000 })])).toEqual({
+        kind: 'refused',
+        reason: 'billRowsChanged',
+      });
+    });
+    it('refuses a deleted bill row', () => {
+      expect(
+        refuse([txn('b1', { amount: -3_000, deleted: true }), bill[1] as ReconcileTxn])
+      ).toEqual({
+        kind: 'refused',
+        reason: 'billRowsChanged',
+      });
+    });
+    it('refuses a bill row no longer cleared', () => {
+      for (const cleared of ['uncleared', 'reconciled'] as const) {
+        expect(refuse([txn('b1', { amount: -3_000, cleared }), bill[1] as ReconcileTxn])).toEqual({
+          kind: 'refused',
+          reason: 'billRowsChanged',
+        });
+      }
+    });
+    it('refuses a bill row of a different amount', () => {
+      expect(refuse([txn('b1', { amount: -2_500 }), bill[1] as ReconcileTxn])).toEqual({
+        kind: 'refused',
+        reason: 'billRowsChanged',
+      });
+    });
+    it('comes before the sum check', () => {
+      expect(plan([], { reconcileIds: billIds, providerBalanceMilli: 123 })).toEqual({
+        kind: 'refused',
+        reason: 'billRowsChanged',
+      });
+    });
+  });
+
+  describe('sumMismatch', () => {
+    it('refuses a balance that differs from the sum', () => {
+      const rows = [txn('r1', { cleared: 'reconciled', amount: 10_000 }), ...bill];
+      expect(plan(rows, { reconcileIds: billIds, providerBalanceMilli: 6_001 })).toEqual({
+        kind: 'refused',
+        reason: 'sumMismatch',
+      });
+    });
+    it('refuses an unmatched chosen bill', () => {
+      // The chosen bill rows are intact, but the reconciled rows plus them miss the bill's total.
+      const rows = [txn('r1', { cleared: 'reconciled', amount: 10_000 }), ...bill];
+      expect(plan(rows, { reconcileIds: billIds, providerBalanceMilli: 10_000 - 9_000 })).toEqual({
+        kind: 'refused',
+        reason: 'sumMismatch',
+      });
+    });
+    it('refuses a null balance, even when the sum is zero', () => {
+      expect(plan([], { providerBalanceMilli: null })).toEqual({
+        kind: 'refused',
+        reason: 'sumMismatch',
+      });
+    });
+    it('ignores a deleted reconciled row in the sum', () => {
+      const rows = [
+        txn('r1', { cleared: 'reconciled', amount: 5_000 }),
+        txn('r2', { cleared: 'reconciled', amount: 9_000, deleted: true }),
+      ];
+      expect(plan(rows, { providerBalanceMilli: 5_000 }).kind).toBe('ok');
+    });
+  });
+
+  describe('paymentsToClear', () => {
+    const reconciled = txn('r1', { cleared: 'reconciled', amount: 10_000 });
+    const payRow = (over: Partial<ReconcileTxn> = {}) => txn('p1', { amount: 2_000, ...over });
+    const run = (rows: ReconcileTxn[], balance = 8_000) =>
+      plan([reconciled, ...bill, ...rows], {
+        reconcileIds: billIds,
+        paymentsToClear: [pay('p1', 2_000)],
+        providerBalanceMilli: balance,
+      });
+    it('counts a cleared payment in the sum and lists its id after the bill ids', () => {
+      expect(run([payRow()])).toEqual({ kind: 'ok', ids: ['b1', 'b2', 'p1'] });
+    });
+    it('refuses a missing payment as billRowsChanged', () => {
+      expect(run([])).toEqual({ kind: 'refused', reason: 'billRowsChanged' });
+    });
+    it('refuses a deleted payment as billRowsChanged', () => {
+      expect(run([payRow({ deleted: true })])).toEqual({
+        kind: 'refused',
+        reason: 'billRowsChanged',
+      });
+    });
+    it('refuses a payment of a different amount as billRowsChanged', () => {
+      expect(run([payRow({ amount: 2_100 })])).toEqual({
+        kind: 'refused',
+        reason: 'billRowsChanged',
+      });
+    });
+    it('refuses a payment reconciled in YNAB as billRowsChanged', () => {
+      expect(run([payRow({ cleared: 'reconciled' })], 10_000)).toEqual({
+        kind: 'refused',
+        reason: 'billRowsChanged',
+      });
+    });
+    it('refuses a payment still uncleared as paymentNotCleared', () => {
+      expect(run([payRow({ cleared: 'uncleared' })])).toEqual({
+        kind: 'refused',
+        reason: 'paymentNotCleared',
+      });
+    });
+    it('checks billRowsChanged before paymentNotCleared, and both before the sum', () => {
+      const changedBill = [reconciled, txn('b1', { amount: -9 }), bill[1] as ReconcileTxn];
+      expect(
+        plan([...changedBill, payRow({ cleared: 'uncleared' })], {
+          reconcileIds: billIds,
+          paymentsToClear: [pay('p1', 2_000)],
+          providerBalanceMilli: 1,
+        })
+      ).toEqual({ kind: 'refused', reason: 'billRowsChanged' });
+      expect(run([payRow({ cleared: 'uncleared' })], 1)).toEqual({
+        kind: 'refused',
+        reason: 'paymentNotCleared',
+      });
+    });
+    it('refuses a sum that leaves out the payment', () => {
+      expect(run([payRow()], 6_000)).toEqual({ kind: 'refused', reason: 'sumMismatch' });
+    });
+    it('lists an id that is in both lists once', () => {
+      const rows = [reconciled, txn('b1', { amount: -3_000 })];
+      expect(
+        plan(rows, {
+          reconcileIds: [{ id: 'b1', amountMilli: -3_000 }],
+          paymentsToClear: [pay('b1', -3_000)],
+          providerBalanceMilli: 7_000,
+        })
+      ).toEqual({ kind: 'ok', ids: ['b1'] });
+    });
   });
 });
 

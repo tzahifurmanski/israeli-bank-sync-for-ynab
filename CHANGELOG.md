@@ -26,9 +26,11 @@ All notable changes to this project are recorded here. The format follows
 - Balance check: Isracard, Amex and Visa Cal cards are now checked against their bill, the way
   you reconcile against a statement, instead of a balance that never matched. The chip names the
   bill ("Matches the 10 Jan bill", "Off by ₪X from the 10 Jan bill"), and its page lists the bills
-  compared and counts the rows on a later bill and the card payments not cleared in YNAB. Checking
-  a card is read-only; Reconcile for a card comes in a later change. The demo gains two cards that
-  reconcile by bill.
+  compared and counts the rows on a later bill and the card payments not cleared in YNAB. Reconcile
+  locks the rows up to that bill after a confirm ("Reconcile 4 rows up to the 10 Jan bill? They
+  lock in YNAB."), once the card's payments the bill waits for are marked cleared on its page, and
+  "Reconcile all matching" lists such a card by its bill. The demo gains two cards that reconcile
+  by bill.
 - YNAB's notice, once. YNAB's terms ask every program that uses its API to show that it is not
   officially supported by YNAB, and to have you acknowledge that before it works. The app now
   shows that notice the first time it starts, after 1Password, and works once you click

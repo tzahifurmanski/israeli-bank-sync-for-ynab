@@ -56,7 +56,7 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   YNAB's rows up to it, and the chip says which ("Matches the 10 Jan bill"). A bill with a
   foreign-currency part is skipped.
 - **Known limits.** Max gives only credit used, so it keeps that basis and usually shows "Off by".
-  A bill check is read-only: Reconcile is refused for a card until the bill commit exists. A rare
+  A rare
   case of equal sums (an off-cycle debit and another transfer) can show a false "Off by", never a
   locked row.
 - On a matching, fresh check of a bank account a person clicks Reconcile (or "Reconcile all matching" on the

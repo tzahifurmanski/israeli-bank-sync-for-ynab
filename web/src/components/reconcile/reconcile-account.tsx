@@ -259,9 +259,11 @@ export function ReconcileAccount({
 
   const providerBalance = check?.providerBalanceMilli ?? null;
   const bill = check?.basis === 'bill';
-  // A bill check is never reconciled through the balance gate; the server refuses it too.
-  const canReconcile =
-    account.state === 'matches' && check !== null && providerBalance !== null && !bill;
+  const canReconcile = account.state === 'matches' && check !== null && providerBalance !== null;
+  // A bill check reconciles its bill's rows and the payments it waits for; the server refuses a
+  // click made before the payments are cleared (`paymentNotCleared`) and the page shows why.
+  const billDate = bill ? (check?.bill?.billingDate ?? account.billingDate) : null;
+  const billRows = account.reconcileCount + (check?.paymentsToClear.length ?? 0);
   const differ = check ? differingRows(check, new Set(changed.keys())) : 0;
   // The server matches the lists again after a change, so a changed row normally drops off; one
   // still listed means that could not be done (YNAB unreadable, or a check kept without its rows).
@@ -350,11 +352,6 @@ export function ReconcileAccount({
         )}
       </div>
 
-      {bill && account.state === 'matches' && (
-        <p className="text-sm text-text-secondary">
-          Reconciling a card by its bill is not available yet.
-        </p>
-      )}
       {done && (
         <p role="status" className="text-sm font-semibold text-[color:var(--pos-ink)]">
           {done}
@@ -370,10 +367,17 @@ export function ReconcileAccount({
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Reconcile {account.ynabAccountName}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Marks every cleared row of this account in YNAB as reconciled, at a cleared balance
-                of <Amount milli={providerBalance} />. {RECONCILE_LOCK_SENTENCE}
-              </AlertDialogDescription>
+              {billDate !== null ? (
+                <AlertDialogDescription>
+                  Reconcile {countOf(billRows, 'row')} up to the {billDay(billDate)} bill? They lock
+                  in YNAB.
+                </AlertDialogDescription>
+              ) : (
+                <AlertDialogDescription>
+                  Marks every cleared row of this account in YNAB as reconciled, at a cleared
+                  balance of <Amount milli={providerBalance} />. {RECONCILE_LOCK_SENTENCE}
+                </AlertDialogDescription>
+              )}
               {differ > 0 && (
                 <p className="text-sm font-semibold text-[color:var(--warn-ink)]">
                   The balance matches, but {countOf(differ, 'row')} above{' '}

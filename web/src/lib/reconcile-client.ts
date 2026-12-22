@@ -110,6 +110,7 @@ function isView(v: unknown): v is ReconcileAccountView {
     isBillCandidates(v.billCandidates) &&
     isCount(v.laterBillCleared) &&
     isCount(v.laterBillReconciled) &&
+    isCount(v.reconcileCount) &&
     isCount(v.paymentsNotCleared) &&
     (v.check === null || isCheck(v.check))
   );

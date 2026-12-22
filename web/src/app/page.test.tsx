@@ -244,6 +244,7 @@ describe('dashboard page — balance checks', () => {
     billCandidates: [],
     laterBillCleared: 0,
     laterBillReconciled: 0,
+    reconcileCount: 0,
     paymentsNotCleared: 0,
     check: null,
     ...over,

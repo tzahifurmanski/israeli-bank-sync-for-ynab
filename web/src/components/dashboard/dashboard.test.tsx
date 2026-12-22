@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server';
 import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react';
 import { Dashboard, ownerHues } from './dashboard';
 import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import type { ReconcileAllView } from './reconcile-all';
 import { buildDashboardAccounts, type DashAccount } from '@sync/dashboard-view';
 import { itemAt, reconcileCheck, sessionSummary } from '@sync/test-support';
 
@@ -388,7 +389,7 @@ describe('Dashboard: Reconcile all matching', () => {
     state: ReconcileChipData['state'],
     balance: number,
     over: Parameters<typeof reconcileCheck>[0] = {}
-  ) => ({
+  ): ReconcileAllView => ({
     ynabAccountId: id,
     ynabAccountName: name,
     state,
@@ -399,7 +400,7 @@ describe('Dashboard: Reconcile all matching', () => {
   const row = { ynabId: 'r1', date: '2026-05-10', amountMilli: -100, payee: 'Cafe Alex' };
 
   function renderAll(
-    views: ReturnType<typeof item>[],
+    views: ReconcileAllView[],
     onReconciled = vi.fn(),
     accounts: DashAccount[] = ACCOUNTS
   ) {
@@ -442,15 +443,28 @@ describe('Dashboard: Reconcile all matching', () => {
     expect(screen.queryByRole('button', { name: /Reconcile all matching/ })).toBeNull();
   });
 
-  it('leaves a bill account out of Reconcile all, even when it matches', () => {
+  it('counts a matching bill account and lists it by its bill, leaving one with payments out', () => {
+    const BILL = { billingDate: '2026-12-12', amountMilli: 6_000, upToMilli: -6_000 };
+    const payment = { id: 'p1', date: '2026-12-01', amountMilli: 50, payee: 'Bank' };
     renderAll([
       item('a', 'Visa 7101', 'matches', -5_000),
-      item('b', 'Visa 7102', 'matches', -6_000, { basis: 'bill' }),
+      {
+        ...item('b', 'Visa 7102', 'matches', -6_000, { basis: 'bill', bill: BILL }),
+        billingDate: BILL.billingDate,
+      },
+      {
+        ...item('c', 'Visa 7103', 'matches', -6_000, {
+          basis: 'bill',
+          bill: BILL,
+          paymentsToClear: [payment],
+        }),
+        billingDate: BILL.billingDate,
+      },
     ]);
-    expect(screen.getByRole('button', { name: 'Reconcile all matching (1)' })).toBeInTheDocument();
-    cleanup();
-    renderAll([item('b', 'Visa 7102', 'matches', -6_000, { basis: 'bill' })]);
-    expect(screen.queryByRole('button', { name: /Reconcile all matching/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile all matching (2)' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText('Visa 7102: the 12 Dec bill')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Visa 7103/)).toBeNull();
   });
 
   it('includes a matching account whose only listed row is ₪0', () => {

@@ -30,6 +30,7 @@ function view(over: Partial<ReconcileAccountView> = {}): ReconcileAccountView {
     billCandidates: [],
     laterBillCleared: 0,
     laterBillReconciled: 0,
+    reconcileCount: 0,
     paymentsNotCleared: 0,
     check: reconcileCheck({ providerBalanceMilli: -587_640, basis: 'creditUsed' }),
     ...over,
@@ -409,25 +410,68 @@ describe('a bill account (decision 0163)', () => {
     expect(screen.getByText('YNAB has changed since this check.')).toBeInTheDocument();
   });
 
-  it('never offers Reconcile for a matching bill check, even one that carries a balance', () => {
-    const base = billView();
+  const matchingBill = (
+    over: Partial<ReconcileAccountView> = {},
+    checkOver: Parameters<typeof reconcileCheck>[0] = {}
+  ) =>
+    billView({
+      ...over,
+      check: reconcileCheck({
+        basis: 'bill',
+        bill: BILL,
+        providerBalanceMilli: -1_200_000,
+        ynabClearedAtCheck: -9_000_000,
+        ...checkOver,
+      }),
+    });
+
+  it('offers Reconcile for a matching bill check, with no "not available" line', () => {
+    render(<ReconcileAccount account={matchingBill({ reconcileCount: 2 })} />);
+    expect(screen.getByRole('button', { name: 'Reconcile' })).toBeInTheDocument();
+    expect(screen.queryByText(/not available yet/)).toBeNull();
+  });
+
+  it('confirms by the bill, counting the rows and the payments to clear', () => {
+    const payment = { id: 'p1', date: '2026-12-01', amountMilli: 50_000, payee: 'Transfer : Bank' };
     render(
       <ReconcileAccount
-        account={{
-          ...base,
-          check: reconcileCheck({
-            basis: 'bill',
-            bill: BILL,
-            providerBalanceMilli: -1_200_000,
-            ynabClearedAtCheck: -9_000_000,
-          }),
-        }}
+        account={matchingBill({ reconcileCount: 2 }, { paymentsToClear: [payment] })}
       />
     );
-    expect(screen.queryByRole('button', { name: 'Reconcile' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
     expect(
-      screen.getByText('Reconciling a card by its bill is not available yet.')
+      within(screen.getByRole('alertdialog')).getByText(
+        'Reconcile 3 rows up to the 12 Dec bill? They lock in YNAB.'
+      )
     ).toBeInTheDocument();
+  });
+
+  it('says "1 row" for a bill of one row', () => {
+    render(<ReconcileAccount account={matchingBill({ reconcileCount: 1 })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    expect(
+      within(screen.getByRole('alertdialog')).getByText(
+        'Reconcile 1 row up to the 12 Dec bill? They lock in YNAB.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('shows the server refusal when the payment is not cleared yet', async () => {
+    const message = "Mark the card's payment cleared first, on this page.";
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: message, reason: 'paymentNotCleared' }),
+      }))
+    );
+    render(<ReconcileAccount account={matchingBill({ reconcileCount: 2 })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
   });
 
   it('shows a reconciled bill account as Reconciled to the bill', () => {

@@ -79,6 +79,8 @@ export interface ReconcileAccountView {
   laterBillCleared: number;
   /** `reconciled` rows the strong tiers place on a bill after the checked one; left out of it. */
   laterBillReconciled: number;
+  /** How many bill rows a reconcile would lock (`reconcileIds`); the ids never leave the server. */
+  reconcileCount: number;
   /** Uncleared transfers that would be a payment of a bill. */
   paymentsNotCleared: number;
 }
@@ -172,6 +174,7 @@ export async function buildReconcileView(
       billCandidates: check?.billCandidates ?? [],
       laterBillCleared: check?.laterBillCleared ?? 0,
       laterBillReconciled: current?.laterBillReconciledIds.length ?? 0,
+      reconcileCount: current?.reconcileIds.length ?? 0,
       paymentsNotCleared: check?.paymentsNotCleared ?? 0,
     });
   }

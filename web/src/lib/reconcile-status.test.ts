@@ -215,6 +215,7 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
       billCandidates: [{ ...BILL, pendingPaymentsMilli: 0 }],
       laterBillCleared: 3,
       laterBillReconciled: 0,
+      reconcileCount: 0,
       paymentsNotCleared: 1,
     });
   });
@@ -230,6 +231,7 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
     expect(v.check).not.toHaveProperty('reconcileIds');
     expect(v.check).not.toHaveProperty('laterBillReconciledIds');
     expect(v.laterBillReconciled).toBe(2);
+    expect(v.reconcileCount).toBe(1);
     expect(JSON.stringify(v)).not.toContain('y-r1');
     expect(JSON.stringify(v)).not.toContain('y-a');
   });

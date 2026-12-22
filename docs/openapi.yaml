@@ -2473,6 +2473,11 @@ components:
         laterBillCleared:
           type: integer
           description: '`cleared` rows on a bill after `bill`; they stay cleared.'
+        reconcileCount:
+          type: integer
+          description: >-
+            How many bill rows a reconcile would lock (the count of `reconcileIds`, which stay on
+            the server); 0 for another basis.
         paymentsNotCleared:
           type: integer
           description: Uncleared transfers that would be a payment of a bill.
@@ -2573,6 +2578,7 @@ components:
         - billCandidates
         - laterBillCleared
         - laterBillReconciled
+        - reconcileCount
         - paymentsNotCleared
         - check
       properties:

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup } from '@testing-library/react';
 // The boundary Next wraps every route segment in, with `error.tsx` as its fallback: the test
 // renders the app's error screen exactly where Next would, not a stand-in boundary.
 import { ErrorBoundary } from 'next/dist/client/components/error-boundary';
+import { __resetBrowserErrorsForTests } from '@/lib/browser-errors';
 import AppError from './error';
 
 vi.mock('next/link', () => import('@/test-support/next-link-stub'));
@@ -39,8 +40,14 @@ function renderPage(page: React.ReactNode) {
   );
 }
 
+let fetchMock: ReturnType<typeof vi.fn<(url: string, init: RequestInit) => Promise<Response>>>;
+
 beforeEach(() => {
   shouldThrow = true;
+  __resetBrowserErrorsForTests();
+  // No server unless a test gives one: the report fails, and no reference is shown.
+  fetchMock = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+  vi.stubGlobal('fetch', fetchMock);
   // React reports every error a boundary catches to console.error; the report is not the page.
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -48,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('app/error.tsx — a render error inside a page', () => {
@@ -85,6 +93,40 @@ describe('app/error.tsx — a render error inside a page', () => {
     expect(screen.getByText('2786353142')).toBeVisible();
     expect(screen.getByText(/data\/logs\/events\.jsonl/)).toBeVisible();
     expect(document.body.innerHTML).not.toContain('sentinel-3f9a');
+  });
+
+  it('reports an error in the page without its message, and shows the reference the log has', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 204 })));
+    renderPage(<BrokenPage />);
+
+    const reference = await screen.findByText(/^[0-9a-f]{8}$/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe('/api/client-errors');
+    expect(JSON.parse(init?.body as string)).toEqual({
+      kind: 'render',
+      name: 'Error',
+      page: '/',
+      frames: [],
+    });
+    const sent = (init?.headers as Record<string, string>).traceparent;
+    expect(sent?.slice(3, 11)).toBe(reference.textContent);
+  });
+
+  it('shows no reference when the server did not take the report', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(null, { status: 429 })));
+    renderPage(<BrokenPage />);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    // Every step from the answer to the screen: the report settles, then React renders.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByText(/Reference/)).toBeNull();
+  });
+
+  it('does not report an error the server already logged', () => {
+    renderPage(<ThrowValue value={serverError('2786353142')} />);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([

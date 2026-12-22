@@ -65,7 +65,7 @@ describe('fetchSessions', () => {
 
     await store().fetchSessions();
 
-    expect(store().error).toBe('Failed to fetch sessions: 500');
+    expect(store().error).toMatch(/^Failed to fetch sessions: 500, reference [0-9a-f]{8}$/);
     expect(store().loading).toBe(false);
     expect(store().sessions).toEqual(stale);
   });
@@ -97,7 +97,7 @@ describe('fetchSession', () => {
 
     await store().fetchSession('missing');
 
-    expect(store().error).toBe('Failed to fetch session: 404');
+    expect(store().error).toMatch(/^Failed to fetch session: 404, reference [0-9a-f]{8}$/);
     expect(store().activeSession).toBe(prevActive);
     expect(store().activeSessions).toBe(prevList);
   });
@@ -766,9 +766,21 @@ describe('closeSessions', () => {
       '/api/sessions/s3/close',
     ]);
     expect(outcome.failed).toEqual([
-      { sessionId: 's2', accountName: 'Visa - 7102', message: 'Failed to close session' },
+      {
+        sessionId: 's2',
+        accountName: 'Visa - 7102',
+        message: expect.stringMatching(
+          /^Failed to close session, reference [0-9a-f]{8}$/
+        ) as string,
+      },
       // Not loaded on this screen: named by its id.
-      { sessionId: 's3', accountName: 's3', message: 'Failed to close session' },
+      {
+        sessionId: 's3',
+        accountName: 's3',
+        message: expect.stringMatching(
+          /^Failed to close session, reference [0-9a-f]{8}$/
+        ) as string,
+      },
     ]);
   });
 
@@ -789,8 +801,8 @@ describe('closeSessions', () => {
       json: async () => ({}),
     })) as unknown as typeof fetch;
 
-    expect((await store().closeSessions(['s1'])).failed[0]?.message).toBe(
-      'Failed to finish review: 500'
+    expect((await store().closeSessions(['s1'])).failed[0]?.message).toMatch(
+      /^Failed to finish review: 500, reference [0-9a-f]{8}$/
     );
   });
 
@@ -803,8 +815,8 @@ describe('closeSessions', () => {
       },
     })) as unknown as typeof fetch;
 
-    expect((await store().closeSessions(['s1'])).failed[0]?.message).toBe(
-      'Failed to finish review: 500'
+    expect((await store().closeSessions(['s1'])).failed[0]?.message).toMatch(
+      /^Failed to finish review: 500, reference [0-9a-f]{8}$/
     );
   });
 

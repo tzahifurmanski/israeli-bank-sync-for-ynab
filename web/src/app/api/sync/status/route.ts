@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getJob } from '@/lib/sync-jobs';
+import { refusal } from '@/lib/api-errors';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 import { redact } from '@sync/redact';
 import type { JobState } from '@sync/sync-events';
 
@@ -33,13 +35,15 @@ export function GET(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  const jobId = new URL(request.url).searchParams.get('job');
-  if (!jobId) {
-    return NextResponse.json({ error: 'job query param is required' }, { status: 400 });
-  }
-  const state = getJob(jobId);
-  if (!state) {
-    return NextResponse.json({ error: 'job not found' }, { status: 404 });
-  }
-  return NextResponse.json(redactJobState(state));
+  return observeRoute(request, 'GET /api/sync/status', () => {
+    const jobId = new URL(request.url).searchParams.get('job');
+    if (!jobId) {
+      return refusal(400, 'job query param is required');
+    }
+    const state = getJob(jobId);
+    if (!state) {
+      return refusal(404, 'job not found');
+    }
+    return NextResponse.json(redactJobState(state));
+  });
 }

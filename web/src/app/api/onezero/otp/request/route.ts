@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireSameOrigin } from '@/lib/origin-guard';
-import { errorResponse, parseJsonObjectBody } from '@/lib/api-errors';
+import { observeRoute } from '@/lib/observed-route';
+import { errorResponse, parseJsonObjectBody, refusal } from '@/lib/api-errors';
 import { otpFailureResponse } from '@/lib/onezero-otp-failure';
 import { prepareOneZeroClientCert } from '@/lib/onezero-client-cert';
 import { resolveOneZeroCredentialItem, ONEZERO_PHONE_FIELD } from '@/lib/onezero-credentials';
@@ -42,78 +43,71 @@ export async function POST(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  const resolution = await resolveOneZeroCredentialItem();
-  if (!resolution.ok) {
-    return NextResponse.json({ error: resolution.error }, { status: resolution.status });
-  }
+  return observeRoute(request, 'POST /api/onezero/otp/request', async () => {
+    const resolution = await resolveOneZeroCredentialItem();
+    if (!resolution.ok) {
+      return refusal(resolution.status, resolution.error);
+    }
 
-  const storePhone = resolution.fields[ONEZERO_PHONE_FIELD]?.trim();
-  let phone: string;
-  let phoneFromClient = false;
-  if (storePhone) {
-    phone = storePhone;
-  } else {
-    let body: Record<string, unknown>;
+    const storePhone = resolution.fields[ONEZERO_PHONE_FIELD]?.trim();
+    let phone: string;
+    let phoneFromClient = false;
+    if (storePhone) {
+      phone = storePhone;
+    } else {
+      let body: Record<string, unknown>;
+      try {
+        body = await parseJsonObjectBody(request);
+      } catch (error) {
+        return errorResponse(error, 'OTP request failed unexpectedly');
+      }
+      const clientPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
+      if (!clientPhone) {
+        return refusal(
+          400,
+          'No phone number is stored for OneZero — provide the number that receives the verification call',
+          { errorKind: 'missingPhone' } satisfies Omit<OtpErrorResponse, 'error'>
+        );
+      }
+      if (!PHONE_RE.test(clientPhone)) {
+        return refusal(400, 'phone must be in E.164 format: a leading + followed by 8–15 digits');
+      }
+      phone = clientPhone;
+      phoneFromClient = true;
+    }
+
+    // The OneZero app's client certificate file (DECISIONS #119), BEFORE the throttle: a missing
+    // or broken file places no call, so it must not cost the user the wait below.
     try {
-      body = await parseJsonObjectBody(request);
+      prepareOneZeroClientCert();
     } catch (error) {
-      return errorResponse(error, 'OTP request failed unexpectedly');
+      return otpFailureResponse(error, 'request', 'OTP request failed unexpectedly');
     }
-    const clientPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-    if (!clientPhone) {
-      return NextResponse.json(
-        {
-          errorKind: 'missingPhone',
-          error:
-            'No phone number is stored for OneZero — provide the number that receives the verification call',
-        } satisfies OtpErrorResponse,
-        { status: 400 }
-      );
+
+    // Every identity request places a REAL phone call — enforce a minimum
+    // interval since the last request ATTEMPT before calling the API. The
+    // dialog surfaces a 429's message like any other request failure ("Try
+    // again"), so no special client handling is needed.
+    if (!canRequestCode()) {
+      return refusal(429, 'Please wait before requesting another code.');
     }
-    if (!PHONE_RE.test(clientPhone)) {
-      return NextResponse.json(
-        { error: 'phone must be in E.164 format: a leading + followed by 8–15 digits' },
-        { status: 400 }
-      );
+    // Arm the throttle NOW — synchronously after the check, BEFORE the await
+    // below — so overlapping requests can't both pass during the await window,
+    // and a FAILED identity request is throttled too. The throttle protects the
+    // identity API and the phone line, not just successes.
+    recordRequestAttempt();
+
+    try {
+      const { otpContext } = await requestOneZeroOtp({ factorValue: phone });
+      const flowId = createFlow({ otpContext, phone, phoneFromClient });
+      return NextResponse.json({
+        flowId,
+        // Only for a stored value that is a real E.164 number: the stored field is never
+        // validated (a hand-edited note), and a short value would come back whole.
+        ...(phoneFromClient || !PHONE_RE.test(phone) ? {} : { phoneHint: lastFourDigits(phone) }),
+      } satisfies OtpRequestResponse);
+    } catch (error) {
+      return otpFailureResponse(error, 'request', 'OTP request failed unexpectedly');
     }
-    phone = clientPhone;
-    phoneFromClient = true;
-  }
-
-  // The OneZero app's client certificate file (DECISIONS #119), BEFORE the throttle: a missing
-  // or broken file places no call, so it must not cost the user the wait below.
-  try {
-    prepareOneZeroClientCert();
-  } catch (error) {
-    return otpFailureResponse(error, 'request', 'OTP request failed unexpectedly');
-  }
-
-  // Every identity request places a REAL phone call — enforce a minimum
-  // interval since the last request ATTEMPT before calling the API. The
-  // dialog surfaces a 429's message like any other request failure ("Try
-  // again"), so no special client handling is needed.
-  if (!canRequestCode()) {
-    return NextResponse.json(
-      { error: 'Please wait before requesting another code.' },
-      { status: 429 }
-    );
-  }
-  // Arm the throttle NOW — synchronously after the check, BEFORE the await
-  // below — so overlapping requests can't both pass during the await window,
-  // and a FAILED identity request is throttled too. The throttle protects the
-  // identity API and the phone line, not just successes.
-  recordRequestAttempt();
-
-  try {
-    const { otpContext } = await requestOneZeroOtp({ factorValue: phone });
-    const flowId = createFlow({ otpContext, phone, phoneFromClient });
-    return NextResponse.json({
-      flowId,
-      // Only for a stored value that is a real E.164 number: the stored field is never
-      // validated (a hand-edited note), and a short value would come back whole.
-      ...(phoneFromClient || !PHONE_RE.test(phone) ? {} : { phoneHint: lastFourDigits(phone) }),
-    } satisfies OtpRequestResponse);
-  } catch (error) {
-    return otpFailureResponse(error, 'request', 'OTP request failed unexpectedly');
-  }
+  });
 }

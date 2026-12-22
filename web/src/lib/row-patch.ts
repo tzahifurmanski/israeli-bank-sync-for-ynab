@@ -130,6 +130,15 @@ export function applyRowUpdate<T extends PatchableRow>(target: T, updates: RowUp
 const unknownCategory = () =>
   new ApiError(400, 'Unknown category', { problems: [{ kind: 'unknown_category' }] });
 
+/** The person's text names the category, so the log gets one that does not. */
+const incomeOnly = (category: string): ApiError =>
+  new ApiError(
+    400,
+    incomeOnlyMessage(category),
+    { problems: [{ kind: 'disallowed_category' }] },
+    { logAs: 'An income-only category was set on an expense' }
+  );
+
 /**
  * Validate and apply ONE row patch to `session`, which MUST be the session handed to a
  * `mutateSession` callback: everything below judges the row as it stands under the lock, never
@@ -212,9 +221,7 @@ export function applyRowPatch(session: SyncSession, rowId: string, updates: RowU
       session.categories
     );
     if (bad) {
-      throw new ApiError(400, incomeOnlyMessage(bad), {
-        problems: [{ kind: 'disallowed_category' }],
-      });
+      throw incomeOnly(bad);
     }
     if (!knownCategory(updates.categoryId, updates.categoryId === row.categoryId)) {
       throw unknownCategory();
@@ -345,9 +352,7 @@ function applyAgentProposal(
       session.categories
     );
     if (bad) {
-      throw new ApiError(400, incomeOnlyMessage(bad), {
-        problems: [{ kind: 'disallowed_category' }],
-      });
+      throw incomeOnly(bad);
     }
     if (categoryId !== row.categoryId) {
       patch.categoryId = categoryId;

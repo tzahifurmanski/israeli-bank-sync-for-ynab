@@ -56,7 +56,7 @@ export default defineConfig({
       // `npm run coverage:drift` fails when a threshold falls more than 2 points behind measured.
       thresholds: {
         statements: 95,
-        branches: 91,
+        branches: 92,
         functions: 93,
         lines: 96,
       },

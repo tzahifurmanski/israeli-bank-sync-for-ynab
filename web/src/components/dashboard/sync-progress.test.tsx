@@ -5,6 +5,8 @@ import { SyncProgress } from './sync-progress';
 import {
   SYNC_STEPS,
   type AccountStatus,
+  type CancelOptions,
+  type CancelOutcome,
   type SyncPhase,
   type SyncRunner,
   type SyncRunnerHandlers,
@@ -39,7 +41,7 @@ const doneRunner: SyncRunner = {
       overall: 100,
     });
     onDone();
-    return () => {};
+    return () => Promise.resolve('cancelled');
   },
 };
 
@@ -50,7 +52,7 @@ const queuedRunner: SyncRunner = {
       statuses: plan.map(() => ({ phase: 'queued', stepIdx: -1, fetched: 0 })),
       overall: 0,
     });
-    return () => {};
+    return () => Promise.resolve('cancelled');
   },
 };
 
@@ -66,7 +68,7 @@ function statusFor(phase: SyncPhase): AccountStatus {
  * `stop` is the cancel fn it hands the screen. */
 function makeManualRunner() {
   let handlers: SyncRunnerHandlers | null = null;
-  const stop = vi.fn();
+  const stop = vi.fn((_opts?: CancelOptions) => Promise.resolve<CancelOutcome>('failed'));
   const runner: SyncRunner = {
     start(_plan, h) {
       handlers = h;
@@ -100,7 +102,7 @@ function recordingRunner() {
   const runner: SyncRunner = {
     start(plan, handlers) {
       starts.push({ plan, handlers });
-      return () => {};
+      return () => Promise.resolve('cancelled');
     },
   };
   return { runner, starts };
@@ -601,7 +603,7 @@ describe('SyncProgress — every account failed', () => {
     const runner: SyncRunner = {
       start(_plan, h) {
         handlers = h;
-        return () => {};
+        return () => Promise.resolve('cancelled');
       },
     };
     render(
@@ -665,7 +667,7 @@ describe('SyncProgress — runner failure', () => {
         overall: 100,
       });
       onError(MESSAGE);
-      return () => {};
+      return () => Promise.resolve('cancelled');
     },
   };
 
@@ -696,7 +698,7 @@ describe('SyncProgress — runner failure', () => {
     const runner: SyncRunner = {
       start(_plan, h) {
         handlers = h;
-        return () => {};
+        return () => Promise.resolve('cancelled');
       },
     };
     render(
@@ -712,7 +714,7 @@ describe('SyncProgress — runner failure', () => {
 });
 
 describe('SyncProgress — Cancel sync', () => {
-  it('offers Cancel sync while running; confirming stops the job (even before it started) and calls onCancel', () => {
+  it('offers Cancel sync while running; confirming stops the job (even before it started) and calls onCancel', async () => {
     const { runner, stop } = makeManualRunner();
     const onCancel = vi.fn();
     const { unmount } = render(
@@ -727,6 +729,8 @@ describe('SyncProgress — Cancel sync', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalledWith({ evenBeforeStart: true });
     expect(onCancel).toHaveBeenCalledTimes(1);
+    // The runner's own outcome is handed on: the page says how the cancel really ended.
+    await expect(onCancel.mock.calls[0]?.[0]).resolves.toBe('failed');
 
     unmount(); // the effect cleanup calls the same idempotent fn, with no options
     expect(stop).toHaveBeenLastCalledWith();

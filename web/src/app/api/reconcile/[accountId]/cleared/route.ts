@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { changeCleared } from '@/lib/reconcile-commit';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse, parseJsonObjectBody } from '@/lib/api-errors';
 
 export const runtime = 'nodejs';
@@ -20,24 +21,26 @@ export async function POST(
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const { accountId } = await params;
-    const body = await parseJsonObjectBody(request);
-    const { transactionIds, cleared, checkedAt } = body;
-    if (!Array.isArray(transactionIds) || !transactionIds.every((id) => typeof id === 'string')) {
-      throw new ApiError(400, 'transactionIds (string[]) is required');
+  return observeRoute(request, 'POST /api/reconcile/[accountId]/cleared', async () => {
+    try {
+      const { accountId } = await params;
+      const body = await parseJsonObjectBody(request);
+      const { transactionIds, cleared, checkedAt } = body;
+      if (!Array.isArray(transactionIds) || !transactionIds.every((id) => typeof id === 'string')) {
+        throw new ApiError(400, 'transactionIds (string[]) is required');
+      }
+      if (cleared !== 'uncleared' && cleared !== 'cleared') {
+        throw new ApiError(400, "cleared must be 'uncleared' or 'cleared'");
+      }
+      if (typeof checkedAt !== 'string') {
+        throw new ApiError(400, 'checkedAt (string) is required');
+      }
+      const ids: string[] = transactionIds.filter((id): id is string => typeof id === 'string');
+      return NextResponse.json(
+        await changeCleared(accountId, { transactionIds: ids, cleared, checkedAt })
+      );
+    } catch (error) {
+      return errorResponse(error, 'Failed to change the rows');
     }
-    if (cleared !== 'uncleared' && cleared !== 'cleared') {
-      throw new ApiError(400, "cleared must be 'uncleared' or 'cleared'");
-    }
-    if (typeof checkedAt !== 'string') {
-      throw new ApiError(400, 'checkedAt (string) is required');
-    }
-    const ids: string[] = transactionIds.filter((id): id is string => typeof id === 'string');
-    return NextResponse.json(
-      await changeCleared(accountId, { transactionIds: ids, cleared, checkedAt })
-    );
-  } catch (error) {
-    return errorResponse(error, 'Failed to change the rows');
-  }
+  });
 }

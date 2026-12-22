@@ -248,7 +248,11 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Cross-route registries live on `globalThis` under `__ynabSync…` keys.
 - Session files carry `schemaVersion`; a newer one is refused and never written, and a bump needs a migration for every older version.
 - Only `pruneFinishedSessions` removes a session file, opt-in, never from a GET, never an unfinished one (`session-prune-callers.test.ts`, DECISIONS #125).
-- Error screens show fixed text and Next's `digest`, never a message.
+- Every route handler runs in `observeRoute(request, 'METHOD /api/…', …)` right after its guard, and a failure it words itself is `refusal(status, message)`, never a hand-made error status; an `ApiError` message that names something private passes `{ logAs }` (`route-observed-coverage.test.ts`, DECISIONS #172).
+- A page calls the app only through `apiFetch`, and words a failure with `failureText`, so it names a reference to the log (`client-fetch-coverage.test.ts`, DECISIONS #172).
+- `POST /api/client-errors` takes a closed shape with no free text: never add an error's message, an address or an id to `ClientErrorReport` (DECISIONS #172).
+- A toast that says something was done waits for the server to confirm it (DECISIONS #172).
+- Error screens show fixed text and a reference (Next's `digest`, or that of the page's own report once the server has it), never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
 - `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).

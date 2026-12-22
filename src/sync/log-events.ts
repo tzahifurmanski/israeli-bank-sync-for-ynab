@@ -15,8 +15,8 @@ export type LogLevel = 'error' | 'warn' | 'info';
 
 /**
  * What an attribute holds. `text` is redacted like a message. `id` is a machine id (a UUID or
- * lower-case hex, see `isMachineId` in `./log-record.ts`), kept as it is so records can be joined
- * on it; a value of any other shape is treated as `text`.
+ * lower-case hex, see `isMachineId` in `./log-record.ts`), kept whole so records can be joined on
+ * it, unless all of it is a known secret; a value of any other shape is treated as `text`.
  */
 export type AttrKind = 'text' | 'id' | 'number' | 'boolean';
 
@@ -25,7 +25,21 @@ export interface EventInfo {
   readonly level: LogLevel | 'caller';
   readonly meaning: string;
   readonly attrs: Readonly<Record<string, AttrKind>>;
+  /**
+   * Written to the file only: an ordinary success, or something another site can cause at will,
+   * would bury what the terminal is watched for.
+   */
+  readonly fileOnly?: true;
+  /**
+   * How often a minute the same record is written before it is counted instead (`REPEAT_LIMIT`
+   * unless given). High for an event whose trace a person is shown: a counted record's trace is
+   * in no record, so the reference would lead nowhere.
+   */
+  readonly repeats?: number;
 }
+
+/** A bulk edit is one request a row, so this many can be the same but for their trace. */
+const TRACED_REPEATS = 300;
 
 export const LOG_EVENTS = {
   'log.message': {
@@ -110,6 +124,38 @@ export const LOG_EVENTS = {
       renderSource: 'text',
       digest: 'text',
     },
+  },
+  'browser.error': {
+    level: 'error',
+    meaning: "An error nothing caught in the app's page. Its message is never sent.",
+    attrs: { kind: 'text', name: 'text', page: 'text', frames: 'text' },
+    repeats: TRACED_REPEATS,
+  },
+  'request.rejected': {
+    level: 'warn',
+    meaning:
+      'A request was turned away before its route did anything: it named another host or came from another site.',
+    attrs: { reason: 'text', method: 'text', by: 'text' },
+    fileOnly: true,
+  },
+  'route.completed': {
+    level: 'info',
+    meaning: 'An API route did what it was asked to. Only for a request that changes something.',
+    attrs: { method: 'text', route: 'text', status: 'number' },
+    fileOnly: true,
+    repeats: TRACED_REPEATS,
+  },
+  'route.refused': {
+    level: 'warn',
+    meaning: 'An API route refused a request on purpose (a 4xx); the error says why.',
+    attrs: { method: 'text', route: 'text', status: 'number', reason: 'text' },
+    repeats: TRACED_REPEATS,
+  },
+  'route.failed': {
+    level: 'error',
+    meaning: 'An API route could not do what it was asked to (a 5xx).',
+    attrs: { method: 'text', route: 'text', status: 'number', reason: 'text' },
+    repeats: TRACED_REPEATS,
   },
 } as const satisfies Record<string, EventInfo>;
 

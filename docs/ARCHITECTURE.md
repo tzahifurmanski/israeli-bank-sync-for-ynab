@@ -217,6 +217,10 @@ record, the events, the error codes and how to investigate a failure.
   reaches the file as a worker record.
 - A record takes its trace from the running code (`trace-context.ts`), so nothing passes it along.
   The boot is one trace.
+- A page calls the app only through `apiFetch` (`web/src/lib/api-fetch.ts`), which starts a trace
+  and sends it. `observeRoute` (`web/src/lib/observed-route.ts`) continues it, answers with it in
+  `x-trace-id`, and writes one record for each write and each failed request. A failure on the
+  screen shows the trace's first eight characters as its reference. [172][d172]
 - The boot records what runs: version, commit, Node, the state of each config file and whether a
   budget is configured (`web/src/lib/server-run.ts`). The exit is recorded too, so the next boot
   can say that a run ended without one. An error nothing caught is recorded; Next only prints it.
@@ -252,6 +256,9 @@ a full-page link home) and `not-found.tsx` (an address with no page, a 404) rend
 `web/src/components/error-screen.tsx`. Every one shows fixed text: a thrown error can quote bank
 text, a payee or a file path, so its message and stack never reach the page. The one thing taken
 from the error is Next's `digest`, and only when it has a reference's shape (`errorReference`).
+An error in the page has no digest: the screen reports it to `POST /api/client-errors`, without
+its message, and shows that report's reference once the server has it. `browser-error-reporter.tsx`,
+in the root layout, reports what no screen caught. [172][d172]
 "Try again" is Next's `retry` (refresh the route, then render it again). There is no
 `loading.tsx`: every page is a client component that renders its own loading state at once.
 
@@ -336,7 +343,8 @@ and counts each pause down. [105][d105]
 **Stopping.** "Cancel sync" calls `POST /api/sync/cancel`. The server sends SIGTERM to the
 worker's process group, and SIGKILL five seconds later. The worker gives the current step 1.5
 seconds and then exits. It also watches its parent process, and stops when the server dies.
-[36][d36] [52][d52] A hard refresh of the page does not cancel.
+[36][d36] [52][d52] The screen says "Sync cancelled" only once the server has confirmed it. A hard
+refresh of the page does not cancel.
 
 A finished worker ends itself once its stdout and stderr have flushed. It does not wait for its
 event loop to drain, because the scraper library leaves timers armed after a sign-in (120 s
@@ -724,12 +732,15 @@ has both. [68][d68]
 | POST | `/api/onezero/otp/request` | Asks OneZero to phone a code through | OneZero, memory |
 | POST | `/api/onezero/otp/verify` | Checks the code and stores the new token | OneZero, 1Password |
 | GET | `/api/ynab/accounts` | YNAB accounts, for the transfer picker | nothing |
+| POST | `/api/client-errors` | Records an error in a page, without its message | log file |
 
 Route conventions:
 
 - A body is parsed, never cast. [32][d32]
 - The catch-all of every route is `errorResponse` in `web/src/lib/api-errors.ts`, so an internal
   message is never echoed to the client. [35][d35]
+- Every handler runs in `observeRoute`, after the origin guard. A failure a route words itself is
+  `refusal(status, message)`, so its record says why. [172][d172]
 - A session id is checked against a strict pattern before it is joined to a path.
 
 Each route's parameters, request body, responses and status codes are in
@@ -855,7 +866,10 @@ they stop:
   own output (an exception it catches outside a route's `errorResponse`, its start-up
   messages): that reaches the terminal only, unredacted, and is never sent to a browser.
   [125][d125]
-- Routes answer errors through `errorResponse`, which returns a fixed message.
+- Routes answer errors through `errorResponse`, which returns a fixed message; the cause goes to the
+  request's record, redacted.
+- A page reports an error as a closed shape with no free text, so an error's message, which can
+  quote a payee, never reaches the log. [172][d172]
 
 **Reachable from this machine only**
 - The server listens on the loopback interface, `127.0.0.1`. A device on the same network
@@ -929,6 +943,8 @@ Rules the code relies on. "Held by" says what stops a change from breaking the r
 | Every route handler, GET included, calls `requireSameOrigin` as its first statement | `web/src/lib/route-guard-coverage.test.ts` calls each handler with four foreign requests and reads its source | [68][d68] |
 | `/_next/image` does not exist | `web/src/lib/security-headers.test.ts`; `web/e2e/host-guard.spec.ts` | [68][d68] |
 | Route errors go through `errorResponse` | `web/src/lib/route-error-coverage.test.ts` | [35][d35] |
+| Every route handler runs in `observeRoute`, named by its own method and path, and answers a failure through `refusal` or `errorResponse` | `web/src/lib/route-observed-coverage.test.ts` | [172][d172] |
+| A page calls the app only through `apiFetch` | `web/src/lib/client-fetch-coverage.test.ts` | [172][d172] |
 | A bank date becomes a calendar day only through `src/sync/calendar.ts` | Convention; time-zone matrix tests | [34][d34] |
 | Finished means `isSessionDone`, never `status === 'imported'` | Convention | [58][d58] |
 | Nothing is imported without a category, a transfer target or a complete split | `toYnabTransactions` throws; `rowIsApprovable` | [8][d8] |
@@ -1122,3 +1138,4 @@ account.
 [d163]: decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md
 [d164]: decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md
 [d170]: decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md
+[d172]: decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md

@@ -33,6 +33,51 @@ export const ERROR_CODES = {
     likelyCause: 'A defect: a handler threw past its catch, or a page could not render.',
     check: "Match the record's digest with the reference on the error screen, then read the stack.",
   },
+  REQUEST_INVALID: {
+    meaning: 'A route refused a request it could not use.',
+    likelyCause: 'A page of an older build is still open, or another program called the route.',
+    check: 'Reload the page. The error text says which part of the request was wrong.',
+  },
+  REQUEST_FORBIDDEN: {
+    meaning: "A request was not addressed to this machine, or was not the app's own.",
+    likelyCause:
+      'The app was opened by another name than localhost, or a page of another site or port called it.',
+    check:
+      "Open the app at http://localhost with its port. The record's reason says which check refused.",
+  },
+  REQUEST_NOT_FOUND: {
+    meaning: 'A route was asked for something that is not there.',
+    likelyCause:
+      'A session file or a row was removed, or the page follows a job of a server that restarted.',
+    check: 'Look for a server.started record just before it, and for the file in data/sessions.',
+  },
+  REQUEST_CONFLICT: {
+    meaning: 'A route refused a request because of the state things are in.',
+    likelyCause:
+      'Something changed since the page loaded: a job is running, a session is finished, a check is stale.',
+    check: 'Read the error text, and the reason or job the record names, then reload the page.',
+  },
+  REQUEST_NOTICE_PENDING: {
+    meaning: "A route needs YNAB's third-party notice to be acknowledged first.",
+    likelyCause: 'The notice was never acknowledged on this machine, or its text has changed.',
+    check: 'Open the app and acknowledge the notice.',
+  },
+  REQUEST_TOO_SOON: {
+    meaning: 'A route refused a request that came too soon after another one.',
+    likelyCause: 'A second OneZero phone call was asked for at once, or a page reports in a loop.',
+    check: 'Wait a minute and try again.',
+  },
+  REQUEST_FAILED: {
+    meaning: 'A route could not do what it was asked to.',
+    likelyCause:
+      'YNAB or the disk failed, a file in data/ is damaged, or a defect: the error says which.',
+    check: 'Read the error and its stack, then the other records of the same trace.',
+  },
+  UPSTREAM_FAILED: {
+    meaning: 'A service the app called refused, failed or did not confirm.',
+    likelyCause: 'YNAB or OneZero was down, slow, or refused the request.',
+    check: 'Read the error text, then the records of the same trace just before it.',
+  },
   SERVER_STOPPED_UNCLEANLY: {
     meaning: 'The previous server run ended without its stop record.',
     likelyCause:
@@ -43,6 +88,11 @@ export const ERROR_CODES = {
     meaning: 'An error or a rejected promise that no code caught.',
     likelyCause: 'A defect: a promise nobody awaited, or a callback that threw.',
     check: 'Read the stack for the first frame in this repository, and handle the failure there.',
+  },
+  BROWSER_ERROR: {
+    meaning: "An error nothing caught in the app's page.",
+    likelyCause: 'A defect in a screen, or a page of an older build left open after an update.',
+    check: "Open the first of the record's frames under web/.next/static at that line and column.",
   },
   CONFIG_FILE_UNUSABLE: {
     meaning: 'A file in config/ is there but could not be used.',

@@ -29,6 +29,7 @@ import {
   isLoopbackHost,
   isTopLevelNavigation,
 } from './lib/host-guard';
+import { logRejectedRequest } from './lib/rejected-request';
 
 function refuse(error: string): NextResponse {
   return NextResponse.json({ error }, { status: 403 });
@@ -38,6 +39,7 @@ export function proxy(request: NextRequest): NextResponse {
   const { headers, method } = request;
 
   if (!isLoopbackHost(headers.get('host'))) {
+    logRejectedRequest('proxy', 'host', method);
     return refuse(HOST_REJECTED);
   }
 
@@ -45,6 +47,7 @@ export function proxy(request: NextRequest): NextResponse {
     isFromAnotherSite(headers.get('sec-fetch-site')) &&
     !isTopLevelNavigation(method, headers.get('sec-fetch-mode'), headers.get('sec-fetch-dest'))
   ) {
+    logRejectedRequest('proxy', 'another-site', method);
     return refuse(CROSS_SITE_REJECTED);
   }
 

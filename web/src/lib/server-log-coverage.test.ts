@@ -29,7 +29,13 @@ import { APP_DIR, SRC_DIR, WEB_DIR } from './test-support/route-files';
 const REPO_DIR = resolve(WEB_DIR, '..');
 
 /** The browser-only modules of `web/src/lib` (module map: "Runs on: browser"). */
-const BROWSER_LIB = new Set(['import-readiness.ts', 'sync-runner.ts', 'utils.ts']);
+const BROWSER_LIB = new Set([
+  'api-fetch.ts',
+  'browser-errors.ts',
+  'import-readiness.ts',
+  'sync-runner.ts',
+  'utils.ts',
+]);
 
 /** Files allowed to print, with the reason in the header above. */
 const ALLOWED = new Set(['src/sync/log-file.ts']);

@@ -105,14 +105,19 @@ non-affiliation, licence and source notice, fixed text from `src/sync/product.ts
 carries it. The in-layout error screens get it from the layout.
 
 **Fixed text only.** An error can quote bank text, a payee or a path, so no screen shows its
-message, its stack or any other field. The one value shown is Next's `digest`, as "Reference …",
-and only when `errorReference` sees a short token (`[A-Za-z0-9_-]{1,64}`). "Try again" calls
+message, its stack or any other field. The one value shown is a "Reference …": Next's `digest`,
+when `errorReference` sees a short token (`[A-Za-z0-9_-]{1,64}`), or else the start of the trace
+id of the page's own report. "Try again" calls
 Next's `retry` (stable since 16.3: it refreshes the route, then renders the segment again;
 `reset` only re-renders).
 
-**Logging.** The screens log nothing. A client component cannot reach `logEvent` and no route
-takes logs, so an error thrown in the browser is left to React's own console report. A request
-that fails on the server reaches the log through `instrumentation.ts`'s `onRequestError` →
+**Logging (DECISIONS #172).** An error in the page has no digest. `useErrorReference` reports it
+through `reportBrowserError` (`lib/browser-errors.ts`) and shows the reference once the server has
+the report. React hands an error a boundary caught to nobody else, so `BrowserErrorReporter`, in the
+root layout, takes only what no screen caught: `error` and `unhandledrejection` on the window. Each
+different error is sent once per page load, ten at most. What is sent is `ClientErrorReport`
+(`lib/client-error-report.ts`): never the message, and nothing for an aborted request or an error
+whose places are all in an extension. A request that fails on the server reaches the log through `instrumentation.ts`'s `onRequestError` →
 `logRequestError` (`server-boot.ts`): the route's pattern, never its address, plus the digest the
 screen shows.
 
@@ -135,8 +140,20 @@ and `docs/openapi.yaml` the shapes.
 - `sync`, `sync/status` and `sync/cancel` (the real sync pipeline below).
 - `credentials/status`, `credentials/reload` and `credentials/persist`.
 - `ynab/accounts`: transfer targets, `{id,name,transferPayeeId}`.
+- `client-errors`: an error in a page, as a closed shape with no message (DECISIONS #172).
 - `onezero/otp/request` and `onezero/otp/verify`: the origin-guarded in-app OneZero token
   refresh. The token and the `otpContext` never appear in any response.
+
+**Every handler runs in `observeRoute(request, 'METHOD /api/…', handler)`** (DECISIONS #172), after
+the guard. It continues the page's trace, answers with it in `x-trace-id`, and writes one record for
+each write and each answer of 400 or more. A failure a route words itself is
+`refusal(status, message, body?)`, never a hand-made `NextResponse` with an error status.
+`route-observed-coverage.test.ts` reads both. An `ApiError` whose message names something private
+passes `{ logAs }`, the text the log gets instead.
+
+**A page calls the app only through `apiFetch`** (`web/src/lib/api-fetch.ts`; DECISIONS #172), held by
+`client-fetch-coverage.test.ts`. `failureText(response, serverText, fallback)` words a failure: a
+refusal the server worded (a 4xx) stays as it is, and anything else ends with its reference.
 
 **Bodies are parsed, never cast (DECISIONS #75).**
 
@@ -157,7 +174,7 @@ and `docs/openapi.yaml` the shapes.
   id pass `'Session not found'`; the list route, whose store never throws ENOENT, does not; the
   `dashboard`, `sync` and `ynab/*` routes never do. So a spawn or config ENOENT is a logged
   generic 500, never a "missing session".
-- Anything else is logged on the server and rendered as the generic fallback. An invalid session
+- Anything else is rendered as the generic fallback, with its cause in the request's record. An invalid session
   id is a 400 that does not echo it.
 - Text a route stores per row (the import route's `errors[]`) goes through `describeError`
   (redacted).
@@ -427,14 +444,17 @@ link, `router.push`, or the Back button), and only while the job is not terminal
 **The "Cancel sync" button (DECISIONS #52).** While the job runs, `/sync` shows "Cancel sync". It
 opens an `AlertDialog` ("Stop this sync?" · Keep syncing / Stop sync), which closes by itself if
 the job ends meanwhile. Stop sync calls the runner's cancel with `{ evenBeforeStart: true }`; the
-page clears the journey store, `router.replace('/')`s and toasts "Sync cancelled". Accounts that
+page clears the journey store and `router.replace('/')`s at once. The runner's cancel returns how it
+ended, and the toast waits for that: "Sync cancelled", "The sync was already over", or "The sync may
+still be running" when the server did not confirm it (DECISIONS #172). Accounts that
 finished before the cancel keep their `pending_review` sessions on the dashboard.
 
 - `evenBeforeStart` matters only when the click beats the start POST: the runner remembers it and
   POSTs the cancel once the job id (or a 409 attach id) arrives.
 - The effect cleanup's plain `cancel()` still sends nothing in that window, because a Strict-Mode
   remount re-attaches to that job through the 409.
-- The cancel function is idempotent, so the unmount after Stop sync sends no second POST.
+- The cancel function is idempotent, so the unmount after Stop sync sends no second POST; every
+  call gives the first one's outcome.
 
 **A hard refresh or a tab close does not cancel.** The page is torn down before React's cleanup
 runs, and nothing wires `beforeunload`/`pagehide`, so the detached worker (and its Chromium, for

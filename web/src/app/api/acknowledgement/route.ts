@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse, parseJsonObjectBody } from '@/lib/api-errors';
 import {
   acknowledgementTextSha256,
@@ -19,14 +20,16 @@ export function GET(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    return NextResponse.json({
-      acknowledged: isYnabAcknowledged(),
-      textSha256: acknowledgementTextSha256(),
-    });
-  } catch (error) {
-    return errorResponse(error, 'Failed to read the acknowledgement');
-  }
+  return observeRoute(request, 'GET /api/acknowledgement', () => {
+    try {
+      return NextResponse.json({
+        acknowledged: isYnabAcknowledged(),
+        textSha256: acknowledgementTextSha256(),
+      });
+    } catch (error) {
+      return errorResponse(error, 'Failed to read the acknowledgement');
+    }
+  });
 }
 
 /**
@@ -39,17 +42,19 @@ export async function POST(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const body = await parseJsonObjectBody(request);
-    if (typeof body.textSha256 !== 'string') {
-      throw new ApiError(400, 'textSha256 (string) is required');
+  return observeRoute(request, 'POST /api/acknowledgement', async () => {
+    try {
+      const body = await parseJsonObjectBody(request);
+      if (typeof body.textSha256 !== 'string') {
+        throw new ApiError(400, 'textSha256 (string) is required');
+      }
+      if (body.textSha256 !== acknowledgementTextSha256()) {
+        throw new ApiError(409, 'The notice has changed; read it again');
+      }
+      await recordYnabAcknowledgement();
+      return NextResponse.json({ acknowledged: true });
+    } catch (error) {
+      return errorResponse(error, 'Failed to record the acknowledgement');
     }
-    if (body.textSha256 !== acknowledgementTextSha256()) {
-      throw new ApiError(409, 'The notice has changed; read it again');
-    }
-    await recordYnabAcknowledgement();
-    return NextResponse.json({ acknowledged: true });
-  } catch (error) {
-    return errorResponse(error, 'Failed to record the acknowledgement');
-  }
+  });
 }

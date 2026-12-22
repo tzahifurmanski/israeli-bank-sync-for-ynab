@@ -32,6 +32,7 @@ import {
   createSimulatedRunner,
   type JobKind,
   type AccountStatus,
+  type CancelOutcome,
   type CancelSync,
   type SyncRunner,
   type SyncSnapshot,
@@ -197,8 +198,11 @@ export function SyncProgress({
 }: {
   plan: SyncPlanItem[];
   onComplete: (accountsWithWork: string[]) => void;
-  /** The user confirmed "Stop sync": the job's cancel has been sent; leave the screen. */
-  onCancel: () => void;
+  /**
+   * The user confirmed "Stop sync": the job's cancel has been sent; leave the screen, and say
+   * what `outcome` says once it is known. It never rejects.
+   */
+  onCancel: (outcome: Promise<CancelOutcome>) => void;
   runner?: SyncRunner | undefined;
   /** A balance check reads each balance and writes nothing; it reviews and imports nothing. */
   kind?: JobKind;
@@ -261,14 +265,14 @@ export function SyncProgress({
       onError: setFailure,
     });
     stopRef.current = stop;
-    return () => stop(); // React's cleanup: a plain cancel, no options
+    return () => void stop(); // React's cleanup: a plain cancel, no options
   }, [activeRunner, plan, rerun]);
 
   const stopSync = () => {
     // evenBeforeStart: a click before the start POST returned must still cancel that job.
-    stopRef.current?.({ evenBeforeStart: true });
+    const outcome = stopRef.current?.({ evenBeforeStart: true }) ?? Promise.resolve('cancelled');
     setCancelDialogOpen(false);
-    onCancel();
+    onCancel(outcome);
   };
 
   /** The failed rows a predicate picks, each with its plan item. */

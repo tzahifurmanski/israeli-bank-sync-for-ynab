@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
 import { ReviewNotices } from '@/components/review/review-notices';
+import { apiFetch, failureText } from '@/lib/api-fetch';
 import type { DashAccount } from '@sync/dashboard-view';
 import type { ReconcileAllView } from '@/components/dashboard/reconcile-all';
 import { loadReconcile } from '@/lib/reconcile-client';
@@ -88,8 +89,8 @@ export default function Home() {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch('/api/dashboard');
-        if (!res.ok) throw new Error(`Failed to load dashboard: ${res.status}`);
+        const res = await apiFetch('/api/dashboard');
+        if (!res.ok) throw new Error(failureText(res, null, 'Failed to load dashboard'));
         const json = (await res.json()) as DashboardData;
         if (!cancelled) setData(json);
       } catch (err) {

@@ -6,6 +6,7 @@ import { inspectOptionalConfigFiles } from '@/lib/config-status';
 import { listSessions } from '@/lib/session-store';
 import { errorResponse } from '@/lib/api-errors';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 
 // The dashboard reflects the current config + sessions on disk — never cache it.
 export const dynamic = 'force-dynamic';
@@ -25,27 +26,29 @@ export async function GET(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const [{ mappings, budgetName, status }, optional, sessions] = await Promise.all([
-      loadAccountsConfig(),
-      inspectOptionalConfigFiles(),
-      listSessions(),
-    ]);
-    const accounts = buildDashboardAccounts({
-      mappings,
-      sessions,
-      now: Date.now(),
-    });
-    const plan = buildSyncPlan({ mappings, sessions });
-    return NextResponse.json({
-      accounts,
-      plan,
-      budgetName,
-      configStatus: status.status,
-      ...(status.reason !== undefined ? { configReason: status.reason } : {}),
-      configFiles: [status, ...optional],
-    });
-  } catch (error) {
-    return errorResponse(error, 'Failed to build dashboard');
-  }
+  return observeRoute(request, 'GET /api/dashboard', async () => {
+    try {
+      const [{ mappings, budgetName, status }, optional, sessions] = await Promise.all([
+        loadAccountsConfig(),
+        inspectOptionalConfigFiles(),
+        listSessions(),
+      ]);
+      const accounts = buildDashboardAccounts({
+        mappings,
+        sessions,
+        now: Date.now(),
+      });
+      const plan = buildSyncPlan({ mappings, sessions });
+      return NextResponse.json({
+        accounts,
+        plan,
+        budgetName,
+        configStatus: status.status,
+        ...(status.reason !== undefined ? { configReason: status.reason } : {}),
+        configFiles: [status, ...optional],
+      });
+    } catch (error) {
+      return errorResponse(error, 'Failed to build dashboard');
+    }
+  });
 }

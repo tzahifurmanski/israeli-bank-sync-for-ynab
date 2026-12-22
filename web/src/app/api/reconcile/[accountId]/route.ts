@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { commitReconcile } from '@/lib/reconcile-commit';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse, parseJsonObjectBody } from '@/lib/api-errors';
 
 export const runtime = 'nodejs';
@@ -21,23 +22,25 @@ export async function POST(
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const { accountId } = await params;
-    const body = await parseJsonObjectBody(request);
-    const { expectedClearedBalance, checkedAt } = body;
-    if (
-      typeof expectedClearedBalance !== 'number' ||
-      !Number.isSafeInteger(expectedClearedBalance)
-    ) {
-      throw new ApiError(400, 'expectedClearedBalance (integer milliunits) is required');
+  return observeRoute(request, 'POST /api/reconcile/[accountId]', async () => {
+    try {
+      const { accountId } = await params;
+      const body = await parseJsonObjectBody(request);
+      const { expectedClearedBalance, checkedAt } = body;
+      if (
+        typeof expectedClearedBalance !== 'number' ||
+        !Number.isSafeInteger(expectedClearedBalance)
+      ) {
+        throw new ApiError(400, 'expectedClearedBalance (integer milliunits) is required');
+      }
+      if (typeof checkedAt !== 'string') {
+        throw new ApiError(400, 'checkedAt (string) is required');
+      }
+      return NextResponse.json(
+        await commitReconcile(accountId, { expectedClearedBalance, checkedAt })
+      );
+    } catch (error) {
+      return errorResponse(error, 'Failed to reconcile the account');
     }
-    if (typeof checkedAt !== 'string') {
-      throw new ApiError(400, 'checkedAt (string) is required');
-    }
-    return NextResponse.json(
-      await commitReconcile(accountId, { expectedClearedBalance, checkedAt })
-    );
-  } catch (error) {
-    return errorResponse(error, 'Failed to reconcile the account');
-  }
+  });
 }

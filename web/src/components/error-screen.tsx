@@ -6,9 +6,9 @@
    path, so no screen here ever shows an error's message, stack or any other field of
    it. The one thing taken from the error is Next's `digest`, the reference of a server
    error, and only when it has a digest's shape (`errorReference`). The server writes
-   the same reference to the log file through `logServer` (`instrumentation.ts` →
-   `logRequestError`); an error thrown in the browser has no digest and is not logged
-   by the app (a client component cannot reach `logServer`, and no route takes logs).
+   the same reference to the log file (`instrumentation.ts` → `logRequestError`). An error
+   thrown in the browser has no digest: `useErrorReference` reports it, without its
+   message, and its reference is the start of that report's trace id.
 
    No hooks and no `'use client'` here: the error files that render it are client
    components, and the not-found page renders it as a server component.
@@ -83,8 +83,8 @@ export const DASHBOARD_LINK_TEXT = 'Back to dashboard';
 const dashboardLink = <Link href="/">{DASHBOARD_LINK_TEXT}</Link>;
 
 interface ErrorScreenProps {
-  /** The thrown value. Read for its digest only (`errorReference`), never shown. */
-  error: unknown;
+  /** What to look the error up by in the log (`useErrorReference`), or null. */
+  reference: string | null;
   /** Next's `retry`: fetch and render the failed part again. */
   onRetry: () => void;
   /**
@@ -96,14 +96,13 @@ interface ErrorScreenProps {
   scope?: 'page' | 'app';
 }
 
-/** A render error: fixed words, Try again, the way back, and Next's reference when there is one. */
+/** A render error: fixed words, Try again, the way back, and the reference when there is one. */
 export function ErrorScreen({
-  error,
+  reference,
   onRetry,
   homeLink = dashboardLink,
   scope = 'page',
 }: ErrorScreenProps) {
-  const reference = errorReference(error);
   return (
     <StatusScreen
       icon={AlertTriangle}

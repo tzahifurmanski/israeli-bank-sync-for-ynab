@@ -7,6 +7,7 @@
  */
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
 import type { ReconcileCheck } from '@sync/reconcile-check';
+import { apiFetch, failureText, withReference } from './api-fetch';
 
 export type ReconcileLoad =
   | { ok: true; accounts: ReconcileAccountView[] }
@@ -125,7 +126,7 @@ export function parseReconcileViews(body: unknown): ReconcileAccountView[] {
 /** Read `GET /api/reconcile`. Never throws: a network failure is `{ ok: false, status: 0 }`. */
 export async function loadReconcile(): Promise<ReconcileLoad> {
   try {
-    const res = await fetch('/api/reconcile');
+    const res = await apiFetch('/api/reconcile');
     const body: unknown = await res.json().catch(() => null);
     if (res.ok) return { ok: true, accounts: parseReconcileViews(body) };
     const message =
@@ -143,20 +144,21 @@ const UNREACHABLE = 'Could not reach the app.';
 async function post(
   url: string,
   body: unknown
-): Promise<{ ok: boolean; status: number; body: unknown }> {
-  const res = await fetch(url, {
+): Promise<{ ok: boolean; status: number; body: unknown; error: string }> {
+  const res = await apiFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
+  const answer: unknown = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, body: answer, error: errorText(res, answer) };
 }
 
 /** The route's own `error` text, or the fixed one when it sent none. */
-function errorText(body: unknown): string {
+function errorText(res: Response, body: unknown): string {
   return isRecord(body) && typeof body.error === 'string' && body.error !== ''
-    ? body.error
-    : UNREACHABLE;
+    ? failureText(res, body.error, UNREACHABLE)
+    : withReference(UNREACHABLE, res);
 }
 
 const fixedCount = (v: unknown, key: string): number =>
@@ -175,7 +177,7 @@ export async function postReconcile(
     });
     return r.ok
       ? { ok: true, reconciled: fixedCount(r.body, 'reconciled') }
-      : { ok: false, error: errorText(r.body), status: r.status };
+      : { ok: false, error: r.error, status: r.status };
   } catch {
     return { ok: false, error: UNREACHABLE, status: 0 };
   }
@@ -196,7 +198,7 @@ export async function postClearedChange(
     });
     return r.ok
       ? { ok: true, changed: fixedCount(r.body, 'changed') }
-      : { ok: false, error: errorText(r.body), status: r.status };
+      : { ok: false, error: r.error, status: r.status };
   } catch {
     return { ok: false, error: UNREACHABLE, status: 0 };
   }

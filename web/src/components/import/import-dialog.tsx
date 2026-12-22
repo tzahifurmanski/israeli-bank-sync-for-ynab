@@ -17,6 +17,7 @@ import { Progress } from '@/components/ui/progress';
 import { useSessionStore } from '@/stores/session-store';
 import { useJourneyStore } from '@/stores/journey-store';
 import { useDemoMode } from '@/lib/demo-context';
+import { apiFetch, failureText } from '@/lib/api-fetch';
 import { DUPLICATE_IMPORT_ID_NOTE } from '@sync/review-table-view';
 import { formatAmount } from '@sync/money-format';
 import { toMilliunits } from '@sync/milliunits';
@@ -180,7 +181,7 @@ export function ImportDialog({
           setMode ? `Importing ${accountName}…` : 'Creating & updating transactions…'
         );
 
-        const res = await fetch(`/api/sessions/${sid}/import`, {
+        const res = await apiFetch(`/api/sessions/${sid}/import`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
         });
@@ -216,11 +217,11 @@ export function ImportDialog({
           if (setMode) {
             agg.errors.push({
               label: accountName,
-              error: data.error ?? `Import failed: ${res.status}`,
+              error: failureText(res, data.error, 'Import failed'),
             });
           } else {
             // Single-session: preserve the original hard-error behavior.
-            throw new Error(data.error ?? `Import failed: ${res.status}`);
+            throw new Error(failureText(res, data.error, 'Import failed'));
           }
         }
         setProgress(Math.round(((i + 1) / ids.length) * 100));

@@ -25,8 +25,10 @@
  */
 import { NextResponse } from 'next/server';
 import { CROSS_SITE_REJECTED, isFromAnotherSite, isLoopbackHost } from './host-guard';
+import { logRejectedRequest, type RejectReason } from './rejected-request';
 
-function rejected(): NextResponse {
+function rejected(request: Request, reason: RejectReason): NextResponse {
+  logRejectedRequest('route', reason, request.method);
   return NextResponse.json({ error: CROSS_SITE_REJECTED }, { status: 403 });
 }
 
@@ -47,17 +49,19 @@ function rejected(): NextResponse {
  */
 export function requireSameOrigin(request: Request): NextResponse | null {
   if (!isLoopbackHost(request.headers.get('host'))) {
-    return rejected();
+    return rejected(request, 'host');
   }
 
   const secFetchSite = request.headers.get('sec-fetch-site');
   if (secFetchSite !== null) {
-    return isFromAnotherSite(secFetchSite) ? rejected() : null;
+    return isFromAnotherSite(secFetchSite) ? rejected(request, 'another-site') : null;
   }
 
   const origin = request.headers.get('origin');
   if (origin !== null) {
-    return origin === `http://${request.headers.get('host')}` ? null : rejected();
+    return origin === `http://${request.headers.get('host')}`
+      ? null
+      : rejected(request, 'another-origin');
   }
 
   return null;

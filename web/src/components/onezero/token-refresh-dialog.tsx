@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { apiFetch, failureText } from '@/lib/api-fetch';
 import {
   OTP_CODE_MIN_LENGTH,
   type OtpErrorResponse,
@@ -79,7 +80,7 @@ export function TokenRefreshDialog({
     setCode('');
     setFlow(null);
     try {
-      const res = await fetch('/api/onezero/otp/request', {
+      const res = await apiFetch('/api/onezero/otp/request', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(phoneArg ? { phone: phoneArg } : {}),
@@ -107,7 +108,7 @@ export function TokenRefreshDialog({
         return;
       }
       setPhase('requestFailed');
-      setError(body.error ?? 'Could not request a code');
+      setError(failureText(res, body.error, 'Could not request a code'));
     } catch {
       if (epoch !== epochRef.current) return; // superseded — discard
       setPhase('requestFailed');
@@ -131,7 +132,7 @@ export function TokenRefreshDialog({
     setPhase('verifying');
     setError(null);
     try {
-      const res = await fetch('/api/onezero/otp/verify', {
+      const res = await apiFetch('/api/onezero/otp/verify', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ flowId: flow.id, otpCode: code.trim() }),
@@ -156,7 +157,7 @@ export function TokenRefreshDialog({
       setError(
         body.errorKind === 'badCode'
           ? 'That code was not accepted — check it and try again.'
-          : (body.error ?? 'Verification failed — try again.')
+          : failureText(res, body.error, 'Verification failed')
       );
     } catch {
       if (epoch !== epochRef.current) return; // superseded — discard

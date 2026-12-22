@@ -61,7 +61,7 @@ jobs:
       - name: Does the change touch anything but documents?
         id: scope
         run: |
-          echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          exit 1
 
   # Runs on every change, whatever `changes` says: no `needs:` and no `if:`.
   unit-gates:

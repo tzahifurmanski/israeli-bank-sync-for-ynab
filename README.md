@@ -2,7 +2,6 @@
 
 [![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
 [![Node.js >=22](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](package.json)
-[![CI](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/actions/workflows/ci.yml/badge.svg)](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/actions/workflows/ci.yml)
 
 **Bank and card transactions, reviewed by you before they reach your budget. Never by guesswork.**
 

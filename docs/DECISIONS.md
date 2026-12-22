@@ -214,6 +214,7 @@ describes.
 | [119](decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md) | Load OneZero's client certificate from a local file, not the patch | 2026-11-27 | Amended by [#122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md), [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) | The app syncs six providers, Amex first-class; any other is a config error | 2026-11-29 | Active |
 | [159](decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md) | Move the scraper to 6.13.3 with the patch unchanged | 2026-12-21 | Active |
+| [167](decisions/0167-say-what-isracard-answered-when-its-first-sign-in-step-fails.md) | Say what Isracard answered when its first sign-in step fails | 2026-12-22 | Active |
 
 ### CI and process
 
@@ -233,7 +234,7 @@ describes.
 | [77](decisions/0077-gate-docs-only-changes-guard-the-ci-workflow-itself-and-enforce-the-coverage-ratchet.md) | Gate docs-only changes, guard the CI workflow itself, and enforce the coverage ratchet | 2026-10-06 | Amended by [#95](decisions/0095-start-every-ci-job-at-once-and-cut-the-test.md), [#98](decisions/0098-run-ci-on-every-change-and-drop-the-docs-only.md) |
 | [78](decisions/0078-run-the-e2e-suite-on-its-own-project-root-and-refuse-a-server-that-is-not-its-own.md) | Run the e2e suite on its own project root, and refuse a server that is not its own | 2026-10-06 | Amended by [#129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md) |
 | [95](decisions/0095-start-every-ci-job-at-once-and-cut-the-test.md) | Start every CI job at once and cut the test runners' overhead | 2026-11-14 | Amended by [#98](decisions/0098-run-ci-on-every-change-and-drop-the-docs-only.md), [#138](decisions/0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md), [#165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md) |
-| [98](decisions/0098-run-ci-on-every-change-and-drop-the-docs-only.md) | Run CI on every change and drop the docs-only workflow | 2026-11-15 | Amended by [#165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md) |
+| [98](decisions/0098-run-ci-on-every-change-and-drop-the-docs-only.md) | Run CI on every change and drop the docs-only workflow | 2026-11-15 | Amended by [#165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md), [#166](decisions/0166-run-ci-on-pull-requests-only-not-after-a-merge.md) |
 | [107](decisions/0107-no-personal-data-anywhere-invented-values-replace-real-rows.md) | No personal data anywhere; invented values replace real rows | 2026-11-27 | Amended by [#118](decisions/0118-scrub-the-old-records-once-for-publication-and-guard-the-docs.md), [#121](decisions/0121-code-and-tests-drop-household-payees-and-co-brand-card-names.md), [#139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md) |
 | [108](decisions/0108-scan-the-tree-for-secrets-in-ci-with-a-pinned-gitleaks.md) | Scan the tree for secrets in CI with a pinned gitleaks | 2026-11-27 | Amended by [#119](decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md) |
 | [109](decisions/0109-license-the-project-agpl-3-0-only-the-scraper-patch-stays-mit.md) | License the project AGPL-3.0-only; the scraper patch stays MIT | 2026-11-27 | Amended by [#139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md) |
@@ -247,7 +248,8 @@ describes.
 | [139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md) | Name the copyright holder and offer a commercial licence beside AGPL-3.0-only | 2026-11-29 | Active |
 | [146](decisions/0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md) | CI also runs the unit suites on Node 22 and builds and boots the MCP servers on macOS | 2026-11-29 | Amended by [#165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md) |
 | [160](decisions/0160-group-codeql-s-bumps-and-commit-the-dependabot-triage-config.md) | Group CodeQL's bumps and commit the Dependabot triage config | 2026-12-21 | Active |
-| [165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md) | Skip the heavy CI jobs when a pull request changes only documents | 2026-12-22 | Active |
+| [165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md) | Skip the heavy CI jobs when a pull request changes only documents | 2026-12-22 | Amended by [#166](decisions/0166-run-ci-on-pull-requests-only-not-after-a-merge.md) |
+| [166](decisions/0166-run-ci-on-pull-requests-only-not-after-a-merge.md) | Run CI on pull requests only, not after a merge | 2026-12-22 | Active |
 
 ### Documentation
 

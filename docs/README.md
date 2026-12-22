@@ -71,7 +71,7 @@ changing that area.
 
 | Document | Covers |
 |---|---|
-| [patches/README.md](patches/README.md) | Overview of the library patch and its nine hunks |
+| [patches/README.md](patches/README.md) | Overview of the library patch and its ten hunks |
 | [patches/UPSTREAM.md](patches/UPSTREAM.md) | Per hunk: what it does, why, upstream status, and when it can be dropped |
 | [patches/israeli-bank-scrapers-enddate.md](patches/israeli-bank-scrapers-enddate.md) | The end-date change in depth |
 

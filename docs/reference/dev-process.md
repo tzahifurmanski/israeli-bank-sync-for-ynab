@@ -8,7 +8,7 @@ how the project is built.
 
 npm workspaces (`mcp-servers/*`, `web`). Node 22 or newer; `.nvmrc` pins the version CI uses
 through `node-version-file`. `npm install` applies the `israeli-bank-scrapers` patch through the
-`postinstall` → `patch-package` hook (nine hunks; see setup-and-integrations.md).
+`postinstall` → `patch-package` hook (ten hunks; see setup-and-integrations.md).
 
 ```bash
 # Build everything (all workspaces); target one with --workspace=web
@@ -195,9 +195,10 @@ this is the local half, for what only you know.
 
 ## CI
 
-- **Every change starts `ci.yml` and runs `unit-gates`, docs-only included (DECISIONS #98).** It
-  has no `paths` or `paths-ignore` filter, and it is the only workflow that runs the `src/ci`
-  tests, which read the docs, the decision files and the workflows. `src/ci/ci-gates.test.ts`
+- **Every pull request starts `ci.yml` and runs `unit-gates`, docs-only included (DECISIONS #98).**
+  Nothing runs after a merge; start the workflow by hand to test `main` (DECISIONS #166). It has
+  no `paths` or `paths-ignore` filter, and it is the only workflow that runs the `src/ci` tests,
+  which read the docs, the decision files and the workflows. `src/ci/ci-gates.test.ts`
   pins, as command text: lint, format check, typecheck, both coverage-gated runs, the drift check,
   the UTC leg, the build and the `e2e` job; the exact `needs` and `if:` of every job, the whole
   `changes` job, and a bounded `timeout-minutes`; no path filter; a coverage-gated sync step that
@@ -208,8 +209,8 @@ this is the local half, for what only you know.
   waits for the slowest job, not the sum (DECISIONS #95). They are skipped only for a pull request
   to `main` whose every changed path is `*.md`, `docs/**`, `scripts/demo-screenshots.ts` or
   `scripts/demo-recording.ts`. GitHub reads a skipped job as passed, so every doubtful case runs
-  them: a failed `changes`, a push to `main`, a manual run, a pull request to another branch, a
-  file moved out of the code, an empty diff. `ci-gates.test.ts` runs the job's script on real merge
+  them: a failed `changes`, a manual run, a pull request to another branch, a file moved out of
+  the code, an empty diff. `ci-gates.test.ts` runs the job's script on real merge
   commits. `unit-gates` waits for nothing and always runs.
 - **Platform legs.** `unit-macos` runs `npm test`, the build and the MCP boot check on
   `macos-latest`, the platform real syncs run on: no coverage, Playwright or gitleaks

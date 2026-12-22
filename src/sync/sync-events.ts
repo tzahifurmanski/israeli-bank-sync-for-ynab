@@ -552,6 +552,32 @@ function requestRefusedMessage(provider: string, message: string): string | null
 }
 
 /**
+ * Isracard's and Amex's sign-in stopped at its first request, `ValidateIdData` (the ID and card
+ * number check), which goes out before the password: the library's text, with patch hunk 10's
+ * description of the answer in the parentheses (its shape or a numeric status, never the bank's
+ * text). The whole message must match.
+ */
+const FIRST_SIGN_IN_STEP_REFUSED = /^unknown error during login(?: (\(ValidateIdData: [^()]+\)))?$/;
+
+/**
+ * The readable replacement for a {@link FIRST_SIGN_IN_STEP_REFUSED} failure, or `null` for any
+ * other message or provider. The cause is not known, so it is not guessed: the type stays
+ * `unknown`, and the text says what is known and how to tell the bank's trouble from ours.
+ */
+function firstSignInStepMessage(provider: string, message: string): string | null {
+  if (!ISRACARD_FAMILY.has(provider)) return null;
+  const match = FIRST_SIGN_IN_STEP_REFUSED.exec(message);
+  if (!match) return null;
+  const bank = provider === 'amex' ? 'Amex' : 'Isracard';
+  return (
+    `${bank} stopped the sign-in at its first step (the ID and card number check), before the ` +
+    'password was sent; nothing was imported. Check that you can sign in on the ' +
+    `${bank} website: if you can't either, the problem is on their side. If you can, wait a ` +
+    `while, then retry one card.${match[1] ? ` ${match[1]}` : ''}`
+  );
+}
+
+/**
  * Node/fetch transport-failure signature: the loose `timeout`/`network` substring
  * checks below plus the common Node/fetch error codes a scraper's underlying HTTP
  * client can throw (DNS failure, connection reset/refused, name-resolution retry
@@ -727,6 +753,7 @@ export function describeScraperError(
       nonJsonResponseMessage(provider, message) ??
       pageRefusedMessage(provider, message) ??
       requestRefusedMessage(provider, message) ??
+      firstSignInStepMessage(provider, message) ??
       (message || `The bank scraper failed without a message (${errorType}).`),
   };
 }

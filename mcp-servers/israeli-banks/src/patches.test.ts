@@ -1,6 +1,6 @@
 /**
  * Verifies that the `patch-package` patch this workspace's library dependency
- * carries (`patches/israeli-bank-scrapers+6.13.3.patch`, nine hunks) actually
+ * carries (`patches/israeli-bank-scrapers+6.13.3.patch`, ten hunks) actually
  * applies and actually does something. Everywhere else in this repo
  * `israeli-bank-scrapers` is mocked out, so nothing else ever executes the
  * patched code.
@@ -493,6 +493,69 @@ describe('israeli-bank-scrapers bills patch — source guards (hunks 8 and 9)', 
     expectSourceMatches(path, ...VISA_CAL_CARD_LEVEL_BILL);
     // The account-level fallback never feeds a bill.
     expect(readFileSync(path, 'utf8')).not.toMatch(/bills:[^\n]*accountGroup/);
+  });
+});
+
+/**
+ * Runs the library's real Isracard `login` on a fake page whose login page loads and whose first
+ * sign-in request (`ValidateIdData`) gets `body` (`null` is an empty 204). Returns what `login`
+ * did and the `reqName` of every request it sent.
+ */
+function runIsracardLogin(body: unknown): { error?: string; result?: unknown; sent: string[] } {
+  const answer = body === null ? [null, 204] : [JSON.stringify(body), 200];
+  return JSON.parse(
+    runNode(`
+    const Isracard = lib('lib/scrapers/isracard').default;
+    const sent = [];
+    const page = {
+      setRequestInterception: async () => {},
+      on: () => {},
+      setUserAgent: async () => {},
+      goto: async () => ({ ok: () => true, status: () => 200, headers: () => ({}) }),
+      evaluate: async (fn, url) => {
+        if (typeof url !== 'string') return 'Chrome';
+        sent.push(new URL(url).searchParams.get('reqName'));
+        return ${JSON.stringify(answer)};
+      },
+    };
+    const scraper = new Isracard({ companyId: 'isracard', startDate: new Date() });
+    scraper.page = page;
+    scraper.login({ id: '000000018', card6Digits: '710171', password: 'invented-pass' })
+      .then((result) => ({ result }), (e) => ({ error: e.message }))
+      .then((r) => process.stdout.write(JSON.stringify({ ...r, sent })));
+  `)
+  ) as { error?: string; result?: unknown; sent: string[] };
+}
+
+// patches/israeli-bank-scrapers+6.13.3.patch, hunk 10 (base-isracard-amex.js, decision 0167): the
+// refused first step of the sign-in says what the answer looked like, and never quotes it.
+describe('israeli-bank-scrapers Isracard/Amex first sign-in step — base-isracard-amex.js (behavioral, hunk 10)', () => {
+  const failure = (answer: string): string =>
+    `unknown error during login (ValidateIdData: ${answer})`;
+
+  it.each([
+    ['an empty answer', null, 'empty answer'],
+    ['an answer with no Header', { other: 1 }, 'no Header'],
+    ['another Header.Status', { Header: { Status: '-2' } }, 'Header.Status -2'],
+    ['a missing Header.Status', { Header: {} }, 'Header.Status not a number'],
+    ['no ValidateIdDataBean', { Header: { Status: '1' } }, 'no ValidateIdDataBean'],
+  ])('names %s, and never sends the password', (_name, body, answer) => {
+    expect(runIsracardLogin(body)).toEqual({ error: failure(answer), sent: ['ValidateIdData'] });
+  });
+
+  it("never quotes the bank's text", () => {
+    const { error } = runIsracardLogin({
+      Header: { Status: 'id 000000018', Message: 'card 710171' },
+    });
+    expect(error).toBe(failure('Header.Status not a number'));
+  });
+
+  it('a refused id or card is still INVALID_PASSWORD', () => {
+    const body = { Header: { Status: '1' }, ValidateIdDataBean: { returnCode: '0' } };
+    expect(runIsracardLogin(body).result).toEqual({
+      success: false,
+      errorType: 'INVALID_PASSWORD',
+    });
   });
 });
 

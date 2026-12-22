@@ -488,7 +488,7 @@ Never merge a bump on green CI alone: CI cannot reach a bank. The 6.13.0 and 6.1
 
 ### Patch File Structure
 
-The patch file (`patches/israeli-bank-scrapers+6.13.3.patch`) has nine hunks:
+The patch file (`patches/israeli-bank-scrapers+6.13.3.patch`) has ten hunks:
 
 1. `lib/helpers/dates.js`: add the `endDate` parameter to `getAllMonthMoments`.
 2. `lib/scrapers/base-isracard-amex.js`: pass `options.endDate` to it.
@@ -503,8 +503,9 @@ The patch file (`patches/israeli-bank-scrapers+6.13.3.patch`) has nine hunks:
 7. `lib/scrapers/base-isracard-amex.js`: never call `fetchCardBalances` (DECISIONS #97).
 8. `lib/scrapers/base-isracard-amex.js`: keep each card's `billingSum*` figures and put every bill seen on the account as `bills` (decision 0163).
 9. `lib/scrapers/visa-cal.js`: put the card-level frame's upcoming bill on the account as `bills`, never the shared account total (decision 0163).
+10. `lib/scrapers/base-isracard-amex.js`: add the shape of a refused `ValidateIdData` answer to the login error (decision 0167).
 
-The regenerated 6.13.3 patch has no file-mode changes; its diff body, apart from hunks 8 and 9, is the 6.13.0 patch's, line for line.
+The regenerated 6.13.3 patch has no file-mode changes; its diff body, apart from hunks 8 to 10, is the 6.13.0 patch's, line for line.
 
 ---
 

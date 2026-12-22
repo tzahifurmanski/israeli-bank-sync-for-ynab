@@ -758,7 +758,10 @@ paths:
         up to `expectedMismatch`, it reads the account's whole history and refuses `billRowsChanged`
         (a row the bill covers changed), `paymentNotCleared` (the bill's payment is still
         uncleared) or `sumMismatch`, and compares no cleared balance. It marks the bill's rows and
-        payments `reconciled` and writes the record with the bill's date.
+        payments `reconciled` and writes the record with the bill's date. A row the check lists that
+        is already `reconciled` at its stored amount counts as done, so a second click, or a retry
+        after a run that stopped part-way, answers 200 here too (`reconciled: 0` when nothing is
+        left) and locks only the rows still `cleared`.
 
         Nothing here is reached by the review MCP server.
       requestBody:

@@ -69,8 +69,8 @@ export type BillCommitRefusal = 'billRowsChanged' | 'paymentNotCleared' | 'sumMi
  * bill waits for (`paymentsToClear`), must sum to the provider balance (minus the bill) exactly;
  * `cleared_balance` is not read and a `null` balance never matches. A split parent counts once,
  * at its own amount. Checked in order: a bill row or payment missing, deleted or of another
- * amount, or a bill row no longer `cleared` (`billRowsChanged`; a payment someone reconciled in
- * YNAB is that too); a payment still `uncleared` (`paymentNotCleared`); the sum (`sumMismatch`).
+ * amount, or a bill row `uncleared` (`billRowsChanged`); a row already `reconciled` at its stored
+ * amount is done: it counts through the reconciled sum and is not listed; a payment still `uncleared` (`paymentNotCleared`); the sum (`sumMismatch`).
  * On success the ids are the bill rows then the payments, each once.
  */
 export function planBillReconcile(input: {
@@ -84,17 +84,18 @@ export function planBillReconcile(input: {
   const live = new Map<string, ReconcileTxn>();
   for (const t of input.transactions) if (!t.deleted) live.set(t.id, t);
 
+  // A stored row that is `reconciled` at its stored amount is done already (a second click, or a
+  // retry after a run that stopped part-way): it counts through the reconciled sum below and is
+  // not listed. Any other change, or a `reconcileIds` row that is `uncleared`, is refused.
   for (const r of check.reconcileIds) {
     const t = live.get(r.id);
-    if (t?.cleared !== 'cleared' || t.amount !== r.amountMilli) {
+    if (t?.amount !== r.amountMilli || t.cleared === 'uncleared') {
       return { kind: 'refused', reason: 'billRowsChanged' };
     }
   }
   for (const p of check.paymentsToClear) {
     const t = live.get(p.id);
-    if (t?.amount !== p.amountMilli || t.cleared === 'reconciled') {
-      return { kind: 'refused', reason: 'billRowsChanged' };
-    }
+    if (t?.amount !== p.amountMilli) return { kind: 'refused', reason: 'billRowsChanged' };
   }
   for (const p of check.paymentsToClear) {
     if (live.get(p.id)?.cleared === 'uncleared') {
@@ -104,7 +105,7 @@ export function planBillReconcile(input: {
 
   const ids = [
     ...new Set([...check.reconcileIds.map((r) => r.id), ...check.paymentsToClear.map((p) => p.id)]),
-  ];
+  ].filter((id) => live.get(id)?.cleared !== 'reconciled');
   const later = new Set(check.laterBillReconciledIds);
   let sum = 0;
   for (const t of live.values()) {

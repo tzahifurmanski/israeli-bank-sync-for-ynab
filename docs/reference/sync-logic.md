@@ -840,7 +840,8 @@ YNAB.
   (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
   `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or
   `sumMismatch`), each a 409 before any write (a bill check commits through the bill gate,
-  `planBillReconcile`: `billRowsChanged`, `paymentNotCleared` or `sumMismatch`, no cleared balance), `sumMismatch` with its own text. The gate is the
+  `planBillReconcile`: `billRowsChanged`, `paymentNotCleared` or `sumMismatch`, no cleared balance; a stored row already `reconciled` at its stored amount counts as done, so a
+  second click on a bill check answers 200 with `reconciled: 0`), `sumMismatch` with its own text. The gate is the
   check's balance, the request's balance, YNAB's `cleared_balance` and the sum of the non-deleted
   `cleared` and `reconciled` rows, all equal (`planReconcile`). Every account read here passes
   `YNAB_FULL_HISTORY_SINCE`: with no `since_date` YNAB lists only about the last year while

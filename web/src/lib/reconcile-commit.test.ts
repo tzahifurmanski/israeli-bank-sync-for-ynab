@@ -999,6 +999,28 @@ describe('commitReconcile: a card checked by its bill', () => {
     });
   });
 
+  it('a second commit on the same check answers reconciled 0, sends nothing and rewrites the record', async () => {
+    seedBill();
+    await billCheck();
+    await commitReconcile(ACCOUNT, billBody(), deps);
+    updateCalls = [];
+    const later = new Date(NOW + 60_000).getTime();
+    deps = { ...deps, now: () => later };
+
+    const result = await commitReconcile(ACCOUNT, billBody(), deps);
+
+    expect(updateCalls).toEqual([]);
+    expect(result).toEqual({
+      reconciled: 0,
+      reconciledAt: new Date(later).toISOString(),
+      clearedBalance: -5_500,
+    });
+    expect(await recordOf()).toMatchObject({
+      reconciledAt: new Date(later).toISOString(),
+      billingDate: BILLING_DATE,
+    });
+  });
+
   it('billRowsChanged: a row of the bill changed since the check; nothing is sent', async () => {
     seedBill();
     await billCheck();

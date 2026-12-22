@@ -273,7 +273,6 @@ export function ReconcileAccount({
       ...check.clearedInYnabNotAtSource,
       ...check.pendingAtSource,
       ...check.completedAtSourceUnclearedInYnab,
-      ...check.paymentsToClear.map((p) => ({ ynabId: p.id })),
     ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId));
 
   const reconcile = async () => {
@@ -404,13 +403,24 @@ export function ReconcileAccount({
         <>
           <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
             {bill && check.bill !== null ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  check.paymentsToClear.length > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                }`}
+              >
                 <Balance label={`Bill of ${billDay(check.bill.billingDate)}`}>
                   <Amount milli={-check.bill.amountMilli} />
                 </Balance>
                 <Balance label="YNAB up to that bill">
                   <Amount milli={check.bill.upToMilli} />
                 </Balance>
+                {check.paymentsToClear.length > 0 && (
+                  <Balance label="Payments to clear">
+                    <Amount
+                      milli={check.paymentsToClear.reduce((sum, p) => sum + p.amountMilli, 0)}
+                    />
+                  </Balance>
+                )}
                 <Balance label="Difference">
                   {account.differenceMilli === null ? (
                     <span className="text-text-muted">—</span>

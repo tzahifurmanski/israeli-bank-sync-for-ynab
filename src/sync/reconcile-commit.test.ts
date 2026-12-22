@@ -7,8 +7,9 @@ import {
   planReconcile,
   type ReconcileTxn,
 } from './reconcile-commit.js';
-import { reconcileCheck, itemAt } from './test-support/index.js';
-import type { CheckRow } from './reconcile-check.js';
+import { itemAt, providerBill, providerTx, reconcileCheck, ynabTx } from './test-support/index.js';
+import { buildReconcileCheck, reconcileState, type CheckRow } from './reconcile-check.js';
+import { EMPTY_DECISION_LOOKUP } from './sync-decisions.js';
 
 const txn = (id: string, over: Partial<ReconcileTxn> = {}): ReconcileTxn => ({
   id,
@@ -442,5 +443,118 @@ describe('chunk', () => {
       RECONCILE_PATCH_CHUNK
     );
     expect(parts.map((p) => p.length)).toEqual([200, 200, 50]);
+  });
+});
+
+describe('a bill check and its commit gate agree (the seam)', () => {
+  // Card 7103, invented sums. Today is 21 December 2026; the bill of 10 December is ₪72.
+  const NOW = Date.parse('2026-12-21T10:00:00.000Z');
+  const LAST = '2026-12-10';
+  const UP = '2027-01-10';
+  const TRANSFER = { payee_name: 'Transfer : Bank', transfer_account_id: 'acct-bank' };
+
+  // Rule 1: a reconciled row no fetched row claims.
+  const reconciled = ynabTx({
+    id: 'y-rec',
+    date: '2026-10-20',
+    amount: -30_000,
+    cleared: 'reconciled',
+  });
+  // Rule 1's exception: a reconciled row on the bill after.
+  const laterReconciled = ynabTx({
+    id: 'y-later-rec',
+    date: '2026-12-12',
+    amount: -15_000,
+    cleared: 'reconciled',
+  });
+  // Rule 2: cleared rows matched to fetched rows billed on or before the bill.
+  const bought = ynabTx({ id: 'y-a', date: '2026-11-20', amount: -100_000, cleared: 'cleared' });
+  const earlier = ynabTx({ id: 'y-p', date: '2026-11-05', amount: -20_000, cleared: 'cleared' });
+  // Rule 3: a cleared payment near the earlier billing date of 10 November, and the uncleared one.
+  const paid = ynabTx({
+    id: 'y-paid',
+    date: '2026-11-11',
+    amount: 60_000,
+    cleared: 'cleared',
+    ...TRANSFER,
+  });
+  const payment = ynabTx({
+    id: 'y-pay',
+    date: '2026-11-09',
+    amount: 25_000,
+    cleared: 'uncleared',
+    ...TRANSFER,
+  });
+  // Rule 4: a cleared row from before the window.
+  const old = ynabTx({ id: 'y-old', date: '2026-09-15', amount: -7_000, cleared: 'cleared' });
+  // A cleared row on the bill after stays cleared.
+  const laterCleared = ynabTx({
+    id: 'y-c',
+    date: '2026-12-10',
+    amount: -40_000,
+    cleared: 'cleared',
+  });
+
+  const fetched = [
+    providerTx({ identifier: 'a-7103', date: '2026-11-20', amount: -100, billingDate: LAST }),
+    providerTx({
+      identifier: 'p-7103',
+      date: '2026-11-05',
+      amount: -20,
+      billingDate: '2026-11-10',
+    }),
+    providerTx({ identifier: 'c-7103', date: '2026-12-10', amount: -40, billingDate: UP }),
+    providerTx({ identifier: 'l-7103', date: '2026-12-12', amount: -15, billingDate: UP }),
+  ];
+  const ynabRows = [reconciled, laterReconciled, bought, earlier, paid, payment, old, laterCleared];
+
+  const toTxn = (rows: typeof ynabRows): ReconcileTxn[] =>
+    rows.map((t) => ({
+      id: t.id,
+      cleared: t.cleared ?? 'uncleared',
+      amount: t.amount,
+      deleted: false,
+    }));
+
+  it('matches as checked, and commits exactly the rows still cleared plus the cleared payment', () => {
+    const check = buildReconcileCheck({
+      ynabAccountId: 'acct-1',
+      provider: 'isracard',
+      now: NOW,
+      window: { start: '2026-11-01', end: '2026-12-21' },
+      balance: { basis: 'bill', expectedClearedMilli: null, balanceDate: null },
+      ynabClearedMilli: -99_000,
+      providerRows: fetched,
+      ynabRows,
+      decisions: EMPTY_DECISION_LOOKUP,
+      directives: new Map(),
+      bills: [
+        providerBill({ billingDate: LAST, shekel: 72 }),
+        providerBill({ billingDate: UP, shekel: 40 }),
+      ],
+      offCycleDebits: [],
+      today: '2026-12-21',
+    });
+
+    // The check: the bill of the 10th, with the one uncleared payment it waits for.
+    expect(check.bill).toEqual({ billingDate: LAST, amountMilli: 72_000, upToMilli: -97_000 });
+    expect(check.paymentsToClear.map((p) => p.id)).toEqual(['y-pay']);
+    expect(check.laterBillReconciledIds).toEqual(['y-later-rec']);
+    expect(check.laterBillCleared).toBe(1);
+    expect(check.reconcileIds.map((r) => r.id).sort()).toEqual(['y-a', 'y-old', 'y-p', 'y-paid']);
+    expect(reconcileState({ check, record: null, liveClearedMilli: 0, now: NOW }).state).toBe(
+      'matches'
+    );
+
+    // A person marks the payment cleared; the same live rows now pass the gate.
+    const live = ynabRows.map((t) =>
+      t.id === 'y-pay' ? { ...t, cleared: 'cleared' as const } : t
+    );
+    const plan = planBillReconcile({ transactions: toTxn(live), check });
+    const stillCleared = check.reconcileIds
+      .map((r) => r.id)
+      .filter((id) => live.find((t) => t.id === id)?.cleared === 'cleared');
+    expect(plan).toEqual({ kind: 'ok', ids: [...stillCleared, 'y-pay'] });
+    expect(stillCleared).toHaveLength(4);
   });
 });

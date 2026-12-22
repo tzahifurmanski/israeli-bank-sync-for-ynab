@@ -825,10 +825,12 @@ paths:
       description: |
         So an account's balance can match: marks rows of the stored check `uncleared` (rows the
         check found cleared in YNAB but not at the source, or pending at the source) or `cleared`
-        (rows done at the source but uncleared in YNAB). At most 200 ids. The request sends YNAB
+        (rows done at the source but uncleared in YNAB; for a bill check also the `paymentsToClear`
+        ids, each while it is still live `uncleared`). At most 200 ids. The request sends YNAB
         one PATCH of `{ id, cleared }` and checks the answer as the reconcile does. Every id must
-        be in the stored check's list for that change and still be in the expected state in YNAB
-        now; a row that is `reconciled`, deleted or not listed refuses the whole request, and
+        be in the stored check's list for that change (a payment to clear counts as listed) and
+        still be in the expected state in YNAB now; a row or payment that is `reconciled`,
+        deleted or not listed refuses the whole request, and
         nothing is sent. A `reconciled` row is never changed.
 
         The 409 refusals are the reconcile's first ones, in the same order and with the same

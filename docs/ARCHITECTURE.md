@@ -622,7 +622,7 @@ A matching account is reconciled by a person's click. `POST /api/reconcile/[acco
 (`web/src/lib/reconcile-commit.ts`, the rules in `src/sync/reconcile-commit.ts`) runs under one
 lock per account. It refuses, in a fixed order and before anything is sent, a running job, a
 waiting review session, a missing, changed or stale check, a missing or different balance and
-a YNAB balance that moved since the check. It then reads the account once and requires four
+a YNAB balance that moved since the check. It then reads the account once and (a bank or Max account) requires four
 numbers to be equal: the check's provider balance, the balance the page showed, YNAB's cleared
 balance and the sum of the `cleared` and `reconciled` rows. The write is a bulk
 `PATCH /transactions` of `{ id, cleared: 'reconciled' }` only, in chunks of 200, and each answer

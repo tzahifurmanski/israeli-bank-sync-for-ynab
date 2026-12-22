@@ -139,6 +139,7 @@ const MISMATCH =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
 const ROWS_SUM =
   "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
+const BILL_SUM = 'The rows up to this bill no longer add up to it. Check the balance again.';
 const ROW_CHANGED =
   'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
 const REFUSED_TEXT = 'YNAB refused the change. Open YNAB to see why; rows already changed stay so.';
@@ -1052,7 +1053,7 @@ describe('commitReconcile: a card checked by its bill', () => {
     seedRow('extra', 'reconciled', { amount: -300 });
     await billCheck();
 
-    await expectRefused(commitReconcile(ACCOUNT, billBody(), deps), 'sumMismatch', ROWS_SUM);
+    await expectRefused(commitReconcile(ACCOUNT, billBody(), deps), 'sumMismatch', BILL_SUM);
   });
 
   it('does not compare the cleared balance: it differs from the bill and still commits', async () => {

@@ -364,6 +364,22 @@ describe('a bill account (decision 0163)', () => {
     expect(screen.queryByRole('heading', { name: 'Card payments to clear' })).toBeNull();
   });
 
+  it('shows the payments to clear as their own figure beside the bill, YNAB up to it and the difference', () => {
+    render(<ReconcileAccount account={withPayment()} />);
+    const label = screen.getByText('Payments to clear');
+    const figure = label.parentElement as HTMLElement;
+    expect(within(figure).getByText('+₪50.00').closest('[dir="ltr"]')).not.toBeNull();
+    // The bill, YNAB up to it, the payments and the difference all add up on screen.
+    expect(screen.getByText('YNAB up to that bill')).toBeInTheDocument();
+    expect(screen.getByText('−₪1,250.00').closest('[dir="ltr"]')).not.toBeNull();
+    expect(screen.getByText('Difference')).toBeInTheDocument();
+  });
+
+  it('shows no payments figure when none waits', () => {
+    render(<ReconcileAccount account={billView()} />);
+    expect(screen.queryByText('Payments to clear')).toBeNull();
+  });
+
   it('says how many rows on later bills stay cleared and how many card payments are not cleared', () => {
     render(<ReconcileAccount account={billView({ laterBillCleared: 4, paymentsNotCleared: 2 })} />);
     expect(screen.getByText('4 rows on later bills stay cleared')).toBeInTheDocument();
@@ -704,6 +720,42 @@ describe('Reconcile actions', () => {
     expect(screen.queryByText(STILL_LISTED)).toBeNull();
   });
 
+  it('Mark cleared on a card payment does not ask for a new check', async () => {
+    const BILL = { billingDate: '2026-12-12', amountMilli: 1_200_000, upToMilli: -1_250_000 };
+    const payment = {
+      id: 'pay1',
+      date: '2026-12-01',
+      amountMilli: 50_000,
+      payee: 'Transfer : Bank',
+    };
+    const fn = stubRoutes(() => [
+      view({
+        provider: 'isracard',
+        state: 'matches',
+        differenceMilli: 0,
+        billingDate: BILL.billingDate,
+        bill: BILL,
+        billCandidates: [{ ...BILL, pendingPaymentsMilli: 50_000 }],
+        check: reconcileCheck({
+          basis: 'bill',
+          providerBalanceMilli: null,
+          bill: BILL,
+          paymentsToClear: [payment],
+          checkedAt: '2026-05-31T12:00:00.000Z',
+        }),
+      }),
+    ]);
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark cleared' }));
+    expect(await screen.findByText('Marked cleared')).toBeInTheDocument();
+    expect(itemAt(posts(fn), 0)[0]).toBe('/api/reconcile/acct-1/cleared');
+    await waitFor(() =>
+      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+    );
+    expect(screen.queryByText(/still listed/)).toBeNull();
+    expect(screen.queryByText(/Check the balance again/)).toBeNull();
+  });
+
   it('drops a changed row the refetch no longer lists, with no still-listed note', async () => {
     let posted = false;
     const fn = stubRoutes(() => [
@@ -764,8 +816,8 @@ describe('Reconcile actions', () => {
       transactionIds: ['pay1'],
       cleared: 'cleared',
     });
-    // A bill check is never matched again, so the payment stays listed and says why.
-    expect(screen.getByText(/keeps the lists as of the check/)).toBeInTheDocument();
+    // A cleared payment is done; it never asks for a new check.
+    expect(screen.queryByText(/keeps the lists as of the check/)).toBeNull();
   });
 
   it('shows a 409 from a row action as it is and keeps the button', async () => {

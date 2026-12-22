@@ -73,6 +73,7 @@ const MISMATCH_TEXT =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
 const ROWS_SUM_TEXT =
   "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
+const BILL_SUM_TEXT = 'The rows up to this bill no longer add up to it. Check the balance again.';
 const ROW_CHANGED_TEXT =
   'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
 
@@ -103,7 +104,8 @@ const YNAB_UNCONFIRMED_TEXT =
 const YNAB_NO_ANSWER_TEXT =
   'YNAB did not answer. Open YNAB to see which rows changed, then run it again.';
 
-const refuse = (reason: Refusal): ApiError => new ApiError(409, REFUSAL_TEXT[reason], { reason });
+const refuse = (reason: Refusal, text: string = REFUSAL_TEXT[reason]): ApiError =>
+  new ApiError(409, text, { reason });
 const unknownAccount = (): ApiError => new ApiError(404, 'Unknown account');
 
 /** The defaults are built only for a dependency the caller did not pass. */
@@ -261,7 +263,10 @@ export async function commitReconcile(
     if (check.basis === 'bill') {
       const live = (await readAccountHistory(d, ynabAccountId)).transactions;
       const plan = planBillReconcile({ transactions: live.map(toTxn), check });
-      if (plan.kind === 'refused') throw refuse(plan.reason);
+      if (plan.kind === 'refused') {
+        // The bill's own sum has its own text: the account's cleared balance is not part of it.
+        throw refuse(plan.reason, plan.reason === 'sumMismatch' ? BILL_SUM_TEXT : undefined);
+      }
       ids = plan.ids;
       billingDate = check.bill?.billingDate;
     } else {

@@ -17,20 +17,26 @@ import { pathToFileURL } from 'node:url';
 import {
   LOG_ENTRY_MAX_CHARS,
   MAX_QUEUED_ENTRIES,
+  REPEAT_LIMIT,
   __queuedLogEntryLengthsForTests,
   activeLogFile,
   configureLogFile,
   isControlCodePoint,
   flushLogFile,
+  logEvent,
+  logEventAtExit,
   logServer,
   logServerAtExit,
   logWorkerLine,
 } from './log-file.js';
 import { LOG_FILE_NAME, LOG_FILE_RELATIVE_PATH } from './log-path.js';
+import type { LogRecord } from './log-record.js';
 import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
+import { itemAt, logRecordsOf, readableLog } from './test-support/index.js';
+import { newTrace, runWithTrace } from './trace-context.js';
 
 /**
- * The one log writer (DECISIONS #125). Real files in a temp directory, real timers:
+ * The one log writer (DECISIONS #125, #170). Real files in a temp directory, real timers:
  * the writer's promise chain is the thing under test.
  */
 
@@ -41,7 +47,10 @@ let root: string;
 let dir: string;
 
 const live = (): string => path.join(dir, LOG_FILE_NAME);
-const readLive = (): Promise<string> => readFile(live(), 'utf-8');
+const readRaw = (): Promise<string> => readFile(live(), 'utf-8');
+/** The live file as a person reads it. The tests about the bytes on disk use `readRaw`. */
+const readLive = async (): Promise<string> => readableLog(await readRaw());
+const readRecords = async (): Promise<LogRecord[]> => logRecordsOf(await readRaw());
 const mode = async (p: string): Promise<number> => (await stat(p)).mode & 0o777;
 
 /** Every file the writer keeps, oldest first: `<name>.<n-1>` … `<name>.1`, then the live file. */
@@ -54,7 +63,7 @@ async function allLines(): Promise<string[]> {
   const lines: string[] = [];
   for (const name of await logFiles()) {
     const text = await readFile(path.join(dir, name), 'utf-8');
-    lines.push(...text.split('\n').filter(Boolean));
+    lines.push(...readableLog(text).split('\n').filter(Boolean));
   }
   return lines;
 }
@@ -178,8 +187,9 @@ describe('redaction at the write', () => {
     await flushLogFile();
     const text = await readLive();
     expect(text).not.toContain(SECRET.slice(0, 3));
-    expect(text).toContain('… [cut');
-    expect(text.length).toBeLessThan(LOG_ENTRY_MAX_CHARS + 200);
+    // The secret became '[redacted]' (10 characters), of which 4 fit.
+    expect(text).toContain('… [cut 106 characters]');
+    expect((await readRaw()).length).toBeLessThan(LOG_ENTRY_MAX_CHARS + 400);
   });
 });
 
@@ -234,7 +244,7 @@ describe('file and directory modes', () => {
   it('tightens a directory and a file that already exist with wider modes', async () => {
     await mkdir(dir, { recursive: true, mode: 0o755 });
     await chmod(dir, 0o755);
-    await writeFile(live(), 'old line\n', { mode: 0o644 });
+    await writeFile(live(), '{"v":0}\n', { mode: 0o644 });
     await chmod(live(), 0o644);
     configureLogFile({ dir });
 
@@ -242,11 +252,11 @@ describe('file and directory modes', () => {
     await flushLogFile();
     expect(await mode(dir)).toBe(0o700);
     expect(await mode(live())).toBe(0o600);
-    expect(await readLive()).toMatch(/^old line\n.* server info: hello\n$/);
+    expect(await readRaw()).toMatch(/^\{"v":0\}\n\{.*"msg":"hello".*\}\n$/);
   });
 
   it('keeps rotated files at 0600', async () => {
-    configureLogFile({ dir, maxBytes: 200, maxFiles: 3 });
+    configureLogFile({ dir, maxBytes: 500, maxFiles: 3 });
     for (let i = 0; i < 12; i++) logServer('info', `line ${i} ${'x'.repeat(60)}`);
     await flushLogFile();
     for (const name of await logFiles()) expect(await mode(path.join(dir, name))).toBe(0o600);
@@ -255,7 +265,7 @@ describe('file and directory modes', () => {
 
 describe('rotation', () => {
   it('keeps exactly maxFiles files, each within maxBytes, the newest lines last', async () => {
-    configureLogFile({ dir, maxBytes: 300, maxFiles: 4 });
+    configureLogFile({ dir, maxBytes: 500, maxFiles: 4 });
     for (let i = 0; i < 200; i++) logServer('info', `line ${i} ${'x'.repeat(40)}`);
     await flushLogFile();
 
@@ -267,16 +277,16 @@ describe('rotation', () => {
       LOG_FILE_NAME,
     ]);
     for (const name of files) {
-      expect((await stat(path.join(dir, name))).size).toBeLessThanOrEqual(300);
+      expect((await stat(path.join(dir, name))).size).toBeLessThanOrEqual(500);
     }
     const lines = await allLines();
     expect(lines[lines.length - 1]).toContain('line 199 ');
   });
 
   it('loses no line and interleaves none when writers race through several rotations', async () => {
-    // 20 writers × 15 lines ≈ 21 KB: enough for many rotations, well inside 8 × 4 KB, so every
+    // 20 writers × 15 lines ≈ 60 KB: enough for many rotations, well inside 12 × 8 KB, so every
     // line must still be on disk afterwards.
-    configureLogFile({ dir, maxBytes: 4096, maxFiles: 8 });
+    configureLogFile({ dir, maxBytes: 8192, maxFiles: 12 });
     const expected: string[] = [];
     await Promise.all(
       Array.from({ length: 20 }, async (_, w) => {
@@ -329,7 +339,7 @@ describe('a flood, and a log switched off', () => {
     logServer('info', 'first'); // its write is in progress; the next entry waits in the queue
     logWorkerLine('job-1', 'x'.repeat(1024 * 1024));
     const [queued] = __queuedLogEntryLengthsForTests();
-    expect(queued).toBeLessThan(LOG_ENTRY_MAX_CHARS + 64);
+    expect(queued).toBeLessThan(LOG_ENTRY_MAX_CHARS + 400);
     await flushLogFile();
   });
 
@@ -344,7 +354,7 @@ describe('a flood, and a log switched off', () => {
     expect(lines).toHaveLength(1 + 1 + MAX_QUEUED_ENTRIES);
     expect(lines[0]).toContain('server info: flood 0');
     expect(lines[1]).toContain(
-      `server warn: [log] ${flood - 1 - MAX_QUEUED_ENTRIES} entries were dropped`
+      `[log] ${flood - 1 - MAX_QUEUED_ENTRIES} records were lost: the queue was full`
     );
     expect(lines[lines.length - 1]).toContain(`server info: flood ${MAX_QUEUED_ENTRIES}`);
   });
@@ -481,5 +491,144 @@ describe('a logging failure never reaches the caller', () => {
     await expect(stat(dir)).rejects.toThrow(/ENOENT/);
     expect(errorSpy).toHaveBeenCalledWith('printed only');
     expect(activeLogFile()).toBeNull();
+  });
+});
+
+describe('the record on disk (DECISIONS #170)', () => {
+  it('is one JSON object per line, whatever the text holds', async () => {
+    logServer('error', 'a "quoted" line\nand a second', { error: new Error('tab\there') });
+    await flushLogFile();
+    const lines = (await readRaw()).split('\n').filter(Boolean);
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(itemAt(lines, 0))).toMatchObject({
+      v: 1,
+      event: 'log.message',
+      level: 'error',
+      service: 'server',
+      msg: 'a "quoted" line\nand a second',
+      error: { code: 'UNCODED', name: 'Error', message: 'tab\there' },
+    });
+  });
+
+  it("carries the event's catalogue level, its attributes and its code", async () => {
+    logEvent('credentials.load_failed', {
+      msg: 'locked',
+      code: 'CREDENTIALS_LOAD_FAILED',
+      error: new Error('op is locked'),
+    });
+    logEvent('credentials.loaded', { msg: 'ok', attrs: { bankItems: 2 } });
+    await flushLogFile();
+    const [failed, loaded] = await readRecords();
+    expect(failed).toMatchObject({
+      level: 'error',
+      event: 'credentials.load_failed',
+      error: { code: 'CREDENTIALS_LOAD_FAILED', message: 'op is locked' },
+    });
+    expect(loaded).toMatchObject({ level: 'info', attrs: { bankItems: 2 } });
+    expect(loaded).not.toHaveProperty('error');
+  });
+
+  it('stamps one boot id on every record, and the trace of the code that logged it', async () => {
+    const trace = newTrace();
+    runWithTrace(trace, () => logServer('info', 'inside'));
+    logServer('info', 'outside');
+    await flushLogFile();
+    const [inside, outside] = await readRecords();
+    expect(inside).toMatchObject({ traceId: trace.traceId, spanId: trace.spanId });
+    expect(outside).not.toHaveProperty('traceId');
+    expect(inside?.bootId).toMatch(/^[0-9a-f]{16}$/);
+    expect(outside?.bootId).toBe(inside?.bootId);
+  });
+
+  it('redacts a secret that JSON would have escaped past recognition', async () => {
+    const quoted = 'pa"ss\\word-7101';
+    registerSecretValues([quoted]);
+    logServer('error', `login with ${quoted}`, { error: new Error(`refused ${quoted}`) });
+    await flushLogFile();
+    const raw = await readRaw();
+    expect(raw).not.toContain(JSON.stringify(quoted).slice(1, -1));
+    expect(logRecordsOf(raw)[0]?.msg).toBe('login with [redacted]');
+  });
+
+  it('starts a record on its own line after one a crash cut short', async () => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(live(), '{"v":1,"ts":"2026-');
+    logServer('info', 'after the crash');
+    await flushLogFile();
+    const lines = (await readRaw()).split('\n').filter(Boolean);
+    expect(lines[0]).toBe('{"v":1,"ts":"2026-');
+    expect(JSON.parse(itemAt(lines, 1))).toMatchObject({ msg: 'after the crash' });
+  });
+});
+
+describe('a record that repeats', () => {
+  it('is written a few times, then counted in one record when the window ends', async () => {
+    configureLogFile({ dir, repeatWindowMs: 40 });
+    for (let i = 0; i < REPEAT_LIMIT + 7; i++) logServer('warn', 'the bank did not answer');
+    logServer('warn', 'something else');
+    await flushLogFile();
+    expect(await readRecords()).toHaveLength(REPEAT_LIMIT + 1);
+
+    await new Promise((r) => setTimeout(r, 120));
+    await flushLogFile();
+    const last = (await readRecords()).at(-1);
+    expect(last).toMatchObject({
+      event: 'log.repeated',
+      attrs: { of: 'log.message', count: 7 },
+    });
+    expect(last?.msg).toContain('the bank did not answer');
+    expect(warnSpy).toHaveBeenCalledTimes(REPEAT_LIMIT + 8); // the terminal still shows each one
+  });
+
+  it('is told apart by what it is about: another job is another record', async () => {
+    for (let i = 0; i < REPEAT_LIMIT + 3; i++)
+      logServer('warn', 'same text', { jobId: `job-${i}` });
+    await flushLogFile();
+    expect(await readRecords()).toHaveLength(REPEAT_LIMIT + 3);
+  });
+
+  it('starts its count again in the next window', async () => {
+    configureLogFile({ dir, repeatWindowMs: 20 });
+    for (let i = 0; i < REPEAT_LIMIT; i++) logServer('warn', 'again');
+    await new Promise((r) => setTimeout(r, 80));
+    logServer('warn', 'again');
+    await flushLogFile();
+    expect(await readRecords()).toHaveLength(REPEAT_LIMIT + 1); // nothing counted, nothing noted
+  });
+
+  it('is counted at exit too, when the window has not ended', async () => {
+    for (let i = 0; i < REPEAT_LIMIT + 4; i++) logServer('warn', 'again');
+    await flushLogFile();
+    logEventAtExit('server.stopped', { msg: 'stopped', attrs: { exitCode: 0 } });
+    const records = await readRecords(); // no flush: written synchronously
+    expect(records.map((r) => r.event)).toContain('server.stopped');
+    expect(records.find((r) => r.event === 'log.repeated')?.attrs).toMatchObject({ count: 4 });
+  });
+});
+
+describe('a gap in the log is said', () => {
+  it('counts what could not be written, and writes the count when it can again', async () => {
+    await mkdir(path.join(root, 'data'), { recursive: true });
+    await writeFile(dir, 'a file where the directory should be');
+    for (const text of ['one', 'two', 'three']) {
+      logServer('info', text);
+      await flushLogFile(); // each a failed write of its own
+    }
+    await rm(dir);
+    logServer('info', 'back');
+    await flushLogFile();
+
+    const [gap, back] = await readRecords();
+    expect(gap).toMatchObject({
+      event: 'log.records_lost',
+      level: 'warn',
+      error: { code: 'LOG_RECORDS_LOST' },
+      attrs: { count: 3 },
+    });
+    expect(back?.msg).toBe('back');
+
+    logServer('info', 'later');
+    await flushLogFile();
+    expect(await readRecords()).toHaveLength(3); // said once
   });
 });

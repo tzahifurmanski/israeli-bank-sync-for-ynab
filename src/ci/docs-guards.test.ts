@@ -133,7 +133,7 @@ const LIVE_PATHS = new Set([
   'data/backups/',
   // The server's log file and its directory, created at boot (src/sync/log-file.ts).
   'data/logs/',
-  'data/logs/ynab-sync.log',
+  'data/logs/events.jsonl',
 ]);
 
 /** Directory names never descended into: dependencies, build output, and the sibling checkouts

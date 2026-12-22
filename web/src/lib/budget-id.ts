@@ -9,3 +9,8 @@ export function getBudgetId(): string {
   if (!configured) return 'last-used';
   return configured;
 }
+
+/** False when the app falls back to the budget YNAB calls last used, which can change by itself. */
+export function isBudgetIdConfigured(): boolean {
+  return Boolean(process.env.YNAB_BUDGET_ID?.trim());
+}

@@ -49,6 +49,11 @@ npm run app -- --build
 npm run doctor
 npm run doctor -- --no-op
 
+# What happened: the last failures, or one job, session, trace or server run (DECISIONS #170).
+# Read only. How to investigate: observability.md.
+npm run logs -- failures
+npm run logs -- job <id>
+
 # Build the single secure note from the per-item 1Password credentials and the YNAB token
 # (see setup-and-integrations.md, "Credentials"). --force keeps every field only the old note holds.
 npm run setup:credentials

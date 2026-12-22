@@ -1465,7 +1465,7 @@ components:
         The log file the server writes, relative to the project root. Present only while the
         server really writes one (its last write did not fail), so a screen names it only when
         it is there to read. No route returns the file itself.
-      examples: [data/logs/ynab-sync.log]
+      examples: [data/logs/events.jsonl]
 
     PersistResult:
       type: object

@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The app's log is now `data/logs/events.jsonl`: one JSON record per line, with an event name, an
+  error code and the ids that tie records together, kept longer (ten files of 5 MB). An older
+  `ynab-sync.log` is left where it is and no longer written; delete it when you do not need it.
+
 ### Fixed
 
 - Isracard and Amex: when the bank stops the sign-in at its first step, before the password is
@@ -26,6 +32,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `npm run logs` explains what happened: the last failures with what each code means and what to
+  check, or everything about one sync, review session or server run. It only reads, and prints no
+  transaction.
+- The log says which version and configuration the app started with, when a run ended without
+  stopping properly, and any error that nothing caught, which until now reached only the terminal.
 - Balance check: results are kept for a day instead of an hour, so you can check once, leave and
   come back to work through the differences and reconcile. The dashboard says when the balances
   were checked and signs in only for accounts with no current result ("Check balances (2)");

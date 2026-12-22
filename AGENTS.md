@@ -67,6 +67,7 @@ account's balance-check state, through the app's own routes. A person still appr
 - [sync-logic.md](docs/reference/sync-logic.md): matching tiers, the ledger, splits, propagation, import rules, YNAB API behaviour.
 - [web-gui.md](docs/reference/web-gui.md): the web app, its routes, stores and screens.
 - [dev-process.md](docs/reference/dev-process.md): commands, CI, the merge gate, the automated review.
+- [observability.md](docs/reference/observability.md): the log record, events, error codes, and how to investigate a failure.
 - [module-map.md](docs/reference/module-map.md): every source module, one line each.
 
 ## Commands
@@ -88,6 +89,7 @@ npm run lint && npm run typecheck && npm run format:check
 npm run dev:web                                # the web app in dev mode, :3141
 npm run app                                    # the app (--build forces a rebuild)
 npm run demo                                   # the real app on invented data, offline once built (:3151)
+npm run logs -- failures                       # the last failures, what each means and what to check (read only)
 npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list`
 ```
 
@@ -190,8 +192,10 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - `YNAB_SYNC_FAKE_CREDENTIALS=1` (Playwright only) never calls `op`.
 - `YNAB_SYNC_TEST_YNAB_BASE_URL` is test-only and loopback-only; the worker sends the YNAB token there, so never widen `src/sync/ynab-base-url.ts` (DECISIONS #73).
 - The worker gets `workerEnv`, an allow-list: a variable it newly reads joins the list in the same change, and `NODE_OPTIONS`, `DEBUG*` and secret-looking names stay off (Puppeteer's debug output carries typed passwords; `src/ci/worker-env.test.ts`).
-- `src/sync/log-file.ts` is the one log writer. Server code logs only through `logServer` and worker stderr through `logWorkerLine`, never `console` or a direct `process.stdout`/`process.stderr` write (`server-log-coverage.test.ts`).
-- Log lines are redacted; never log a request body, a row, a payee or an amount (DECISIONS #125).
+- `src/sync/log-file.ts` is the one log writer. New server code logs through `logEvent`, with an event from `log-events.ts` and, for a failure, a code from `error-codes.ts`; `logServer` is the older helper (DECISIONS #170). Worker stderr goes through `logWorkerLine`, and nothing uses `console` or a direct `process.stdout`/`process.stderr` write (`server-log-coverage.test.ts`).
+- Log lines are redacted; never log a request body, a row, a payee or an amount (DECISIONS #125), and never declare one as an event's attribute (`log-events.test.ts`).
+- An event or a code added to a catalogue is added to the tables of `docs/reference/observability.md`; a code never changes its meaning (`src/ci/observability-docs.test.ts`, DECISIONS #170).
+- To explain a failure, start with `npm run logs -- failures` and the recipes in `docs/reference/observability.md`. The app records and never diagnoses itself, sends nothing anywhere, and no route serves the log (DECISIONS #170).
 - A change to the security model (bind, `Host` and origin guards, credentials, redaction, what the MCP servers can do) updates `SECURITY.md` in the same change.
 
 ## Privacy and private references

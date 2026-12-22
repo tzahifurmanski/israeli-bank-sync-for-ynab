@@ -204,29 +204,43 @@ builds a baseline and compares a run against it. [90][d90]
 
 ### Logs
 
-`src/sync/log-file.ts` is the one writer of `data/logs/ynab-sync.log`. [125][d125]
+`src/sync/log-file.ts` is the one writer of `data/logs/events.jsonl`, one JSON record per line.
+[125][d125], [170][d170]. [reference/observability.md](reference/observability.md) describes the
+record, the events, the error codes and how to investigate a failure.
 
-- Server code logs through `logServer`, which prints to the terminal as before and appends the
-  line. The worker's stderr, which the server already reads, is appended by the server through
-  `logWorkerLine`, with the job id. The worker never opens the file: only the server configures
-  one, at boot, so a `logServer` call inside the worker only prints, and reaches the file as a
-  worker line.
-- Every line is redacted when it is queued and again as it is written, before an over-long line
-  is cut. Control characters (C0, C1, DEL, U+2028/U+2029) are written as visible escapes, in
-  the file and on the terminal. A line holds diagnostics: what failed, where, with which file,
+- Server code logs through `logEvent`: an event of the catalogue (`log-events.ts`), which fixes
+  its level and the attributes it may carry, and for a failure a code (`error-codes.ts`) that says
+  what to check. `logServer` is the older helper, a text with no event name or code. Both print
+  text to the terminal and append the record. The worker's stderr, which the server already reads,
+  is appended by the server through `logWorkerLine`, with the job id. The worker never opens the
+  file: only the server configures one, at boot, so a log call inside the worker only prints, and
+  reaches the file as a worker record.
+- A record takes its trace from the running code (`trace-context.ts`), so nothing passes it along.
+  The boot is one trace.
+- The boot records what runs: version, commit, Node, the state of each config file and whether a
+  budget is configured (`web/src/lib/server-run.ts`). The exit is recorded too, so the next boot
+  can say that a run ended without one. An error nothing caught is recorded; Next only prints it.
+- `npm run logs` (`logs-command.ts`) reads the records back and joins them with the timing
+  reports and a session's counts. It only reads and prints no row.
+- Every text is redacted when it is queued and again as it is written, before an over-long record
+  is cut and before it becomes JSON. Ids are kept as they are, and only a UUID or hex of an id's
+  length counts as one. Control characters (C0, C1, DEL, U+2028/U+2029) are written as visible escapes, in
+  the file and on the terminal. A record holds diagnostics: what failed, where, with which file,
   job, account id or provider; never a request body, a session row, a payee name or an amount.
   It can name YNAB accounts, 1Password items and session ids; the decision lists exactly what.
 - One promise chain writes, so no line is split and lines keep their order. The file rotates at
-  1 MB and five files are kept. The directory is 0700 and each file 0600, and a symbolic link
+  5 MB and ten files are kept. The directory is 0700 and each file 0600, and a symbolic link
   there is refused. A failed write prepares the directory again and retries once; a second
-  failure drops those lines and is reported once on the terminal. At exit the queue is written
+  failure drops those records, is reported once on the terminal, and leaves a `log.records_lost`
+  record once writing works again. The same record more than five times in a minute is counted
+  instead of written. At exit the queue is written
   synchronously, but a write already in progress then can be lost. Nothing reaches the caller.
 - No route returns the log. The job state and the credentials status name the file only while
   the server writes one, and the sync screen and the credentials gate show it only then.
 - A request that fails on the server outside the app's handlers (a page that cannot render, a
   route handler that throws past its catch) reaches the log through Next's `onRequestError`
   hook in `web/src/instrumentation.ts`, which calls `logRequestError` (`server-boot.ts`): one
-  line with the route's pattern (never its address), where it failed and Next's `digest`. The
+  `request.failed` record with the route's pattern (never its address), where it failed and Next's `digest`. The
   page's error screen shows that digest as its reference and nothing else of the error. An
   error thrown in the browser is not logged by the app: no route takes logs.
 
@@ -777,7 +791,7 @@ is ignored by git.
 | `config/provider-rules.json` | Provider rules: the only copy (the committed example is a template no loader reads) | The user | Worker; the server reads its state for the dashboard | No row is classified; the dashboard's "Configuration files" list and the worker's stderr say so |
 | `config/category-rules.json` | Category rules: the only copy | The user | Worker; the server reads its state for the dashboard | No convention suggests a category; the dashboard's "Configuration files" list and the worker's stderr say so |
 | `config/payee-aliases.json` | Learned payee aliases: the only copy | Server, on import | Worker | Renames must be made again. Restore from `config/backups/` |
-| `data/logs/` | `ynab-sync.log` and up to four rotated copies (`.1` is the newest): the server's diagnostics and the worker's stderr, redacted | Server only | The user | Only the history of what went wrong |
+| `data/logs/` | `events.jsonl` and up to nine rotated copies (`.1` is the newest): the server's records and the worker's stderr, redacted | Server only | The user | Only the history of what went wrong |
 
 - Every write goes through `src/sync/write-json-atomic.ts`: a temporary file at mode 0600, then
   a rename, so a crash cannot leave half a file. [36][d36]
@@ -1107,3 +1121,4 @@ account.
 [d159]: decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md
 [d163]: decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md
 [d164]: decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md
+[d170]: decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md

@@ -30,6 +30,7 @@ import { configureServerLogFile } from '@/lib/server-boot';
 import { loadCredentials, __resetCredentialStateForTests } from '@/lib/credentials';
 import { startSyncJob, getJob, __resetJobsForTests } from '@/lib/sync-jobs';
 import { configureLogFile, flushLogFile } from '@sync/log-file';
+import { readableLog } from '@sync/test-support';
 import { LOG_FILE_RELATIVE_PATH } from '@sync/log-path';
 import { clearRegisteredSecretValues } from '@sync/redact';
 
@@ -143,7 +144,7 @@ describe('scenario: a failed sync is diagnosable from the log file alone', () =>
     const logPath = path.join(s.root, LOG_FILE_RELATIVE_PATH);
     const logged = async (): Promise<string> => {
       await flushLogFile();
-      return readFile(logPath, 'utf-8').catch(() => '');
+      return readableLog(await readFile(logPath, 'utf-8').catch(() => ''));
     };
 
     const jobId = await failedSync(logged);

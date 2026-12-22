@@ -32,3 +32,4 @@ export {
 } from './sync-job.js';
 export { oneZeroJwt } from './onezero-tokens.js';
 export { itemAt } from './item-at.js';
+export { logRecord, logRecordsOf, readableLog } from './log-text.js';

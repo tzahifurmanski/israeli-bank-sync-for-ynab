@@ -22,6 +22,7 @@ them ([process.md](process.md#what-is-private)).
 | What works today, what does not, and what is planned | [STATUS.md](STATUS.md) |
 | How the project is built: agents, approval, checks and what is private | [process.md](process.md) |
 | The rules to follow when changing code | [../AGENTS.md](../AGENTS.md), for every coding agent ([../CLAUDE.md](../CLAUDE.md) imports it for Claude Code) |
+| Why a sync or an import failed, or where a row went | [reference/observability.md](reference/observability.md#how-to-investigate), with `npm run logs` |
 | What changed in each release | [../CHANGELOG.md](../CHANGELOG.md) |
 | How to contribute, and the terms a contribution is under | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | Where to ask a question or report a problem | [../SUPPORT.md](../SUPPORT.md) |
@@ -65,6 +66,7 @@ changing that area.
 | [reference/web-gui.md](reference/web-gui.md) | The web app: routes, stores, review screen rules |
 | [reference/setup-and-integrations.md](reference/setup-and-integrations.md) | Project structure, MCP servers, patches, configuration, provider rules, credentials |
 | [reference/dev-process.md](reference/dev-process.md) | Commands, CI, the merge gate, development rules |
+| [reference/observability.md](reference/observability.md) | The log: the record, levels, traces, every event and error code, and how to investigate a failure. `src/ci/observability-docs.test.ts` holds its tables to the code |
 | [images/](images/) | The README's screenshots and its demo recording (`demo.gif`), all of demo mode on invented data. Regenerated from a running `npm run demo` by `scripts/demo-screenshots.ts` and `scripts/demo-recording.ts`, never edited by hand; `src/ci/readme-assets.test.ts` checks that each one the README shows exists and stays under 400 KB, and that the recording is a looping GIF on the README's first screen, with alt text, under 5 MB |
 
 ## The scraper patches

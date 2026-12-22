@@ -110,7 +110,7 @@ and only when `errorReference` sees a short token (`[A-Za-z0-9_-]{1,64}`). "Try 
 Next's `retry` (stable since 16.3: it refreshes the route, then renders the segment again;
 `reset` only re-renders).
 
-**Logging.** The screens log nothing. A client component cannot reach `logServer` and no route
+**Logging.** The screens log nothing. A client component cannot reach `logEvent` and no route
 takes logs, so an error thrown in the browser is left to React's own console report. A request
 that fails on the server reaches the log through `instrumentation.ts`'s `onRequestError` →
 `logRequestError` (`server-boot.ts`): the route's pattern, never its address, plus the digest the
@@ -920,9 +920,10 @@ gives counts, never ids.
 ## Logs
 
 Only the server configures the log file (`server-boot.ts`); the worker never opens it. Inside an
-`'exit'` listener the server logs through `logServerAtExit`, because a queued write never lands
-there. Every line is redacted at the queue and at the write, before any cut, and its control
-characters are escaped (DECISIONS #125).
+`'exit'` listener the server logs through `logEventAtExit` or `logServerAtExit`, because a queued
+write never lands there. Every text is redacted at the queue and at the write, before any cut, and
+its control characters are escaped (DECISIONS #125). The record, the events and the codes are in
+[observability.md](observability.md) (DECISIONS #170).
 
 ## Scenario suite
 

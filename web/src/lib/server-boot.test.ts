@@ -2,13 +2,18 @@
 /**
  * The boot sequence (`bootServer`, called by `src/instrumentation.ts`): the log file first, then
  * the one credential load, then a background prune — and nothing in it can stop the server from
- * booting (DECISIONS #125). Credentials and the session store are mocked; the log file is real.
+ * booting (DECISIONS #125) — and what the log says about the run itself (`server-run.ts`,
+ * DECISIONS #170). Credentials and the session store are mocked; the log file is real.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { configureLogFile, flushLogFile } from '@sync/log-file';
+import { configureLogFile, flushLogFile, logBootId } from '@sync/log-file';
+import { LOG_FILE_RELATIVE_PATH } from '@sync/log-path';
+import type { LogRecord } from '@sync/log-record';
+import { logRecord, logRecordsOf, readableLog } from '@sync/test-support';
 
 const mocks = vi.hoisted(() => ({
   root: '',
@@ -32,11 +37,26 @@ vi.mock('./credentials', () => ({
 }));
 vi.mock('./session-store', () => ({ scheduleSessionPrune: mocks.scheduleSessionPrune }));
 
-import { bootServer, configureServerLogFile, logRequestError } from './server-boot';
+import {
+  bootServer as realBootServer,
+  configureServerLogFile,
+  logRequestError,
+} from './server-boot';
 
-const logFile = (): string => path.join(mocks.root, 'data', 'logs', 'ynab-sync.log');
+const logFile = (): string => path.join(mocks.root, LOG_FILE_RELATIVE_PATH);
+
+/** The boot listens to these instead of this process's own events. */
+let events: EventEmitter;
+const bootServer = (deps: Parameters<typeof realBootServer>[0] = {}): Promise<void> =>
+  realBootServer({ events, ...deps });
+
+/** The log as a person reads it, and as records. */
+const readLog = async (): Promise<string> => readableLog(await readFile(logFile(), 'utf-8'));
+const readRecords = async (): Promise<LogRecord[]> =>
+  logRecordsOf(await readFile(logFile(), 'utf-8'));
 
 beforeEach(async () => {
+  events = new EventEmitter();
   mocks.root = await mkdtemp(path.join(tmpdir(), 'server-boot-'));
   mocks.rootThrows = false;
   mocks.loadCredentials.mockReset().mockResolvedValue({ status: 'ready' });
@@ -58,10 +78,12 @@ describe('bootServer', () => {
     await bootServer();
     await flushLogFile();
 
-    const text = await readFile(logFile(), 'utf-8');
+    const text = await readLog();
     const lines = text.split('\n').filter(Boolean);
-    expect(lines[0]).toContain('server info: [server] starting');
-    expect(lines[1]).toContain('server info: [credentials] loaded OK (2 bank item(s))');
+    expect(lines[0]).toContain('server info server.started: [server] starting');
+    expect(lines[1]).toContain(
+      'server info credentials.loaded: [credentials] loaded OK (2 bank item(s))'
+    );
     expect((await stat(path.dirname(logFile()))).mode & 0o777).toBe(0o700);
     expect(mocks.scheduleSessionPrune).toHaveBeenCalledWith('boot');
   });
@@ -70,8 +92,8 @@ describe('bootServer', () => {
     mocks.loadCredentials.mockResolvedValue({ status: 'error', errorMessage: 'op is locked' });
     await expect(bootServer()).resolves.toBeUndefined();
     await flushLogFile();
-    expect(await readFile(logFile(), 'utf-8')).toContain(
-      'server error: [credentials] failed to load: op is locked'
+    expect(await readLog()).toContain(
+      'credentials.load_failed [CREDENTIALS_LOAD_FAILED]: [credentials] failed to load: op is locked'
     );
     expect(mocks.scheduleSessionPrune).toHaveBeenCalledWith('boot');
   });
@@ -99,8 +121,8 @@ describe('bootServer', () => {
     await flushLogFile();
 
     expect(order).toEqual(['demo', 'credentials']);
-    const lines = (await readFile(logFile(), 'utf-8')).split('\n').filter(Boolean);
-    expect(lines[0]).toContain('server info: [server] starting');
+    const lines = (await readLog()).split('\n').filter(Boolean);
+    expect(lines[0]).toContain('server info server.started: [server] starting');
     expect(lines[1]).toContain('server info: [demo] demo boot line');
   });
 
@@ -120,6 +142,103 @@ describe('bootServer', () => {
   });
 });
 
+describe('what the log says about a server run', () => {
+  const recordOf = async (event: string): Promise<LogRecord | undefined> => {
+    await flushLogFile();
+    return (await readRecords()).find((r) => r.event === event);
+  };
+  const writeEarlier = async (...records: LogRecord[]): Promise<void> => {
+    await mkdir(path.dirname(logFile()), { recursive: true });
+    await writeFile(logFile(), records.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  };
+  const earlierStart = (pid: number): LogRecord =>
+    logRecord({ event: 'server.started', bootId: 'bbbbbbbbbbbbbbbb', attrs: { pid } });
+
+  it('names what runs and with which configuration, in one trace with the rest of the boot', async () => {
+    vi.stubEnv('YNAB_BUDGET_ID', ' ');
+    await bootServer();
+    const started = await recordOf('server.started');
+    expect(started?.attrs).toMatchObject({
+      version: expect.stringMatching(/^\d+\.\d+\.\d+/) as string,
+      build: 'unknown', // a test has no build stamp
+      node: process.version,
+      pid: process.pid,
+      demo: false,
+      budgetIdConfigured: false,
+      configFiles: expect.stringContaining('config/accounts.json: missing') as string,
+    });
+    const traces = new Set((await readRecords()).map((r) => r.traceId));
+    expect(traces).toEqual(new Set([expect.stringMatching(/^[0-9a-f]{32}$/)]));
+    vi.unstubAllEnvs();
+  });
+
+  it('logs a config file it cannot use, by name, and still boots', async () => {
+    await mkdir(path.join(mocks.root, 'config'), { recursive: true });
+    await writeFile(path.join(mocks.root, 'config', 'accounts.json'), '{ no');
+    await bootServer();
+    const unusable = await recordOf('config.unusable');
+    expect(unusable).toMatchObject({
+      level: 'error',
+      error: { code: 'CONFIG_FILE_UNUSABLE' },
+      attrs: { file: expect.stringContaining('accounts.json') as string },
+    });
+    expect((await recordOf('server.started'))?.attrs?.configFiles).toContain('invalid');
+    expect(mocks.loadCredentials).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when the run before it never stopped', async () => {
+    await writeEarlier(earlierStart(2 ** 30)); // above every system's process id limit
+    await bootServer();
+    expect(await recordOf('server.previous_run_unclean')).toMatchObject({
+      level: 'warn',
+      error: { code: 'SERVER_STOPPED_UNCLEANLY' },
+      attrs: { previousBootId: 'bbbbbbbbbbbbbbbb', pidInUse: false },
+    });
+  });
+
+  it('does not claim a crash when that process may still be running', async () => {
+    await writeEarlier(earlierStart(process.ppid));
+    await bootServer();
+    const record = await recordOf('server.previous_run_unclean');
+    expect(record?.attrs).toMatchObject({ pidInUse: true });
+    expect(record?.msg).toContain('may still be running');
+  });
+
+  it('says nothing after a clean stop, or on the first run', async () => {
+    await writeEarlier(
+      earlierStart(2 ** 30),
+      logRecord({ event: 'server.stopped', bootId: 'bbbbbbbbbbbbbbbb' })
+    );
+    await bootServer();
+    expect(await recordOf('server.previous_run_unclean')).toBeUndefined();
+  });
+
+  it('writes its stop when the process exits, so the next run finds it', async () => {
+    await bootServer();
+    await flushLogFile();
+    events.emit('exit', 143);
+    // Synchronously: nothing asynchronous finishes in an exit listener.
+    expect((await readRecords()).at(-1)).toMatchObject({
+      event: 'server.stopped',
+      bootId: logBootId(),
+      attrs: { exitCode: 143 },
+    });
+  });
+
+  it.each([
+    ['uncaughtExceptionMonitor', 'uncaughtException'],
+    ['unhandledRejection', 'unhandledRejection'],
+  ])('records an error that only %s sees', async (event, origin) => {
+    await bootServer();
+    events.emit(event, new Error('nobody waited for this'), origin);
+    expect(await recordOf('server.uncaught')).toMatchObject({
+      level: 'error',
+      error: { code: 'UNCAUGHT_ERROR', message: 'nobody waited for this' },
+      attrs: { origin },
+    });
+  });
+});
+
 describe('logRequestError (Next calls it through instrumentation.ts for a failed request)', () => {
   const failed = (digest?: unknown): Error =>
     Object.assign(new Error('could not render the review'), digest === undefined ? {} : { digest });
@@ -135,11 +254,11 @@ describe('logRequestError (Next calls it through instrumentation.ts for a failed
     logRequestError(failed('2786353142'), request, context);
     await flushLogFile();
 
-    const text = await readFile(logFile(), 'utf-8');
+    const text = await readLog();
     expect(text).toContain(
-      'server error: [request] GET /session/[id] failed (render, server-rendering); reference 2786353142'
+      'server error request.failed [REQUEST_UNHANDLED]: [request] GET /session/[id] failed (render, server-rendering); reference 2786353142'
     );
-    // The error itself, as every logServer line carries it.
+    // The error itself.
     expect(text).toContain('could not render the review');
   });
 
@@ -148,7 +267,7 @@ describe('logRequestError (Next calls it through instrumentation.ts for a failed
     logRequestError(failed('2786353142'), request, context);
     await flushLogFile();
 
-    const text = await readFile(logFile(), 'utf-8');
+    const text = await readLog();
     expect(text).not.toContain('visaCal_7103');
     expect(text).not.toContain('?x=1');
   });
@@ -162,8 +281,10 @@ describe('logRequestError (Next calls it through instrumentation.ts for a failed
     logRequestError(error, request, { routePath: '/session/[id]', routeType: 'route' });
     await flushLogFile();
 
-    const text = await readFile(logFile(), 'utf-8');
-    expect(text).toContain('server error: [request] GET /session/[id] failed (route)');
+    const text = await readLog();
+    expect(text).toContain(
+      'server error request.failed [REQUEST_UNHANDLED]: [request] GET /session/[id] failed (route)'
+    );
     expect(text).not.toContain('reference');
   });
 });

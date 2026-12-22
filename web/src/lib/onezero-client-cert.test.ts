@@ -19,6 +19,7 @@ import {
   prepareOneZeroClientCert,
 } from './onezero-client-cert';
 import { configureLogFile, flushLogFile } from '@sync/log-file';
+import { readableLog } from '@sync/test-support';
 import { LOG_FILE_NAME } from '@sync/log-path';
 import { otpFailureResponse } from './onezero-otp-failure';
 
@@ -137,7 +138,9 @@ describe.skipIf(process.platform === 'win32')(
 
       expect(warn.mock.calls).toEqual([[`[onezero] ${sentence('0644')}`]]);
       await flushLogFile();
-      const lines = readFileSync(path.join(logDir, LOG_FILE_NAME), 'utf8').trim().split('\n');
+      const lines = readableLog(readFileSync(path.join(logDir, LOG_FILE_NAME), 'utf8'))
+        .trim()
+        .split('\n');
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatch(/ server warn: \[onezero\] The OneZero client certificate file /);
       // Never anything from the file.

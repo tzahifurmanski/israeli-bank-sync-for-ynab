@@ -68,6 +68,14 @@ import { isRecord } from '../credentials/op-exec.js';
  *      when it is. A repository without the secret, such as a fork running its own pull
  *      requests, then ends the job green with a notice instead of failing (DECISIONS #142).
  *
+ * And one about what the review reads:
+ *  12. both review prompts say that the root `AGENTS.md`, `CLAUDE.md` and `.claude/` in the
+ *      workspace are main's copies and that `gh pr diff`, never `git diff`, shows the change.
+ *      The action restores those files from main, so a diff of the working tree shows a pull
+ *      request's additions to them as removals. Each run also rebuilds `.claude-pr/` from the
+ *      workspace, so it holds the pull request's versions only in the first agent step and
+ *      main's in every later one; each prompt must say which.
+ *
  * Pure fs + `yaml`, no GitHub Actions schema library involved (none of this project's
  * existing dependencies parse workflow YAML). Run via
  * `npm run test:sync -- src/ci/workflow-guards.test.ts`.
@@ -102,6 +110,16 @@ const REQUIRED_REVIEW_CONDITIONS = [
 const TOKEN_STEP_ID = 'token-check';
 const TOKEN_GATE = "steps.token-check.outputs.configured == 'true'";
 const TOKEN_SECRET = 'secrets.CLAUDE_CODE_OAUTH_TOKEN';
+
+/** The paragraph of a review prompt that point 12 pins, and the sentences it must hold. */
+const RESTORED_NOTE_START = 'Restored-files note';
+const RESTORED_NOTE_SENTENCES = [
+  "the root `AGENTS.md` and `CLAUDE.md` and everything under `.claude/` in this workspace are main's copies",
+  'The change under review is only what `gh pr diff` shows.',
+  'Never use `git diff`, `git status` or any other comparison with the working tree',
+] as const;
+const PR_COPIES_SENTENCE = "The pull request's versions of these files are in `.claude-pr/`";
+const MAIN_COPIES_SENTENCE = "`.claude-pr/` holds main's copies here too";
 
 /** Events that run with this repository's secrets when anyone can cause them in a public
  *  repository — module doc, point 10. */
@@ -424,6 +442,39 @@ function findTokenGateProblems(parsed: unknown): string[] {
   return problems;
 }
 
+/**
+ * Point 12: every agent step's prompt explains the files the action restored from main. The
+ * first agent step finds the pull request's versions in `.claude-pr/`; a later one finds main's.
+ */
+function findRestoredFilesNoteProblems(parsed: unknown): string[] {
+  const jobs = isRecord(parsed) && isRecord(parsed.jobs) ? parsed.jobs : {};
+  const job = jobs[REVIEW_JOB];
+  const agentSteps = isRecord(job) ? stepsOf(job).filter(usesClaudeCodeAction) : [];
+  if (agentSteps.length === 0) {
+    return [`${REVIEW_FILE}:${REVIEW_JOB}: no agent step`];
+  }
+  return agentSteps.flatMap((step, index) => {
+    const label = `${REVIEW_FILE}:${REVIEW_JOB}: agent step ${index + 1}`;
+    const prompt = stepWith(step).prompt;
+    const note = (typeof prompt === 'string' ? prompt : '')
+      .split('\n')
+      .find((line) => line.startsWith(RESTORED_NOTE_START));
+    if (note === undefined) {
+      return [`${label} has no "${RESTORED_NOTE_START}" paragraph`];
+    }
+    const [required, refused] =
+      index === 0
+        ? [PR_COPIES_SENTENCE, MAIN_COPIES_SENTENCE]
+        : [MAIN_COPIES_SENTENCE, PR_COPIES_SENTENCE];
+    return [
+      ...[...RESTORED_NOTE_SENTENCES, required]
+        .filter((sentence) => !note.includes(sentence))
+        .map((sentence) => `${label}: the note does not say "${sentence}"`),
+      ...(note.includes(refused) ? [`${label}: the note wrongly says "${refused}"`] : []),
+    ];
+  });
+}
+
 /** A pinned action: `owner/repo[/path]@<40-hex commit>`. */
 const SHA_PINNED_USES = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+@[0-9a-f]{40}$/;
 /** The trailing comment naming the release the SHA was taken from, e.g. `# v7.0.1`. */
@@ -574,6 +625,10 @@ describe('workflow guards (.github/workflows/**)', () => {
 
   it('ends the review green with a notice when its token is not configured', () => {
     expect(findTokenGateProblems(workflows.get(REVIEW_FILE))).toEqual([]);
+  });
+
+  it('tells both review steps which files are main copies, and to read `gh pr diff`', () => {
+    expect(findRestoredFilesNoteProblems(workflows.get(REVIEW_FILE))).toEqual([]);
   });
 
   it('pins every action to a commit SHA with its version in a trailing comment', () => {
@@ -1109,6 +1164,51 @@ describe('findWorkflowProblems — review-comment guard (module doc, point 4)', 
 ${agentStep(FULL_DENY_ARGS, '/code-review:code-review owner/repo/pull/1')}`
     );
     expect(findWorkflowProblems('f.yml', parseWorkflow(yaml))).toEqual([]);
+  });
+});
+
+describe('findRestoredFilesNoteProblems — negative controls (module doc, point 12)', () => {
+  const STEP = `${REVIEW_FILE}:${REVIEW_JOB}: agent step`;
+  const noteWith = (...sentences: string[]): string =>
+    `Review this.\n\n${RESTORED_NOTE_START}: ${sentences.join(' ')}`;
+  const FIRST = noteWith(...RESTORED_NOTE_SENTENCES, PR_COPIES_SENTENCE);
+  const LATER = noteWith(...RESTORED_NOTE_SENTENCES, MAIN_COPIES_SENTENCE);
+
+  function problemsFor(...prompts: string[]): string[] {
+    const steps = prompts.map((prompt) => agentStep(FULL_REVIEW_ARGS, prompt)).join('\n');
+    return findRestoredFilesNoteProblems(
+      parseWorkflow(fixture(REVIEW_JOB, TEN_MINUTES, `${CHECKOUT_STEP}\n${steps}`))
+    );
+  }
+
+  it('accepts a first step on the pull request copies and a later one on main copies', () => {
+    expect(problemsFor(FIRST, LATER)).toEqual([]);
+  });
+
+  it('flags a step with no note, and a job with no agent step', () => {
+    expect(problemsFor('Review this.', LATER)).toEqual([
+      `${STEP} 1 has no "${RESTORED_NOTE_START}" paragraph`,
+    ]);
+    expect(problemsFor(FIRST, 'Review this.')).toEqual([
+      `${STEP} 2 has no "${RESTORED_NOTE_START}" paragraph`,
+    ]);
+    expect(problemsFor()).toEqual([`${REVIEW_FILE}:${REVIEW_JOB}: no agent step`]);
+  });
+
+  it.each([...RESTORED_NOTE_SENTENCES])('flags a note without: %s', (dropped) => {
+    const kept = RESTORED_NOTE_SENTENCES.filter((sentence) => sentence !== dropped);
+    expect(problemsFor(noteWith(...kept, PR_COPIES_SENTENCE), LATER)).toEqual([
+      `${STEP} 1: the note does not say "${dropped}"`,
+    ]);
+  });
+
+  it('flags the two steps in the other order, where each names the wrong copies', () => {
+    expect(problemsFor(LATER, FIRST)).toEqual([
+      `${STEP} 1: the note does not say "${PR_COPIES_SENTENCE}"`,
+      `${STEP} 1: the note wrongly says "${MAIN_COPIES_SENTENCE}"`,
+      `${STEP} 2: the note does not say "${MAIN_COPIES_SENTENCE}"`,
+      `${STEP} 2: the note wrongly says "${PR_COPIES_SENTENCE}"`,
+    ]);
   });
 });
 

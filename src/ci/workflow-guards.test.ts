@@ -72,9 +72,9 @@ import { isRecord } from '../credentials/op-exec.js';
  *  12. both review prompts say that the root `AGENTS.md`, `CLAUDE.md` and `.claude/` in the
  *      workspace are main's copies and that `gh pr diff`, never `git diff`, shows the change.
  *      The action restores those files from main, so a diff of the working tree shows a pull
- *      request's additions to them as removals. Each run also rebuilds `.claude-pr/` from the
- *      workspace, so it holds the pull request's versions only in the first agent step and
- *      main's in every later one; each prompt must say which.
+ *      request's additions to them as removals. They also forbid opening `.claude-pr/`, where
+ *      the action keeps the pull request's copies: Claude Code loads a directory's `CLAUDE.md`
+ *      as instructions once a file beside it is read, which would undo the restore.
  *
  * Pure fs + `yaml`, no GitHub Actions schema library involved (none of this project's
  * existing dependencies parse workflow YAML). Run via
@@ -117,9 +117,8 @@ const RESTORED_NOTE_SENTENCES = [
   "the root `AGENTS.md` and `CLAUDE.md` and everything under `.claude/` in this workspace are main's copies",
   'The change under review is only what `gh pr diff` shows.',
   'Never use `git diff`, `git status` or any other comparison with the working tree',
+  'Do not open anything in `.claude-pr/`, with any tool',
 ] as const;
-const PR_COPIES_SENTENCE = "The pull request's versions of these files are in `.claude-pr/`";
-const MAIN_COPIES_SENTENCE = "`.claude-pr/` holds main's copies here too";
 
 /** Events that run with this repository's secrets when anyone can cause them in a public
  *  repository — module doc, point 10. */
@@ -442,10 +441,7 @@ function findTokenGateProblems(parsed: unknown): string[] {
   return problems;
 }
 
-/**
- * Point 12: every agent step's prompt explains the files the action restored from main. The
- * first agent step finds the pull request's versions in `.claude-pr/`; a later one finds main's.
- */
+/** Point 12: every agent step's prompt explains the files the action restored from main. */
 function findRestoredFilesNoteProblems(parsed: unknown): string[] {
   const jobs = isRecord(parsed) && isRecord(parsed.jobs) ? parsed.jobs : {};
   const job = jobs[REVIEW_JOB];
@@ -462,16 +458,9 @@ function findRestoredFilesNoteProblems(parsed: unknown): string[] {
     if (note === undefined) {
       return [`${label} has no "${RESTORED_NOTE_START}" paragraph`];
     }
-    const [required, refused] =
-      index === 0
-        ? [PR_COPIES_SENTENCE, MAIN_COPIES_SENTENCE]
-        : [MAIN_COPIES_SENTENCE, PR_COPIES_SENTENCE];
-    return [
-      ...[...RESTORED_NOTE_SENTENCES, required]
-        .filter((sentence) => !note.includes(sentence))
-        .map((sentence) => `${label}: the note does not say "${sentence}"`),
-      ...(note.includes(refused) ? [`${label}: the note wrongly says "${refused}"`] : []),
-    ];
+    return RESTORED_NOTE_SENTENCES.filter((sentence) => !note.includes(sentence)).map(
+      (sentence) => `${label}: the note does not say "${sentence}"`
+    );
   });
 }
 
@@ -1171,8 +1160,7 @@ describe('findRestoredFilesNoteProblems — negative controls (module doc, point
   const STEP = `${REVIEW_FILE}:${REVIEW_JOB}: agent step`;
   const noteWith = (...sentences: string[]): string =>
     `Review this.\n\n${RESTORED_NOTE_START}: ${sentences.join(' ')}`;
-  const FIRST = noteWith(...RESTORED_NOTE_SENTENCES, PR_COPIES_SENTENCE);
-  const LATER = noteWith(...RESTORED_NOTE_SENTENCES, MAIN_COPIES_SENTENCE);
+  const FULL_NOTE = noteWith(...RESTORED_NOTE_SENTENCES);
 
   function problemsFor(...prompts: string[]): string[] {
     const steps = prompts.map((prompt) => agentStep(FULL_REVIEW_ARGS, prompt)).join('\n');
@@ -1181,15 +1169,15 @@ describe('findRestoredFilesNoteProblems — negative controls (module doc, point
     );
   }
 
-  it('accepts a first step on the pull request copies and a later one on main copies', () => {
-    expect(problemsFor(FIRST, LATER)).toEqual([]);
+  it('accepts the full note in every agent step', () => {
+    expect(problemsFor(FULL_NOTE, FULL_NOTE)).toEqual([]);
   });
 
   it('flags a step with no note, and a job with no agent step', () => {
-    expect(problemsFor('Review this.', LATER)).toEqual([
+    expect(problemsFor('Review this.', FULL_NOTE)).toEqual([
       `${STEP} 1 has no "${RESTORED_NOTE_START}" paragraph`,
     ]);
-    expect(problemsFor(FIRST, 'Review this.')).toEqual([
+    expect(problemsFor(FULL_NOTE, 'Review this.')).toEqual([
       `${STEP} 2 has no "${RESTORED_NOTE_START}" paragraph`,
     ]);
     expect(problemsFor()).toEqual([`${REVIEW_FILE}:${REVIEW_JOB}: no agent step`]);
@@ -1197,17 +1185,9 @@ describe('findRestoredFilesNoteProblems — negative controls (module doc, point
 
   it.each([...RESTORED_NOTE_SENTENCES])('flags a note without: %s', (dropped) => {
     const kept = RESTORED_NOTE_SENTENCES.filter((sentence) => sentence !== dropped);
-    expect(problemsFor(noteWith(...kept, PR_COPIES_SENTENCE), LATER)).toEqual([
+    expect(problemsFor(noteWith(...kept), noteWith(...kept))).toEqual([
       `${STEP} 1: the note does not say "${dropped}"`,
-    ]);
-  });
-
-  it('flags the two steps in the other order, where each names the wrong copies', () => {
-    expect(problemsFor(LATER, FIRST)).toEqual([
-      `${STEP} 1: the note does not say "${PR_COPIES_SENTENCE}"`,
-      `${STEP} 1: the note wrongly says "${MAIN_COPIES_SENTENCE}"`,
-      `${STEP} 2: the note does not say "${MAIN_COPIES_SENTENCE}"`,
-      `${STEP} 2: the note wrongly says "${PR_COPIES_SENTENCE}"`,
+      `${STEP} 2: the note does not say "${dropped}"`,
     ]);
   });
 });

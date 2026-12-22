@@ -331,9 +331,11 @@ that a pull request cannot give the agent instructions. That is a security measu
 side effect is that `git diff` in the job's workspace shows a pull request's additions to those
 files as removals, and the broad review reported them so. The restored-files note in each prompt
 therefore says that only `gh pr diff` shows the change. The action also copies the files it
-replaces to `.claude-pr/`, and rebuilds that directory on every run: in the plugin step it holds
-the pull request's versions, but in the broad review, the job's second run, it holds main's. The
-two notes differ for that reason, and the guard ties each one to its place in the job.
+replaces to `.claude-pr/`, and the notes forbid opening anything there. Claude Code loads a
+directory's `CLAUDE.md` as instructions once a file beside it is read, so opening those copies
+could give the agent the pull request's own rules, which is what the restore prevents. The copies
+are no use to the broad review anyway: each run rebuilds the directory from the workspace, so by
+the job's second run it holds main's versions.
 
 **Diagnosing a silent review.** The run log's result summary prints `permission_denials_count`; a
 non-zero count on a green run is a bug report. The agent's final `result` text says why it

@@ -123,9 +123,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   to end, against simulated syncs and fake credentials. Guard tests in `src/ci/` keep the docs,
   the workflows and several code rules in step with the source.
 - CI runs on every pull request, and not again after a merge: a secret scan, lint, format check,
-  typecheck, every test with coverage thresholds that only go up, the tests again in UTC, on
-  Node 22 and on macOS, a build, a start-up check of the MCP servers and the end-to-end suite. A
-  pull request that changes only documents skips the UTC, Node 22, macOS and end-to-end jobs. No CI
+  typecheck, every test with coverage thresholds that only go up, the tests again in UTC and
+  on Node 22, a build, a start-up check of the MCP servers and the end-to-end suite. A
+  pull request that changes only documents skips the UTC, Node 22 and end-to-end jobs. No CI
   job reaches a bank or a real budget.
 
 ## Known issues and limits
@@ -215,8 +215,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ### Platforms and dependencies
 
-- **macOS** is the supported platform for real syncs, and the only one where they have run. CI
-  runs the unit suites on it as well as on Linux.
+- **macOS** is the supported platform for real syncs, and the only one where they have run. No
+  CI job runs on it: the test suites are run on a Mac during development.
 - **Linux** runs the demo and the test suites: CI runs every test, the build and the end-to-end
   suite there. No real bank sync has been tried on Linux. The launcher opens the browser with
   `xdg-open`, and prints the address if it is missing.

@@ -1,10 +1,10 @@
 # 138. Run the unit suites on macOS in CI too, and turn Next telemetry off in every launcher build
 
-- **Status:** Amended by [#146](0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md), [#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)
+- **Status:** Amended by [#146](0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md), [#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md), [#171](0171-run-ci-on-linux-only.md)
 - **Date:** 2026-11-29
 - **Area:** CI and process
 - **Amends:** [#95](0095-start-every-ci-job-at-once-and-cut-the-test.md)
-- **Since then:** The macOS job also builds and boots the MCP servers, and a Node 22 job sits beside it ([#146](0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md)). `unit-macos` waits for the `changes` job and is skipped for a pull request to main that changes only documents ([#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)).
+- **Since then:** The macOS job also builds and boots the MCP servers, and a Node 22 job sits beside it ([#146](0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md)). `unit-macos` waits for the `changes` job and is skipped for a pull request to main that changes only documents ([#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)). The `unit-macos` job is gone: CI runs on Linux only. The launcher and telemetry parts still hold ([#171](0171-run-ci-on-linux-only.md)).
 
 **Context.** macOS is the only platform real bank syncs have run on, yet CI ran only on Linux, so a macOS-only break (a path, a missing tool, a case-insensitive file system) was found by the owner, not by a check. The Linux launcher also opened the browser with the macOS `open` command only. Separately, Next.js sends anonymous telemetry unless told not to: CI and the demo launcher already set `NEXT_TELEMETRY_DISABLED`, but `npm run app` did not, so the build and server of an app that holds bank credentials in memory could phone home.
 

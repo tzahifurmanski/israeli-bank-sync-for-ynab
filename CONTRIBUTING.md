@@ -13,7 +13,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Run the checks
 
-Run these before you open a pull request. CI runs the same ones.
+Run these before you open a pull request. CI runs the same ones, on Linux only, so on a Mac your own run is the only one on macOS.
 
 ```bash
 npm run lint
@@ -38,7 +38,7 @@ After a Playwright run, restore the one generated file Next rewrites: `git check
 
 ## Working rules
 
-- **Branch and pull request.** Never commit to `main`. Branch from it, open a pull request, and merge only when the CI checks (`unit-gates`, `unit-utc`, `unit-node22`, `unit-macos`, `e2e`) are green. A pull request that changes only documents skips all of them but `unit-gates`; a skipped check counts only when the `changes` check is green.
+- **Branch and pull request.** Never commit to `main`. Branch from it, open a pull request, and merge only when the CI checks (`unit-gates`, `unit-utc`, `unit-node22`, `e2e`) are green. A pull request that changes only documents skips all of them but `unit-gates`; a skipped check counts only when the `changes` check is green.
 - **Tests.** Cover every line you add or change. A new test must fail without your change: remove the change and watch the test go red. Build test data with the helpers in `src/sync/test-support`; do not write new ad hoc ones.
 - **Decisions.** A design decision gets a record: copy `docs/decisions/TEMPLATE.md` to a new file under `docs/decisions/` and add its row to `docs/DECISIONS.md`. The guard test in `src/ci/docs-guards.test.ts` prints the row.
 - **Docs stay in step.** That same guard test checks that `docs/reference/module-map.md` lists exactly the source files, and that the route table in `docs/ARCHITECTURE.md` matches the API routes. Adding, renaming or deleting a module or route means updating its row.

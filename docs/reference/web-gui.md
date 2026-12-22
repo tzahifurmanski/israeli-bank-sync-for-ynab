@@ -484,8 +484,8 @@ a fake process.
 - `unhandledRejection`, `uncaughtException` and a stdout `error` (EPIPE) → one
   `describeError`-redacted stderr line and exit 1, never stdout. The exit waits for that line's
   flush callback, or `DIE_FLUSH_MS` (500 ms), whichever comes first: the worker's stderr is a
-  pipe, a pipe write is asynchronous on macOS, and `process.exit` drops pending stdio, so exiting
-  right after the write could lose the one line that says why.
+  pipe, a pipe write is asynchronous on macOS and Linux, and `process.exit` drops pending
+  stdio, so exiting right after the write could lose the one line that says why.
 - The parent pid is polled every `PPID_POLL_MS` (2 s), and a change cancels. This is what covers
   a signal-killed server; it works because the worker's parent is the server, not a `tsx`
   supervisor (DECISIONS #81), and `worker-spawn.test.ts`'s stand-in-server test pins it.

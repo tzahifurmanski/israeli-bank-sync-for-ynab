@@ -152,8 +152,8 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
 - **Platforms.** macOS is the supported platform for real syncs: it is where they have run.
   Linux runs the demo and the test suites, and the launcher opens the browser with `xdg-open`
   there, but no real bank sync has been tried on Linux. Windows is not supported: the server
-  stops a sync by signalling a process group, which only POSIX systems have. CI runs the unit
-  suites on macOS and Linux, and the build and end-to-end suite on Linux.
+  stops a sync by signalling a process group, which only POSIX systems have. CI runs on
+  Linux only; the test suites are run on macOS during development.
 - **Node.js 22 or later** (`engines` in `package.json`). CI tests only Node 26, the version in
   `.nvmrc`.
 - **1Password and its CLI (`op`), for every real sync.** 1Password is the app's only credential
@@ -428,8 +428,8 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
   and its pull requests and tracker, are private, so older decision records cite pull requests
   and tickets you cannot open.
 - **CI never reaches a bank or a budget.** It runs a secret scan, lint, format and type checks,
-  every test with coverage, the tests again in UTC and again on macOS, a build, a start-up
-  check of the MCP servers and the end-to-end suite.
+  every test with coverage, the tests again in UTC and on Node 22, a build, a start-up check
+  of the MCP servers and the end-to-end suite.
 
 ## Security
 

@@ -63,8 +63,8 @@ export interface WorkerGuardDeps {
   getPpid(): number;
   /**
    * Write one diagnostic line; call `flushed` once it has reached the OS (or failed). The
-   * spawned worker's stderr is a pipe, and a pipe write is ASYNCHRONOUS on macOS while
-   * `process.exit` drops pending stdio — so `die()` exits on this callback (or after
+   * spawned worker's stderr is a pipe, and a pipe write is ASYNCHRONOUS on macOS and
+   * Linux while `process.exit` drops pending stdio — so `die()` exits on this callback (or after
    * `DIE_FLUSH_MS` regardless), never right after the write, or the one line saying why
    * the worker died could be the line that is lost.
    */
@@ -227,10 +227,10 @@ export interface OutputStream {
  * polling. Each such timer kept a finished worker alive, and a job is busy until its worker has
  * closed (DECISIONS #76).
  *
- * `process.exit` drops output still queued: a pipe write is asynchronous on macOS. So each stream
- * gets an empty write first, and the process exits from the callbacks. A stream writes in order,
- * so an empty write's callback comes after every earlier write on it has reached the OS. A
- * callback that reports an error (the reader is gone) still counts as done. There is no fallback
+ * `process.exit` drops output still queued: a pipe write is asynchronous on macOS and Linux. So
+ * each stream gets an empty write first, and the process exits from the callbacks. A stream writes
+ * in order, so an empty write's callback comes after every earlier write on it has reached the OS.
+ * A callback that reports an error (the reader is gone) still counts as done. There is no fallback
  * timer: exiting with lines still queued would lose them, and the server keeps reading until the
  * worker closes.
  */

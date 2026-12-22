@@ -960,8 +960,8 @@ ends itself explicitly (DECISIONS #132).
   hunk 3), 20 s for Max, 10 s per Visa Cal wait. A wait that timed out keeps polling until its test
   passes or throws. Measured with the library's own function, a 20 s leftover kept a real worker
   alive 16.3 s after `all-done`; with the explicit exit it closes in milliseconds.
-- **Never `process.exit` with output still queued.** A pipe write is asynchronous on macOS: after
-  2 MB of stdout behind an unread pipe, a bare exit delivered 0 of 20,000 lines.
+- **Never `process.exit` with output still queued.** A pipe write is asynchronous on macOS
+  and Linux: after 2 MB of stdout behind an unread pipe, a bare exit delivered 0 of 20,000 lines.
 - The pauses do not hold it open. A card that shares its login's sign-in arms no pause and emits no
   `waiting` (DECISIONS #99, #103), and every pause the worker arms is awaited by its lane before the
   lane ends, so no pause outlives the job.

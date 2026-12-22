@@ -189,7 +189,7 @@ main().catch((err) => {
   // parse, config load) happens before any event stream exists, and the stack is what an
   // operator needs then. `redact` scrubs it like any other line. Then the same exit as a
   // finished run, once stdout and stderr have flushed (a pipe write is asynchronous on macOS
-  // and process.exit drops what is still queued), with DIE_FLUSH_MS as the guards' die()
+  // and Linux, and process.exit drops what is still queued), with DIE_FLUSH_MS as the guards' die()
   // has it: the bound for a flush callback that never comes.
   process.stderr.write(
     redact(err instanceof Error ? (err.stack ?? err.message) : String(err)) + '\n'

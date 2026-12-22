@@ -101,7 +101,7 @@ Each is a rule, then the mechanism of the incident that taught it. Several rules
 
 - **End a process explicitly, after its output has flushed.** A finished sync worker stayed
   alive for tens of seconds because the scraper library never clears the timeout behind a wait
-  that succeeded. A bare `process.exit` is no fix: behind an unread pipe on macOS it lost every
+  that succeeded. A bare `process.exit` is no fix: behind an unread pipe it lost every
   queued line. The opposite trap also bit: a timer marked `unref` that is the only pending work
   lets the process exit with code 0 mid-run, which an in-process test with fake timers cannot see.
   A lifecycle change needs a test on a real process (DECISIONS #132).

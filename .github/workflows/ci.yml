@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 5
+    timeout-minutes: 1
     outputs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
     steps:
@@ -61,7 +61,7 @@ jobs:
       - name: Does the change touch anything but documents?
         id: scope
         run: |
-          exit 1
+          sleep 240
 
   # Runs on every change, whatever `changes` says: no `needs:` and no `if:`.
   unit-gates:

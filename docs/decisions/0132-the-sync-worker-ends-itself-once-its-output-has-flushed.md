@@ -1,9 +1,10 @@
 # 132. The sync worker ends itself once its output has flushed
 
-- **Status:** Active
+- **Status:** Amended by [#170](0170-run-ci-on-linux-only.md)
 - **Date:** 2026-11-28
 - **Area:** Worker and jobs
 - **Amends:** [#36](0036-worker-stops-on-a-signal-or-dead-parent-missing-config.md)
+- **Since then:** A pipe write is asynchronous on Linux too, so the 2 MB test asserts the queued output on every platform, not only on macOS ([#170](0170-run-ci-on-linux-only.md)).
 
 **Context.** YNA-204. A real sync of four accounts in three bank lanes (a bank, an API bank, and two cards on one login) reached `done`, and its worker wrote its timing report. About 40 seconds later the worker process was still alive, with no children and no sockets, and it then exited. A job is busy until its worker process has closed ([#76](0076-a-sync-job-is-busy-until-its-worker-process-has-closed.md)), so a sync started in that time must kill the old worker or wait for it. A worker still alive 30 seconds after its job ended gets the server's linger kill: a SIGTERM, which a finished worker only logs, then a SIGKILL five seconds later.
 

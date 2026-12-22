@@ -239,7 +239,7 @@ describe('installWorkerGuards — crashes', () => {
     expect(h.stderr[0]).toContain('EPIPE');
   });
 
-  describe('the crash line reaches the OS before the exit (a pipe write is async on macOS)', () => {
+  describe('the crash line reaches the OS before the exit (a pipe write is async)', () => {
     /** A stderr whose flush the test controls — the spawned worker writes to a pipe, not a TTY. */
     const pipeHarness = () => {
       let flush: (() => void) | undefined;

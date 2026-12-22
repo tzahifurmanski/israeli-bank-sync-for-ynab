@@ -570,11 +570,11 @@ describe('workflow guards (.github/workflows/**)', () => {
     expect(problems).toEqual([]);
   });
 
-  it('ci.yml keeps its six jobs, all but changes with a pinned setup-node (DECISIONS #146, #165)', () => {
+  it('ci.yml keeps its five jobs, all but changes with a pinned setup-node (DECISIONS #146, #165, #170)', () => {
     const ci = workflows.get('ci.yml');
     const jobs = isRecord(ci) && isRecord(ci.jobs) ? ci.jobs : {};
     expect(Object.keys(jobs).sort()).toEqual(
-      ['changes', 'e2e', 'unit-gates', 'unit-macos', 'unit-node22', 'unit-utc'].sort()
+      ['changes', 'e2e', 'unit-gates', 'unit-node22', 'unit-utc'].sort()
     );
     for (const [name, job] of Object.entries(jobs)) {
       const setups = isRecord(job)

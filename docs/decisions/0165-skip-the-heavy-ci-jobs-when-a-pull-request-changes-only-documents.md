@@ -1,10 +1,10 @@
 # 165. Skip the heavy CI jobs when a pull request changes only documents
 
-- **Status:** Amended by [#166](0166-run-ci-on-pull-requests-only-not-after-a-merge.md)
+- **Status:** Amended by [#166](0166-run-ci-on-pull-requests-only-not-after-a-merge.md), [#170](0170-run-ci-on-linux-only.md)
 - **Date:** 2026-12-22
 - **Area:** CI and process
 - **Amends:** [#30](0030-cut-ci-cost-on-the-review-workflow-do-not-path-gate.md), [#95](0095-start-every-ci-job-at-once-and-cut-the-test.md), [#98](0098-run-ci-on-every-change-and-drop-the-docs-only.md), [#138](0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md), [#146](0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md)
-- **Since then:** `ci.yml` no longer runs on a push to `main`, so nothing after the merge backs up a wrong skip ([#166](0166-run-ci-on-pull-requests-only-not-after-a-merge.md)).
+- **Since then:** `ci.yml` no longer runs on a push to `main`, so nothing after the merge backs up a wrong skip ([#166](0166-run-ci-on-pull-requests-only-not-after-a-merge.md)). `unit-macos` is gone, so `ci.yml` has five jobs and the merge gate names four ([#170](0170-run-ci-on-linux-only.md)).
 
 **Context.** PR #46 regenerated the README's images and changed the script that takes them, and all five CI jobs ran. It waited 803 s, 604 s of them for a macOS runner to become free. The other four jobs could have added very little to `unit-gates`, which runs every unit suite, `src/ci` included: at most a guard that fails only on macOS, in UTC or on Node 22. The end-to-end suite reads no document.
 

@@ -230,46 +230,6 @@ jobs:
       - name: Unit tests on Node 22
         run: npm test
 
-  # macOS leg: the unit suites on the one platform real bank syncs have run on, so a
-  # macOS-only break (a path, a tool in the PATH, a case-insensitive file system) shows up in CI.
-  # Unit suites, the build and the MCP boot smoke only: no coverage run, no Playwright (macOS
-  # minutes cost about 10x Linux's), and no gitleaks (the pinned binary is the linux_x64 build and
-  # unit-gates already scans the same tree). Its own job, so it starts with the other heavy jobs
-  # (DECISIONS #95, #138, #146).
-  unit-macos:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: macos-latest
-    permissions:
-      contents: read
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false # nothing here pushes; keep GITHUB_TOKEN out of .git/config
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
-      - name: Install
-        run: npm ci
-
-      - name: Unit tests on macOS
-        run: npm test
-
-      - name: Build
-        run: npm run build
-        env:
-          YNAB_SYNC_FAKE_CREDENTIALS: '1'
-
-      # macOS has no `timeout`; perl's alarm survives the exec and ends a hung server.
-      - name: Smoke — built MCP servers boot
-        run: |
-          printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/israeli-banks/dist/index.js
-          printf '' | perl -e 'alarm 20; exec @ARGV' node mcp-servers/review/dist/index.js
-
   # Playwright suite (web/e2e, 2 projects) against the two `next dev` servers that
   # web/playwright.config.ts boots itself. Hermetic: YNAB_SYNC_FAKE_CREDENTIALS=1 is set
   # per webServer in that config, and every spec stubs its bank/YNAB edges.

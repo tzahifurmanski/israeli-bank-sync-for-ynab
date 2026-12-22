@@ -342,10 +342,9 @@ describe('exitWhenFlushed in a real child', () => {
         signal: null,
       });
       // The test is only worth something if output was queued when the exit was asked for. A
-      // pipe write is asynchronous on macOS (measured: about 2 MB still queued here); on a
-      // platform whose stdout pipe blocks, nothing can be queued, and nothing can be lost.
+      // pipe write is asynchronous on macOS and Linux: about 2 MB is still queued here.
       const queued = Number(fs.readFileSync(queuedFile, 'utf8'));
-      if (process.platform === 'darwin') expect(queued).toBeGreaterThan(1_000_000);
+      expect(queued).toBeGreaterThan(1_000_000);
       const out = result.stdout.map((l) => l.text);
       const err = result.stderr.split('\n').filter((l) => l !== '');
       // Compared by count and ends first, so a failure prints three numbers, not 40,000 lines.

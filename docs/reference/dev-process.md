@@ -204,17 +204,17 @@ this is the local half, for what only you know.
   `changes` job, and a bounded `timeout-minutes`; no path filter; a coverage-gated sync step that
   covers `src/ci`; a root typecheck that covers every `src/` file; and `failOnFlakyTests` and
   `forbidOnly` in the Playwright CI profile.
-- **`changes` decides whether the heavy jobs run (DECISIONS #165).** `unit-utc`, `unit-node22`,
-  `unit-macos` and `e2e` wait for this short job alone, then start together, so a pull request
-  waits for the slowest job, not the sum (DECISIONS #95). They are skipped only for a pull request
+- **`changes` decides whether the heavy jobs run (DECISIONS #165).** `unit-utc`, `unit-node22`
+  and `e2e` wait for this short job alone, then start together, so a pull request waits for
+  the slowest job, not the sum (DECISIONS #95). They are skipped only for a pull request
   to `main` whose every changed path is `*.md`, `docs/**`, `scripts/demo-screenshots.ts` or
   `scripts/demo-recording.ts`. GitHub reads a skipped job as passed, so every doubtful case runs
   them: a failed `changes`, a manual run, a pull request to another branch, a file moved out of
   the code, an empty diff. `ci-gates.test.ts` runs the job's script on real merge
   commits. `unit-gates` waits for nothing and always runs.
-- **Platform legs.** `unit-macos` runs `npm test`, the build and the MCP boot check on
-  `macos-latest`, the platform real syncs run on: no coverage, Playwright or gitleaks
-  (DECISIONS #138). `unit-node22` runs `npm test` on the minimum Node (DECISIONS #146).
+- **Linux only (DECISIONS #170).** Every job runs on `ubuntu-latest`, and `ci-gates.test.ts` fails
+  on any other runner. macOS, the platform real syncs run on, is covered by running `npm test` on
+  a Mac before the pull request. `unit-node22` runs `npm test` on the minimum Node (DECISIONS #146).
   Next's telemetry is off in `ci.yml` and in the launchers.
 - **Secret scan (DECISIONS #108).** `unit-gates` runs `gitleaks dir . --config .gitleaks.toml
   --redact --no-banner` on the tree, before `npm ci`. The binary is a release pinned by version
@@ -267,8 +267,8 @@ this is the local half, for what only you know.
 
 - Never commit to `main`; branch and open a pull request. A ruleset on `main` requires the CI
   checks, and the process holds either way: before `gh pr merge`, run
-  `gh pr checks <N> --watch --fail-fast` and merge only on exit 0, with all five CI jobs
-  (`unit-gates`, `unit-utc`, `unit-node22`, `unit-macos`, `e2e`) green. `gh pr checks` counts a
+  `gh pr checks <N> --watch --fail-fast` and merge only on exit 0, with all four required jobs
+  (`unit-gates`, `unit-utc`, `unit-node22`, `e2e`) green. `gh pr checks` counts a
   skipped job as a pass, so a skipped heavy job counts only when `changes` is green (DECISIONS #165).
   `gh pr merge --auto` is not a substitute: where no check is required, it merges at once.
 - Merge `origin/main` into the branch (never rebase) before opening the pull request and again

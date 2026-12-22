@@ -20,7 +20,7 @@ import { isRecord } from '../credentials/op-exec.js';
  *      leg. It asserts on what the steps RUN (the command text), never on step names, so a
  *      rename neither passes nor fails by accident.
  *   2. `ci.yml` still has an `e2e` job that runs Playwright, and every job has a bounded
- *      `timeout-minutes`.
+ *      `timeout-minutes` and runs on Linux (DECISIONS #170).
  *   3. `web/playwright.config.ts` still turns `failOnFlakyTests` and `forbidOnly` on in the CI
  *      profile (read as text, comments stripped).
  *   4. `ci.yml` runs on every pull request, docs included, and on nothing else but a run started
@@ -52,9 +52,9 @@ const CI_FILE = 'ci.yml';
 const UNIT_JOB = 'unit-gates';
 const UTC_JOB = 'unit-utc';
 const E2E_JOB = 'e2e';
-const MACOS_JOB = 'unit-macos';
 const NODE22_JOB = 'unit-node22';
 const CHANGES_JOB = 'changes';
+const RUNNER = 'ubuntu-latest';
 const TRIGGERS = ['pull_request', 'workflow_dispatch'] as const;
 
 type JsonRecord = Record<string, unknown>;
@@ -169,23 +169,6 @@ function findCiGateProblems(ci: unknown): string[] {
     problems.push(`${CI_FILE}:${E2E_JOB}: no step runs the Playwright suite`);
   }
 
-  // macOS is the one platform real syncs run on (DECISIONS #138): the unit suites run there too.
-  const macos = jobOf(ci, MACOS_JOB);
-  if (macos === undefined) {
-    problems.push(`${CI_FILE}: no ${MACOS_JOB} job`);
-  } else {
-    const label = `${CI_FILE}:${MACOS_JOB}`;
-    if (!/^macos-/.test(String(macos['runs-on']))) {
-      problems.push(`${label}: must run on a macOS runner`);
-    }
-    if (indexOfRun(runStepsOf(macos), UNIT_TESTS_COMMAND) === -1) {
-      problems.push(`${label}: no step runs npm test`);
-    }
-    if (indexOfRun(runStepsOf(macos), BUILD_COMMAND) === -1) {
-      problems.push(`${label}: no step runs the build`);
-    }
-  }
-
   // The declared minimum Node (`engines`) gets the unit suites too (DECISIONS #146).
   const node22 = jobOf(ci, NODE22_JOB);
   if (node22 === undefined) {
@@ -216,6 +199,13 @@ function findCiGateProblems(ci: unknown): string[] {
       continue;
     }
     problems.push(...timeoutProblem(`${CI_FILE}:${name}`, job));
+    // Every job is required, and one on a scarce runner can wait until GitHub cancels it, which
+    // holds the merge with no test having run (DECISIONS #170).
+    if (job['runs-on'] !== RUNNER) {
+      problems.push(
+        `${CI_FILE}:${name}: runs-on must be ${RUNNER}, got ${JSON.stringify(job['runs-on'])}`
+      );
+    }
   }
   return problems;
 }
@@ -524,19 +514,14 @@ function mcpServerNames(): string[] {
  * `tsc --noEmit` but not at run time only shows up there), on an uncommented line, under
  * `timeout` so a hang fails instead of eating the job, and after the build that makes `dist/`.
  */
-function findMcpSmokeProblems(
-  ci: unknown,
-  servers: readonly string[],
-  jobName: string = UNIT_JOB,
-  wrapper: string = 'timeout\\s+\\d+'
-): string[] {
-  const label = `${CI_FILE}:${jobName}`;
-  const unit = jobOf(ci, jobName);
+function findMcpSmokeProblems(ci: unknown, servers: readonly string[]): string[] {
+  const label = `${CI_FILE}:${UNIT_JOB}`;
+  const unit = jobOf(ci, UNIT_JOB);
   const steps = unit === undefined ? [] : runStepsOf(unit);
   const build = indexOfRun(steps, BUILD_COMMAND);
   const problems: string[] = [];
   for (const name of servers) {
-    const boot = new RegExp(`\\b${wrapper}\\s+node\\s+mcp-servers/${name}/dist/index\\.js\\b`);
+    const boot = new RegExp(`\\btimeout\\s+\\d+\\s+node\\s+mcp-servers/${name}/dist/index\\.js\\b`);
     const at = steps.findIndex((step) =>
       step.run.split('\n').some((line) => !line.trimStart().startsWith('#') && boot.test(line))
     );
@@ -548,9 +533,6 @@ function findMcpSmokeProblems(
   }
   return problems;
 }
-
-/** macOS has no `timeout`: the same boot under perl's `alarm`, which survives the exec. */
-const MACOS_WRAPPER = "perl\\s+-e\\s+'alarm\\s+\\d+;\\s*exec\\s+@ARGV'";
 
 /** Rules every workflow this suite pins must keep: least privilege and no persisted token. */
 function findHygieneProblems(fileName: string, workflow: unknown): string[] {
@@ -762,7 +744,6 @@ describe('the real workflows satisfy the CI gate guards', () => {
     const servers = mcpServerNames();
     expect(servers).toEqual(['israeli-banks', 'review']);
     expect(findMcpSmokeProblems(CI, servers)).toEqual([]);
-    expect(findMcpSmokeProblems(CI, servers, MACOS_JOB, MACOS_WRAPPER)).toEqual([]);
   });
 
   it('.gitleaks.toml allowlists single files only', () => {
@@ -990,27 +971,18 @@ describe('findCiGateProblems — negative controls', () => {
     expect(findCiGateProblems(noE2e)).toEqual([`${CI_FILE}: no ${E2E_JOB} job`]);
   });
 
-  it('flags a deleted macOS job, one on another runner, and one that runs no tests', () => {
-    const gone = mutatedCi((c) => {
-      if (isRecord(c.jobs)) {
-        delete c.jobs[MACOS_JOB];
-      }
+  it('flags a job that leaves the Linux runners, whatever its name', () => {
+    const macos = mutatedCi((c) => {
+      jobRecord(c, UTC_JOB)['runs-on'] = 'macos-latest';
     });
-    expect(findCiGateProblems(gone)).toEqual([`${CI_FILE}: no ${MACOS_JOB} job`]);
-    const linux = mutatedCi((c) => {
-      jobRecord(c, MACOS_JOB)['runs-on'] = 'ubuntu-latest';
-    });
-    expect(findCiGateProblems(linux)).toEqual([
-      `${CI_FILE}:${MACOS_JOB}: must run on a macOS runner`,
+    expect(findCiGateProblems(macos)).toEqual([
+      `${CI_FILE}:${UTC_JOB}: runs-on must be ubuntu-latest, got "macos-latest"`,
     ]);
-    const noTests = mutatedCi((c) => dropSteps(jobRecord(c, MACOS_JOB), /^npm test$/));
-    expect(findCiGateProblems(noTests)).toEqual([`${CI_FILE}:${MACOS_JOB}: no step runs npm test`]);
-  });
-
-  it('flags a macOS job with no build', () => {
-    const noBuild = mutatedCi((c) => dropSteps(jobRecord(c, MACOS_JOB), BUILD_COMMAND));
-    expect(findCiGateProblems(noBuild)).toEqual([
-      `${CI_FILE}:${MACOS_JOB}: no step runs the build`,
+    const matrix = mutatedCi((c) => {
+      jobRecord(c, NODE22_JOB)['runs-on'] = '${{ matrix.os }}';
+    });
+    expect(findCiGateProblems(matrix)).toEqual([
+      `${CI_FILE}:${NODE22_JOB}: runs-on must be ubuntu-latest, got "\${{ matrix.os }}"`,
     ]);
   });
 
@@ -1064,7 +1036,6 @@ describe('findCiGateProblems — negative controls', () => {
       `${CI_FILE}: no ${UNIT_JOB} job`,
       `${CI_FILE}: no job runs npm test with TZ: UTC`,
       `${CI_FILE}: no ${E2E_JOB} job`,
-      `${CI_FILE}: no ${MACOS_JOB} job`,
       `${CI_FILE}: no ${NODE22_JOB} job`,
       `${CI_FILE}: no jobs`,
     ]);
@@ -1211,12 +1182,12 @@ describe('findSkipProblems — negative controls', () => {
       expect.stringContaining(`${CI_FILE}:${CHANGES_JOB}: the checkout's with must be exactly`),
     ]);
     const lenient = mutatedCi((c) => {
-      for (const step of stepsOf(jobRecord(c, MACOS_JOB))) {
+      for (const step of stepsOf(jobRecord(c, UTC_JOB))) {
         step['continue-on-error'] = true;
       }
     });
     expect(findSkipProblems(lenient)).toEqual([
-      `${CI_FILE}:${MACOS_JOB}: must not use continue-on-error`,
+      `${CI_FILE}:${UTC_JOB}: must not use continue-on-error`,
     ]);
     const noOutput = mutatedCi((c) => {
       delete jobRecord(c, CHANGES_JOB).outputs;
@@ -1679,23 +1650,6 @@ describe('findMcpSmokeProblems — negative controls (guard 8)', () => {
     const noBuild = mutatedCi((ci) => dropSteps(jobRecord(ci, UNIT_JOB), BUILD_COMMAND));
     expect(findMcpSmokeProblems(noBuild, ['review'])).toEqual([
       'ci.yml:unit-gates: the review MCP server must be booted after the build',
-    ]);
-  });
-
-  it('flags a macOS job that no longer boots a server under the alarm wrapper', () => {
-    const dropped = mutatedCi((ci) => {
-      for (const step of stepsOf(jobRecord(ci, MACOS_JOB))) {
-        if (typeof step.run === 'string') {
-          step.run = step.run.replace(/perl -e 'alarm 20; exec @ARGV' /g, '');
-        }
-      }
-    });
-    expect(findMcpSmokeProblems(dropped, ['review'], MACOS_JOB, MACOS_WRAPPER)).toEqual([
-      `ci.yml:${MACOS_JOB}: no step boots the built review MCP server under timeout`,
-    ]);
-    const noBuild = mutatedCi((ci) => dropSteps(jobRecord(ci, MACOS_JOB), BUILD_COMMAND));
-    expect(findMcpSmokeProblems(noBuild, ['review'], MACOS_JOB, MACOS_WRAPPER)).toEqual([
-      `ci.yml:${MACOS_JOB}: the review MCP server must be booted after the build`,
     ]);
   });
 

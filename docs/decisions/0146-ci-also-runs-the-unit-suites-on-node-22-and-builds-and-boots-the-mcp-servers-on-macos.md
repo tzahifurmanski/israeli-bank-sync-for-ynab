@@ -1,10 +1,10 @@
 # 146. CI also runs the unit suites on Node 22 and builds and boots the MCP servers on macOS
 
-- **Status:** Amended by [#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)
+- **Status:** Amended by [#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md), [#170](0170-run-ci-on-linux-only.md)
 - **Date:** 2026-11-29
 - **Area:** CI and process
 - **Amends:** [#138](0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md)
-- **Since then:** `ci.yml` has a sixth job, `changes`. `unit-node22` and `unit-macos` wait for it and are skipped for a pull request to main that changes only documents ([#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)).
+- **Since then:** `ci.yml` has a sixth job, `changes`. `unit-node22` and `unit-macos` wait for it and are skipped for a pull request to main that changes only documents ([#165](0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md)). The macOS job, with its build and MCP boots, is gone. The Node 22 job stays ([#170](0170-run-ci-on-linux-only.md)).
 
 **Context.** `package.json` declares Node 22 as the minimum, but every CI job ran the `.nvmrc` Node (26), so a newer-Node-only API could pass CI and fail for a user on 22. The `unit-macos` job from decision 138 ran only the unit suites, so a macOS-only build break or a built MCP server that fails to boot there was found by the owner. Separately, the guard test that parses every web source file for a server action timed out once on a loaded runner under the 5 s default.
 

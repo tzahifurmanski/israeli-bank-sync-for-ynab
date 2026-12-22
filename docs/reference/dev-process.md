@@ -195,17 +195,26 @@ this is the local half, for what only you know.
 
 ## CI
 
-- **Every change runs `ci.yml`, docs-only included (DECISIONS #98).** It has no `paths` or
-  `paths-ignore` filter, and it is the only workflow that runs the `src/ci` tests, which read the
-  docs, the decision files and the workflows. `src/ci/ci-gates.test.ts` pins, as command text:
-  lint, format check, typecheck, both coverage-gated runs, the drift check, the UTC leg, the build
-  and the `e2e` job; no job with `needs:` and a bounded `timeout-minutes` on every job; no path
-  filter; a coverage-gated sync step that covers `src/ci`; a root typecheck that covers every
-  `src/` file; and `failOnFlakyTests` and `forbidOnly` in the Playwright CI profile.
-- **Four jobs start together** (`unit-gates`, `unit-utc`, `unit-macos`, `e2e`), so a pull request
-  waits for the slowest job, not the sum (DECISIONS #95). `unit-macos` runs `npm test` on
+- **Every change starts `ci.yml` and runs `unit-gates`, docs-only included (DECISIONS #98).** It
+  has no `paths` or `paths-ignore` filter, and it is the only workflow that runs the `src/ci`
+  tests, which read the docs, the decision files and the workflows. `src/ci/ci-gates.test.ts`
+  pins, as command text: lint, format check, typecheck, both coverage-gated runs, the drift check,
+  the UTC leg, the build and the `e2e` job; the exact `needs` and `if:` of every job, the whole
+  `changes` job, and a bounded `timeout-minutes`; no path filter; a coverage-gated sync step that
+  covers `src/ci`; a root typecheck that covers every `src/` file; and `failOnFlakyTests` and
+  `forbidOnly` in the Playwright CI profile.
+- **`changes` decides whether the heavy jobs run (DECISIONS #165).** `unit-utc`, `unit-node22`,
+  `unit-macos` and `e2e` wait for this short job alone, then start together, so a pull request
+  waits for the slowest job, not the sum (DECISIONS #95). They are skipped only for a pull request
+  to `main` whose every changed path is `*.md`, `docs/**`, `scripts/demo-screenshots.ts` or
+  `scripts/demo-recording.ts`. GitHub reads a skipped job as passed, so every doubtful case runs
+  them: a failed `changes`, a push to `main`, a manual run, a pull request to another branch, a
+  file moved out of the code, an empty diff. `ci-gates.test.ts` runs the job's script on real merge
+  commits. `unit-gates` waits for nothing and always runs.
+- **Platform legs.** `unit-macos` runs `npm test`, the build and the MCP boot check on
   `macos-latest`, the platform real syncs run on: no coverage, Playwright or gitleaks
-  (DECISIONS #138). Next's telemetry is off in `ci.yml` and in the launchers.
+  (DECISIONS #138). `unit-node22` runs `npm test` on the minimum Node (DECISIONS #146).
+  Next's telemetry is off in `ci.yml` and in the launchers.
 - **Secret scan (DECISIONS #108).** `unit-gates` runs `gitleaks dir . --config .gitleaks.toml
   --redact --no-banner` on the tree, before `npm ci`. The binary is a release pinned by version
   with its SHA-256 checked in the step (change both together). `.gitleaks.toml` allowlists
@@ -216,8 +225,8 @@ this is the local half, for what only you know.
   request once it is public (DECISIONS #115).
 - **Bounded jobs.** Every job declares `timeout-minutes` (`src/ci/workflow-guards.test.ts`). An
   uncapped job inherits GitHub's six-hour default: one hung review run once reached 5.1 hours,
-  most of that workflow's spend. `node_modules` and `.next` are not cached, and `ci.yml` is not
-  path-gated (DECISIONS #30).
+  most of that workflow's spend. `node_modules` and `.next` are not cached, and `ci.yml` has
+  no path filter (DECISIONS #30, #98).
 
 ## Documentation guards
 
@@ -257,7 +266,9 @@ this is the local half, for what only you know.
 
 - Never commit to `main`; branch and open a pull request. A ruleset on `main` requires the CI
   checks, and the process holds either way: before `gh pr merge`, run
-  `gh pr checks <N> --watch --fail-fast` and merge only on exit 0, with all four CI jobs green.
+  `gh pr checks <N> --watch --fail-fast` and merge only on exit 0, with all five CI jobs
+  (`unit-gates`, `unit-utc`, `unit-node22`, `unit-macos`, `e2e`) green. `gh pr checks` counts a
+  skipped job as a pass, so a skipped heavy job counts only when `changes` is green (DECISIONS #165).
   `gh pr merge --auto` is not a substitute: where no check is required, it merges at once.
 - Merge `origin/main` into the branch (never rebase) before opening the pull request and again
   right before merging; after a lockfile change on `main`, run `npm ci` before the gates. After a

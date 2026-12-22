@@ -121,8 +121,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   the workflows and several code rules in step with the source.
 - CI runs on every pull request and every push to `main`: a secret scan, lint, format check,
   typecheck, every test with coverage thresholds that only go up, the tests again in UTC and on
-  macOS, a build, and a start-up check of the MCP servers. The end-to-end suite runs on every pull
-  request. No CI job reaches a bank or a real budget.
+  macOS, a build, and a start-up check of the MCP servers. The end-to-end suite runs on pull
+  requests, not on a push to `main`. A pull request that changes only documents skips it, and the
+  UTC, Node 22 and macOS jobs. No CI job reaches a bank or a real budget.
 
 ## Known issues and limits
 

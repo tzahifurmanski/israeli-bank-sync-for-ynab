@@ -423,8 +423,9 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
   the decision and what follows from it: [docs/DECISIONS.md](docs/DECISIONS.md). The
   engineering lessons from incidents: [docs/LESSONS.md](docs/LESSONS.md).
 - **Built with AI agents, approved by a person.** Coding agents write most changes; the
-  maintainer scopes the work and approves every merge, and every change passes the same tests,
-  CI and review: [docs/process.md](docs/process.md). The history before the first public commit,
+  maintainer scopes the work and approves every merge, and a change written by an agent has to
+  pass the same tests, CI and review as one written by a person:
+  [docs/process.md](docs/process.md). The history before the first public commit,
   and its pull requests and tracker, are private, so older decision records cite pull requests
   and tickets you cannot open.
 - **CI never reaches a bank or a budget.** It runs a secret scan, lint, format and type checks,

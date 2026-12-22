@@ -530,16 +530,21 @@ describe('workflow guards (.github/workflows/**)', () => {
     expect(problems).toEqual([]);
   });
 
-  it('ci.yml keeps its five jobs, each bounded and with a pinned setup-node (DECISIONS #146)', () => {
+  it('ci.yml keeps its six jobs, all but changes with a pinned setup-node (DECISIONS #146, #165)', () => {
     const ci = workflows.get('ci.yml');
     const jobs = isRecord(ci) && isRecord(ci.jobs) ? ci.jobs : {};
     expect(Object.keys(jobs).sort()).toEqual(
-      ['e2e', 'unit-gates', 'unit-macos', 'unit-node22', 'unit-utc'].sort()
+      ['changes', 'e2e', 'unit-gates', 'unit-macos', 'unit-node22', 'unit-utc'].sort()
     );
-    for (const job of Object.values(jobs)) {
+    for (const [name, job] of Object.entries(jobs)) {
       const setups = isRecord(job)
         ? stepsOf(job).filter((s) => String(s.uses).startsWith('actions/setup-node@'))
         : [];
+      if (name === 'changes') {
+        // It installs nothing: every other job waits for it, so it must stay short.
+        expect(setups).toEqual([]);
+        continue;
+      }
       expect(setups).toHaveLength(1);
       expect(String(setups[0]?.uses)).toMatch(/^actions\/setup-node@[0-9a-f]{40}$/);
     }
@@ -1125,7 +1130,7 @@ describe('codeql.yml (DECISIONS #115)', () => {
     expect(Object.keys(triggers).sort()).toEqual(['pull_request', 'push', 'schedule']);
     expect(isRecord(triggers.push) ? triggers.push.branches : null).toEqual(['main']);
     expect(Array.isArray(triggers.schedule) ? triggers.schedule : []).toHaveLength(1);
-    // No path filter on any trigger, and no `needs:` (same rule as ci.yml).
+    // No path filter on any trigger (same rule as ci.yml), and no `needs:`.
     expect(JSON.stringify(triggers)).not.toMatch(/paths/);
     expect(job.needs).toBeUndefined();
   });

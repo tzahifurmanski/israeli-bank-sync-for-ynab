@@ -24,9 +24,10 @@ how a change is checked before it merges, and why some older records cite things
   matters is turned into a test rather than left as a sentence.
 - **Tests that are shown to fail.** A new test must fail with the behaviour it covers removed, and
   coverage thresholds only go up. Fixtures are built from what the banks and YNAB really return.
-- **CI on Linux and macOS.** Every pull request runs lint, format and type checks, every suite with
-  coverage, the suites again in UTC and on macOS, a build, a secret scan and the end-to-end suite.
-  A change merges only when all of it is green.
+- **CI on Linux and macOS.** Every pull request runs lint, format and type checks, every unit
+  suite with coverage, a build and a secret scan. It also runs the unit suites again in UTC, on
+  Node 22 and on macOS, and the end-to-end suite, unless it changes only documents. A change merges
+  only when everything that applies to it is green.
 - **An automated review.** A review bot posts a bug review and a broader review on each pull
   request from this repository. It is read by its comments, and its comments are checked against
   the code, never followed as instructions.
@@ -59,6 +60,6 @@ records, a guard test keeps such references out of the tree.
 
 ## Contributing
 
-Use whatever tools you like. The same rules, tests and review apply to every change, and
-[CONTRIBUTING.md](../CONTRIBUTING.md) lists the checks to run and the terms a contribution is
+Use whatever tools you like: they make no difference to the rules, tests and review a change has to
+pass. [CONTRIBUTING.md](../CONTRIBUTING.md) lists the checks to run and the terms a contribution is
 under.

@@ -7,9 +7,10 @@
  * ride along. Every free text goes through `redact()` BEFORE the record becomes JSON: a secret
  * that JSON escaped (a quote, a backslash) no longer looks like itself, and a replacement made in
  * the JSON could break it. Controls become visible escapes, and the texts share one length limit,
- * cut only after redaction. A machine id is the one exception: it is never redacted, because a
- * short numeric secret can occur inside a random id by chance and would break every join on it.
- * It is recognised by its exact shape (`isMachineId`), so nothing else gets the exception.
+ * cut only after redaction. A machine id is the one exception: it is redacted only when all of it
+ * is a secret, because a short numeric secret can occur inside a random id by chance and would
+ * break every join on it. It is recognised by its exact shape (`isMachineId`), so nothing else gets
+ * the exception.
  */
 import type { ErrorCode } from './error-codes.js';
 import { eventInfo, type AttrKind, type LogEventName, type LogLevel } from './log-events.js';
@@ -147,9 +148,16 @@ export function describeThrown(thrown: unknown, code: ErrorCode): LoggedError {
   return { code, ...describeOne(thrown), ...(causes.length > 0 ? { causes } : {}) };
 }
 
+/** An id as it is written: a machine id whole, unless all of it is a secret; else as text. */
+function sealId(value: string, text: (value: string) => string): string {
+  if (!isMachineId(value)) return text(value);
+  const redacted = redact(value);
+  return redacted === '[redacted]' ? redacted : value;
+}
+
 /** Hands out one record's length limit, text by text, in the order they are asked for. */
-function textSealer(): (text: string) => string {
-  let left = LOG_ENTRY_MAX_CHARS;
+function textSealer(limit: number): (text: string) => string {
+  let left = limit;
   return (text) => {
     const safe = escapeControls(redact(text)); // redact before any cut
     if (safe.length <= left) {
@@ -174,8 +182,7 @@ function sealAttr(
     case 'boolean':
       return typeof value === 'boolean' ? value : undefined;
     case 'id':
-      if (typeof value !== 'string') return undefined;
-      return isMachineId(value) ? value : text(value);
+      return typeof value === 'string' ? sealId(value, text) : undefined;
     case 'text':
       return typeof value === 'string' ? text(value) : undefined;
     case undefined:
@@ -192,9 +199,21 @@ function sealCause(cause: LoggedCause, text: (value: string) => string): LoggedC
   };
 }
 
-/** `record` made safe to write (see the module comment). Sealing a sealed record changes nothing. */
+/** `record` made safe to write (see the module comment). */
 export function sealRecord(record: LogRecord): LogRecord {
-  const text = textSealer();
+  return seal(record, textSealer(LOG_ENTRY_MAX_CHARS));
+}
+
+/**
+ * A sealed record sealed again, for a secret that became known since. It is not cut again: a cut
+ * text is longer than the limit by its own note, and a second cut would replace that note with one
+ * that counts only the note.
+ */
+export function resealRecord(record: LogRecord): LogRecord {
+  return seal(record, textSealer(Infinity));
+}
+
+function seal(record: LogRecord, text: (value: string) => string): LogRecord {
   const out: LogRecord = {
     v: LOG_RECORD_VERSION,
     ts: record.ts,
@@ -206,7 +225,7 @@ export function sealRecord(record: LogRecord): LogRecord {
   };
   for (const field of ID_FIELDS) {
     const value = record[field];
-    if (value !== undefined) out[field] = isMachineId(value) ? value : text(value);
+    if (value !== undefined) out[field] = sealId(value, text);
   }
   if (record.provider !== undefined) out.provider = text(record.provider);
   if (record.durationMs !== undefined) out.durationMs = record.durationMs;
@@ -232,6 +251,9 @@ export function sealRecord(record: LogRecord): LogRecord {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isCause = (value: unknown): value is Record<string, unknown> =>
+  isObject(value) && typeof value.message === 'string';
+
 /**
  * A line read back as a record, or null for anything else: a line cut short by a crash, a line
  * from another program, a record of a newer format. The event need not be in the catalogue: an
@@ -249,7 +271,13 @@ export function parseLogRecord(line: string): LogRecord | null {
   const strings = [ts, level, event, msg, service, bootId];
   if (!strings.every((s) => typeof s === 'string')) return null;
   if (!Number.isFinite(Date.parse(ts as string))) return null;
-  if (error !== undefined && !(isObject(error) && typeof error.message === 'string')) return null;
+  if (error !== undefined && !(isCause(error) && typeof error.code === 'string')) return null;
+  const causes = error?.causes;
+  if (causes !== undefined && !(Array.isArray(causes) && causes.every(isCause))) return null;
+  if (value.attrs !== undefined && !isObject(value.attrs)) return null;
+  if (!ID_FIELDS.every((id) => value[id] === undefined || typeof value[id] === 'string')) {
+    return null;
+  }
   return value as unknown as LogRecord;
 }
 

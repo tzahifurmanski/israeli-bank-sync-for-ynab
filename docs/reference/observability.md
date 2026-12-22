@@ -191,8 +191,9 @@ Four things keep it so:
 2. An error is written as its name, message, stack and causes. Any other object is written only
    as its type.
 3. Every text is redacted when it is queued and again when it is written, before it becomes JSON.
-   Ids are not redacted, because a short secret can occur inside one by chance. So only a UUID or
-   hex of an id's length counts as an id; anything else is redacted as text.
+   An id is redacted only when all of it is a known secret, because a short one can occur inside an
+   id by chance. Only a UUID or hex of an id's length counts as an id; anything else is redacted
+   as text.
 4. Control characters are written as visible escapes.
 
 A message can still name a YNAB account, a 1Password item or a session. A text from a bank can

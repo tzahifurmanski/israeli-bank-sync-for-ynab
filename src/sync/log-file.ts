@@ -60,6 +60,7 @@ import {
   errorText,
   escapeControls,
   LOG_RECORD_VERSION,
+  resealRecord,
   sealRecord,
   type LogAttrs,
   type LogRecord,
@@ -452,7 +453,7 @@ export function logWorkerLine(jobId: string, line: string): void {
 }
 
 /** The written form of one record: sealed again (a secret may be known by now), as one line. */
-const formatLine = (record: LogRecord): string => `${JSON.stringify(sealRecord(record))}\n`;
+const formatLine = (record: LogRecord): string => `${JSON.stringify(resealRecord(record))}\n`;
 
 const lossRecord = (loss: Loss, reason: string): LogRecord =>
   makeRecord(

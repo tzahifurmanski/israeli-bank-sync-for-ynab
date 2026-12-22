@@ -4,6 +4,7 @@ import {
   formatRecord,
   isMachineId,
   parseLogRecord,
+  resealRecord,
   sealRecord,
   type LogRecord,
 } from './log-record.js';
@@ -11,6 +12,8 @@ import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
 
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736';
 const JOB = '3f2b0c1e-0000-4000-8000-000000007101';
+
+const ERROR = { code: 'UNCODED', message: 'x' };
 
 const record = (over: Partial<LogRecord> = {}): LogRecord => ({
   v: 1,
@@ -45,6 +48,15 @@ describe('sealRecord', () => {
     registerSecretValues(['4736', '7101']);
     const sealed = sealRecord(record({ traceId: TRACE, jobId: JOB, msg: 'code 4736' }));
     expect(sealed).toMatchObject({ traceId: TRACE, jobId: JOB, msg: 'code [redacted]' });
+  });
+
+  it('redacts a machine id that is itself a registered secret, in an id field and an id attribute', () => {
+    registerSecretValues([JOB, TRACE]);
+    const sealed = sealRecord(
+      record({ event: 'server.previous_run_unclean', jobId: JOB, attrs: { previousBootId: TRACE } })
+    );
+    expect(sealed.jobId).toBe('[redacted]');
+    expect(JSON.stringify(sealed)).not.toContain(TRACE);
   });
 
   it('redacts an id field that is not a machine id', () => {
@@ -85,13 +97,16 @@ describe('sealRecord', () => {
     expect(sealRecord(extra)).toEqual(record());
   });
 
-  it('is stable: sealing a sealed record changes nothing', () => {
+  it('seals again without cutting again, so the count of cut characters stays true', () => {
+    const once = sealRecord(record({ msg: `a\x1b[2K ${'x'.repeat(20_000)}`, provider: 'visaCal' }));
+    expect(once.msg).toMatch(/ … \[cut 3\d{3} characters\]$/);
+    expect(resealRecord(once)).toEqual(once);
+  });
+
+  it('seals again with the secrets known by then', () => {
+    const once = sealRecord(record({ msg: 'late hunter22' }));
     registerSecretValues(['hunter22']);
-    const once = sealRecord(record({ msg: `a\x1b[2K password=hunter22 ${'x'.repeat(20_000)}` }));
-    // The cut note itself may be cut again; everything before it is the same.
-    expect(sealRecord(once).msg.slice(0, 16_000)).toBe(once.msg.slice(0, 16_000));
-    const short = sealRecord(record({ msg: 'a\x1b[2K password=hunter22' }));
-    expect(sealRecord(short)).toEqual(short);
+    expect(resealRecord(once).msg).toBe('late [redacted]');
   });
 });
 
@@ -139,6 +154,11 @@ describe('parseLogRecord', () => {
     ['no message', JSON.stringify({ ...record(), msg: undefined })],
     ['a time that is none', JSON.stringify({ ...record(), ts: 'soon' })],
     ['an error that is none', JSON.stringify({ ...record(), error: 'x' })],
+    ['an error with no code', JSON.stringify({ ...record(), error: { message: 'x' } })],
+    ['causes that are no list', JSON.stringify({ ...record(), error: { ...ERROR, causes: 1 } })],
+    ['a cause that is none', JSON.stringify({ ...record(), error: { ...ERROR, causes: [null] } })],
+    ['attributes that are none', JSON.stringify({ ...record(), attrs: 'x' })],
+    ['an id that is no text', JSON.stringify({ ...record(), traceId: 7101 })],
     ['null', 'null'],
     ['a list', '[]'],
   ])('is null for %s', (_name, line) => {

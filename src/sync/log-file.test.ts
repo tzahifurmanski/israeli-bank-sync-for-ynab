@@ -187,7 +187,8 @@ describe('redaction at the write', () => {
     await flushLogFile();
     const text = await readLive();
     expect(text).not.toContain(SECRET.slice(0, 3));
-    expect(text).toContain('… [cut');
+    // The secret became '[redacted]' (10 characters), of which 4 fit.
+    expect(text).toContain('… [cut 106 characters]');
     expect((await readRaw()).length).toBeLessThan(LOG_ENTRY_MAX_CHARS + 400);
   });
 });

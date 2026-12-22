@@ -226,6 +226,24 @@ describe('review_reconcile_status', () => {
     expect(textOf(result)).not.toContain('EXMPL ROW');
   });
 
+  it('takes the billing date from the account for a reconciled card with no check', async () => {
+    const { client } = stubClient({
+      reconcile: [
+        reconcileAccount({
+          provider: 'isracard',
+          state: 'reconciled',
+          differenceMilli: 0,
+          reconciledAt: '2026-12-19T12:05:00.000Z',
+          billingDate: '2026-12-12',
+          check: null,
+        }),
+      ],
+    });
+    const result = await handleToolCall(client, 'review_reconcile_status', {});
+    const accounts = (jsonOf(result) as { accounts: Record<string, unknown>[] }).accounts;
+    expect(accounts[0]).toMatchObject({ state: 'reconciled', billingDate: '2026-12-12' });
+  });
+
   it('adds the billing date of the bill a card check compared, and nothing else of it', async () => {
     // The app's check carries more than the type names; a variable keeps those fields in.
     const check = {

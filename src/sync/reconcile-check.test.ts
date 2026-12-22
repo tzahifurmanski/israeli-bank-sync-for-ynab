@@ -649,8 +649,14 @@ describe('buildReconcileCheck with a bill basis', () => {
     });
     expect(check.providerBalanceMilli).toBe(-100_000);
     expect(check.billCandidates).toEqual([
-      { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 },
+      {
+        billingDate: '2026-12-10',
+        amountMilli: 100_000,
+        upToMilli: -100_000,
+        pendingPaymentsMilli: 0,
+      },
     ]);
+    expect(check.paymentsToClear).toEqual([]);
     expect(check.reconcileIds).toEqual([{ id: 'y-a', amountMilli: -100_000 }]);
     expect(check.laterBillReconciledIds).toEqual([]);
     expect(check.laterBillCleared).toBe(0);
@@ -687,6 +693,49 @@ describe('buildReconcileCheck with a bill basis', () => {
     expect(check.billCandidates.map((c) => c.billingDate)).toEqual(['2027-01-10', '2026-12-10']);
   });
 
+  it('stores an uncleared payment the bill waits for, and the bill that matches once it clears', () => {
+    // The bill is off by exactly an uncleared payment near an earlier billing date.
+    const pay = ynabTx({
+      id: 'y-pay',
+      date: '2026-11-11',
+      amount: 90_000,
+      payee_name: 'Transfer : Bank',
+      cleared: 'uncleared',
+      transfer_account_id: 'acct-bank',
+    });
+    const earlier = providerTx({
+      identifier: 'e-7103',
+      date: '2026-10-20',
+      amount: -90,
+      description: 'Card 7103 shop E',
+      billingDate: '2026-11-10',
+    });
+    const earlierYnab = ynabTx({
+      id: 'y-e',
+      date: '2026-10-20',
+      amount: -90_000,
+      cleared: 'cleared',
+    });
+
+    const check = buildBill({
+      providerRows: [earlier, BILL_TX],
+      ynabRows: [earlierYnab, BILL_YNAB, pay],
+    });
+
+    expect(check.bill).toEqual({
+      billingDate: '2026-12-10',
+      amountMilli: 100_000,
+      upToMilli: -190_000,
+    });
+    expect(check.paymentsToClear).toEqual([
+      { id: 'y-pay', date: '2026-11-11', amountMilli: 90_000, payee: 'Transfer : Bank' },
+    ]);
+    // The state counts the payment: it matches once the payment is cleared.
+    expect(
+      reconcileState({ check, record: null, liveClearedMilli: 0, now: NOW }).differenceMilli
+    ).toBe(0);
+  });
+
   it('stores bill null and no balance when the card company gave no bill', () => {
     const check = buildBill({ bills: [] });
 
@@ -705,6 +754,7 @@ describe('buildReconcileCheck with a bill basis', () => {
     expect(check.laterBillReconciledIds).toEqual([]);
     expect(check.laterBillCleared).toBe(0);
     expect(check.paymentsNotCleared).toBe(0);
+    expect(check.paymentsToClear).toEqual([]);
   });
 
   it('keeps the bill fields when its rows are matched again', () => {
@@ -734,13 +784,29 @@ describe('isReconcileCheck with the bill fields', () => {
     expect(isReconcileCheck(rest)).toBe(false);
   });
 
+  it('refuses a wrongly shaped paymentsToClear', () => {
+    const check = buildBill();
+    const pay = { id: 'y-pay', date: '2026-11-11', amountMilli: 1, payee: 'Transfer : Bank' };
+    expect(isReconcileCheck({ ...check, paymentsToClear: [pay] })).toBe(true);
+    expect(isReconcileCheck({ ...check, paymentsToClear: [{ ...pay, id: 5 }] })).toBe(false);
+    expect(isReconcileCheck({ ...check, paymentsToClear: [{ ...pay, payee: undefined }] })).toBe(
+      false
+    );
+    expect(isReconcileCheck({ ...check, paymentsToClear: 'y-pay' })).toBe(false);
+  });
+
   it('accepts a skipped candidate and refuses an unknown skip reason', () => {
     const check = buildBill();
-    const skipped = { billingDate: '2026-12-10', amountMilli: 1, upToMilli: null };
+    const skipped = {
+      billingDate: '2026-12-10',
+      amountMilli: 1,
+      upToMilli: null,
+      pendingPaymentsMilli: 0,
+    };
     expect(
       isReconcileCheck({
         ...check,
-        billCandidates: [{ ...skipped, skipped: 'foreignCurrency' }],
+        billCandidates: [{ ...skipped, pendingPaymentsMilli: 0, skipped: 'foreignCurrency' }],
       })
     ).toBe(true);
     expect(isReconcileCheck({ ...check, billCandidates: [{ ...skipped, skipped: 'guess' }] })).toBe(
@@ -784,6 +850,27 @@ describe('reconcileState for a bill check', () => {
     expect(reconcileState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
       state: 'mismatch',
       differenceMilli: 10_000,
+    });
+  });
+
+  it('counts the payments still to clear in the difference', () => {
+    const pay = { id: 'y-pay', date: '2026-12-01', amountMilli: 10_000, payee: 'Transfer : Bank' };
+    const check = billCheck({
+      bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -110_000 },
+      paymentsToClear: [pay],
+    });
+    expect(reconcileState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
+      state: 'matches',
+      differenceMilli: 0,
+    });
+
+    const off = billCheck({
+      bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -115_000 },
+      paymentsToClear: [pay],
+    });
+    expect(reconcileState({ check: off, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
+      state: 'mismatch',
+      differenceMilli: -5_000,
     });
   });
 

@@ -749,12 +749,19 @@ paths:
         for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
         account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
         is not the stored check's), `stale` (the check is over an hour old),
-        `billCommitUnavailable` (the stored check is a bill check, `basis: bill`: a card is never
-        committed through this balance gate, and until the bill commit exists the route refuses
-        it before any YNAB read), `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
+        `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
         cleared balance changed since the check) or `sumMismatch` (the account's rows, read over
         its whole history, do not add up to its cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
         no `cleared` rows and answers 200 with `reconciled: 0`; the record is written again.
+
+        A bill check (`basis: bill`) commits through the bill gate instead: after the same refusals
+        up to `expectedMismatch`, it reads the account's whole history and refuses `billRowsChanged`
+        (a row the bill covers changed), `paymentNotCleared` (the bill's payment is still
+        uncleared) or `sumMismatch`, and compares no cleared balance. It marks the bill's rows and
+        payments `reconciled` and writes the record with the bill's date. A row the check lists that
+        is already `reconciled` at its stored amount counts as done, so a second click, or a retry
+        after a run that stopped part-way, answers 200 here too (`reconciled: 0` when nothing is
+        left) and locks only the rows still `cleared`.
 
         Nothing here is reached by the review MCP server.
       requestBody:
@@ -818,10 +825,12 @@ paths:
       description: |
         So an account's balance can match: marks rows of the stored check `uncleared` (rows the
         check found cleared in YNAB but not at the source, or pending at the source) or `cleared`
-        (rows done at the source but uncleared in YNAB). At most 200 ids. The request sends YNAB
+        (rows done at the source but uncleared in YNAB; for a bill check also the `paymentsToClear`
+        ids, each while it is still live `uncleared`). At most 200 ids. The request sends YNAB
         one PATCH of `{ id, cleared }` and checks the answer as the reconcile does. Every id must
-        be in the stored check's list for that change and still be in the expected state in YNAB
-        now; a row that is `reconciled`, deleted or not listed refuses the whole request, and
+        be in the stored check's list for that change (a payment to clear counts as listed) and
+        still be in the expected state in YNAB now; a row or payment that is `reconciled`,
+        deleted or not listed refuses the whole request, and
         nothing is sent. A `reconciled` row is never changed.
 
         The 409 refusals are the reconcile's first ones, in the same order and with the same
@@ -2413,6 +2422,7 @@ components:
         - billCandidates
         - laterBillCleared
         - paymentsNotCleared
+        - paymentsToClear
         - ynabClearedAtCheck
         - atSourceNotInYnab
         - clearedInYnabNotAtSource
@@ -2465,9 +2475,21 @@ components:
         laterBillCleared:
           type: integer
           description: '`cleared` rows on a bill after `bill`; they stay cleared.'
+        reconcileCount:
+          type: integer
+          description: >-
+            How many bill rows a reconcile would lock (the count of `reconcileIds`, which stay on
+            the server); 0 for another basis.
         paymentsNotCleared:
           type: integer
           description: Uncleared transfers that would be a payment of a bill.
+        paymentsToClear:
+          type: array
+          description: >-
+            The uncleared card payments `bill` waits for: it matches once they are cleared. The
+            cleared route accepts their ids for `cleared`.
+          items:
+            $ref: '#/components/schemas/ReconcilePaymentToClear'
         ynabClearedAtCheck:
           type: integer
           description: YNAB's cleared balance when the check ran, in milliunits.
@@ -2506,9 +2528,24 @@ components:
           type: integer
           description: YNAB's cleared rows up to the bill (an outflow is negative).
 
+    ReconcilePaymentToClear:
+      type: object
+      required: [id, date, amountMilli, payee]
+      properties:
+        id:
+          type: string
+          description: The YNAB transaction id.
+        date:
+          type: string
+          format: date
+        amountMilli:
+          type: integer
+        payee:
+          type: string
+
     ReconcileBillCandidate:
       type: object
-      required: [billingDate, amountMilli, upToMilli]
+      required: [billingDate, amountMilli, upToMilli, pendingPaymentsMilli]
       properties:
         billingDate:
           type: string
@@ -2518,6 +2555,11 @@ components:
         upToMilli:
           type: [integer, 'null']
           description: YNAB's rows up to this bill; null when it was skipped.
+        pendingPaymentsMilli:
+          type: integer
+          description: >-
+            The uncleared payments that would count for this bill if they were cleared; the bill
+            matches when `upToMilli + pendingPaymentsMilli` equals its negation.
         skipped:
           type: string
           enum: [foreignCurrency]
@@ -2538,6 +2580,7 @@ components:
         - billCandidates
         - laterBillCleared
         - laterBillReconciled
+        - reconcileCount
         - paymentsNotCleared
         - check
       properties:
@@ -2681,7 +2724,8 @@ components:
             - noCheck
             - checkChanged
             - stale
-            - billCommitUnavailable
+            - billRowsChanged
+            - paymentNotCleared
             - noBalance
             - expectedMismatch
             - balanceMismatch

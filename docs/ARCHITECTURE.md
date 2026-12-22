@@ -610,8 +610,11 @@ A card of Isracard, Amex or Visa Cal is checked against its bill, not its cleare
 patch keeps the bills the scraper already reads, the worker carries each row's billing date and
 the bills into the check, and `src/sync/reconcile-bill.ts` picks the newest bill that matches
 the sum of YNAB's rows up to it (the upcoming bill, else the last one charged). The check
-stores that bill and the ids that would be reconciled, and the chip names the bill. A bill
-check is read-only for now: the commit route refuses it. [163][d163]
+stores that bill and the ids that would be reconciled, and the chip names the bill. A card
+payment created from the bank stays uncleared on the card's side, so the check also lists the
+payments the bill waits for, and a person marks them cleared on the page first. The commit of a
+bill check has its own gate over the stored ids, those payments and the reconciled sum, never
+the account's cleared balance, and records the bill's date. [163][d163] [164][d164]
 
 ### Reconciling an account
 
@@ -619,7 +622,7 @@ A matching account is reconciled by a person's click. `POST /api/reconcile/[acco
 (`web/src/lib/reconcile-commit.ts`, the rules in `src/sync/reconcile-commit.ts`) runs under one
 lock per account. It refuses, in a fixed order and before anything is sent, a running job, a
 waiting review session, a missing, changed or stale check, a missing or different balance and
-a YNAB balance that moved since the check. It then reads the account once and requires four
+a YNAB balance that moved since the check. It then reads the account once and (a bank or Max account) requires four
 numbers to be equal: the check's provider balance, the balance the page showed, YNAB's cleared
 balance and the sum of the `cleared` and `reconciled` rows. The write is a bulk
 `PATCH /transactions` of `{ id, cleared: 'reconciled' }` only, in chunks of 200, and each answer
@@ -1103,3 +1106,4 @@ account.
 [d156]: decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md
 [d159]: decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md
 [d163]: decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md
+[d164]: decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md

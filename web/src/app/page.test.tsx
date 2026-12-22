@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { useJourneyStore } from '@/stores/journey-store';
 import Home from './page';
+import { reconcileCheck } from '@sync/test-support';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: nav.push }) }));
@@ -243,6 +244,7 @@ describe('dashboard page — balance checks', () => {
     billCandidates: [],
     laterBillCleared: 0,
     laterBillReconciled: 0,
+    reconcileCount: 0,
     paymentsNotCleared: 0,
     check: null,
     ...over,
@@ -278,6 +280,33 @@ describe('dashboard page — balance checks', () => {
     });
     render(<Home />);
     expect(await screen.findByText('Off by ₪412.36')).toBeInTheDocument();
+  });
+
+  it('tells a bill that waits for a payment to be cleared on its chip', async () => {
+    const BILL = { billingDate: '2026-12-12', amountMilli: 1_000, upToMilli: -1_050 };
+    stubRoutes({
+      status: 200,
+      body: {
+        accounts: [
+          view({
+            provider: 'isracard',
+            billingDate: BILL.billingDate,
+            bill: BILL,
+            billCandidates: [{ ...BILL, pendingPaymentsMilli: 50 }],
+            check: reconcileCheck({
+              basis: 'bill',
+              providerBalanceMilli: null,
+              bill: BILL,
+              paymentsToClear: [{ id: 'p1', date: '2026-12-01', amountMilli: 50, payee: 'Bank' }],
+            }),
+          }),
+        ],
+      },
+    });
+    render(<Home />);
+    expect(
+      await screen.findByText('Matches the 12 Dec bill once its payment is cleared')
+    ).toBeInTheDocument();
   });
 
   it('"Check balances" launches a check plan and opens /sync?kind=check', async () => {

@@ -249,6 +249,8 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
   }
 
   const storedCheck = (id: string) => readReconcileCheck(path.join(demoRoot, ...CHECKS_DIR), id);
+  const storedRecord = (id: string) =>
+    readReconcileRecord(path.join(demoRoot, ...RECONCILED_DIR), id);
 
   async function billViews(): Promise<ReconcileAccountView[]> {
     return buildReconcileView({
@@ -304,19 +306,35 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
       0
     );
 
-    // 7106: the upcoming bill matches, and the chip says so.
+    // 7106: the upcoming bill matches once the bank's payment of the earlier bill (uncleared on
+    // the card's side) is cleared, and the chip says so.
     expect(cal.state).toBe('matches');
     expect(cal.billingDate).toBe('2026-06-11');
-    expect(
-      reconcileChipFor(cal.state, cal.differenceMilli, cal.reconciledAt, cal.billingDate)
-    ).toEqual({ text: 'Matches the 11 Jun bill', tone: 'pos' });
     const calCheck = await storedCheck(CAL.id);
+    expect(calCheck?.paymentsToClear).toEqual([
+      {
+        id: 'bill-cal-payment',
+        date: '2026-05-19',
+        amountMilli: 50_000,
+        payee: 'Transfer : Checking (OZ)',
+      },
+    ]);
+    expect(
+      reconcileChipFor(
+        cal.state,
+        cal.differenceMilli,
+        cal.reconciledAt,
+        cal.billingDate,
+        calCheck?.paymentsToClear.length
+      )
+    ).toEqual({ text: 'Matches the 11 Jun bill once its payment is cleared', tone: 'pos' });
     expect(calCheck?.bill).toEqual({
       billingDate: '2026-06-11',
       amountMilli: 255_250,
-      upToMilli: -255_250,
+      upToMilli: -305_250,
     });
     expect(calCheck?.reconcileIds.map((r) => r.id).sort()).toEqual([
+      'bill-cal-0',
       'bill-cal-1',
       'bill-cal-2',
       'bill-cal-3',
@@ -347,15 +365,10 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
     expect(amexCheck?.laterBillCleared).toBe(2);
   });
 
-  it('refuses to commit either card: billCommitUnavailable, and the stand-in is untouched', async () => {
+  it('commits by bill: 7106 reconciles once its payment is cleared, 7107 reconciles its charged bill', async () => {
     await runBillChecks();
-    const snapshot = async () =>
-      JSON.stringify(
-        (
-          await Promise.all([CAL, AMEX].map((a) => ynab.getTransactions('b', { accountId: a.id })))
-        ).map((r) => r.transactions)
-      );
-    const before = await snapshot();
+    const rowsOf = async (accountId: string) =>
+      (await ynab.getTransactions('b', { accountId })).transactions;
     const deps: ReconcileServiceDeps = {
       client: ynab,
       budgetId: 'b',
@@ -365,23 +378,85 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
       hasWaitingRows: () => Promise.resolve(false),
       now: () => Date.now(),
     };
-    for (const account of [CAL, AMEX]) {
-      const check = await storedCheck(account.id);
-      const error = await commitReconcile(
-        account.id,
+    const commit = async (accountId: string) => {
+      const check = await storedCheck(accountId);
+      return commitReconcile(
+        accountId,
         {
           expectedClearedBalance: check?.providerBalanceMilli ?? 0,
           checkedAt: check?.checkedAt ?? '',
         },
         deps
-      ).then(
-        () => null,
-        (e: unknown) => e
       );
-      expect(error).toBeInstanceOf(ApiError);
-      expect(error).toMatchObject({ status: 409, body: { reason: 'billCommitUnavailable' } });
-    }
-    expect(await snapshot()).toBe(before);
+    };
+
+    // 7106: its payment is still uncleared, so nothing is sent.
+    const calBefore = JSON.stringify(await rowsOf(CAL.id));
+    const error = await commit(CAL.id).then(
+      () => null,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 409, body: { reason: 'paymentNotCleared' } });
+    expect(JSON.stringify(await rowsOf(CAL.id))).toBe(calBefore);
     expect(ynab.calls.filter((c) => c.method === 'updateTransactions')).toEqual([]);
+
+    // 7107: the charged bill's two rows are reconciled; the later bill's rows stay cleared.
+    const result = await commit(AMEX.id);
+    expect(result.reconciled).toBe(2);
+    const amexRows = await rowsOf(AMEX.id);
+    const clearedOf = (id: string) => amexRows.find((t) => t.id === id)?.cleared;
+    expect(clearedOf('bill-amex-1')).toBe('reconciled');
+    expect(clearedOf('bill-amex-2')).toBe('reconciled');
+    expect(clearedOf('bill-amex-3')).toBe('cleared');
+    expect(clearedOf('bill-amex-4')).toBe('cleared');
+    expect((await storedRecord(AMEX.id))?.billingDate).toBe('2026-05-24');
+    const amexView = itemAt(
+      (await billViews()).filter((v) => v.ynabAccountId === AMEX.id),
+      0
+    );
+    expect(amexView.state).toBe('reconciled');
+    expect(
+      reconcileChipFor(
+        amexView.state,
+        amexView.differenceMilli,
+        amexView.reconciledAt,
+        amexView.billingDate
+      )
+    ).toEqual({ text: 'Reconciled to the 24 May bill', tone: 'pos' });
+
+    // 7106: a person marks the payment cleared on its page, then Reconcile locks the bill's rows
+    // and the payment.
+    const calCheck = await storedCheck(CAL.id);
+    expect(
+      await changeCleared(
+        CAL.id,
+        {
+          transactionIds: ['bill-cal-payment'],
+          cleared: 'cleared',
+          checkedAt: calCheck?.checkedAt ?? '',
+        },
+        deps
+      )
+    ).toEqual({ changed: 1 });
+    const calResult = await commit(CAL.id);
+    expect(calResult.reconciled).toBe(5);
+    const calRows = await rowsOf(CAL.id);
+    for (const id of ['bill-cal-0', 'bill-cal-1', 'bill-cal-2', 'bill-cal-3', 'bill-cal-payment']) {
+      expect(calRows.find((t) => t.id === id)?.cleared).toBe('reconciled');
+    }
+    const calView = itemAt(
+      (await billViews()).filter((v) => v.ynabAccountId === CAL.id),
+      0
+    );
+    expect(calView.state).toBe('reconciled');
+    expect(
+      reconcileChipFor(
+        calView.state,
+        calView.differenceMilli,
+        calView.reconciledAt,
+        calView.billingDate
+      )
+    ).toEqual({ text: 'Reconciled to the 11 Jun bill', tone: 'pos' });
   });
 });

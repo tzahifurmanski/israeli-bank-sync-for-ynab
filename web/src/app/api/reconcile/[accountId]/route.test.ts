@@ -86,6 +86,18 @@ describe('POST /api/reconcile/[accountId]', () => {
     });
   });
 
+  it.each([
+    ['billRowsChanged', 'A row this bill covers changed in YNAB. Check the balance again.'],
+    ['paymentNotCleared', "Mark the card's payment cleared first, on this page."],
+  ])('shows the %s refusal as a 409 with its text', async (reason, text) => {
+    mocks.commitReconcile.mockRejectedValue(new ApiError(409, text, { reason }));
+
+    const res = await POST(req(GOOD), params());
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: text, reason });
+  });
+
   it('shows a 502 with its counts', async () => {
     mocks.commitReconcile.mockRejectedValue(
       new ApiError(

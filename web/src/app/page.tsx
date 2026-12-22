@@ -104,8 +104,14 @@ export default function Home() {
   const refreshReconcile = useCallback(async (isCancelled: () => boolean = () => false) => {
     const result = await loadReconcile();
     if (isCancelled()) return;
-    if (result.ok) setReconcile({ chips: result.accounts });
-    else if (result.message !== null) setReconcile({ chips: [], error: result.message });
+    if (result.ok) {
+      setReconcile({
+        chips: result.accounts.map((a) => ({
+          ...a,
+          paymentsToClear: a.check?.paymentsToClear.length ?? 0,
+        })),
+      });
+    } else if (result.message !== null) setReconcile({ chips: [], error: result.message });
   }, []);
 
   useEffect(() => {

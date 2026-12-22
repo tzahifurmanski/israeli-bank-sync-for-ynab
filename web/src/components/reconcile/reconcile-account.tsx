@@ -100,7 +100,8 @@ function BillsCompared({ account }: { account: ReconcileAccountView }) {
       <h2 className="text-base font-bold tracking-tight">Bills compared</h2>
       <ul className="mt-2 divide-y divide-border">
         {account.billCandidates.map((c) => {
-          const difference = c.upToMilli === null ? null : c.upToMilli + c.amountMilli;
+          const difference =
+            c.upToMilli === null ? null : c.upToMilli + c.pendingPaymentsMilli + c.amountMilli;
           return (
             <li
               key={c.billingDate}
@@ -258,9 +259,17 @@ export function ReconcileAccount({
 
   const providerBalance = check?.providerBalanceMilli ?? null;
   const bill = check?.basis === 'bill';
-  // A bill check is never reconciled through the balance gate; the server refuses it too.
-  const canReconcile =
-    account.state === 'matches' && check !== null && providerBalance !== null && !bill;
+  const canReconcile = account.state === 'matches' && check !== null && providerBalance !== null;
+  // A bill check reconciles its bill's rows and the payments it waits for; the server refuses a
+  // click made before the payments are cleared (`paymentNotCleared`) and the page shows why.
+  const billDate = bill ? (check?.bill?.billingDate ?? account.billingDate) : null;
+  const billRows = account.reconcileCount + (check?.paymentsToClear.length ?? 0);
+  // The payments listed to clear are among those counted as not cleared (one rule, stopped at
+  // this bill); the rest pay a later bill, and the page has nothing to do about them yet.
+  const laterBillPayments = Math.max(
+    0,
+    account.paymentsNotCleared - (check?.paymentsToClear.length ?? 0)
+  );
   const differ = check ? differingRows(check, new Set(changed.keys())) : 0;
   // The server matches the lists again after a change, so a changed row normally drops off; one
   // still listed means that could not be done (YNAB unreadable, or a check kept without its rows).
@@ -339,6 +348,7 @@ export function ReconcileAccount({
           differenceMilli={account.differenceMilli}
           reconciledAt={account.reconciledAt}
           billingDate={account.billingDate}
+          paymentsToClear={check?.paymentsToClear.length ?? 0}
         />
         {canReconcile && (
           <Button disabled={busy} onClick={() => setConfirm(true)}>
@@ -347,11 +357,6 @@ export function ReconcileAccount({
         )}
       </div>
 
-      {bill && account.state === 'matches' && (
-        <p className="text-sm text-text-secondary">
-          Reconciling a card by its bill is not available yet.
-        </p>
-      )}
       {done && (
         <p role="status" className="text-sm font-semibold text-[color:var(--pos-ink)]">
           {done}
@@ -367,10 +372,17 @@ export function ReconcileAccount({
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Reconcile {account.ynabAccountName}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Marks every cleared row of this account in YNAB as reconciled, at a cleared balance
-                of <Amount milli={providerBalance} />. {RECONCILE_LOCK_SENTENCE}
-              </AlertDialogDescription>
+              {billDate !== null ? (
+                <AlertDialogDescription>
+                  Reconcile {countOf(billRows, 'row')} up to the {billDay(billDate)} bill? They lock
+                  in YNAB.
+                </AlertDialogDescription>
+              ) : (
+                <AlertDialogDescription>
+                  Marks every cleared row of this account in YNAB as reconciled, at a cleared
+                  balance of <Amount milli={providerBalance} />. {RECONCILE_LOCK_SENTENCE}
+                </AlertDialogDescription>
+              )}
               {differ > 0 && (
                 <p className="text-sm font-semibold text-[color:var(--warn-ink)]">
                   The balance matches, but {countOf(differ, 'row')} above{' '}
@@ -397,13 +409,24 @@ export function ReconcileAccount({
         <>
           <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
             {bill && check.bill !== null ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  check.paymentsToClear.length > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3'
+                }`}
+              >
                 <Balance label={`Bill of ${billDay(check.bill.billingDate)}`}>
                   <Amount milli={-check.bill.amountMilli} />
                 </Balance>
                 <Balance label="YNAB up to that bill">
                   <Amount milli={check.bill.upToMilli} />
                 </Balance>
+                {check.paymentsToClear.length > 0 && (
+                  <Balance label="Payments to clear">
+                    <Amount
+                      milli={check.paymentsToClear.reduce((sum, p) => sum + p.amountMilli, 0)}
+                    />
+                  </Balance>
+                )}
                 <Balance label="Difference">
                   {account.differenceMilli === null ? (
                     <span className="text-text-muted">—</span>
@@ -460,11 +483,11 @@ export function ReconcileAccount({
                 : `${account.laterBillReconciled} rows reconciled on a later bill`}
             </p>
           )}
-          {bill && account.paymentsNotCleared > 0 && (
+          {bill && laterBillPayments > 0 && (
             <p className="text-sm text-text-secondary">
-              {account.paymentsNotCleared === 1
-                ? '1 card payment is not cleared in YNAB'
-                : `${account.paymentsNotCleared} card payments are not cleared in YNAB`}
+              {laterBillPayments === 1
+                ? '1 card payment toward a later bill is not cleared in YNAB'
+                : `${laterBillPayments} card payments toward later bills are not cleared in YNAB`}
             </p>
           )}
           {changedStillListed && (
@@ -504,6 +527,21 @@ export function ReconcileAccount({
             busy={busy}
             onAct={(id, target) => void changeRow(id, target)}
           />
+          {bill && rowActionsOn && check.paymentsToClear.length > 0 && (
+            <RowList
+              title="Card payments to clear"
+              rows={check.paymentsToClear.map((p) => ({
+                ynabId: p.id,
+                date: p.date,
+                amountMilli: p.amountMilli,
+                payee: p.payee,
+              }))}
+              action={MARK_CLEARED}
+              changed={changed}
+              busy={busy}
+              onAct={(id, target) => void changeRow(id, target)}
+            />
+          )}
           <RowList
             title="Done at the bank, uncleared in YNAB"
             rows={check.completedAtSourceUnclearedInYnab}

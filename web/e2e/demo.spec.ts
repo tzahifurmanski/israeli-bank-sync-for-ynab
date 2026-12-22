@@ -15,8 +15,9 @@ import { test, expect, type Page } from '@playwright/test';
  * (ignore one, accept a split, categorise one and let it fill its twin, approve the rest) →
  * Import → a calm dashboard → Sync all again, which finds nothing new → Check balances, which
  * finds one card off by its extra cleared row → Mark uncleared → a second check → Reconcile (the
- * real routes, the real YNAB client and the stand-in's bulk PATCH; DECISIONS #157). The banner is
- * checked on every page.
+ * real routes, the real YNAB client and the stand-in's bulk PATCH; DECISIONS #157), then the two
+ * cards reconciled by their bill: Amex 7107 directly, Visa Cal 7106 after Mark cleared on its
+ * payment (DECISIONS #163). The banner is checked on every page.
  */
 
 const BANNER = 'Demo data — nothing here is real, nothing is sent anywhere';
@@ -27,6 +28,11 @@ async function expectBanner(page: Page): Promise<void> {
 
 /** The demo card whose YNAB has one cleared row the bank does not show (`max7103`). */
 const OFF_CARD = 'Max - 7103 (Alex)';
+
+/** The demo's two bill cards: Amex reconciles its charged bill, Cal waits for its payment. */
+const AMEX_CARD = 'Amex - 7107 (Sam)';
+const CAL_CARD = 'Visa Cal - 7106 (Alex)';
+const BILL_DAY = '\\d{1,2} [A-Z][a-z]{2,3}';
 
 /** Press "Check balances" on the dashboard and wait for the check job to finish. */
 async function checkBalances(page: Page): Promise<void> {
@@ -45,6 +51,10 @@ const chipOf = (page: Page, text: RegExp) =>
   page.getByRole('link', {
     name: new RegExp(`^${escapeRegExp(OFF_CARD)}: ${text.source}`),
   });
+
+/** A card's chip on the dashboard, by the card's name. */
+const chipOfCard = (page: Page, card: string, text: string) =>
+  page.getByRole('link', { name: new RegExp(`^${escapeRegExp(card)}: ${text}$`) });
 
 const row = (page: Page, text: string) => page.locator('tr[data-row-id]').filter({ hasText: text });
 
@@ -184,4 +194,48 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   // ── The dashboard chip reads Reconciled <d MMM> ──
   await page.goto('/');
   await expect(chipOf(page, /Reconciled \d{1,2} [A-Z][a-z]{2,3}$/)).toBeVisible();
+
+  // ── A card by its bill: Amex 7107 reconciles its charged bill's rows directly ──
+  await chipOfCard(page, AMEX_CARD, `Matches the ${BILL_DAY} bill`).click();
+  await expect(page).toHaveURL(/\/reconcile\//);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(AMEX_CARD);
+  await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+  const amexConfirm = page.getByRole('alertdialog');
+  await expect(
+    amexConfirm.getByText(
+      new RegExp(`^Reconcile \\d+ rows? up to the ${BILL_DAY} bill\\? They lock in YNAB\\.$`)
+    )
+  ).toBeVisible();
+  await amexConfirm.getByRole('button', { name: 'Reconcile', exact: true }).click();
+  // The refetched view's chip, not the brief "Reconciled N rows." line.
+  await expect(page.getByText(new RegExp(`^Reconciled to the ${BILL_DAY} bill$`))).toBeVisible();
+
+  // ── Visa Cal 7106: Mark its payment cleared first, then Reconcile ──
+  await page.goto('/');
+  await chipOfCard(
+    page,
+    CAL_CARD,
+    `Matches the ${BILL_DAY} bill once its payment is cleared`
+  ).click();
+  await expect(page).toHaveURL(/\/reconcile\//);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(CAL_CARD);
+  const payments = page
+    .getByRole('heading', { name: 'Card payments to clear' })
+    .locator('xpath=ancestor::section');
+  await payments.getByRole('button', { name: 'Mark cleared' }).click();
+  await expect(payments.getByText('Marked cleared')).toBeVisible();
+  await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+  const calConfirm = page.getByRole('alertdialog');
+  await expect(
+    calConfirm.getByText(
+      new RegExp(`^Reconcile \\d+ rows? up to the ${BILL_DAY} bill\\? They lock in YNAB\\.$`)
+    )
+  ).toBeVisible();
+  await calConfirm.getByRole('button', { name: 'Reconcile', exact: true }).click();
+  await expect(page.getByText(new RegExp(`^Reconciled to the ${BILL_DAY} bill$`))).toBeVisible();
+
+  // ── The dashboard chips read Reconciled to the <d MMM> bill ──
+  await page.goto('/');
+  await expect(chipOfCard(page, AMEX_CARD, `Reconciled to the ${BILL_DAY} bill`)).toBeVisible();
+  await expect(chipOfCard(page, CAL_CARD, `Reconciled to the ${BILL_DAY} bill`)).toBeVisible();
 });

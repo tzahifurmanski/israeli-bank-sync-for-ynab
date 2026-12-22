@@ -25,6 +25,7 @@ import {
   chunk,
   planClearedChange,
   clearedIdsRefusal,
+  planBillReconcile,
   planReconcile,
   type ReconcileTxn,
   YNAB_FULL_HISTORY_SINCE,
@@ -57,7 +58,8 @@ type Refusal =
   | 'noCheck'
   | 'checkChanged'
   | 'stale'
-  | 'billCommitUnavailable'
+  | 'billRowsChanged'
+  | 'paymentNotCleared'
   | 'noBalance'
   | 'expectedMismatch'
   | 'balanceMismatch'
@@ -71,6 +73,7 @@ const MISMATCH_TEXT =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
 const ROWS_SUM_TEXT =
   "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
+const BILL_SUM_TEXT = 'The rows up to this bill no longer add up to it. Check the balance again.';
 const ROW_CHANGED_TEXT =
   'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
 
@@ -82,7 +85,8 @@ const REFUSAL_TEXT: Record<Refusal, string> = {
   noCheck: "Check this account's balance first.",
   checkChanged: 'This account was checked again. Reload the page.',
   stale: 'The check is over an hour old. Check the balance again.',
-  billCommitUnavailable: 'Reconciling a card by its bill is not available yet.',
+  billRowsChanged: 'A row this bill covers changed in YNAB. Check the balance again.',
+  paymentNotCleared: "Mark the card's payment cleared first, on this page.",
   noBalance: 'The provider gave no balance, so this account cannot be reconciled.',
   expectedMismatch: 'The balance on screen is not the checked one. Reload the page.',
   balanceMismatch: MISMATCH_TEXT,
@@ -100,7 +104,8 @@ const YNAB_UNCONFIRMED_TEXT =
 const YNAB_NO_ANSWER_TEXT =
   'YNAB did not answer. Open YNAB to see which rows changed, then run it again.';
 
-const refuse = (reason: Refusal): ApiError => new ApiError(409, REFUSAL_TEXT[reason], { reason });
+const refuse = (reason: Refusal, text: string = REFUSAL_TEXT[reason]): ApiError =>
+  new ApiError(409, text, { reason });
 const unknownAccount = (): ApiError => new ApiError(404, 'Unknown account');
 
 /** The defaults are built only for a dependency the caller did not pass. */
@@ -246,29 +251,42 @@ export async function commitReconcile(
     const check = await requireFreshCheck(d, ynabAccountId, body.checkedAt, {
       waitingSession: true,
     });
-    // A bill check is never committed through the balance gate (decision 0163): refused before
-    // any YNAB read, until the bill commit exists.
-    if (check.basis === 'bill') throw refuse('billCommitUnavailable');
     if (check.providerBalanceMilli === null) throw refuse('noBalance');
     if (body.expectedClearedBalance !== check.providerBalanceMilli) {
       throw refuse('expectedMismatch');
     }
 
-    const account = (await d.client.getAccounts(d.budgetId)).accounts.find(
-      (a) => a.id === ynabAccountId
-    );
-    if (account === undefined) throw unknownAccount();
-    const live = (await readAccountHistory(d, ynabAccountId)).transactions;
-    const plan = planReconcile({
-      transactions: live.map(toTxn),
-      accountClearedMilli: account.cleared_balance,
-      expectedMilli: check.providerBalanceMilli,
-    });
-    if (plan.kind === 'refused') throw refuse(plan.reason);
+    // A bill check commits through the bill gate (decision 0163): the account's cleared balance
+    // is not part of it, the stored ids and the sum of the rows up to the bill are.
+    let ids: string[];
+    let billingDate: string | undefined;
+    if (check.basis === 'bill') {
+      const live = (await readAccountHistory(d, ynabAccountId)).transactions;
+      const plan = planBillReconcile({ transactions: live.map(toTxn), check });
+      if (plan.kind === 'refused') {
+        // The bill's own sum has its own text: the account's cleared balance is not part of it.
+        throw refuse(plan.reason, plan.reason === 'sumMismatch' ? BILL_SUM_TEXT : undefined);
+      }
+      ids = plan.ids;
+      billingDate = check.bill?.billingDate;
+    } else {
+      const account = (await d.client.getAccounts(d.budgetId)).accounts.find(
+        (a) => a.id === ynabAccountId
+      );
+      if (account === undefined) throw unknownAccount();
+      const live = (await readAccountHistory(d, ynabAccountId)).transactions;
+      const plan = planReconcile({
+        transactions: live.map(toTxn),
+        accountClearedMilli: account.cleared_balance,
+        expectedMilli: check.providerBalanceMilli,
+      });
+      if (plan.kind === 'refused') throw refuse(plan.reason);
+      ids = plan.ids;
+    }
 
     await sendVerified(
       { d, ynabAccountId, kind: 'commit' },
-      plan.ids,
+      ids,
       'reconciled',
       RECONCILE_PATCH_CHUNK
     );
@@ -280,12 +298,13 @@ export async function commitReconcile(
         ynabAccountId,
         reconciledAt,
         clearedBalanceMilli: check.providerBalanceMilli,
+        ...(billingDate === undefined ? {} : { billingDate }),
       },
       path.join(d.projectRoot, ...RECONCILED_DIR)
     );
-    logServer('info', `[reconcile] commit: ${plan.ids.length} row(s) reconciled`);
+    logServer('info', `[reconcile] commit: ${ids.length} row(s) reconciled`);
     return {
-      reconciled: plan.ids.length,
+      reconciled: ids.length,
       reconciledAt,
       clearedBalance: check.providerBalanceMilli,
     };

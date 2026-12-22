@@ -103,6 +103,11 @@ export interface ReconcileAccount {
   lastReconciledAt: string | null;
   /** When the app's own Reconcile last ran on the account; null when it never did. */
   reconciledAt: string | null;
+  /**
+   * The bill the account's state is about: a reconciled card's recorded bill, otherwise the
+   * check's bill (the app fills it); absent from an older app.
+   */
+  billingDate?: string | null;
   check: {
     checkedAt: string;
     providerBalanceMilli: number | null;

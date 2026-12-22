@@ -13,7 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import type { ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import { billDayLabel, type ReconcileChipData } from '@/components/reconcile/reconcile-chip';
 import { RECONCILE_LOCK_SENTENCE, countOf } from '@/components/reconcile/reconcile-account';
 import { differingRows, postReconcile } from '@/lib/reconcile-client';
 import { formatAmount } from '@sync/money-format';
@@ -30,10 +30,13 @@ interface Candidate {
   name: string;
   balanceMilli: number;
   checkedAt: string;
+  /** A bill account: the day of its bill (`12 Dec`), listed in the dialog instead of an amount. */
+  bill?: string;
 }
 
 /**
- * The accounts "Reconcile all matching" would reconcile (state `matches`, no differing row, not a bill check), and
+ * The accounts "Reconcile all matching" would reconcile (state `matches`, no differing row, no payment
+ * still to clear; a bill check is listed by its bill), and
  * how many matching accounts it leaves out because rows still differ from the bank.
  */
 export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
@@ -46,8 +49,10 @@ export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
     const check = v.check ?? null;
     const balance = check?.providerBalanceMilli ?? null;
     if (v.state !== 'matches' || check === null || balance === null) continue;
-    // A bill check is never reconciled through the balance gate (decision 0163).
-    if (check.basis === 'bill') continue;
+    // A bill that waits for a payment to be cleared is never reconciled by this button.
+    if (check.paymentsToClear.length > 0) continue;
+    const bill = check.basis === 'bill' ? billDayLabel(check.bill?.billingDate ?? '') : null;
+    if (check.basis === 'bill' && bill === null) continue;
     if (differingRows(check, new Set()) > 0) {
       leftOut += 1;
       continue;
@@ -57,6 +62,7 @@ export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
       name: v.ynabAccountName ?? v.ynabAccountId,
       balanceMilli: balance,
       checkedAt: check.checkedAt,
+      ...(bill !== null ? { bill } : {}),
     });
   }
   return { candidates, leftOut };
@@ -107,10 +113,16 @@ export function ReconcileAll({
                 <ul className="mb-2 flex flex-col gap-1">
                   {candidates.map((c) => (
                     <li key={c.id}>
-                      {c.name}:{' '}
-                      <span dir="ltr" className="font-mono tabular-nums">
-                        {formatAmount(c.balanceMilli).text}
-                      </span>
+                      {c.bill !== undefined ? (
+                        `${c.name}: the ${c.bill} bill`
+                      ) : (
+                        <>
+                          {c.name}:{' '}
+                          <span dir="ltr" className="font-mono tabular-nums">
+                            {formatAmount(c.balanceMilli).text}
+                          </span>
+                        </>
+                      )}
                     </li>
                   ))}
                 </ul>

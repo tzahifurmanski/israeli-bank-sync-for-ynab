@@ -42,7 +42,22 @@ export interface BillCandidate {
   amountMilli: number;
   /** YNAB's rows up to this bill, milliunits; null when skipped. */
   upToMilli: number | null;
+  /**
+   * The sum of the `uncleared` payments (`paymentsToClear`) that would count for this bill if
+   * they were `cleared`; 0 when none. A card payment is created from the bank account, so its
+   * card side often stays `uncleared` until a person clears it. The candidate matches when
+   * `upToMilli + pendingPaymentsMilli` equals the bill's negation.
+   */
+  pendingPaymentsMilli: number;
   skipped?: 'foreignCurrency';
+}
+
+/** An `uncleared` card payment a person clears so that the bill can match. */
+export interface PaymentToClear {
+  id: string;
+  date: string;
+  amountMilli: number;
+  payee: string;
 }
 
 export interface BillEvaluation {
@@ -58,6 +73,8 @@ export interface BillEvaluation {
   laterBillCleared: number;
   /** Uncleared transfers that would be a payment (rule 3's dates and sums, any bill). */
   paymentsNotCleared: number;
+  /** The uncleared payments `chosen` waits for, in YNAB's order; empty when none. */
+  paymentsToClear: PaymentToClear[];
 }
 
 /** A YNAB row as read; one the caller has not filtered may still carry YNAB's `deleted`. */
@@ -71,6 +88,8 @@ interface UpTo {
   reconcileIds: { id: string; amountMilli: number }[];
   laterBillReconciledIds: string[];
   laterBillCleared: number;
+  /** Rule 3's payments that are still `uncleared` (and so not in `sumMilli`). */
+  pendingPayments: PaymentToClear[];
 }
 
 /**
@@ -113,17 +132,26 @@ export function evaluateBills(input: {
         billingDate: bill.billingDate,
         amountMilli,
         upToMilli: null,
+        pendingPaymentsMilli: 0,
         skipped: 'foreignCurrency',
       });
       continue;
     }
     const upTo = rowsUpTo(bill.billingDate, ynabRows, placement, payments, preWindow);
     upToByDate.set(bill.billingDate, upTo);
-    candidates.push({ billingDate: bill.billingDate, amountMilli, upToMilli: upTo.sumMilli });
+    candidates.push({
+      billingDate: bill.billingDate,
+      amountMilli,
+      upToMilli: upTo.sumMilli,
+      pendingPaymentsMilli: upTo.pendingPayments.reduce((sum, p) => sum + p.amountMilli, 0),
+    });
   }
 
   const compared = candidates.filter((c) => c.upToMilli !== null);
-  const chosen = compared.find((c) => c.upToMilli === -c.amountMilli) ?? compared[0] ?? null;
+  const chosen =
+    compared.find((c) => (c.upToMilli ?? 0) + c.pendingPaymentsMilli === -c.amountMilli) ??
+    compared[0] ??
+    null;
   const upTo = chosen === null ? undefined : upToByDate.get(chosen.billingDate);
 
   return {
@@ -133,6 +161,7 @@ export function evaluateBills(input: {
     laterBillReconciledIds: upTo?.laterBillReconciledIds ?? [],
     laterBillCleared: upTo?.laterBillCleared ?? 0,
     paymentsNotCleared: countPaymentsNotCleared(ynabRows, placement, payments),
+    paymentsToClear: upTo?.pendingPayments ?? [],
   };
 }
 
@@ -260,6 +289,7 @@ function rowsUpTo(
     reconcileIds: [],
     laterBillReconciledIds: [],
     laterBillCleared: 0,
+    pendingPayments: [],
   };
   const lock = (row: YnabTransaction): void => {
     upTo.sumMilli += row.amount;
@@ -267,6 +297,21 @@ function rowsUpTo(
   };
 
   for (const row of ynabRows) {
+    if (
+      row.cleared === 'uncleared' &&
+      !placement.has(row.id) &&
+      isTransfer(row) &&
+      isPaymentBefore(row, payments, billingDate)
+    ) {
+      // Rule 3's payment, not yet cleared: the bill may match once a person clears it.
+      upTo.pendingPayments.push({
+        id: row.id,
+        date: row.date,
+        amountMilli: row.amount,
+        payee: row.payee_name ?? '',
+      });
+      continue;
+    }
     if (row.cleared !== 'cleared' && row.cleared !== 'reconciled') continue;
     if (placement.has(row.id)) {
       const bill = placement.get(row.id) ?? null;

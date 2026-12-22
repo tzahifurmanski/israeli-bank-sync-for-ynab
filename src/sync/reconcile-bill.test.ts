@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@jest/globals';
 import { BILL_PAYMENT_DAYS, evaluateBills, type BillEvaluation } from './reconcile-bill.js';
+import { generateImportId } from './import-id.js';
 import { EMPTY_DECISION_LOOKUP } from './sync-decisions.js';
 import {
   itemAt,
@@ -143,7 +144,13 @@ describe('evaluateBills (card 7103)', () => {
     });
 
     expect(result.candidates).toHaveLength(1);
-    expect(result.chosen).toEqual({ billingDate: UP, amountMilli: 40_000, upToMilli: -40_000 });
+    expect(result.chosen).toEqual({
+      billingDate: UP,
+      amountMilli: 40_000,
+      upToMilli: -40_000,
+      pendingPaymentsMilli: 0,
+    });
+    expect(result.paymentsToClear).toEqual([]);
     expect(ids(result)).toEqual(['y-a', 'y-c', 'y-pay']);
   });
 
@@ -258,6 +265,7 @@ describe('evaluateBills (card 7103)', () => {
       billingDate: UP,
       amountMilli: 40_000,
       upToMilli: null,
+      pendingPaymentsMilli: 0,
       skipped: 'foreignCurrency',
     });
     expect(result.chosen?.billingDate).toBe(LAST);
@@ -316,7 +324,12 @@ describe('evaluateBills (card 7103)', () => {
       ynabRows: [A_YNAB, C_YNAB, PAY_LAST],
     });
 
-    expect(result.chosen).toEqual({ billingDate: UP, amountMilli: 41_000, upToMilli: -40_000 });
+    expect(result.chosen).toEqual({
+      billingDate: UP,
+      amountMilli: 41_000,
+      upToMilli: -40_000,
+      pendingPaymentsMilli: 0,
+    });
     expect(ids(result)).toEqual(['y-a', 'y-c', 'y-pay']);
   });
 
@@ -517,7 +530,12 @@ describe('evaluateBills (card 7103)', () => {
       providerRows: [A_TX, dTx],
       ynabRows: [A_YNAB, PAY_LAST, dYnab],
     });
-    expect(zero.chosen).toEqual({ billingDate: UP, amountMilli: 0, upToMilli: 0 });
+    expect(zero.chosen).toEqual({
+      billingDate: UP,
+      amountMilli: 0,
+      upToMilli: 0,
+      pendingPaymentsMilli: 0,
+    });
     expect(ids(zero)).toEqual(['y-a', 'y-pay']);
     expect(zero.laterBillCleared).toBe(1);
 
@@ -631,6 +649,198 @@ describe('evaluateBills (card 7103)', () => {
       laterBillReconciledIds: [],
       laterBillCleared: 0,
       paymentsNotCleared: 0,
+      paymentsToClear: [],
     });
+  });
+});
+
+describe('evaluateBills: a payment still uncleared on the card (card 7103)', () => {
+  const BILLS = [
+    providerBill({ billingDate: LAST, shekel: 100 }),
+    providerBill({ billingDate: UP, shekel: 40 }),
+  ];
+  const UNCLEARED_PAY = ynabTx({ ...PAY_LAST, cleared: 'uncleared' });
+
+  it('matches a bill that is off by exactly its uncleared payment, and lists the payment', () => {
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, UNCLEARED_PAY],
+    });
+
+    expect(result.chosen).toEqual({
+      billingDate: UP,
+      amountMilli: 40_000,
+      upToMilli: -140_000,
+      pendingPaymentsMilli: 100_000,
+    });
+    expect(result.paymentsToClear).toEqual([
+      { id: 'y-pay', date: LAST, amountMilli: 100_000, payee: 'Transfer : Bank' },
+    ]);
+    // The payment is not a row a reconcile would lock: it is cleared first.
+    expect(ids(result)).toEqual(['y-a', 'y-c']);
+  });
+
+  it('does not match when the payment is the wrong amount', () => {
+    const result = run({
+      bills: [
+        providerBill({ billingDate: LAST, shekel: 999 }),
+        providerBill({ billingDate: UP, shekel: 40 }),
+      ],
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, ynabTx({ ...UNCLEARED_PAY, amount: 90_000 })],
+    });
+
+    expect(result.chosen?.billingDate).toBe(UP);
+    expect(result.chosen?.upToMilli).toBe(-140_000);
+    expect(result.chosen?.pendingPaymentsMilli).toBe(90_000);
+    // Off by 10, not matched; the payment is still listed as the one to clear.
+    expect(result.paymentsToClear.map((p) => p.id)).toEqual(['y-pay']);
+  });
+
+  it('an uncleared transfer far from every payment date is not a payment to clear', () => {
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, ynabTx({ ...UNCLEARED_PAY, date: '2026-11-10' })],
+    });
+
+    expect(result.chosen?.pendingPaymentsMilli).toBe(0);
+    expect(result.paymentsToClear).toEqual([]);
+  });
+
+  it('an uncleared row that is not a transfer is not a payment to clear', () => {
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX],
+      ynabRows: [
+        A_YNAB,
+        C_YNAB,
+        ynabTx({ id: 'y-plain', date: LAST, amount: 100_000, cleared: 'uncleared' }),
+      ],
+    });
+
+    expect(result.chosen?.pendingPaymentsMilli).toBe(0);
+    expect(result.paymentsToClear).toEqual([]);
+  });
+
+  it('a deleted uncleared transfer is not a payment to clear', () => {
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, { ...UNCLEARED_PAY, deleted: true }],
+    });
+
+    expect(result.paymentsToClear).toEqual([]);
+  });
+
+  it('a cleared payment is not listed, as before', () => {
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, PAY_LAST],
+    });
+
+    expect(result.chosen?.pendingPaymentsMilli).toBe(0);
+    expect(result.paymentsToClear).toEqual([]);
+  });
+
+  it('a payment of bill N itself is not pending for N, only for a later bill', () => {
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, ynabTx({ ...UNCLEARED_PAY, date: '2026-12-11' })],
+    });
+
+    const last = itemAt(result.candidates, 1);
+    expect(last.billingDate).toBe(LAST);
+    expect(last.pendingPaymentsMilli).toBe(0);
+    expect(itemAt(result.candidates, 0).pendingPaymentsMilli).toBe(100_000);
+  });
+
+  it('a payment a strong tier placed is not pending', () => {
+    // The bank row's import id names the transfer: the strong tiers claim it, so it is no payment.
+    const bankRow = providerTx({
+      identifier: 'pay-7103',
+      date: LAST,
+      amount: 100,
+      description: 'Card 7103 payment',
+      billingDate: LAST,
+    });
+    const importId = generateImportId(bankRow, 'isracard');
+    const claimed = ynabTx({ ...UNCLEARED_PAY, id: 'y-claimed', import_id: importId ?? null });
+    expect(importId).toBeDefined();
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX, bankRow],
+      ynabRows: [A_YNAB, C_YNAB, claimed],
+    });
+
+    expect(result.paymentsToClear).toEqual([]);
+    expect(itemAt(result.candidates, 0).pendingPaymentsMilli).toBe(0);
+  });
+
+  it('pairs an off-cycle debit with an uncleared payment by its amount alone', () => {
+    const xTx = providerTx({
+      identifier: 'x-7103',
+      date: '2026-12-12',
+      amount: -500,
+      description: 'Card 7103 shop X',
+      billingDate: UP,
+    });
+    const xYnab = ynabTx({ id: 'y-x', date: '2026-12-12', amount: -500_000, cleared: 'cleared' });
+    const xPay = ynabTx({
+      id: 'y-x-pay',
+      date: '2026-12-16',
+      amount: 500_000,
+      payee_name: 'Transfer : Bank',
+      cleared: 'uncleared',
+      transfer_account_id: 'acct-bank',
+    });
+    const result = run({
+      bills: BILLS,
+      offCycleDebits: [offCycleDebit({ date: '2026-12-15', shekel: 500 })],
+      providerRows: [A_TX, C_TX, xTx],
+      ynabRows: [A_YNAB, C_YNAB, PAY_LAST, xYnab, xPay],
+    });
+
+    expect(result.chosen?.billingDate).toBe(UP);
+    expect(result.chosen?.upToMilli).toBe(-540_000);
+    expect(result.chosen?.pendingPaymentsMilli).toBe(500_000);
+    expect(result.paymentsToClear.map((p) => p.id)).toEqual(['y-x-pay']);
+
+    // At another amount the same transfer is no payment.
+    const other = run({
+      bills: BILLS,
+      offCycleDebits: [offCycleDebit({ date: '2026-12-15', shekel: 500 })],
+      providerRows: [A_TX, C_TX, xTx],
+      ynabRows: [A_YNAB, C_YNAB, PAY_LAST, xYnab, { ...xPay, amount: 450_000 }],
+    });
+    expect(other.paymentsToClear).toEqual([]);
+  });
+
+  it('lists the payments of the chosen bill only, in YNAB order', () => {
+    // Bill LAST is chosen (it matches); the payment of LAST is on its own date and not before it.
+    const result = run({
+      bills: [
+        providerBill({ billingDate: LAST, shekel: 100 }),
+        providerBill({ billingDate: UP, shekel: 999 }),
+      ],
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, UNCLEARED_PAY],
+    });
+
+    expect(result.chosen?.billingDate).toBe(LAST);
+    expect(result.paymentsToClear).toEqual([]);
+  });
+
+  it('keeps paymentsNotCleared as the broad count', () => {
+    const result = run({
+      bills: BILLS,
+      providerRows: [A_TX, C_TX],
+      ynabRows: [A_YNAB, C_YNAB, UNCLEARED_PAY],
+    });
+
+    expect(result.paymentsNotCleared).toBe(1);
   });
 });

@@ -1,11 +1,11 @@
 # 51. Run the plugin review on Opus and add a broad review
 
-- **Status:** Amended by [#168](0168-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md)
+- **Status:** Amended by [#169](0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md)
 - **Date:** 2026-10-02
 - **Area:** CI and process
 - **Original title:** `claude-review`: run the plugin's full review on Opus, and add a broad review like the one another of the maintainer's repositories runs (YNA-119, 2026-10-02)
 - **Amends:** [#30](0030-cut-ci-cost-on-the-review-workflow-do-not-path-gate.md), [#39](0039-align-the-automated-code-review-with-the-actions.md), [#45](0045-post-review-summaries-through-a-stdin-heredoc-do-not-reset-the-config.md)
-- **Since then:** The broad review's focus areas, copied from another repository, were rewritten to name this project's own risks; its Security items are unchanged ([#168](0168-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md)).
+- **Since then:** The broad review's focus areas, copied from another repository, were rewritten to name this project's own risks; its Security items are unchanged ([#169](0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md)).
 
 **Context.** After #125, reviews posted again, but every one said "No issues found". The owner compared this with another of the maintainer's repositories, which gets many comments on every PR. Two separate causes, both read from the `show_full_output` logs:
 - **The review was shallow.** On 3 of the 4 real runs after #125 (#130, #131, #132), the main agent ran on the action's default model, Sonnet. It launched at most the eligibility agent, then wrote "I did not run the four parallel review agents… read the diff myself". Those runs cost $0.17–0.47. Only #131's second run did the full review (7 agents, with Opus bug and validation agents, $1.51), and its validation step rejected the two candidate issues the agents raised. In #125's local runs on Opus, the review did launch its agents.

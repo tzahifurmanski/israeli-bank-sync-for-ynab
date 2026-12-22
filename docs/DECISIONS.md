@@ -230,7 +230,7 @@ describes.
 | [41](decisions/0041-cap-the-mention-workflow-deny-risky-tools-keep-its-permissions-read-only.md) | Cap the mention workflow, deny risky tools, keep its permissions read-only | 2026-09-25 | Superseded by [#112](decisions/0112-make-the-workflows-fit-for-a-public-repository.md) |
 | [45](decisions/0045-post-review-summaries-through-a-stdin-heredoc-do-not-reset-the-config.md) | Post review summaries through a stdin heredoc; do not reset the config | 2026-09-27 | Amended by [#49](decisions/0049-run-the-reviews-subagents-in-the-foreground.md), [#51](decisions/0051-run-the-plugin-review-on-opus-and-add-a-broad-review.md), [#112](decisions/0112-make-the-workflows-fit-for-a-public-repository.md) |
 | [49](decisions/0049-run-the-reviews-subagents-in-the-foreground.md) | Run the review's subagents in the foreground | 2026-09-30 | Amended by [#112](decisions/0112-make-the-workflows-fit-for-a-public-repository.md) |
-| [51](decisions/0051-run-the-plugin-review-on-opus-and-add-a-broad-review.md) | Run the plugin review on Opus and add a broad review | 2026-10-02 | Amended by [#168](decisions/0168-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) |
+| [51](decisions/0051-run-the-plugin-review-on-opus-and-add-a-broad-review.md) | Run the plugin review on Opus and add a broad review | 2026-10-02 | Amended by [#169](decisions/0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) |
 | [75](decisions/0075-enforce-process-file-write-and-route-body-rules.md) | Enforce process, file-write and route-body rules mechanically; one budget-id reader | 2026-10-06 | Amended by [#92](decisions/0092-config-examples-are-templates-only-the-live-files-are-read.md) |
 | [77](decisions/0077-gate-docs-only-changes-guard-the-ci-workflow-itself-and-enforce-the-coverage-ratchet.md) | Gate docs-only changes, guard the CI workflow itself, and enforce the coverage ratchet | 2026-10-06 | Amended by [#95](decisions/0095-start-every-ci-job-at-once-and-cut-the-test.md), [#98](decisions/0098-run-ci-on-every-change-and-drop-the-docs-only.md) |
 | [78](decisions/0078-run-the-e2e-suite-on-its-own-project-root-and-refuse-a-server-that-is-not-its-own.md) | Run the e2e suite on its own project root, and refuse a server that is not its own | 2026-10-06 | Amended by [#129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md) |
@@ -251,7 +251,7 @@ describes.
 | [160](decisions/0160-group-codeql-s-bumps-and-commit-the-dependabot-triage-config.md) | Group CodeQL's bumps and commit the Dependabot triage config | 2026-12-21 | Active |
 | [165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md) | Skip the heavy CI jobs when a pull request changes only documents | 2026-12-22 | Amended by [#166](decisions/0166-run-ci-on-pull-requests-only-not-after-a-merge.md) |
 | [166](decisions/0166-run-ci-on-pull-requests-only-not-after-a-merge.md) | Run CI on pull requests only, not after a merge | 2026-12-22 | Active |
-| [168](decisions/0168-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) | The broad review checks this project's risks, not a generic list | 2026-12-22 | Active |
+| [169](decisions/0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) | The broad review checks this project's risks, not a generic list | 2026-12-22 | Active |
 
 ### Documentation
 

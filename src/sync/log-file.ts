@@ -1,66 +1,93 @@
 /**
- * The app's log file, `data/logs/ynab-sync.log` (DECISIONS #125). This module is its ONE
- * writer.
+ * The app's log, `data/logs/events.jsonl` (DECISIONS #125, #170). This module is its ONE writer.
  *
- * Before it, the server's and the worker's diagnostics existed only in the terminal that started
- * the app: once that was closed, a failed sync could not be diagnosed. Now every line the server
- * prints through `logServer`, and every line of the worker's stderr the server reads
- * (`logWorkerLine`, from `web/src/lib/sync-jobs.ts`), is printed as before AND appended here.
+ * Every line is one JSON record (`./log-record.ts`) of an event in the catalogue
+ * (`./log-events.ts`). It is printed to the terminal as text and appended here, so a failure can
+ * still be explained after the terminal is gone. Three ways in:
+ *   - `logEvent(event, fields)`: the way to log. The catalogue gives the level and the attributes.
+ *   - `logServer(level, message, …)`: the older helper, kept until its last call site has moved.
+ *     It writes a `log.message` record with the text and nothing to search on.
+ *   - `logWorkerLine(jobId, line)`: a line of the worker's stderr the server read.
+ * `logEventAtExit` and `logServerAtExit` are for a process `'exit'` listener only.
+ * A record takes its trace and span from the running code (`./trace-context.ts`).
  *
  * WHAT MAY BE LOGGED. Diagnostics only: what went wrong, where, with which file, job, account id
- * or provider. Never a request body, a session row, a payee name or an amount. The helpers take a
- * message STRING and an optional error: an Error is written as its stack (and its causes), a
- * string as itself, and any other object only as its type, so a row handed in by mistake is never
- * serialized. What the log CAN hold beyond that is listed in DECISIONS #125 (YNAB account names a
- * worker diagnostic names, 1Password item names, session ids).
+ * or provider. Never a request body, a session row, a payee name or an amount. An Error is
+ * written as its name, message, stack and causes, a string as itself, and any other object only
+ * as its type, so a row handed in by mistake is never serialized. What the log CAN hold beyond
+ * that is listed in DECISIONS #125 (YNAB account names a worker diagnostic names, 1Password item
+ * names, session ids).
  *
  * RULES THE WRITER KEEPS
- * - Redaction twice: when an entry is queued, and again when it is written (a value registered in
- *   between is caught), each time BEFORE an over-long entry is cut, so a cut can never leave a
- *   fragment of a secret. Cutting at the queue bounds what a stalled disk can hold in memory.
+ * - Redaction twice: when a record is queued, and again when it is written (a value registered in
+ *   between is caught), each time on the texts, before they are cut and before they become JSON
+ *   (`sealRecord`). Cutting at the queue bounds what a stalled disk can hold in memory.
  * - Control characters are shown, not obeyed: every C0 and C1 control but the tab, DEL and the
  *   Unicode line and paragraph separators are written as visible escapes (`\x1b`, `\u2028`), in
  *   the file and on the terminal, so text from a bank or a scraper cannot erase, recolour or
- *   forge a line. A newline continues the entry on an indented line.
- * - One writer per process, one promise chain: entries are queued and drained in order by one
+ *   forge a line.
+ * - One writer per process, one promise chain: records are queued and drained in order by one
  *   loop, so two writes never race a rotation and no line is split. The state lives on
  *   `globalThis`, so every copy of this module (Next bundles one per route) shares it.
- * - Rotation by size: before an entry would take the live file over `maxBytes`, the files shift
+ * - Rotation by size: before a record would take the live file over `maxBytes`, the files shift
  *   (`.1` is the newest copy) and the oldest is dropped, so at most `maxFiles` files exist.
  * - Owner-only: the directory is 0700 and every file 0600, tightened if they already exist wider.
  *   A symbolic link at the directory or the file is refused, never followed.
  * - Never throws into the caller. A failed write prepares the directory afresh and tries once
  *   more (a directory deleted while the server runs costs nothing); a second failure is reported
- *   once on the terminal and those entries are dropped. A sync or a request never fails because
+ *   once on the terminal and those records are dropped. A sync or a request never fails because
  *   of its log.
- * - At process exit, entries still queued are written synchronously. A batch whose write was
+ * - A gap is said, not hidden: the count of records lost to a full queue or a failed write is
+ *   itself a record (`log.records_lost`), written as soon as writing works again.
+ * - A record that repeats is written `REPEAT_LIMIT` times in a window and then counted: one
+ *   `log.repeated` record says how many more there were. The terminal still shows each one.
+ * - At process exit, records still queued are written synchronously. A batch whose write was
  *   already in progress at that moment can be lost.
  * - Only a configured process writes. The server configures the file at boot
- *   (`web/src/lib/server-boot.ts`). The worker never does: its `logServer` lines go to its stderr,
+ *   (`web/src/lib/server-boot.ts`). The worker never does: its own log lines go to its stderr,
  *   which the server reads, redacts and writes here, tagged with the job id. The worker gets no
  *   file handle of its own.
- *
- * Line format: `<ISO time> <source>[ job=<id>] <level>: <text>`.
  */
+import { randomBytes } from 'node:crypto';
 import { closeSync, constants, lstatSync, mkdirSync, openSync, writeSync } from 'node:fs';
-import { appendFile, chmod, lstat, mkdir, rename, stat } from 'node:fs/promises';
+import { appendFile, chmod, lstat, mkdir, open, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
+import type { ErrorCode } from './error-codes.js';
+import { LOG_EVENTS, type AttrsOf, type LogEventName, type LogLevel } from './log-events.js';
 import { LOG_FILE_NAME, LOG_FILE_RELATIVE_PATH } from './log-path.js';
+import {
+  describeThrown,
+  errorText,
+  escapeControls,
+  LOG_RECORD_VERSION,
+  sealRecord,
+  type LogAttrs,
+  type LogRecord,
+  type LogService,
+} from './log-record.js';
 import { describeError, redact } from './redact.js';
+import { currentTrace } from './trace-context.js';
 
-export type LogLevel = 'error' | 'warn' | 'info';
+export type { LogLevel } from './log-events.js';
+export { isControlCodePoint, LOG_ENTRY_MAX_CHARS } from './log-record.js';
 
 /** The live file rotates before it would pass this size. */
-export const LOG_MAX_BYTES = 1024 * 1024;
+export const LOG_MAX_BYTES = 5 * 1024 * 1024;
 
 /** How many files are kept: the live one and `LOG_MAX_FILES - 1` rotated copies. */
-export const LOG_MAX_FILES = 5;
+export const LOG_MAX_FILES = 10;
 
-/** One entry's text is cut at this many characters (after redaction). */
-export const LOG_ENTRY_MAX_CHARS = 16 * 1024;
-
-/** Entries held while a write is in progress; beyond this they are counted and dropped. */
+/** Records held while a write is in progress; beyond this they are counted and dropped. */
 export const MAX_QUEUED_ENTRIES = 5000;
+
+/** How many equal records are written before the rest of the window's are only counted. */
+export const REPEAT_LIMIT = 5;
+
+/** How long equal records are counted together. */
+export const REPEAT_WINDOW_MS = 60_000;
+
+/** How many different records a window compares; past it, new ones are written uncounted. */
+const MAX_REPEAT_KEYS = 500;
 
 /** Append, create if missing, owner-only, and never through a symbolic link. */
 const APPEND_FLAGS =
@@ -72,23 +99,36 @@ export interface LogFileOptions {
   /** Tests only: a smaller size and count, to see rotation. */
   maxBytes?: number;
   maxFiles?: number;
+  /** Tests only: a shorter window, to see repeats counted. */
+  repeatWindowMs?: number;
 }
 
-interface Entry {
-  at: Date;
-  source: 'server' | 'worker';
-  level: LogLevel | 'stderr';
-  jobId: string | undefined;
-  /** Already redacted and cut once, when it was queued. */
-  text: string;
+/** One record of the current window: how often it came, and how many of those were not written. */
+interface Repeat {
+  record: LogRecord;
+  seen: number;
+  suppressed: number;
+}
+
+/** Records lost since the last one that was written, and since when. */
+interface Loss {
+  count: number;
+  since: string;
 }
 
 interface LogFileState {
+  /** One server run: stamped on every record it writes. */
+  bootId: string;
   dir: string | null;
   maxBytes: number;
   maxFiles: number;
-  queue: Entry[];
-  dropped: number;
+  repeatWindowMs: number;
+  /** Already sealed once (redacted, cut), when they were queued. */
+  queue: LogRecord[];
+  dropped: Loss | null;
+  unwritten: Loss | null;
+  repeats: Map<string, Repeat>;
+  repeatTimer: NodeJS.Timeout | null;
   draining: Promise<void> | null;
   /** The directory and live file have been created or tightened for `dir`. */
   prepared: boolean;
@@ -102,11 +142,16 @@ const EXIT_HOOK_KEY = '__ynabSyncLogFileExitHook';
 function logState(): LogFileState {
   const g = globalThis as typeof globalThis & { [STATE_KEY]?: LogFileState };
   g[STATE_KEY] ??= {
+    bootId: randomBytes(8).toString('hex'),
     dir: null,
     maxBytes: LOG_MAX_BYTES,
     maxFiles: LOG_MAX_FILES,
+    repeatWindowMs: REPEAT_WINDOW_MS,
     queue: [],
-    dropped: 0,
+    dropped: null,
+    unwritten: null,
+    repeats: new Map(),
+    repeatTimer: null,
     draining: null,
     prepared: false,
     failing: false,
@@ -123,6 +168,12 @@ export function configureLogFile(options: LogFileOptions | null): void {
   s.dir = options?.dir ?? null;
   s.maxBytes = Math.max(1, options?.maxBytes ?? LOG_MAX_BYTES);
   s.maxFiles = Math.max(2, Math.floor(options?.maxFiles ?? LOG_MAX_FILES));
+  s.repeatWindowMs = options?.repeatWindowMs ?? REPEAT_WINDOW_MS;
+  s.repeats.clear();
+  if (s.repeatTimer) clearTimeout(s.repeatTimer);
+  s.repeatTimer = null;
+  s.dropped = null;
+  s.unwritten = null;
   s.prepared = false;
   s.failing = false;
   if (s.dir !== null) ensureExitHook();
@@ -143,76 +194,195 @@ export function activeLogFile(): string | null {
   return s.dir !== null && !s.failing ? LOG_FILE_RELATIVE_PATH : null;
 }
 
-/** Tests only: the text length of each queued entry. */
+/** This server run's id, on every record it writes. */
+export function logBootId(): string {
+  return logState().bootId;
+}
+
+/** Tests only: the size of each queued record. */
 export function __queuedLogEntryLengthsForTests(): number[] {
-  return logState().queue.map((entry) => entry.text.length);
+  return logState().queue.map((record) => JSON.stringify(record).length);
 }
 
-/**
- * Every C0 and C1 control but the tab and the newline, DEL, and the Unicode line and paragraph
- * separators (U+0085 NEL is in C1). A code-point test, not a regular expression: a character
- * class of controls is what `no-control-regex` exists to question.
- */
-export function isControlCodePoint(code: number): boolean {
-  return (
-    (code <= 0x1f && code !== 0x09 && code !== 0x0a) ||
-    (code >= 0x7f && code <= 0x9f) ||
-    code === 0x2028 ||
-    code === 0x2029
-  );
-}
+/** Add `count` to a loss, or start one now. */
+const addLoss = (loss: Loss | null, count: number): Loss => ({
+  count: (loss?.count ?? 0) + count,
+  since: loss?.since ?? new Date().toISOString(),
+});
 
-/** Show the control characters of `text` as visible escapes; a CRLF counts as a newline. */
-function escapeControls(text: string): string {
-  let out = '';
-  for (const ch of text.replace(/\r\n/g, '\n')) {
-    const code = ch.codePointAt(0) ?? 0;
-    if (!isControlCodePoint(code)) out += ch;
-    else if (code < 0x100) out += `\\x${code.toString(16).padStart(2, '0')}`;
-    else out += `\\u${code.toString(16).padStart(4, '0')}`;
-  }
-  return out;
-}
-
-/** Cut an over-long text, saying how much went. The caller has already redacted it. */
-function clip(text: string): string {
-  if (text.length <= LOG_ENTRY_MAX_CHARS) return text;
-  const cut = text.length - LOG_ENTRY_MAX_CHARS;
-  return `${text.slice(0, LOG_ENTRY_MAX_CHARS)} … [cut ${cut} characters]`;
-}
-
-/**
- * The text of an error-ish value, for a log line: an Error's stack (its message included) and up
- * to three causes, a string as is, a primitive as text, anything else as its type only.
- */
-function detailText(detail: unknown, depth = 0): string {
-  if (detail instanceof Error) {
-    const own = detail.stack ?? `${detail.name}: ${detail.message}`;
-    const cause = (detail as { cause?: unknown }).cause;
-    return cause !== undefined && depth < 3
-      ? `${own}\ncaused by: ${detailText(cause, depth + 1)}`
-      : own;
-  }
-  if (typeof detail === 'string') return detail;
-  if (detail === null || typeof detail !== 'object') return String(detail);
-  return Object.prototype.toString.call(detail); // never the content: "[object Object]"
-}
-
-function enqueue(entry: Entry): void {
+function enqueue(record: LogRecord): void {
   const s = logState();
-  if (s.dir === null) return;
+  if (s.dir === null || isCountedRepeat(s, record)) return;
+  push(s, record);
+}
+
+function push(s: LogFileState, record: LogRecord): void {
   if (s.queue.length >= MAX_QUEUED_ENTRIES) {
-    s.dropped++;
+    s.dropped = addLoss(s.dropped, 1);
     return;
   }
-  s.queue.push(entry);
+  s.queue.push(record);
   s.draining ??= drain(s);
 }
 
 /**
- * Print a server diagnostic as before (`console.error`, or `console.warn` for a warning) and
- * append it to the log file. `error` is the caught value, if any; `jobId` tags a line about a
- * sync job. Both the printed and the written text are redacted. Never throws.
+ * True when `record` came `REPEAT_LIMIT` times already in this window: it is counted, not written.
+ * Two records are the same when everything but their time and their place in a trace is.
+ */
+function isCountedRepeat(s: LogFileState, record: LogRecord): boolean {
+  const { event, level, msg, jobId, sessionId, accountId, provider, error, attrs } = record;
+  const what = [error?.code, error?.name, error?.message];
+  const key = JSON.stringify([
+    event,
+    level,
+    msg,
+    jobId,
+    sessionId,
+    accountId,
+    provider,
+    what,
+    attrs,
+  ]);
+  const known = s.repeats.get(key);
+  if (!known) {
+    if (s.repeats.size < MAX_REPEAT_KEYS) {
+      s.repeats.set(key, { record, seen: 1, suppressed: 0 });
+      s.repeatTimer ??= setTimeout(() => {
+        closeRepeatWindow(s);
+      }, s.repeatWindowMs).unref();
+    }
+    return false;
+  }
+  known.seen++;
+  if (known.seen <= REPEAT_LIMIT) return false;
+  known.suppressed++;
+  return true;
+}
+
+/** End the window: one `log.repeated` record for each record that was counted instead of written. */
+function closeRepeatWindow(s: LogFileState): void {
+  for (const record of takeRepeatNotes(s)) push(s, record);
+}
+
+function takeRepeatNotes(s: LogFileState): LogRecord[] {
+  if (s.repeatTimer) clearTimeout(s.repeatTimer);
+  s.repeatTimer = null;
+  const counted = [...s.repeats.values()].filter((repeat) => repeat.suppressed > 0);
+  s.repeats.clear();
+  return counted.map(({ record, suppressed }) =>
+    makeRecord(
+      'server',
+      'log.repeated',
+      LOG_EVENTS['log.repeated'].level,
+      `repeated ${suppressed} more: ${record.msg}`,
+      {
+        jobId: record.jobId,
+        sessionId: record.sessionId,
+        accountId: record.accountId,
+        provider: record.provider,
+        attrs: { of: record.event, count: suppressed },
+        trace: null,
+      }
+    )
+  );
+}
+
+/** What a record can carry beside its event, level and message. */
+interface RecordFields {
+  jobId?: string | undefined;
+  sessionId?: string | undefined;
+  accountId?: string | undefined;
+  provider?: string | undefined;
+  durationMs?: number | undefined;
+  /** The caught value. */
+  error?: unknown;
+  code?: ErrorCode | undefined;
+  attrs?: Readonly<Record<string, string | number | boolean | undefined>> | undefined;
+  /** `null` for a record about the log itself, which belongs to no operation. */
+  trace?: null;
+}
+
+/** `fields` without the ones that are undefined. */
+function present<T extends object>(fields: T): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T]?: Exclude<T[K], undefined>;
+  };
+}
+
+/** The sealed record of something that happened now, in the running code's trace. */
+function makeRecord(
+  service: LogService,
+  event: LogEventName,
+  level: LogLevel,
+  msg: string,
+  fields: RecordFields = {}
+): LogRecord {
+  const { jobId, sessionId, accountId, provider, durationMs, attrs } = fields;
+  const hasError = 'error' in fields || fields.code !== undefined;
+  const trace = fields.trace === null ? undefined : currentTrace();
+  return sealRecord({
+    v: LOG_RECORD_VERSION,
+    ts: new Date().toISOString(),
+    level,
+    event,
+    msg,
+    service,
+    bootId: logState().bootId,
+    ...(trace ? present({ ...trace }) : {}),
+    ...present({ jobId, sessionId, accountId, provider, durationMs }),
+    ...(hasError
+      ? { error: describeThrown('error' in fields ? fields.error : msg, fields.code ?? 'UNCODED') }
+      : {}),
+    ...(attrs ? { attrs: present(attrs) as LogAttrs } : {}),
+  });
+}
+
+/** Print a record for the person at the terminal: its message, then the error if it has one. */
+function printRecord(record: LogRecord, hasDetail: boolean): void {
+  const print = record.level === 'warn' ? console.warn : console.error;
+  if (hasDetail && record.error) print(record.msg, errorText(record.error));
+  else print(record.msg);
+}
+
+/** What `logEvent` takes beside the event's name. A caught value never comes without its code. */
+export type EventFields<E extends LogEventName> = EventContext<E> &
+  ({ error: unknown; code: ErrorCode } | { error?: never; code?: ErrorCode });
+
+interface EventContext<E extends LogEventName> {
+  /** For a person: one line, no payee, no amount. */
+  msg: string;
+  attrs?: AttrsOf<E>;
+  jobId?: string | undefined;
+  sessionId?: string | undefined;
+  /** The YNAB account's id, never its name. */
+  accountId?: string | undefined;
+  provider?: string | undefined;
+  durationMs?: number | undefined;
+}
+
+/** The events whose level the catalogue fixes: the ones a caller may log. */
+export type LoggableEvent = {
+  [E in LogEventName]: (typeof LOG_EVENTS)[E]['level'] extends LogLevel ? E : never;
+}[LogEventName];
+
+/**
+ * Log one event of the catalogue: printed as text and appended as a record, both redacted. The
+ * catalogue fixes its level and the attributes it may carry. Never throws.
+ */
+export function logEvent<E extends LoggableEvent>(event: E, fields: EventFields<E>): void {
+  try {
+    const record = makeRecord('server', event, LOG_EVENTS[event].level, fields.msg, fields);
+    printRecord(record, 'error' in fields);
+    enqueue(record);
+  } catch {
+    // A diagnostic must never break the code that wanted to report something.
+  }
+}
+
+/**
+ * The older helper: print a server diagnostic (`console.error`, or `console.warn` for a warning)
+ * and append it as a `log.message` record. `error` is the caught value, if any; `jobId` tags a
+ * line about a sync job. New code uses `logEvent`. Never throws.
  */
 export function logServer(
   level: LogLevel,
@@ -220,42 +390,46 @@ export function logServer(
   options: { error?: unknown; jobId?: string } = {}
 ): void {
   try {
-    const detail = 'error' in options ? redact(detailText(options.error)) : undefined;
-    const text = redact(message);
-    const print = level === 'warn' ? console.warn : console.error;
-    if (detail === undefined) print(escapeControls(text));
-    else print(escapeControls(text), escapeControls(detail));
-    enqueue({
-      at: new Date(),
-      source: 'server',
-      level,
-      jobId: options.jobId,
-      text: clip(detail === undefined ? text : `${text}: ${detail}`),
-    });
+    const record = makeRecord('server', 'log.message', level, message, options);
+    printRecord(record, 'error' in options);
+    enqueue(record);
   } catch {
-    // A diagnostic must never break the code that wanted to report something.
+    // As above.
   }
+}
+
+/** Print and append one record synchronously, with whatever else is still queued. */
+function recordAtExit(record: LogRecord): void {
+  try {
+    writeSync(2, `${record.msg}\n`);
+  } catch {
+    // stderr already gone: the file below is the only record
+  }
+  const s = logState();
+  if (s.dir === null) return;
+  s.queue.push(record);
+  writeQueuedSync();
 }
 
 /**
  * `logServer` for a process `'exit'` listener, where nothing asynchronous finishes: a queued
- * entry would be taken by a drain whose write never completes, and a pipe drops a pending print.
+ * record would be taken by a drain whose write never completes, and a pipe drops a pending print.
  * So the line is printed with a synchronous write to stderr and appended synchronously, with
  * whatever else is still queued, by the exit path's own writer. Redacted and escaped like
  * `logServer`. Call it ONLY from an exit listener (demo mode's network-guard report). Never throws.
  */
 export function logServerAtExit(level: LogLevel, message: string): void {
   try {
-    const text = redact(message);
-    try {
-      writeSync(2, `${escapeControls(text)}\n`);
-    } catch {
-      // stderr already gone: the file below is the only record
-    }
-    const s = logState();
-    if (s.dir === null) return;
-    s.queue.push({ at: new Date(), source: 'server', level, jobId: undefined, text: clip(text) });
-    writeQueuedSync();
+    recordAtExit(makeRecord('server', 'log.message', level, message));
+  } catch {
+    // As above.
+  }
+}
+
+/** `logEvent` for a process `'exit'` listener (see `logServerAtExit`). Never throws. */
+export function logEventAtExit<E extends LoggableEvent>(event: E, fields: EventFields<E>): void {
+  try {
+    recordAtExit(makeRecord('server', event, LOG_EVENTS[event].level, fields.msg, fields));
   } catch {
     // As above.
   }
@@ -263,58 +437,66 @@ export function logServerAtExit(level: LogLevel, message: string): void {
 
 /**
  * One line of a sync worker's stderr, as the server read it (already redacted by the caller):
- * printed as before (`[sync-cli] <line>`) and appended, tagged `worker` and with the job id.
- * Redacted again here. Never throws.
+ * printed as before (`[sync-cli] <line>`) and appended as a `worker.stderr` record with the job
+ * id. Redacted again here. Never throws.
  */
 export function logWorkerLine(jobId: string, line: string): void {
   try {
-    const text = redact(line);
-    console.error('[sync-cli]', escapeControls(text));
-    enqueue({ at: new Date(), source: 'worker', level: 'stderr', jobId, text: clip(text) });
+    console.error('[sync-cli]', escapeControls(redact(line)));
+    enqueue(
+      makeRecord('worker', 'worker.stderr', LOG_EVENTS['worker.stderr'].level, line, { jobId })
+    );
   } catch {
     // As above.
   }
 }
 
-/**
- * The written form of one entry: redacted again, controls escaped, cut, one line plus indented
- * continuation lines.
- */
-function formatEntry(entry: Entry): string {
-  const text = clip(escapeControls(redact(entry.text))); // redact before any cut
-  const job = entry.jobId !== undefined ? ` job=${entry.jobId}` : '';
-  const head = `${entry.at.toISOString()} ${entry.source}${job} ${entry.level}:`;
-  return `${head} ${text.replace(/\n/g, '\n    ')}\n`;
-}
+/** The written form of one record: sealed again (a secret may be known by now), as one line. */
+const formatLine = (record: LogRecord): string => `${JSON.stringify(sealRecord(record))}\n`;
+
+const lossRecord = (loss: Loss, reason: string): LogRecord =>
+  makeRecord(
+    'server',
+    'log.records_lost',
+    LOG_EVENTS['log.records_lost'].level,
+    `[log] ${loss.count} records were lost: ${reason}`,
+    {
+      code: 'LOG_RECORDS_LOST',
+      attrs: { count: loss.count, since: loss.since, reason },
+      trace: null,
+    }
+  );
 
 /** The one loop that writes: whatever is queued, in order, until the queue is empty. */
 async function drain(s: LogFileState): Promise<void> {
   try {
     while (s.queue.length > 0) {
       const batch = s.queue.splice(0, s.queue.length);
-      if (s.dropped > 0) {
-        batch.unshift({
-          at: new Date(),
-          source: 'server',
-          level: 'warn',
-          jobId: undefined,
-          text: `[log] ${s.dropped} entries were dropped while the log was busy`,
-        });
-        s.dropped = 0;
-      }
-      const lines = batch.map(formatEntry);
+      if (s.dropped) batch.unshift(lossRecord(s.dropped, 'the queue was full'));
+      s.dropped = null;
+      const gap = s.unwritten;
+      if (gap) batch.unshift(lossRecord(gap, 'the log could not be written'));
+      const lines = batch.map(formatLine);
       const progress = { written: 0 };
+      const retry = { written: 0 };
       try {
         await writeEntries(s, lines, progress);
         s.failing = false;
+        s.unwritten = null;
       } catch {
         // The directory may have been deleted or replaced while the server runs: prepare it
         // afresh and write what is left once more.
         s.prepared = false;
         try {
-          await writeEntries(s, lines.slice(progress.written), { written: 0 });
+          await writeEntries(s, lines.slice(progress.written), retry);
           s.failing = false;
+          s.unwritten = null;
         } catch (error) {
+          s.prepared = false;
+          const written = progress.written + retry.written;
+          // The note about an earlier gap is not a record of its own: it is counted again.
+          const gapWaits = gap !== null && written === 0;
+          s.unwritten = addLoss(gapWaits ? gap : null, lines.length - written - (gapWaits ? 1 : 0));
           if (!s.failing) {
             s.failing = true;
             console.error(
@@ -326,7 +508,7 @@ async function drain(s: LogFileState): Promise<void> {
       }
     }
   } finally {
-    // Synchronously after the last check: an entry queued from here on starts a new drain.
+    // Synchronously after the last check: a record queued from here on starts a new drain.
     s.draining = null;
   }
 }
@@ -357,14 +539,31 @@ function refuseLink(target: string): Error {
 /**
  * Create or tighten the directory (0700) and an existing live file (0600). A symbolic link at
  * either is refused: tightening or appending through it would act on whatever it points at.
+ * Returns whether the live file ends in the middle of a line, as a crash or a full disk leaves it:
+ * the next record must then start a line of its own, or both would be unreadable.
  */
-async function prepare(dir: string, file: string): Promise<void> {
+async function prepare(dir: string, file: string): Promise<boolean> {
   if ((await lstatOrNull(dir))?.isSymbolicLink()) throw refuseLink(dir);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
   const existing = await lstatOrNull(file);
   if (existing?.isSymbolicLink()) throw refuseLink(file);
-  if (existing) await chmod(file, 0o600);
+  if (!existing) return false;
+  await chmod(file, 0o600);
+  return endsMidLine(file);
+}
+
+async function endsMidLine(file: string): Promise<boolean> {
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const { size } = await handle.stat();
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    await handle.read(last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    await handle.close();
+  }
 }
 
 async function renameIfThere(from: string, to: string): Promise<void> {
@@ -395,14 +594,14 @@ async function writeEntries(
   const dir = s.dir;
   if (dir === null) return; // switched off while these waited
   const file = path.join(dir, LOG_FILE_NAME);
+  let chunk = '';
   if (!s.prepared) {
-    await prepare(dir, file);
+    if (await prepare(dir, file)) chunk = '\n';
     s.prepared = true;
   }
 
   let used = await sizeOf(file);
-  let chunk = '';
-  let chunkBytes = 0;
+  let chunkBytes = chunk.length;
   let chunkLines = 0;
   const flush = async (): Promise<void> => {
     if (!chunk) return;
@@ -441,10 +640,19 @@ function ensureExitHook(): void {
  */
 function writeQueuedSync(): void {
   const s = logState();
-  if (s.dir === null || s.queue.length === 0) return;
+  if (s.dir === null) return;
+  // Straight into the queue: `push` would start a drain, whose write never finishes here.
+  s.queue.push(...takeRepeatNotes(s));
+  if (s.unwritten) s.queue.unshift(lossRecord(s.unwritten, 'the log could not be written'));
+  if (s.dropped) s.queue.push(lossRecord(s.dropped, 'the queue was full'));
+  s.unwritten = null;
+  s.dropped = null;
+  if (s.queue.length === 0) return;
   try {
     const file = path.join(s.dir, LOG_FILE_NAME);
-    const lines = s.queue.splice(0, s.queue.length).map(formatEntry).join('');
+    // A write still in progress may leave its last line unfinished: start on a new one.
+    const start = s.draining === null ? '' : '\n';
+    const lines = start + s.queue.splice(0, s.queue.length).map(formatLine).join('');
     mkdirSync(s.dir, { recursive: true, mode: 0o700 });
     if (lstatSync(s.dir).isSymbolicLink()) return;
     const fd = openSync(file, APPEND_FLAGS, 0o600);

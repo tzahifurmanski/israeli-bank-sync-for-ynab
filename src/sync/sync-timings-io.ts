@@ -125,6 +125,13 @@ async function readReports(dir: string): Promise<SyncTimingReport[]> {
   return reports;
 }
 
+/** One run file. Throws for a file that is not a report (a baseline is not one). */
+export async function readTimingReport(file: string): Promise<SyncTimingReport> {
+  const value = JSON.parse(await readFile(file, 'utf8')) as unknown;
+  if (!isReport(value)) throw new Error(`${file} is not a sync timing report`);
+  return value;
+}
+
 /** A run report, summarized now (it stores only its spans), or a baseline (a summary itself). */
 export async function readTimingSummary(file: string): Promise<TimingSummary> {
   const value = JSON.parse(await readFile(file, 'utf8')) as unknown;

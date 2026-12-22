@@ -103,8 +103,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   the install and its patch, a Chrome that starts, the config files, the OneZero certificate,
   port 3141, the web build, and the 1Password CLI with the note in its vault), one line each
   with what to do. It never reads a credential or contacts a bank or YNAB.
-- Diagnostics, from the server and from each sync, are kept in `data/logs/ynab-sync.log`, so a
-  failed sync can be explained after its terminal is closed. Session files carry a schema
+- Diagnostics, from the server and from each sync, are kept in `data/logs/events.jsonl`, so a
+  failed sync can be explained after its terminal is closed. `npm run logs` reads them back, by
+  failure, job, session or server run. Session files carry a schema
   version; a file from a newer version of the app is left untouched.
 - The server listens on `127.0.0.1` only. It refuses a request with a foreign `Host` header or
   from another site.
@@ -198,9 +199,10 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ### Configuration and logs
 
-- The app's diagnostics go to its terminal and to `data/logs/ynab-sync.log` (owner-only,
+- The app's diagnostics go to its terminal and to `data/logs/events.jsonl` (owner-only,
   rotated, credentials removed). Messages from Next.js itself reach the terminal only and are
-  not redacted. No route serves the log.
+  not redacted. No route serves the log. It does not hold a request the app refused on purpose,
+  the tier that matched a row, the calls to YNAB's API or an error in the browser.
 - The israeli-banks MCP server reads each credential on every fetch.
 - Every 1Password call is bounded at 120 seconds, per call, and the server waits for it. Saving
   the credentials note makes several calls, so a save that times out at several steps can hold

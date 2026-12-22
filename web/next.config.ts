@@ -314,6 +314,24 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/log-path.ts'
       ),
+      // What a record is and where it belongs (DECISIONS #170): log-file imports all four;
+      // log-reader imports log-path and log-record (server only: it reads the log back at boot).
+      [path.resolve(__dirname, '../src/sync/log-record.js')]: path.resolve(
+        __dirname,
+        '../src/sync/log-record.ts'
+      ),
+      [path.resolve(__dirname, '../src/sync/log-events.js')]: path.resolve(
+        __dirname,
+        '../src/sync/log-events.ts'
+      ),
+      [path.resolve(__dirname, '../src/sync/error-codes.js')]: path.resolve(
+        __dirname,
+        '../src/sync/error-codes.ts'
+      ),
+      [path.resolve(__dirname, '../src/sync/trace-context.js')]: path.resolve(
+        __dirname,
+        '../src/sync/trace-context.ts'
+      ),
       [path.resolve(__dirname, '../src/sync/redact.js')]: path.resolve(
         __dirname,
         '../src/sync/redact.ts'

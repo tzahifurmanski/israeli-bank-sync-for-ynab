@@ -264,7 +264,7 @@ Everything the app stores is a file in the checkout you run it from, and git ign
 | `config/onezero-client.pem` | The OneZero client certificate, if you use OneZero |
 | `data/sessions/` | One review session per account per sync, with the bank rows in plain text |
 | `data/sync-decisions.json` | The ledger: rows already reconciled, and rows you ignored |
-| `data/logs/` | `ynab-sync.log`, rotated, credentials redacted, readable only by you |
+| `data/logs/` | `events.jsonl`, one JSON record per line, rotated, credentials redacted, readable only by you |
 | `data/sync-timings/` | A timing report per sync |
 | `config/backups/`, `data/backups/` | Daily snapshots of the ledger and the learned renames |
 | `data/ynab-acknowledgement.json` | When you acknowledged YNAB's notice, and for which text; remove it to see the notice again |
@@ -462,9 +462,9 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 | OneZero fails with a **Refresh token** button | OneZero no longer accepts the saved token. Click it: a phone call reads you a code, and the new token is saved to its own 1Password item, `YNAB-Sync-Credentials-tokens`. It signs the OneZero phone app out. |
 | Isracard fails with HTTP 429 "Block Automation" | Isracard's block is by IP address and lasts days; waiting is the only fix. Keep lookbacks short and syncs far apart. |
 | The app was restarted during a sync | A running sync's progress lives in memory. Sync again: matching makes it safe. |
-| A sync failed and you want to know why | Read `data/logs/ynab-sync.log`: each line has a time, `server` or `worker`, and the sync's job id. Older lines are in `ynab-sync.log.1` to `.4`. |
+| A sync failed and you want to know why | Run `npm run logs -- failures`: the last warnings and errors, what each code means and what to check. `npm run logs -- job <id>` then shows one sync from start to end. The records are in `data/logs/events.jsonl`; [how to investigate](docs/reference/observability.md#how-to-investigate) has the steps, for you or an AI session you start. |
 
-The `YNAB_SYNC_` environment variables, the `YNAB-Sync-Credentials` note and the `ynab-sync.log` file keep the project's earlier name on purpose, so that an existing setup keeps working.
+The `YNAB_SYNC_` environment variables and the `YNAB-Sync-Credentials` note keep the project's earlier name on purpose, so that an existing setup keeps working.
 
 ## Contributing
 

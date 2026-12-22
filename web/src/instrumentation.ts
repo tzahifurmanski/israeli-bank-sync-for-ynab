@@ -28,9 +28,9 @@ export async function register() {
 
 /**
  * Next calls this for every request that failed on the server: a page that failed to render, a
- * route handler that threw, the proxy. It writes one redacted line through
- * `logServer`, carrying the `digest` the error screen shows as its reference, so a failure the
- * owner saw on screen can be found in `data/logs/ynab-sync.log`. Same runtime guard as
+ * route handler that threw, the proxy. It writes one redacted
+ * `request.failed` record, carrying the `digest` the error screen shows as its reference, so a failure the
+ * owner saw on screen can be found in `data/logs/events.jsonl`. Same runtime guard as
  * `register`. An error thrown in the browser never reaches it.
  */
 export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {

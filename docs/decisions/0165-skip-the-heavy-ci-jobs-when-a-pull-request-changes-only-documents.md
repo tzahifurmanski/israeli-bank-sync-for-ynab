@@ -5,7 +5,7 @@
 - **Area:** CI and process
 - **Amends:** [#30](0030-cut-ci-cost-on-the-review-workflow-do-not-path-gate.md), [#95](0095-start-every-ci-job-at-once-and-cut-the-test.md), [#98](0098-run-ci-on-every-change-and-drop-the-docs-only.md), [#138](0138-run-the-unit-suites-on-macos-in-ci-too-and-turn-next-telemetry-off-in-every-launcher-build.md), [#146](0146-ci-also-runs-the-unit-suites-on-node-22-and-builds-and-boots-the-mcp-servers-on-macos.md)
 
-**Context.** PR #46 regenerated the README's images and changed the script that takes them, and all five CI jobs ran. It waited 803 s, 604 s of them for a macOS runner to become free. Four of the five jobs could not have found anything `unit-gates` does not: it runs every unit suite, `src/ci` included, and the end-to-end suite reads no document.
+**Context.** PR #46 regenerated the README's images and changed the script that takes them, and all five CI jobs ran. It waited 803 s, 604 s of them for a macOS runner to become free. The other four jobs could have added very little to `unit-gates`, which runs every unit suite, `src/ci` included: at most a guard that fails only on macOS, in UTC or on Node 22. The end-to-end suite reads no document.
 
 Decisions 30, 95 and 98 turned path gating down on cost: a gate job is paid for on every run, and docs-only changes are rare. That arithmetic has not changed much. The reason to do it now is the wait, not the minutes: a documentation change should not queue for a macOS runner or depend on an end-to-end run.
 
@@ -31,7 +31,7 @@ Decisions 30, 95 and 98 turned path gating down on cost: a gate job is paid for 
   - A push to `main` and a `workflow_dispatch` skip `changes`, so its output is empty and every job their triggers allow runs.
   - A pull request to another branch skips `changes` too. Retargeting it to `main` starts no new run, so a skip earned there would carry over.
   - The script requires a merge commit and diffs it with its first parent. It writes the list to a file, so a failing `git diff` fails the step. It uses `--no-renames`, so code moved into `docs/` counts as code, and NUL-separated unquoted names, the trap decision 95 records. An empty list runs everything, and the output is written last.
-- `src/ci/ci-gates.test.ts` pins the exact `needs` and `if:` of every job and the exact skip list, and runs the script from `ci.yml` on real merge commits. `src/ci/workflow-guards.test.ts` holds the set of six jobs.
+- `src/ci/ci-gates.test.ts` pins the exact `needs` and `if:` of every job, and the whole `changes` job: its keys, its checkout and its script, so the exact skip list too. It runs the script from `ci.yml` on real merge commits. `src/ci/workflow-guards.test.ts` holds the set of six jobs.
 - The merge gate still names the five jobs. A skipped heavy job counts only when `changes` is green.
 
 **Alternatives considered.**
@@ -45,5 +45,6 @@ Decisions 30, 95 and 98 turned path gating down on cost: a gate job is paid for 
 
 - A documentation pull request waits for `unit-gates` alone.
 - Given up: a documentation change that breaks a `src/ci` guard only on macOS, in UTC or on Node 22 shows on the push to `main`, not on the pull request.
+- A skip is valid only against the `main` it was computed on. If code in a branch also reached `main` through another pull request and is later reverted there, the branch's earlier docs-only skip no longer holds. The ruleset does not force a new run, so merging `main` into the branch before merging it, which the merge gate already asks for, is what covers this.
 - Every other pull request waits a little longer, for `changes`.
 - Remove the gate if it ever misclassifies a pull request, or if its upkeep grows.

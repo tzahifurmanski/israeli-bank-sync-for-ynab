@@ -199,9 +199,10 @@ this is the local half, for what only you know.
   has no `paths` or `paths-ignore` filter, and it is the only workflow that runs the `src/ci`
   tests, which read the docs, the decision files and the workflows. `src/ci/ci-gates.test.ts`
   pins, as command text: lint, format check, typecheck, both coverage-gated runs, the drift check,
-  the UTC leg, the build and the `e2e` job; the exact `needs` and `if:` of every job and a bounded `timeout-minutes`; no
-  path filter; a coverage-gated sync step that covers `src/ci`; a root typecheck that covers every
-  `src/` file; and `failOnFlakyTests` and `forbidOnly` in the Playwright CI profile.
+  the UTC leg, the build and the `e2e` job; the exact `needs` and `if:` of every job, the whole
+  `changes` job, and a bounded `timeout-minutes`; no path filter; a coverage-gated sync step that
+  covers `src/ci`; a root typecheck that covers every `src/` file; and `failOnFlakyTests` and
+  `forbidOnly` in the Playwright CI profile.
 - **`changes` decides whether the heavy jobs run (DECISIONS #165).** `unit-utc`, `unit-node22`,
   `unit-macos` and `e2e` wait for this short job alone, then start together, so a pull request
   waits for the slowest job, not the sum (DECISIONS #95). They are skipped only for a pull request

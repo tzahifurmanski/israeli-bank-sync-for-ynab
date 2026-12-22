@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
 import { parse as parseYamlDocument } from 'yaml';
 import { isRecord } from '../credentials/op-exec.js';
@@ -34,10 +35,11 @@ import { isRecord } from '../credentials/op-exec.js';
  *      `mcp-servers/<name>/` with a `src/index.ts`, so a new server (the review server,
  *      DECISIONS #131) fails this until CI boots it too.
  *   9. The heavy jobs are skipped only for a pull request to main that touches nothing but
- *      `SKIP_PATTERNS` (DECISIONS #165). GitHub reads a skipped job as passed, so the exact
+ *      the paths `CHANGES_SCRIPT` lists (DECISIONS #165). GitHub reads a skipped job as passed, so the exact
  *      `needs` and `if:` of every job are pinned: `unit-gates` waits for nothing and always runs,
  *      `changes` waits for nothing, and every other job waits for `changes` alone and runs unless
- *      it said `docs_only=true`. The script in `changes` is run here on real merge commits.
+ *      it said `docs_only=true`. `changes` itself is pinned whole (its keys, its checkout and
+ *      its script), and the script is run here on real merge commits.
  *
  * Every check is a pure function of parsed YAML / text, and each has negative controls below that
  * delete or break exactly one thing and expect the exact problem.
@@ -217,13 +219,43 @@ function findCiGateProblems(ci: unknown): string[] {
   return problems;
 }
 
-/** The only changed paths that skip the heavy jobs, as the shell patterns of the script's `case`. */
-const SKIP_PATTERNS = [
-  '*.md',
-  'docs/*',
-  'scripts/demo-screenshots.ts',
-  'scripts/demo-recording.ts',
-];
+/**
+ * The whole script of the `changes` job. It is pinned as text, not by its skip list alone: a second
+ * `case` arm, or a `docs_only=true` written anywhere else, would skip the heavy jobs too. Change it
+ * here and in `ci.yml` together, with a row below for the new behaviour.
+ */
+const CHANGES_SCRIPT = `set -euo pipefail
+if ! git rev-parse --verify --quiet 'HEAD^2' > /dev/null; then
+  echo '::error::HEAD is not a merge commit, so the changed files cannot be listed.'
+  exit 1
+fi
+changed="$RUNNER_TEMP/changed-files"
+git -c core.quotePath=false diff --no-renames --name-only -z HEAD^1 HEAD > "$changed"
+count=0
+while IFS= read -r -d '' file; do
+  case "$file" in
+    *.md | docs/* | scripts/demo-screenshots.ts | scripts/demo-recording.ts) ;;
+    *)
+      echo 'Something other than documents changed: every job runs.'
+      exit 0
+      ;;
+  esac
+  count=$((count + 1))
+done < "$changed"
+if [ "$count" -eq 0 ]; then
+  echo 'No changed file was found: every job runs.'
+  exit 0
+fi
+echo "Only documents changed ($count files): the heavy jobs are skipped."
+echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+`;
+
+/** The only keys the `changes` job and its two steps may have: no `env`, `shell` or `defaults`. */
+const CHANGES_JOB_KEYS = ['if', 'outputs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'];
+const CHECKOUT_KEYS = ['uses', 'with'];
+const SCOPE_KEYS = ['id', 'name', 'run'];
+/** No `ref`: HEAD must be GitHub's merge commit, and depth 2 brings both its parents. */
+const CHANGES_CHECKOUT_WITH = { 'fetch-depth': 2, 'persist-credentials': false };
 
 /** Push to main and workflow_dispatch skip `changes`, so its output is empty and all jobs run. */
 const CHANGES_IF = "github.event_name == 'pull_request' && github.base_ref == 'main'";
@@ -251,10 +283,11 @@ function changesScript(ci: unknown): string | undefined {
   return steps.length === 1 ? steps[0]?.run : undefined;
 }
 
-/** The patterns of the script's skip arm (`a | b) ;;`), or none when there is not exactly one. */
-function skipPatternsOf(script: string): string[] {
-  const arms = [...script.matchAll(/^\s*([^\n#]+)\)\s*;;\s*$/gm)];
-  return arms.length === 1 ? (arms[0]?.[1] ?? '').split('|').map((entry) => entry.trim()) : [];
+/** A problem for each key of `entry` that is not in `allowed`. */
+function extraKeyProblems(label: string, entry: JsonRecord, allowed: readonly string[]): string[] {
+  return Object.keys(entry)
+    .filter((key) => !allowed.includes(key))
+    .map((key) => `${label}: must not set ${key}`);
 }
 
 /** Guard 9: which jobs may be skipped, and on what. */
@@ -284,28 +317,30 @@ function findSkipProblems(ci: unknown): string[] {
   if (changes === undefined) {
     return [...problems, `${CI_FILE}: no ${CHANGES_JOB} job`];
   }
-  // The script compares the merge commit with its first parent, so the parents must be there.
-  const checkouts = stepsOf(changes).filter(isCheckout);
-  const depths = checkouts.map((step) => (isRecord(step.with) ? step.with['fetch-depth'] : null));
-  if (depths.length !== 1 || depths[0] !== 2) {
-    problems.push(`${label}: must check out once with fetch-depth: 2`);
+  if (isRecord(ci) && 'defaults' in ci) {
+    problems.push(`${CI_FILE}: must not set defaults (they would change how the script runs)`);
   }
-  const scope = stepsOf(changes).find((step) => typeof step.run === 'string');
+  problems.push(...extraKeyProblems(label, changes, CHANGES_JOB_KEYS));
+  const [checkout, scope, ...others] = stepsOf(changes);
+  if (checkout === undefined || !isCheckout(checkout) || scope === undefined || others.length > 0) {
+    return [...problems, `${label}: must have exactly two steps, the checkout and the script`];
+  }
+  problems.push(...extraKeyProblems(`${label}: the checkout`, checkout, CHECKOUT_KEYS));
+  // Spread first: a structuredClone made under Jest has another realm's prototype.
+  const checkoutWith = isRecord(checkout.with) ? { ...checkout.with } : checkout.with;
+  if (!isDeepStrictEqual(checkoutWith, CHANGES_CHECKOUT_WITH)) {
+    problems.push(
+      `${label}: the checkout's with must be exactly ${JSON.stringify(CHANGES_CHECKOUT_WITH)}, ` +
+        `got ${JSON.stringify(checkout.with)}`
+    );
+  }
+  problems.push(...extraKeyProblems(`${label}: the script step`, scope, SCOPE_KEYS));
   const output = isRecord(changes.outputs) ? changes.outputs.docs_only : undefined;
-  if (scope?.id !== 'scope' || output !== '${{ steps.scope.outputs.docs_only }}') {
+  if (scope.id !== 'scope' || output !== '${{ steps.scope.outputs.docs_only }}') {
     problems.push(`${label}: docs_only must be the output of the step with id scope`);
   }
-  if (stepsOf(changes).some((step) => 'if' in step)) {
-    problems.push(`${label}: no step may be conditional`);
-  }
-  const script = changesScript(ci);
-  if (script === undefined) {
-    problems.push(`${label}: must have exactly one run step`);
-  } else if (skipPatternsOf(script).join('\n') !== SKIP_PATTERNS.join('\n')) {
-    problems.push(
-      `${label}: the skip list must be exactly ${JSON.stringify(SKIP_PATTERNS)}, ` +
-        `got ${JSON.stringify(skipPatternsOf(script))}`
-    );
+  if (scope.run !== CHANGES_SCRIPT) {
+    problems.push(`${label}: the script must be exactly CHANGES_SCRIPT`);
   }
   return problems;
 }
@@ -1088,19 +1123,76 @@ describe('findSkipProblems — negative controls', () => {
     ]);
   });
 
-  it.each<[string, string]>([
-    ['a wider pattern', 'docs/* | scripts/*'],
-    ['a fifth pattern', 'docs/* | config/*'],
-  ])('flags a skip list with %s', (_name, patterns) => {
+  const SKIP_ARM = 'scripts/demo-recording.ts) ;;\n';
+  it.each<[string, string, string]>([
+    ['a wider pattern', 'docs/*', 'docs/* | scripts/*'],
+    [
+      'a second skip arm',
+      SKIP_ARM,
+      `${SKIP_ARM}config/* | web/public/*) count=$((count + 1)); continue ;;\n`,
+    ],
+    ['an output written first', 'set -euo pipefail\n', 'echo docs_only=true >> "$GITHUB_OUTPUT"\n'],
+  ])('flags a script with %s', (_name, from, to) => {
     const ci = mutatedCi((c) => {
       for (const step of stepsOf(jobRecord(c, CHANGES_JOB))) {
         if (typeof step.run === 'string') {
-          step.run = step.run.replace('docs/*', patterns);
+          step.run = step.run.replace(from, () => to);
+        }
+      }
+    });
+    expect(changesScript(ci)).not.toBe(changesScript(CI));
+    expect(findSkipProblems(ci)).toEqual([
+      `${CI_FILE}:${CHANGES_JOB}: the script must be exactly CHANGES_SCRIPT`,
+    ]);
+  });
+
+  it('flags a checkout of the branch head, whose diff can hide the code of the pull request', () => {
+    const ci = mutatedCi((c) => {
+      for (const step of stepsOf(jobRecord(c, CHANGES_JOB)).filter(isCheckout)) {
+        step.with = {
+          ...(isRecord(step.with) ? step.with : {}),
+          ref: '${{ github.event.pull_request.head.sha }}',
+        };
+      }
+    });
+    expect(findSkipProblems(ci)).toEqual([
+      expect.stringContaining(`${CI_FILE}:${CHANGES_JOB}: the checkout's with must be exactly`),
+    ]);
+  });
+
+  it.each(['shell', 'env', 'working-directory', 'if'])('flags %s on the script step', (key) => {
+    const ci = mutatedCi((c) => {
+      for (const step of stepsOf(jobRecord(c, CHANGES_JOB))) {
+        if (step.id === 'scope') {
+          step[key] = 'x';
         }
       }
     });
     expect(findSkipProblems(ci)).toEqual([
-      expect.stringContaining(`${CI_FILE}:${CHANGES_JOB}: the skip list must be exactly`),
+      `${CI_FILE}:${CHANGES_JOB}: the script step: must not set ${key}`,
+    ]);
+  });
+
+  it.each(['defaults', 'env', 'container'])('flags %s on the changes job', (key) => {
+    const ci = mutatedCi((c) => {
+      jobRecord(c, CHANGES_JOB)[key] = {};
+    });
+    expect(findSkipProblems(ci)).toEqual([`${CI_FILE}:${CHANGES_JOB}: must not set ${key}`]);
+  });
+
+  it('flags defaults on the workflow, and a third step in the changes job', () => {
+    const defaults = mutatedCi((c) => {
+      c.defaults = { run: { shell: 'bash {0}' } };
+    });
+    expect(findSkipProblems(defaults)).toEqual([
+      `${CI_FILE}: must not set defaults (they would change how the script runs)`,
+    ]);
+    const third = mutatedCi((c) => {
+      const job = jobRecord(c, CHANGES_JOB);
+      job.steps = [...stepsOf(job), { run: 'echo docs_only=true >> "$GITHUB_OUTPUT"' }];
+    });
+    expect(findSkipProblems(third)).toEqual([
+      `${CI_FILE}:${CHANGES_JOB}: must have exactly two steps, the checkout and the script`,
     ]);
   });
 
@@ -1113,7 +1205,7 @@ describe('findSkipProblems — negative controls', () => {
       }
     });
     expect(findSkipProblems(shallow)).toEqual([
-      `${CI_FILE}:${CHANGES_JOB}: must check out once with fetch-depth: 2`,
+      expect.stringContaining(`${CI_FILE}:${CHANGES_JOB}: the checkout's with must be exactly`),
     ]);
     const lenient = mutatedCi((c) => {
       for (const step of stepsOf(jobRecord(c, MACOS_JOB))) {
@@ -1288,6 +1380,10 @@ describe('the changes script, on real merge commits', () => {
     ['a code file with .md inside its name', ['a.md.ts']],
     ['the browser helper the demo scripts share', ['scripts/demo-browser.ts']],
     ['the workflow itself', ['.github/workflows/ci.yml']],
+    ['a configuration file', ['config/x.json']],
+    ['a manifest', ['package.json']],
+    ['a dependency patch', ['patches/x.patch']],
+    ['a file the web app serves', ['web/public/x']],
     ['a newline name whose second line looks like a document', ['src/a.ts\nREADME.md/b.ts']],
   ])(
     'runs everything for %s',

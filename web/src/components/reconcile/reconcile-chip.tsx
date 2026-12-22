@@ -83,7 +83,7 @@ export function reconcileChipFor(
     case 'noBalance':
       return { text: 'No balance from provider', tone: 'neutral' };
     case 'stale':
-      return { text: 'Check is over an hour old', tone: 'neutral' };
+      return { text: 'Check is over a day old', tone: 'neutral' };
     case 'notChecked':
       return { text: 'Not checked', tone: 'neutral' };
   }

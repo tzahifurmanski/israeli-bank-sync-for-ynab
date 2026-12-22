@@ -3,11 +3,15 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, cleanup, within, fireEvent, waitFor } from '@testing-library/react';
 import { itemAt, reconcileCheck } from '@sync/test-support';
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
+import { useJourneyStore } from '@/stores/journey-store';
 import { ReconcileAccount } from './reconcile-account';
 import ReconcilePage from '@/app/reconcile/[accountId]/page';
 
-const nav = vi.hoisted(() => ({ accountId: 'acct-1' }));
-vi.mock('next/navigation', () => ({ useParams: () => ({ accountId: nav.accountId }) }));
+const nav = vi.hoisted(() => ({ accountId: 'acct-1', push: vi.fn() }));
+vi.mock('next/navigation', () => ({
+  useParams: () => ({ accountId: nav.accountId }),
+  useRouter: () => ({ push: nav.push }),
+}));
 vi.mock('next/link', () => import('@/test-support/next-link-stub'));
 
 afterEach(() => {
@@ -145,6 +149,16 @@ describe('ReconcileAccount', () => {
     expect(screen.getByText('YNAB has changed since this check.')).toBeInTheDocument();
   });
 
+  it('says rows imported after a bank check are not in its balance, only while it is off', () => {
+    const NOTE = /Rows you imported after it are not in the provider balance/;
+    const check = reconcileCheck({ ynabClearedAtCheck: -900_000 });
+    render(<ReconcileAccount account={view({ check })} />);
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    cleanup();
+    render(<ReconcileAccount account={view({ check, state: 'matches', differenceMilli: 0 })} />);
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+
   it('says nothing about a change when its cleared balance is what the check saw', () => {
     render(
       <ReconcileAccount
@@ -222,6 +236,29 @@ describe('Reconcile page', () => {
     });
     render(<ReconcilePage />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Visa 7101' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Check again', reconcileCheck()],
+    ['Check balance', null],
+  ])('"%s" starts a check of this account alone', async (name, check) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({ accounts: [view({ check }), view({ ynabAccountId: 'acct-2' })] }),
+      }))
+    );
+    nav.push.mockClear();
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name }));
+    expect(useJourneyStore.getState().syncScope).toEqual(['acct-1']);
+    expect(useJourneyStore.getState().plan).toEqual([
+      expect.objectContaining({ acct: 'acct-1', name: 'Visa 7101', provider: 'max' }),
+    ]);
+    expect(nav.push).toHaveBeenCalledWith('/sync?kind=check');
   });
 
   it('shows a plain not-found state for an unknown account id', async () => {

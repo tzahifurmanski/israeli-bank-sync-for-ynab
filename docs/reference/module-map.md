@@ -209,6 +209,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `demo-context.tsx` | `DemoModeProvider` and `useDemoMode()`: whether this server is a demo, for client wording. The credentials gate provides it from the status route's `demo` flag; outside a provider it is false | client |
 | `app-build.ts` | `serverBuildStamp()`: the build stamp `web/next.config.ts` inlined into the server, for the status route's `build` (DECISIONS #140) | server |
 | `api-errors.ts` | `ApiError`, `parseJsonBody`, `parseJsonObjectBody`, and `errorResponse`, the one catch-all mapper for routes (it logs the error through `redact()`) | server |
+| `balance-check-plan.ts` | `planBalanceCheck`: which accounts have no current balance check, so the dashboard signs in only for those, and `checkedAtLabel`, the check's time in words (DECISIONS #168) | browser |
 | `budget-id.ts` | `getBudgetId()`: the one reader of `YNAB_BUDGET_ID` (trimmed; blank or unset is `last-used`) | server |
 | `credentials.ts` | The in-memory credential bundle: load once, status projection, write-back, `dirty` state. In demo mode, the demo's invented bundle and never `op` | server |
 | `demo-boot.ts` | Demo mode's boot step, run first by `server-boot.ts`: the network guard, then the root and stand-in checks; a failure stops the server before the log file is opened (DECISIONS #129) | server |

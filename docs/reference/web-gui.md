@@ -346,7 +346,11 @@ fold back into their rows while the others keep their last result. `blocked`, `c
 **Balance checks** (DECISIONS #155). The dashboard shows each account's balance chip from
 `GET /api/reconcile` (`loadReconcile`) and a "Check balances" button that starts a job of
 `kind: 'check'` through `POST /api/reconcile/check`. `/sync?kind=check` follows it with the same
-runner and screen as a sync: the job answers on `GET /api/sync/status`, a 409 carries the running
+runner and screen as a sync. A check is reused for a day (`isCheckFresh`, DECISIONS #168): `planBalanceCheck`
+(`web/src/lib/balance-check-plan.ts`) splits the accounts, so the button reads "Check balances (N)"
+and covers only those with no current check, beside "Check all again"; with all current it reads
+"Check again" and a line says when the oldest was read. It is disabled until `GET /api/reconcile`
+has answered. The job answers on `GET /api/sync/status`, a 409 carries the running
 job's `kind` and the screen attaches as that kind, and it has no "Review N" step. A chip links to
 `/reconcile/[accountId]`: the state, the difference and both balances through
 `money-format.ts`, and the row differences (at the source and not in YNAB, cleared in YNAB and not
@@ -355,7 +359,7 @@ of transfers not checked, which a card checked by its bill leaves out: its bill 
 card's payments). A card checked by its bill also shows the bills compared and how many rows stay
 cleared on a later bill, are reconciled on a later bill (`laterBillReconciled`; the view sends
 counts, never the row ids a reconcile would lock) and are card payments toward a later bill not
-cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). A matching account has Reconcile (a confirm dialog, then
+cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). Its "Check again" starts a check of that account alone. A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
 the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear, and
 the server's `paymentNotCleared` or `billRowsChanged` refusal shown as it comes), and a listed row

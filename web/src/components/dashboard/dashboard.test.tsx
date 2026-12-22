@@ -309,7 +309,7 @@ describe('Dashboard — balance checks', () => {
 
   it.each([
     ['noBalance', 'No balance from provider'],
-    ['stale', 'Check is over an hour old'],
+    ['stale', 'Check is over a day old'],
     ['notChecked', 'Not checked'],
   ] as const)('shows the %s chip as "%s"', (state, text) => {
     renderChecked([view({ ynabAccountId: 'r', state, differenceMilli: null })]);
@@ -340,6 +340,59 @@ describe('Dashboard — balance checks', () => {
         'Signs in to each bank once to read its balance. Nothing is written to YNAB.'
       )
     ).toBeInTheDocument();
+  });
+
+  describe('reusing a current check (DECISIONS #168)', () => {
+    const NOW = Date.parse('2026-05-31T12:00:00.000Z');
+    const checked = (id: string, hoursAgo: number): ReconcileAllView => ({
+      ...view({ ynabAccountId: id }),
+      check: reconcileCheck({ checkedAt: new Date(NOW - hoursAgo * 60 * 60_000).toISOString() }),
+    });
+    const renderReused = (reconcile: ReconcileAllView[]) => {
+      const onCheck = vi.fn();
+      render(
+        <Dashboard
+          accounts={MIXED}
+          budgetName="My Budget"
+          months={1}
+          onSyncAll={vi.fn()}
+          onReviewAll={vi.fn()}
+          onReview={vi.fn()}
+          onSyncOne={vi.fn()}
+          onMonthsChange={vi.fn()}
+          onCheck={onCheck}
+          reconcile={reconcile}
+          reconcileReadAt={NOW}
+        />
+      );
+      return onCheck;
+    };
+
+    it('with every account checked, offers "Check again" over all of them and says when', () => {
+      const onCheck = renderReused([checked('r', 1), checked('f', 3)]);
+      expect(
+        screen.getByText('Balances checked today at 12:00. Results are kept for a day.')
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Check balances|Check all/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+      expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
+    });
+
+    it('with some checked, checks only the rest, and all of them on "Check all again"', () => {
+      const onCheck = renderReused([checked('r', 1), checked('f', 25)]);
+      fireEvent.click(screen.getByRole('button', { name: 'Check balances (1)' }));
+      expect(onCheck).toHaveBeenLastCalledWith(['f']);
+      fireEvent.click(screen.getByRole('button', { name: 'Check all again' }));
+      expect(onCheck).toHaveBeenLastCalledWith(['r', 'f']);
+      expect(screen.getByText(/^1 of 2 balances checked today at 14:00/)).toBeInTheDocument();
+    });
+
+    it('with none current, is the plain button over every account', () => {
+      const onCheck = renderReused([checked('r', 30)]);
+      fireEvent.click(screen.getByRole('button', { name: 'Check balances' }));
+      expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
+      expect(screen.queryByText(/balances checked/i)).toBeNull();
+    });
   });
 
   it('sends every account id to onCheck, Isracard and Amex among them', () => {
@@ -534,7 +587,7 @@ describe('Dashboard: Reconcile all matching', () => {
   it('lists each failure as "<name>: <error>" and still tries the next account', async () => {
     const fn = stubPosts((url) =>
       url.endsWith('/a')
-        ? { status: 409, body: { error: 'This check is over an hour old.' } }
+        ? { status: 409, body: { error: 'This check is over a day old.' } }
         : { status: 200, body: { reconciled: 1 } }
     );
     renderAll([
@@ -545,9 +598,7 @@ describe('Dashboard: Reconcile all matching', () => {
     fireEvent.click(
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
     );
-    expect(
-      await screen.findByText('Visa 7101: This check is over an hour old.')
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Visa 7101: This check is over a day old.')).toBeInTheDocument();
     expect(fn).toHaveBeenCalledTimes(2);
   });
 });

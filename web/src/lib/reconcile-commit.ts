@@ -84,7 +84,7 @@ const REFUSAL_TEXT: Record<Refusal, string> = {
     "Finish reviewing this account's waiting sync first: the balance cannot match while its rows are not in YNAB.",
   noCheck: "Check this account's balance first.",
   checkChanged: 'This account was checked again. Reload the page.',
-  stale: 'The check is over an hour old. Check the balance again.',
+  stale: 'The check is over a day old. Check the balance again.',
   billRowsChanged: 'A row this bill covers changed in YNAB. Check the balance again.',
   paymentNotCleared: "Mark the card's payment cleared first, on this page.",
   noBalance: 'The provider gave no balance, so this account cannot be reconciled.',

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { useJourneyStore } from '@/stores/journey-store';
 import Home from './page';
 import { reconcileCheck } from '@sync/test-support';
@@ -312,9 +312,45 @@ describe('dashboard page — balance checks', () => {
   it('"Check balances" launches a check plan and opens /sync?kind=check', async () => {
     stubRoutes({ status: 200, body: { accounts: [] } });
     render(<Home />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Check balances' }));
+    const button = await screen.findByRole('button', { name: 'Check balances' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
     expect(useJourneyStore.getState().syncScope).toEqual(['acct-1']);
     expect(nav.push).toHaveBeenCalledWith('/sync?kind=check');
+  });
+
+  it('coming back to the dashboard reuses a check from today instead of offering a first one', async () => {
+    const checkedAt = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
+    stubRoutes({
+      status: 200,
+      body: { accounts: [view({ check: reconcileCheck({ checkedAt }) })] },
+    });
+    render(<Home />);
+    expect(await screen.findByRole('button', { name: 'Check again' })).toBeEnabled();
+    expect(screen.getByText(/^Balances checked/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check balances' })).toBeNull();
+    expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it('holds the check button until the saved results are read', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      answer = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        url === '/api/reconcile'
+          ? pending
+          : Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(dash) })
+      )
+    );
+    render(<Home />);
+    const button = await screen.findByRole('button', { name: 'Check balances' });
+    expect(button).toBeDisabled();
+    // Even a failed read frees it: a check is then the only way to know.
+    answer({ ok: false, status: 500, json: () => Promise.resolve({ error: 'boom' }) });
+    await waitFor(() => expect(button).toBeEnabled());
   });
 
   it('a 409 shows its message and no chips, and the dashboard still loads', async () => {

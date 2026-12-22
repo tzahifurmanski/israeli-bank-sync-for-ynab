@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/select';
 import { MonoTile, PROVIDERS } from '@/components/shared/provider-tile';
 import { ReconcileChip, type ReconcileChipData } from '@/components/reconcile/reconcile-chip';
+import { checkedAtLabel, planBalanceCheck } from '@/lib/balance-check-plan';
 import { ReconcileAll, type ReconcileAllView } from '@/components/dashboard/reconcile-all';
 import { MONTHS_OPTIONS, monthsLabel } from '@/lib/sync-months';
 import type { DashAccount } from '@sync/dashboard-view';
@@ -289,6 +290,10 @@ export interface DashboardProps {
   onCheck?: (ids: string[]) => void;
   /** Each account's balance state (`GET /api/reconcile`); absent → no chips. */
   reconcile?: readonly ReconcileAllView[];
+  /** When `reconcile` was read; absent → no result is reused and a check covers every account. */
+  reconcileReadAt?: number;
+  /** The states are still being read: the check button waits, so it never repeats a current check. */
+  reconcileLoading?: boolean;
   /** Called once "Reconcile all matching" has finished, so the screen reads the states again. */
   onReconciled?: () => void;
   /** Why the balance state could not be read (a configuration problem); shown instead of chips. */
@@ -308,6 +313,8 @@ export function Dashboard({
   onSyncOne,
   onCheck,
   reconcile,
+  reconcileReadAt,
+  reconcileLoading = false,
   onReconciled,
   reconcileError,
   footer,
@@ -326,6 +333,18 @@ export function Dashboard({
   const requestSyncAll = () => (months > 1 ? setConfirmSyncAll(true) : onSyncAll());
 
   const checkableIds = useMemo(() => accounts.map((a) => a.id), [accounts]);
+  // A current check is reused (DECISIONS #168): only the accounts without one are signed in to,
+  // unless the person asks for a new check.
+  const checkPlan = useMemo(
+    () =>
+      reconcileReadAt === undefined
+        ? null
+        : planBalanceCheck(checkableIds, reconcile ?? [], reconcileReadAt),
+    [checkableIds, reconcile, reconcileReadAt]
+  );
+  const reused = checkPlan?.reused ?? 0;
+  const dueIds = checkPlan !== null && checkPlan.due.length > 0 ? checkPlan.due : checkableIds;
+  const allReused = reused > 0 && reused === checkableIds.length;
   const reconcileById = useMemo(
     () => new Map((reconcile ?? []).map((r) => [r.ynabAccountId, r])),
     [reconcile]
@@ -413,10 +432,20 @@ export function Dashboard({
                 <Button
                   size="lg"
                   variant="outline"
-                  disabled={checkableIds.length === 0}
-                  onClick={() => onCheck(checkableIds)}
+                  disabled={checkableIds.length === 0 || reconcileLoading}
+                  onClick={() => onCheck(dueIds)}
                 >
-                  <Scale className="size-[18px]" /> Check balances
+                  <Scale className="size-[18px]" />{' '}
+                  {allReused
+                    ? 'Check again'
+                    : reused > 0
+                      ? `Check balances (${dueIds.length})`
+                      : 'Check balances'}
+                </Button>
+              )}
+              {onCheck && reused > 0 && !allReused && (
+                <Button size="lg" variant="outline" onClick={() => onCheck(checkableIds)}>
+                  Check all again
                 </Button>
               )}
               {reconcile && <ReconcileAll views={reconcile} onReconciled={onReconciled} />}
@@ -442,6 +471,15 @@ export function Dashboard({
                 </AlertDialogContent>
               </AlertDialog>
             </div>
+            {onCheck && checkPlan?.oldestCheckedAt != null && reconcileReadAt !== undefined && (
+              <p className="max-w-[420px] text-right text-xs text-text-secondary">
+                {allReused
+                  ? 'Balances checked'
+                  : `${reused} of ${checkableIds.length} balances checked`}{' '}
+                {checkedAtLabel(checkPlan.oldestCheckedAt, reconcileReadAt)}. Results are kept for a
+                day.
+              </p>
+            )}
             {onCheck && (
               <p className="max-w-[420px] text-right text-xs text-text-muted">
                 Signs in to each bank once to read its balance. Nothing is written to YNAB.

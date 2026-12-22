@@ -14,6 +14,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- "Cancel sync" says "Sync cancelled" only once the app has confirmed it. When the sync was already
+  over, or the app did not answer, the message says that instead.
+- The log and the sync screen no longer repeat the piece of a file that Node quotes when the file is not valid JSON. Of
+  a damaged session file, that piece could be a payee.
 - Isracard and Amex: when the bank stops the sign-in at its first step, before the password is
   sent, the sync screen says so and what to try, instead of "unknown error during login". It also
   shows what the bank's answer looked like, so a repeat can be diagnosed.
@@ -37,6 +41,10 @@ All notable changes to this project are recorded here. The format follows
   transaction.
 - The log says which version and configuration the app started with, when a run ended without
   stopping properly, and any error that nothing caught, which until now reached only the terminal.
+- The log now holds every change you make in the app, every request it refused or failed, and
+  errors in the page itself, which are recorded without their message because it could quote a
+  transaction. A failure on the screen shows a short reference, and `npm run logs -- trace` with
+  that reference shows what happened.
 - Balance check: results are kept for a day instead of an hour, so you can check once, leave and
   come back to work through the differences and reconcile. The dashboard says when the balances
   were checked and signs in only for accounts with no current result ("Check balances (2)");

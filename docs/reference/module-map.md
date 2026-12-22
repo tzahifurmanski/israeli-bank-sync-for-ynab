@@ -212,11 +212,15 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | Module | What it does | Runs on |
 |---|---|---|
 | `accounts-config.ts` | Loads `config/accounts.json` for the dashboard (with the file's state) and for a sync, through the shared validator. A missing or invalid file is an empty config, never the example and never a partial read | server |
+| `client-error-limit.ts` | How many error reports the server takes a minute | server |
+| `client-error-report.ts` | What a page may say about an error, never its message, and the one check of it (DECISIONS #172) | both |
 | `config-status.ts` | The state of the optional live files (provider rules, category rules, payee aliases) for the dashboard's notice, judged as the worker judges them | server |
 | `demo-context.tsx` | `DemoModeProvider` and `useDemoMode()`: whether this server is a demo, for client wording. The credentials gate provides it from the status route's `demo` flag; outside a provider it is false | client |
 | `app-build.ts` | `serverBuildStamp()`: the build stamp `web/next.config.ts` inlined into the server, for the status route's `build` (DECISIONS #140) | server |
-| `api-errors.ts` | `ApiError`, `parseJsonBody`, `parseJsonObjectBody`, and `errorResponse`, the one catch-all mapper for routes (it logs the error through `redact()`) | server |
+| `api-errors.ts` | `ApiError`, `parseJsonBody`, `parseJsonObjectBody`, and `errorResponse`, the one catch-all mapper for routes, and `refusal`, a failure a route words itself. Both leave the cause with the answer (`failureOf`) for `observed-route.ts` to record | server |
+| `api-fetch.ts` | `apiFetch`: a page's one way to call the app, with a trace of its own; `failureText` words a failed answer with its reference (DECISIONS #172) | browser |
 | `balance-check-plan.ts` | `planBalanceCheck`: which accounts have no current balance check, so the dashboard signs in only for those, and `checkedAtLabel`, the check's time in words (DECISIONS #168) | browser |
+| `browser-errors.ts` | `reportBrowserError`: sends an error in the page to the server once, and resolves with its reference (DECISIONS #172) | browser |
 | `budget-id.ts` | `getBudgetId()`: the one reader of `YNAB_BUDGET_ID` (trimmed; blank or unset is `last-used`), and `isBudgetIdConfigured()` | server |
 | `credentials.ts` | The in-memory credential bundle: load once, status projection, write-back, `dirty` state. In demo mode, the demo's invented bundle and never `op` | server |
 | `demo-boot.ts` | Demo mode's boot step, run first by `server-boot.ts`: the network guard, then the root and stand-in checks; a failure stops the server before the log file is opened (DECISIONS #129) | server |
@@ -224,15 +228,17 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `greeting.ts` | The dashboard's greeting for an hour of the day (morning from 05:00, afternoon from 12:00, evening from 18:00) and the neutral text the server renders | both |
 | `host-guard.ts` | The request checks that need no route: is the `Host` a loopback name, does the browser say the request came from another site, and is it a top-level page navigation. Also the two 403 texts | both, and the proxy |
 | `import-readiness.ts` | Splits approved rows into ready and not ready, so the footer and the dialog agree on "Import N" | browser |
+| `observed-route.ts` | `observeRoute`: runs a route handler in the page's trace and writes one record for each write and each failed request (DECISIONS #172) | server |
 | `onezero-client-cert.ts` | `prepareOneZeroClientCert`: pins the OneZero certificate file to the project root and loads it, before the two code routes call OneZero and before a sync job takes a OneZero token (DECISIONS #119) | server |
 | `onezero-credentials.ts` | Finds the OneZero mapping and its credential item for the two code routes | server |
 | `onezero-otp-failure.ts` | The text a OneZero OTP route shows when the identity API fails: a fixed string per error kind, never the error's own message; and the setup text for a certificate file that cannot be used | server |
 | `onezero-otp-api.ts` | The typed request and response contract for the OneZero code routes | both |
 | `onezero-otp-flows.ts` | In-memory store of the one pending code request, with expiry, attempt cap and throttle | server |
 | `onezero-token-freshness.ts` | Decides whether a OneZero sync may log in: a stored `idToken` always, a single-use OTP token once | server |
-| `origin-guard.ts` | `requireSameOrigin`, the first statement of every route handler, GET included | server |
+| `origin-guard.ts` | `requireSameOrigin`, the first statement of every route handler, GET included; it logs a refusal | server |
 | `payee-aliases-store.ts` | Writes learned aliases to the live alias file, under a lock | server |
 | `project-root.ts` | Finds the project root from the environment or by walking up from the working directory; in demo mode, checks it is the launcher's temporary root, and finds the code root (the checkout) apart from it | server |
+| `rejected-request.ts` | `logRejectedRequest`: the record of a request refused before a route, holding nothing the caller chose | server, and the proxy |
 | `row-patch.ts` | Validates and applies one row edit inside the session lock: finished or imported rows refuse it, and the category and split rules run | server |
 | `sanitize-row-update.ts` | Narrows a request body to a valid `RowUpdate`, naming the bad fields, and holds the text-size limits | server |
 | `server-boot.ts` | What the boot hook runs: demo mode's boot step (when on), configure the log file, record the run (`server-run.ts`), load credentials once, start the session prune in the background; and `logRequestError`, the `request.failed` record of a request that failed on the server (the route's pattern, where, Next's digest) | server |
@@ -284,7 +290,7 @@ Not enforced by the guard test. Listed so the map is complete.
 |---|---|
 | `web/src/app/` | Pages: dashboard at the root, `sync` (`?kind=check` follows a balance check), `review`, `sessions`, the single-session `session/[id]`, and `reconcile/[accountId]` (one account's balance check, with Reconcile). The app's own error screens: `error.tsx` (a page failed to render), `global-error.tsx` (the root layout failed; its own document) and `not-found.tsx` (an address with no page), all through `components/error-screen.tsx`. API routes under `api/`, listed in [ARCHITECTURE.md](../ARCHITECTURE.md#8-api-routes). The fonts: `fonts.css` declares the committed files under `fonts/`, one folder per family with its licence, and sets the `--font-*` variables `globals.css` consumes (DECISIONS #88) |
 | `web/src/instrumentation.ts` | The boot hook: hands over to `server-boot.ts` in the Node runtime, and its `onRequestError` writes a request that failed on the server to the log (`logRequestError`) |
-| `web/src/proxy.ts` | Next 16's proxy (the renamed middleware, Node.js runtime; DECISIONS #117). Runs before a page, a route or a static file is served: refuses a `Host` that is not a loopback name, and any request from another site except the owner opening a page by a link |
+| `web/src/proxy.ts` | Next 16's proxy (the renamed middleware, Node.js runtime; DECISIONS #117). Runs before a page, a route or a static file is served: refuses, and logs, a `Host` that is not a loopback name, and any request from another site except the owner opening a page by a link |
 | `web/src/components/dashboard/` | The dashboard (with each account's balance chip, "Check balances" and "Reconcile all matching" in `reconcile-all.tsx`), its configuration notice, and the sync progress screen |
 | `web/src/components/reconcile/` | The balance chip (`reconcile-chip.tsx`) and one account's balance-check page (`reconcile-account.tsx`: Reconcile, and a cleared-status button on a listed row) |
 | `web/src/components/review/` | Review tables, rows, the category cell, the split editor, headers, toolbars, dialogs, and the review notices (also shown on the dashboard) |
@@ -296,8 +302,9 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/credentials-gate.tsx` | The overlay that blocks the app until credentials are loaded |
 | `web/src/components/ynab-acknowledgement-gate.tsx` | YNAB's third-party notice over every page until it is acknowledged, once; none in demo mode (DECISIONS #158) |
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
-| `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and Next's reference (`errorReference`), never an error's message |
-| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |
+| `web/src/components/browser-error-reporter.tsx` | Mounted in the root layout: reports the errors and rejected promises nothing in the page caught (DECISIONS #172) |
+| `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and a reference, never an error's message |
+| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-error-reference.ts` (the reference an error screen shows: Next's, or that of the page's own report), `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |
 | `web/src/scenarios/` | The cross-layer scenario suite and its harness |
 | `web/e2e/` | Playwright specs |
 

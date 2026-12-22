@@ -14,7 +14,7 @@
  */
 import type { ErrorCode } from './error-codes.js';
 import { eventInfo, type AttrKind, type LogEventName, type LogLevel } from './log-events.js';
-import { redact } from './redact.js';
+import { redact, redactCutEnd } from './redact.js';
 
 /** The record format. A reader skips a record of a version it does not know. */
 export const LOG_RECORD_VERSION = 1;
@@ -204,13 +204,20 @@ export function sealRecord(record: LogRecord): LogRecord {
   return seal(record, textSealer(LOG_ENTRY_MAX_CHARS));
 }
 
+/** What `textSealer` leaves at the end of a text it cut. */
+const CUT_NOTE = / … \[cut \d+ characters\]$/;
+
 /**
- * A sealed record sealed again, for a secret that became known since. It is not cut again: a cut
- * text is longer than the limit by its own note, and a second cut would replace that note with one
- * that counts only the note.
+ * A sealed record sealed again, for a secret that became known since, the start of one the cut
+ * went through included. It is not cut again: a cut text is longer than the limit by its own note,
+ * and a second cut would replace that note with one that counts only the note.
  */
 export function resealRecord(record: LogRecord): LogRecord {
-  return seal(record, textSealer(Infinity));
+  return seal(record, (text) => {
+    const safe = escapeControls(redact(text));
+    const note = CUT_NOTE.exec(safe);
+    return note ? redactCutEnd(safe.slice(0, note.index)) + note[0] : safe;
+  });
 }
 
 function seal(record: LogRecord, text: (value: string) => string): LogRecord {
@@ -252,7 +259,9 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isCause = (value: unknown): value is Record<string, unknown> =>
-  isObject(value) && typeof value.message === 'string';
+  isObject(value) &&
+  typeof value.message === 'string' &&
+  ['name', 'errno', 'stack'].every((k) => value[k] === undefined || typeof value[k] === 'string');
 
 /**
  * A line read back as a record, or null for anything else: a line cut short by a crash, a line
@@ -315,7 +324,11 @@ export function formatRecord(record: LogRecord, { ids = false } = {}): string {
       : record.event === 'log.message'
         ? record.level
         : `${record.level} ${record.event}`;
-  const attrs = Object.entries(record.attrs ?? {}).map(([name, value]) => `${name}=${value}`);
+  // Another build may have written a list or an object, which text cannot always be made of.
+  const attrs = Object.entries(record.attrs ?? {}).map(
+    ([name, value]: [string, unknown]) =>
+      `${name}=${typeof value === 'string' ? value : JSON.stringify(value)}`
+  );
   const { error } = record;
   const code = error && error.code !== 'UNCODED' ? ` [${error.code}]` : '';
   // A record with a code and no caught value repeats its message as the error's.

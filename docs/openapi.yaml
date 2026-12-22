@@ -49,6 +49,10 @@ info:
     and leaves the file as it is. YNAB amounts are milliunits (1000 is one
     currency unit, and a negative amount is money out); a bank row's `provider.amount` is in
     currency units. Dates are `YYYY-MM-DD` Israel calendar days.
+
+    **Traces.** A request may carry a W3C `traceparent` header, and every answer a route gives
+    past the request guard carries the trace's id in `x-trace-id` (a new one when the request had
+    none that is valid). The server's log records of that request have the same id.
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -82,6 +86,8 @@ tags:
     description: Refreshing the OneZero sign-in token with a code read out by phone.
   - name: YNAB
     description: Reads from the YNAB budget.
+  - name: Errors
+    description: Errors in the app's own pages, reported to the server's log.
 
 paths:
   /api/credentials/status:
@@ -1113,6 +1119,45 @@ paths:
           description: >-
             Credentials are not loaded, or the credential store changed while the token was
             being saved (the code is spent: request a new one).
+
+  /api/client-errors:
+    post:
+      operationId: reportClientError
+      tags: [Errors]
+      summary: Record an error in a page
+      description: >-
+        For the app's own pages: records an error nothing caught, in the server's log. The body is
+        a closed shape with no free text. An error's message is never part of it, and any other
+        field is dropped. The request must have a `Content-Length` of at most 8 KB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientErrorReport'
+      responses:
+        '204':
+          description: Recorded.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 'Malformed JSON, or `Not an error report`.'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: '`The report is too large`, or it has no `Content-Length`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '429':
+          description: '`Too many error reports`: the server takes 30 a minute.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to record the error`.'
 
   /api/ynab/accounts:
     get:
@@ -2849,6 +2894,37 @@ components:
           description: Server clock, ms since the epoch, once the job left `running`.
         logFile:
           $ref: '#/components/schemas/LogFile'
+
+    ClientErrorReport:
+      type: object
+      required: [kind, name, page, frames]
+      properties:
+        kind:
+          type: string
+          enum: [uncaught, rejection, render]
+          description: >-
+            An uncaught error, a promise rejection nothing handled, or a page that could not
+            render.
+        name:
+          type: string
+          description: The error's class name, or `NonError` for a thrown value that is no error.
+        page:
+          type: string
+          enum:
+            - /
+            - /sync
+            - /review
+            - /sessions
+            - /session/[id]
+            - /reconcile/[accountId]
+            - other
+          description: The page's pattern, without the id in its address.
+        frames:
+          type: array
+          maxItems: 10
+          description: Places in the app's own code (`file:line:column`), the innermost first.
+          items:
+            type: string
 
     CancelResult:
       type: object

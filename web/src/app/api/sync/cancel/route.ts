@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { cancelJob } from '@/lib/sync-jobs';
+import { refusal } from '@/lib/api-errors';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,9 +18,11 @@ export function POST(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  const jobId = new URL(request.url).searchParams.get('job');
-  if (!jobId) {
-    return NextResponse.json({ error: 'job query param is required' }, { status: 400 });
-  }
-  return NextResponse.json({ cancelled: cancelJob(jobId) });
+  return observeRoute(request, 'POST /api/sync/cancel', () => {
+    const jobId = new URL(request.url).searchParams.get('job');
+    if (!jobId) {
+      return refusal(400, 'job query param is required');
+    }
+    return NextResponse.json({ cancelled: cancelJob(jobId) });
+  });
 }

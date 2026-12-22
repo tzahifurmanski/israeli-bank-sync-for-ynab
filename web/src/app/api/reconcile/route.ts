@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { buildReconcileView } from '@/lib/reconcile-status';
 import { errorResponse } from '@/lib/api-errors';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,9 +16,11 @@ export async function GET(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    return NextResponse.json({ accounts: await buildReconcileView() });
-  } catch (error) {
-    return errorResponse(error, 'Failed to read reconciliation state');
-  }
+  return observeRoute(request, 'GET /api/reconcile', async () => {
+    try {
+      return NextResponse.json({ accounts: await buildReconcileView() });
+    } catch (error) {
+      return errorResponse(error, 'Failed to read reconciliation state');
+    }
+  });
 }

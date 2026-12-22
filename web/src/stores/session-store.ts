@@ -30,6 +30,7 @@ import {
 } from '@sync/category-propagation';
 import { waitingSession, type WaitingCounts } from '@sync/waiting-session';
 import type { FailedClose } from '@sync/review-notices';
+import { apiFetch, failureText } from '@/lib/api-fetch';
 
 /** Summary returned by GET /api/sessions */
 export interface SessionSummary {
@@ -312,7 +313,7 @@ function replaceLoaded(
 /** GET one session and put it on screen; a failure keeps the screen as it is. */
 async function reloadLoaded(set: StoreApi<SessionState>['setState'], id: string): Promise<void> {
   try {
-    const res = await fetch(`/api/sessions/${id}`);
+    const res = await apiFetch(`/api/sessions/${id}`);
     if (!res.ok) return;
     const fresh = (await res.json()) as SyncSession;
     set((state) => replaceLoaded(state, fresh));
@@ -425,13 +426,13 @@ async function serverErrorText(res: Response): Promise<string | null> {
 
 /** One bulk PATCH. A non-2xx is a failure exactly like a rejected fetch. */
 async function patchBulk(sessionId: string, body: BulkBody): Promise<void> {
-  const res = await fetch(`/api/sessions/${sessionId}/transaction/bulk`, {
+  const res = await apiFetch(`/api/sessions/${sessionId}/transaction/bulk`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error((await serverErrorText(res)) ?? `Bulk update failed: ${res.status}`);
+    throw new Error(failureText(res, await serverErrorText(res), 'Bulk update failed'));
   }
 }
 
@@ -501,8 +502,8 @@ function approveSummary(ready: number, notReady: number): string {
 
 /** GET a same-origin JSON endpoint; a non-2xx becomes "Failed to fetch <what>: <status>". */
 async function getJson<T>(url: string, what: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch ${what}: ${res.status}`);
+  const res = await apiFetch(url);
+  if (!res.ok) throw new Error(failureText(res, null, `Failed to fetch ${what}`));
   return (await res.json()) as T;
 }
 
@@ -711,7 +712,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // fatal "Failed to load session", which would wrongly mask a working review.
     if (get().transferAccounts.length > 0) return;
     try {
-      const res = await fetch('/api/ynab/accounts');
+      const res = await apiFetch('/api/ynab/accounts');
       if (!res.ok) return;
       const transferAccounts = (await res.json()) as AccountOption[];
       if (Array.isArray(transferAccounts)) set({ transferAccounts });
@@ -782,14 +783,14 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     try {
       await trackWrite(async () => {
-        const res = await fetch(`/api/sessions/${sessionId}/transaction/${rowId}`, {
+        const res = await apiFetch(`/api/sessions/${sessionId}/transaction/${rowId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(wireBody),
         });
         if (!res.ok) {
           throw new Error(
-            (await serverErrorText(res)) ?? `Failed to update transaction: ${res.status}`
+            failureText(res, await serverErrorText(res), 'Failed to update transaction')
           );
         }
       });
@@ -891,9 +892,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     };
     for (const id of sessionIds) {
       try {
-        const res = await fetch(`/api/sessions/${id}/close`, { method: 'POST' });
+        const res = await apiFetch(`/api/sessions/${id}/close`, { method: 'POST' });
         if (!res.ok) {
-          const message = (await serverErrorText(res)) ?? `Failed to finish review: ${res.status}`;
+          const message = failureText(res, await serverErrorText(res), 'Failed to finish review');
           failed.push({ sessionId: id, accountName: accountName(id), message });
           continue;
         }
@@ -909,12 +910,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   restoreIgnoredRow: async (sessionId, rowId) => {
     try {
-      const res = await fetch(`/api/sessions/${sessionId}/ignored/${rowId}/restore`, {
+      const res = await apiFetch(`/api/sessions/${sessionId}/ignored/${rowId}/restore`, {
         method: 'POST',
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `Failed to restore the ignored row: ${res.status}`);
+        throw new Error(failureText(res, body.error, 'Failed to restore the ignored row'));
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1008,8 +1009,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
       const sessions = await Promise.all(
         wanted.map(async (s) => {
-          const r = await fetch(`/api/sessions/${s.id}`);
-          if (!r.ok) throw new Error(`Failed to fetch session ${s.id}: ${r.status}`);
+          const r = await apiFetch(`/api/sessions/${s.id}`);
+          if (!r.ok) throw new Error(failureText(r, null, `Failed to fetch session ${s.id}`));
           return (await r.json()) as SyncSession;
         })
       );

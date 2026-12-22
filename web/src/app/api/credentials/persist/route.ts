@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { persistPendingChanges } from '@/lib/credentials';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,5 +16,7 @@ export function POST(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  return NextResponse.json(persistPendingChanges());
+  return observeRoute(request, 'POST /api/credentials/persist', () => {
+    return NextResponse.json(persistPendingChanges());
+  });
 }

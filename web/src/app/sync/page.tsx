@@ -4,8 +4,32 @@ import { Suspense, useEffect, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { SyncProgress } from '@/components/dashboard/sync-progress';
-import { createRealSyncRunner } from '@/lib/sync-runner';
+import { createRealSyncRunner, type CancelOutcome, type JobKind } from '@/lib/sync-runner';
 import { useJourneyStore } from '@/stores/journey-store';
+
+/** What the dashboard says about a cancel, once the server has answered it. */
+function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
+  const [name, results] =
+    kind === 'check'
+      ? ['check', 'keep their results on the dashboard']
+      : ['sync', 'are ready to review on the dashboard'];
+  switch (outcome) {
+    case 'cancelled':
+      toast(`${name === 'check' ? 'Check' : 'Sync'} cancelled`, {
+        description: `Accounts that finished before the cancel ${results}.`,
+      });
+      return;
+    case 'finished':
+      toast(`The ${name} was already over`, {
+        description: `Accounts that finished ${results}.`,
+      });
+      return;
+    case 'failed':
+      toast.error(`The ${name} may still be running`, {
+        description: `The app did not confirm the cancel. Start the ${name} again to see: a running one is shown instead of a new one.`,
+      });
+  }
+}
 
 /**
  * /sync — the "watch it happen" screen. Reads the ephemeral plan the dashboard
@@ -65,20 +89,12 @@ function SyncScreen() {
     clearSync();
   };
 
-  // <SyncProgress> has already sent the cancel before calling this.
-  const handleCancel = () => {
+  // <SyncProgress> has already sent the cancel before calling this. The toast waits for the
+  // server's answer and outlives this screen (the toaster is in the root layout).
+  const handleCancel = (outcome: Promise<CancelOutcome>) => {
     router.replace('/');
     useJourneyStore.getState().clearSync();
-    if (kind === 'check') {
-      toast('Check cancelled', {
-        description:
-          'Accounts that finished before the cancel keep their results on the dashboard.',
-      });
-      return;
-    }
-    toast('Sync cancelled', {
-      description: 'Accounts that finished before the cancel are ready to review on the dashboard.',
-    });
+    void outcome.then((how) => announceCancel(kind, how));
   };
 
   return (

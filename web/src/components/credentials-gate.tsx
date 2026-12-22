@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Lock, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/api-fetch';
 import type { CredentialStatusProjection } from '@/lib/credentials';
 import { DemoModeProvider } from '@/lib/demo-context';
 
@@ -41,7 +42,7 @@ const ERROR_HEADLINES: Record<CredentialErrorKind, string> = {
 };
 
 async function fetchStatus(): Promise<CredentialStatusProjection> {
-  const res = await fetch('/api/credentials/status');
+  const res = await apiFetch('/api/credentials/status');
   return (await res.json()) as CredentialStatusProjection;
 }
 
@@ -144,7 +145,7 @@ export function CredentialsGate({ children }: { children: React.ReactNode }) {
   const handleRetry = useCallback(async () => {
     setRetrying(true);
     try {
-      await fetch('/api/credentials/reload', { method: 'POST' });
+      await apiFetch('/api/credentials/reload', { method: 'POST' });
     } finally {
       await refresh();
       setRetrying(false);
@@ -154,7 +155,7 @@ export function CredentialsGate({ children }: { children: React.ReactNode }) {
   const handlePersist = useCallback(async () => {
     setPersisting(true);
     try {
-      await fetch('/api/credentials/persist', { method: 'POST' });
+      await apiFetch('/api/credentials/persist', { method: 'POST' });
     } finally {
       await refresh();
       setPersisting(false);

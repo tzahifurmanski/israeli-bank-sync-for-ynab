@@ -3,6 +3,7 @@ import { waitingSessions } from '@sync/waiting-session';
 import { listSessions } from '@/lib/session-store';
 import { errorResponse } from '@/lib/api-errors';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 
 /**
  * GET /api/sessions — every session summary, newest first.
@@ -17,16 +18,18 @@ export async function GET(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const sessions = await listSessions();
-    // Only the query string is read from the URL; the host never is (see `./lib/host-guard`).
-    if (new URL(request.url).searchParams.get('waiting') === '1') {
-      return NextResponse.json({ waiting: waitingSessions(sessions) });
+  return observeRoute(request, 'GET /api/sessions', async () => {
+    try {
+      const sessions = await listSessions();
+      // Only the query string is read from the URL; the host never is (see `./lib/host-guard`).
+      if (new URL(request.url).searchParams.get('waiting') === '1') {
+        return NextResponse.json({ waiting: waitingSessions(sessions) });
+      }
+      return NextResponse.json(sessions);
+    } catch (error) {
+      // listSessions never throws ENOENT (it skips unreadable files and treats a missing dir as
+      // empty) — no notFound mapping here.
+      return errorResponse(error, 'Failed to list sessions');
     }
-    return NextResponse.json(sessions);
-  } catch (error) {
-    // listSessions never throws ENOENT (it skips unreadable files and treats a missing dir as
-    // empty) — no notFound mapping here.
-    return errorResponse(error, 'Failed to list sessions');
-  }
+  });
 }

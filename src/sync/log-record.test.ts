@@ -3,6 +3,7 @@ import {
   describeThrown,
   formatRecord,
   isMachineId,
+  LOG_ENTRY_MAX_CHARS,
   parseLogRecord,
   resealRecord,
   sealRecord,
@@ -108,6 +109,52 @@ describe('sealRecord', () => {
     registerSecretValues(['hunter22']);
     expect(resealRecord(once).msg).toBe('late [redacted]');
   });
+
+  it('leaves no start of a secret that became known after a cut went through it', () => {
+    const late = 'late-hunter22-secret';
+    const line = 'a'.repeat(LOG_ENTRY_MAX_CHARS - 12) + late + 'b'.repeat(100);
+    const once = sealRecord(record({ msg: line }));
+    registerSecretValues([late]);
+    const { msg } = resealRecord(once);
+    expect(msg).toMatch(/a\[redacted\] … \[cut 108 characters\]$/);
+  });
+});
+
+describe('a file that is not valid JSON', () => {
+  const parseError = (text: string): Error => {
+    try {
+      JSON.parse(text);
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error('it parsed');
+  };
+
+  // Node quotes a piece of what it could not parse: of a session file, that can be a payee.
+  it.each([
+    ['a piece of a long file', '{"rows": [{"payee": Planted Market, "memo": "x"}], "status": "y"}'],
+    ['all of a short file', 'Planted'],
+    [
+      'a piece with quotes and a line break',
+      '{"rows": [1, 2, 3], "x": "y", "p": Planted\n"Market" }',
+    ],
+  ])('keeps the message without %s', (_name, text) => {
+    const error = parseError(text);
+    for (const sealed of [
+      sealRecord(record({ error: describeThrown(error, 'UNCODED') })),
+      sealRecord(record({ msg: `could not read the file: ${error.message}` })),
+    ]) {
+      expect(JSON.stringify(sealed)).not.toMatch(/Plan|Mark/);
+      expect(JSON.stringify(resealRecord(sealed))).toBe(JSON.stringify(sealed));
+    }
+  });
+
+  it('says what was wrong with it all the same', () => {
+    const { message } = describeThrown(parseError('{"payee": Planted Market}'), 'UNCODED');
+    expect(sealRecord(record({ msg: message })).msg).toBe(
+      "Unexpected token 'P', [quoted text left out] is not valid JSON"
+    );
+  });
 });
 
 describe('describeThrown', () => {
@@ -157,6 +204,11 @@ describe('parseLogRecord', () => {
     ['an error with no code', JSON.stringify({ ...record(), error: { message: 'x' } })],
     ['causes that are no list', JSON.stringify({ ...record(), error: { ...ERROR, causes: 1 } })],
     ['a cause that is none', JSON.stringify({ ...record(), error: { ...ERROR, causes: [null] } })],
+    [
+      'an error name that is no text',
+      JSON.stringify({ ...record(), error: { ...ERROR, name: {} } }),
+    ],
+    ['a stack that is no text', JSON.stringify({ ...record(), error: { ...ERROR, stack: 1 } })],
     ['attributes that are none', JSON.stringify({ ...record(), attrs: 'x' })],
     ['an id that is no text', JSON.stringify({ ...record(), traceId: 7101 })],
     ['null', 'null'],
@@ -197,6 +249,17 @@ describe('formatRecord', () => {
       record({ msg: 'gone', error: { code: 'LOG_RECORDS_LOST', message: 'gone' } })
     );
     expect(text).toMatch(/\[LOG_RECORDS_LOST\]: gone$/);
+  });
+
+  it('shows an attribute that is a list or an object as JSON, whatever keys it has', () => {
+    const line = JSON.stringify({
+      ...record(),
+      attrs: { ids: ['a', 'b'], odd: { toString: 1, valueOf: 1 } },
+    });
+    const parsed = parseLogRecord(line);
+    expect(parsed && formatRecord(parsed)).toContain(
+      'hello (ids=["a","b"], odd={"toString":1,"valueOf":1})'
+    );
   });
 
   it('shows a control character a tampered file holds, never obeys it', () => {

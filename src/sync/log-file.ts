@@ -20,8 +20,9 @@
  *
  * RULES THE WRITER KEEPS
  * - Redaction twice: when a record is queued, and again when it is written (a value registered in
- *   between is caught), each time on the texts, before they are cut and before they become JSON
- *   (`sealRecord`). Cutting at the queue bounds what a stalled disk can hold in memory.
+ *   between is caught), each time on the texts, before they become JSON. The first pass
+ *   (`sealRecord`) also cuts them, after redacting, which bounds what a stalled disk can hold in
+ *   memory; the second (`resealRecord`) never cuts again.
  * - Control characters are shown, not obeyed: every C0 and C1 control but the tab, DEL and the
  *   Unicode line and paragraph separators are written as visible escapes (`\x1b`, `\u2028`), in
  *   the file and on the terminal, so text from a bank or a scraper cannot erase, recolour or
@@ -53,7 +54,13 @@ import { closeSync, constants, lstatSync, mkdirSync, openSync, writeSync } from 
 import { appendFile, chmod, lstat, mkdir, open, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ErrorCode } from './error-codes.js';
-import { LOG_EVENTS, type AttrsOf, type LogEventName, type LogLevel } from './log-events.js';
+import {
+  eventInfo,
+  LOG_EVENTS,
+  type AttrsOf,
+  type LogEventName,
+  type LogLevel,
+} from './log-events.js';
 import { LOG_FILE_NAME, LOG_FILE_RELATIVE_PATH } from './log-path.js';
 import {
   describeThrown,
@@ -227,7 +234,8 @@ function push(s: LogFileState, record: LogRecord): void {
 }
 
 /**
- * True when `record` came `REPEAT_LIMIT` times already in this window: it is counted, not written.
+ * True when `record` came `REPEAT_LIMIT` times already in this window (or as often as its event
+ * allows): it is counted, not written.
  * Two records are the same when everything but their time and their place in a trace is.
  */
 function isCountedRepeat(s: LogFileState, record: LogRecord): boolean {
@@ -255,7 +263,7 @@ function isCountedRepeat(s: LogFileState, record: LogRecord): boolean {
     return false;
   }
   known.seen++;
-  if (known.seen <= REPEAT_LIMIT) return false;
+  if (known.seen <= (eventInfo(event)?.repeats ?? REPEAT_LIMIT)) return false;
   known.suppressed++;
   return true;
 }
@@ -270,12 +278,12 @@ function takeRepeatNotes(s: LogFileState): LogRecord[] {
   s.repeatTimer = null;
   const counted = [...s.repeats.values()].filter((repeat) => repeat.suppressed > 0);
   s.repeats.clear();
-  return counted.map(({ record, suppressed }) =>
-    makeRecord(
+  return counted.map(({ record, suppressed }) => {
+    const note = makeRecord(
       'server',
       'log.repeated',
       LOG_EVENTS['log.repeated'].level,
-      `repeated ${suppressed} more: ${record.msg}`,
+      `repeated ${suppressed} more`,
       {
         jobId: record.jobId,
         sessionId: record.sessionId,
@@ -284,8 +292,11 @@ function takeRepeatNotes(s: LogFileState): LogRecord[] {
         attrs: { of: record.event, count: suppressed },
         trace: null,
       }
-    )
-  );
+    );
+    // Added after sealing: this text was cut when it was queued, and a second cut would count
+    // the first one's note instead of what was lost.
+    return { ...note, msg: `${note.msg}: ${record.msg}` };
+  });
 }
 
 /** What a record can carry beside its event, level and message. */
@@ -340,6 +351,7 @@ function makeRecord(
 
 /** Print a record for the person at the terminal: its message, then the error if it has one. */
 function printRecord(record: LogRecord, hasDetail: boolean): void {
+  if (eventInfo(record.event)?.fileOnly) return;
   const print = record.level === 'warn' ? console.warn : console.error;
   if (hasDetail && record.error) print(record.msg, errorText(record.error));
   else print(record.msg);
@@ -367,8 +379,9 @@ export type LoggableEvent = {
 }[LogEventName];
 
 /**
- * Log one event of the catalogue: printed as text and appended as a record, both redacted. The
- * catalogue fixes its level and the attributes it may carry. Never throws.
+ * Log one event of the catalogue: printed as text (unless the catalogue says `fileOnly`) and
+ * appended as a record, both redacted. The catalogue fixes its level and the attributes it may
+ * carry. Never throws.
  */
 export function logEvent<E extends LoggableEvent>(event: E, fields: EventFields<E>): void {
   try {

@@ -16,16 +16,18 @@
 import { PRODUCT_NAME } from '@sync/product';
 import { AppFooter } from '@/components/app-footer';
 import { DASHBOARD_LINK_TEXT, ErrorScreen, type NextErrorProps } from '@/components/error-screen';
+import { useErrorReference } from '@/hooks/use-error-reference';
 import './fonts.css';
 import './globals.css';
 
 export default function GlobalError({ error, retry }: NextErrorProps) {
+  const reference = useErrorReference(error);
   return (
     <html lang="en">
       <body className="bg-background text-text-primary min-h-screen antialiased">
         <title>{`${PRODUCT_NAME}: something went wrong`}</title>
         <ErrorScreen
-          error={error}
+          reference={reference}
           onRetry={retry}
           homeLink={<a href="/">{DASHBOARD_LINK_TEXT}</a>}
           scope="app"

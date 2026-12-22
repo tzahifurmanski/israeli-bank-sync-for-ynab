@@ -1,9 +1,10 @@
 # 170. Log JSON records with event names, error codes and traces
 
-- **Status:** Active
+- **Status:** Amended by [#172](0172-take-error-reports-from-the-app-s-pages-without-their-message.md)
 - **Date:** 2026-12-22
 - **Area:** Credentials and security
 - **Amends:** [#90](0090-time-every-sync-run-and-measure-speed-changes-against-a-baseline.md), [#125](0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md)
+- **Since then:** [#172](0172-take-error-reports-from-the-app-s-pages-without-their-message.md) records every failed request and takes error reports from the app's pages, without their message.
 
 **Context.** [#125](0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md) gave the app a log file, so a failure could be read after its terminal was closed. An audit of what that file can answer, made for a person or an AI session that has to explain a failure later, found:
 

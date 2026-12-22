@@ -562,6 +562,22 @@ describe('the record on disk (DECISIONS #170)', () => {
 });
 
 describe('a record that repeats', () => {
+  it('is written with its own trace when a person was shown that trace', async () => {
+    configureLogFile({ dir, repeatWindowMs: 40 });
+    const traces = Array.from({ length: REPEAT_LIMIT + 15 }, () => newTrace());
+    for (const trace of traces) {
+      runWithTrace(trace, () => {
+        logEvent('route.refused', {
+          msg: 'refused',
+          code: 'REQUEST_CONFLICT',
+          attrs: { method: 'PATCH', route: '/api/x', status: 409 },
+        });
+      });
+    }
+    await flushLogFile();
+    expect((await readRecords()).map((r) => r.traceId)).toEqual(traces.map((t) => t.traceId));
+  });
+
   it('is written a few times, then counted in one record when the window ends', async () => {
     configureLogFile({ dir, repeatWindowMs: 40 });
     for (let i = 0; i < REPEAT_LIMIT + 7; i++) logServer('warn', 'the bank did not answer');
@@ -578,6 +594,15 @@ describe('a record that repeats', () => {
     });
     expect(last?.msg).toContain('the bank did not answer');
     expect(warnSpy).toHaveBeenCalledTimes(REPEAT_LIMIT + 8); // the terminal still shows each one
+  });
+
+  it('keeps the true count of a text that was cut before it was counted', async () => {
+    for (let i = 0; i < REPEAT_LIMIT + 1; i++) {
+      logServer('warn', 'x'.repeat(LOG_ENTRY_MAX_CHARS + 7616));
+    }
+    logEventAtExit('server.stopped', { msg: 'stopped' });
+    const note = (await readRecords()).find((r) => r.event === 'log.repeated');
+    expect(note?.msg).toMatch(/^repeated 1 more: x+ … \[cut 7616 characters\]$/);
   });
 
   it('is told apart by what it is about: another job is another record', async () => {

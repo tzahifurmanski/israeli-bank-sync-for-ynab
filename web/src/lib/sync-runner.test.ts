@@ -102,7 +102,7 @@ describe('createSimulatedRunner', () => {
     expect(last?.overall).toBe(100);
     expect(doneCount).toBe(1);
     expect(h.isScheduled()).toBe(false); // self-stopped past endTime + 0.8
-    cancel();
+    void cancel();
   });
 
   it('cancel() stops further emissions', () => {
@@ -117,7 +117,7 @@ describe('createSimulatedRunner', () => {
       onError: () => {},
     });
     const afterStart = emits; // the initial emit
-    cancel();
+    void cancel();
     expect(h.isScheduled()).toBe(false);
     h.setSeconds(1);
     h.tick(); // cb is now null → no-op
@@ -666,7 +666,7 @@ describe('createRealSyncRunner', () => {
     const runner = createRealSyncRunner({ fetcher: fetcher, schedule, pollMs: 0 });
     const cancel = runner.start(plan, NOOP_HANDLERS);
     await flush(); // POST + first poll → jobId set, next poll scheduled
-    cancel();
+    void cancel();
     expect(fetcher).toHaveBeenCalledWith(
       expect.stringContaining('/api/sync/cancel'),
       expect.objectContaining({ method: 'POST' })
@@ -857,7 +857,7 @@ describe('createRealSyncRunner', () => {
     );
     await flush(); // POST + first poll → terminal → onDone
 
-    cancel();
+    void cancel();
 
     expect(fetcher).not.toHaveBeenCalledWith(
       expect.stringContaining('/api/sync/cancel'),
@@ -881,7 +881,7 @@ describe('createRealSyncRunner', () => {
     for (let i = 1; i < POLL_FAILURE_LIMIT; i++) await fire();
     expect(errors).toHaveLength(1); // gave up
 
-    cancel();
+    void cancel();
 
     expect(fetcher).toHaveBeenCalledWith(
       '/api/sync/cancel?job=j1',
@@ -913,7 +913,7 @@ describe('createRealSyncRunner', () => {
     await flush(); // POST done; the first status poll is now pending
     const emittedBeforeCancel = snaps.length;
 
-    cancel();
+    void cancel();
     resolveStatus(jsonRes(job({ status: 'done' })));
     await flush();
 
@@ -942,13 +942,59 @@ describe('createRealSyncRunner', () => {
     await flush(); // the POST is pending
     const emittedBeforeCancel = snaps.length;
 
-    cancel();
+    void cancel();
     rejectPost(new TypeError('Failed to fetch'));
     await flush();
 
     expect(errors).toEqual([]);
     expect(snaps).toHaveLength(emittedBeforeCancel);
   });
+
+  it.each<[string, () => Promise<Response>, string]>([
+    ['the server stopped the job', async () => jsonRes({ cancelled: true }), 'cancelled'],
+    ['the job was already over', async () => jsonRes({ cancelled: false }), 'finished'],
+    ['the server answered an error', async () => jsonRes({ error: 'x' }, false, 500), 'failed'],
+    ['no server answered', () => Promise.reject(new TypeError('Failed to fetch')), 'failed'],
+  ])('cancel() says how it ended: %s', async (_name, answer, outcome) => {
+    const fetcher = vi.fn((u: string): Promise<Response> => {
+      if (u.startsWith('/api/sync/cancel')) return answer();
+      return Promise.resolve(jsonRes(u === '/api/sync' ? { jobId: 'j1' } : job({})));
+    });
+    const { schedule } = manualSchedule();
+    const cancel = createRealSyncRunner({ fetcher, schedule, pollMs: 0 }).start(
+      [item()],
+      NOOP_HANDLERS
+    );
+    await flush();
+
+    const first = cancel({ evenBeforeStart: true });
+    expect(await first).toBe(outcome);
+    expect(await cancel()).toBe(outcome); // the unmount after it: the same answer, no second POST
+    expect(fetcher.mock.calls.filter(([u]) => u.startsWith('/api/sync/cancel'))).toHaveLength(1);
+  });
+
+  it.each<[string, Response, RegExp]>([
+    [
+      'a refusal',
+      new Response('{"error":"Acknowledge the notice first"}', { status: 428 }),
+      /^Sync could not start \(HTTP 428\): Acknowledge the notice first$/,
+    ],
+    [
+      'a failure',
+      new Response('{"error":"Failed to start sync"}', { status: 500 }),
+      /^Sync could not start \(HTTP 500\): Failed to start sync, reference [0-9a-f]{8}$/,
+    ],
+  ])(
+    'a start that fails names a reference unless the server worded a refusal: %s',
+    async (_name, answer, expected) => {
+      vi.stubGlobal('fetch', () => Promise.resolve(answer));
+      const errors: string[] = [];
+      createRealSyncRunner().start([item()], { ...NOOP_HANDLERS, onError: (m) => errors.push(m) });
+      await vi.waitFor(() => expect(errors).toHaveLength(1));
+      vi.unstubAllGlobals();
+      expect(errors[0]).toMatch(expected);
+    }
+  );
 
   describe('a cancel that lands while the start POST is still in flight', () => {
     const pendingStart = () => {
@@ -971,11 +1017,29 @@ describe('createRealSyncRunner', () => {
       return { cancel, urls, resolvePost: (res: Response) => resolvePost(res) };
     };
 
+    it.each<[string, Response, string]>([
+      ['the job started and was cancelled', jsonRes({ jobId: 'j1' }), 'cancelled'],
+      ['the start was refused', jsonRes({ error: 'x' }, false, 400), 'cancelled'],
+      [
+        'another kind of job runs',
+        jsonRes({ jobId: 'c1', kind: 'check' }, false, 409),
+        'cancelled',
+      ],
+      ['the start failed', jsonRes({ error: 'x' }, false, 500), 'failed'],
+      ['no job id came back', jsonRes({}), 'failed'],
+    ])('settles once the start has: %s', async (_name, started, outcome) => {
+      const { cancel, resolvePost } = pendingStart();
+      await flush();
+      const ended = cancel({ evenBeforeStart: true });
+      resolvePost(started);
+      await expect(ended).resolves.toBe(outcome);
+    });
+
     it('{ evenBeforeStart } (the Cancel sync button) POSTs cancel for the job id once it arrives, and never polls', async () => {
       const { cancel, urls, resolvePost } = pendingStart();
       await flush(); // the POST is pending — no job id yet
 
-      cancel({ evenBeforeStart: true });
+      void cancel({ evenBeforeStart: true });
       expect(urls()).toEqual(['/api/sync']); // nothing to cancel yet
       resolvePost(jsonRes({ jobId: 'j 1' }));
       await flush();
@@ -987,7 +1051,7 @@ describe('createRealSyncRunner', () => {
       const { cancel, urls, resolvePost } = pendingStart();
       await flush();
 
-      cancel({ evenBeforeStart: true });
+      void cancel({ evenBeforeStart: true });
       resolvePost(jsonRes({ jobId: 'j2', error: 'already running' }, false, 409));
       await flush();
 
@@ -998,7 +1062,7 @@ describe('createRealSyncRunner', () => {
       const { cancel, urls, resolvePost } = pendingStart();
       await flush();
 
-      cancel();
+      void cancel();
       resolvePost(jsonRes({ jobId: 'j1' }));
       await flush();
 
@@ -1009,8 +1073,8 @@ describe('createRealSyncRunner', () => {
       const { cancel, urls, resolvePost } = pendingStart();
       await flush();
 
-      cancel();
-      cancel({ evenBeforeStart: true });
+      void cancel();
+      void cancel({ evenBeforeStart: true });
       resolvePost(jsonRes({ jobId: 'j1' }));
       await flush();
 
@@ -1088,7 +1152,7 @@ describe('createRealSyncRunner — requests that never settle', () => {
     expect(errors[0]).toBe('Sync could not start: the server did not respond');
   });
 
-  it('a cancel request that never settles is aborted, not left dangling', async () => {
+  it('a cancel request that never settles is aborted, not left dangling, and has failed', async () => {
     const cancelSignals: AbortSignal[] = [];
     const fetcher = vi.fn((u: string, init?: RequestInit): Promise<Response> => {
       if (u === '/api/sync' && init?.method === 'POST') {
@@ -1108,8 +1172,9 @@ describe('createRealSyncRunner — requests that never settle', () => {
     }).start([item()], NOOP_HANDLERS);
     await flush();
 
-    cancel();
+    const outcome = cancel();
 
     await vi.waitFor(() => expect(cancelSignals[0]?.aborted).toBe(true), { timeout: 2000 });
+    await expect(outcome).resolves.toBe('failed');
   });
 });

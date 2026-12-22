@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { mutateSession } from '@/lib/session-store';
 import { releaseIgnore } from '@/lib/sync-decisions-store';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse } from '@/lib/api-errors';
 import { providerKey, toMilliunits } from '@sync/matcher';
 import { withRowUnIgnored } from '@sync/review-merge';
@@ -25,28 +26,30 @@ export async function POST(
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const { id, rowId } = await params;
-    const body = await mutateSession(id, async (session): Promise<RestoreRouteResponse> => {
-      const next = withRowUnIgnored(session, rowId);
-      if (!next) throw new ApiError(404, 'Ignored row not found');
-      const entry = session.ignoredRows!.find((e) => e.row.rowId === rowId)!;
+  return observeRoute(request, 'POST /api/sessions/[id]/ignored/[rowId]/restore', async () => {
+    try {
+      const { id, rowId } = await params;
+      const body = await mutateSession(id, async (session): Promise<RestoreRouteResponse> => {
+        const next = withRowUnIgnored(session, rowId);
+        if (!next) throw new ApiError(404, 'Ignored row not found');
+        const entry = session.ignoredRows!.find((e) => e.row.rowId === rowId)!;
 
-      await releaseIgnore({
-        ynabAccountId: session.ynabAccountId,
-        providerKey: providerKey(entry.row.provider),
-        bankAmount: toMilliunits(entry.row.provider.amount),
-        ...(entry.side === 'pending' ? { ynabTransactionId: entry.row.ynabTransaction.id } : {}),
+        await releaseIgnore({
+          ynabAccountId: session.ynabAccountId,
+          providerKey: providerKey(entry.row.provider),
+          bankAmount: toMilliunits(entry.row.provider.amount),
+          ...(entry.side === 'pending' ? { ynabTransactionId: entry.row.ynabTransaction.id } : {}),
+        });
+
+        // `mutateSession` persists the object it handed us, so copy the new state onto it.
+        Object.assign(session, next.session);
+        return { rowId, side: next.side, inReview: next.inReview };
       });
-
-      // `mutateSession` persists the object it handed us, so copy the new state onto it.
-      Object.assign(session, next.session);
-      return { rowId, side: next.side, inReview: next.inReview };
-    });
-    return NextResponse.json(body);
-  } catch (error) {
-    return errorResponse(error, 'Failed to restore the ignored row', {
-      notFound: 'Session not found',
-    });
-  }
+      return NextResponse.json(body);
+    } catch (error) {
+      return errorResponse(error, 'Failed to restore the ignored row', {
+        notFound: 'Session not found',
+      });
+    }
+  });
 }

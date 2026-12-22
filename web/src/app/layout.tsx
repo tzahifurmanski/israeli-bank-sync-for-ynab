@@ -6,6 +6,7 @@ import type { Metadata } from 'next';
 import { PRODUCT_NAME, PRODUCT_TAGLINE } from '@sync/product';
 import { Toaster } from '@/components/ui/sonner';
 import { AppFooter } from '@/components/app-footer';
+import { BrowserErrorReporter } from '@/components/browser-error-reporter';
 import { CredentialsGate } from '@/components/credentials-gate';
 import { DemoBanner } from '@/components/demo-banner';
 import { YnabAcknowledgementGate } from '@/components/ynab-acknowledgement-gate';
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className="bg-background text-text-primary min-h-screen antialiased">
+        <BrowserErrorReporter />
         {/* Demo mode only (DECISIONS #129): above the gate, so it shows on every page. */}
         <DemoBanner />
         <CredentialsGate>

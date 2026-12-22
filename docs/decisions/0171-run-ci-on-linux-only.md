@@ -1,4 +1,4 @@
-# 170. Run CI on Linux only
+# 171. Run CI on Linux only
 
 - **Status:** Active
 - **Date:** 2026-12-22
@@ -13,7 +13,7 @@ Measured over the last 120 runs of `ci.yml` (2026-12-14 to 2026-12-22), from the
 - 27 of the 91 that passed had waited more than 2 minutes for a runner first. The longest waits were 10 to 12 minutes.
 - 3 failed on a real error, and Linux was red on the same commit each time. Two were the decision-number guard, which failed in every unit job. The third was the TypeScript 6 upgrade: macOS failed in the build, `unit-gates` at lint, before its own build.
 
-The job ran the same 6,804 unit tests, the same build and the same MCP boot check as `unit-gates`. One line in those tests was for macOS alone: `src/ci/worker-exit.test.ts` asserted only there that output was still queued when the worker asked to exit. Decision 132 took a Linux pipe for a blocking one. It is not: Node documents pipe writes as asynchronous on every POSIX system. The other macOS branches, such as the launcher's `open` command, take the platform as a parameter, so Linux tests them.
+The job ran the same unit tests (about 6,800), the same build and the same MCP boot check as `unit-gates`. One line in those tests was for macOS alone: `src/ci/worker-exit.test.ts` asserted only there that output was still queued when the worker asked to exit. Decision 132 took a Linux pipe for a blocking one. It is not: Node documents pipe writes as asynchronous on every POSIX system. The other macOS branches, such as the launcher's `open` command, take the platform as a parameter, so Linux tests them.
 
 **Decision.**
 

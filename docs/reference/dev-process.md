@@ -212,7 +212,7 @@ this is the local half, for what only you know.
   them: a failed `changes`, a manual run, a pull request to another branch, a file moved out of
   the code, an empty diff. `ci-gates.test.ts` runs the job's script on real merge
   commits. `unit-gates` waits for nothing and always runs.
-- **Linux only (DECISIONS #170).** Every job runs on `ubuntu-latest`, and `ci-gates.test.ts` fails
+- **Linux only (DECISIONS #171).** Every job runs on `ubuntu-latest`, and `ci-gates.test.ts` fails
   on any other runner. macOS, the platform real syncs run on, is covered by running `npm test` on
   a Mac before the pull request. `unit-node22` runs `npm test` on the minimum Node (DECISIONS #146).
   Next's telemetry is off in `ci.yml` and in the launchers.

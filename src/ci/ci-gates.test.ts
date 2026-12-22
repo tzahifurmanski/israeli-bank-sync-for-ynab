@@ -20,7 +20,7 @@ import { isRecord } from '../credentials/op-exec.js';
  *      leg. It asserts on what the steps RUN (the command text), never on step names, so a
  *      rename neither passes nor fails by accident.
  *   2. `ci.yml` still has an `e2e` job that runs Playwright, and every job has a bounded
- *      `timeout-minutes` and runs on Linux (DECISIONS #170).
+ *      `timeout-minutes` and runs on Linux (DECISIONS #171).
  *   3. `web/playwright.config.ts` still turns `failOnFlakyTests` and `forbidOnly` on in the CI
  *      profile (read as text, comments stripped).
  *   4. `ci.yml` runs on every pull request, docs included, and on nothing else but a run started
@@ -200,7 +200,7 @@ function findCiGateProblems(ci: unknown): string[] {
     }
     problems.push(...timeoutProblem(`${CI_FILE}:${name}`, job));
     // Every job is required, and one on a scarce runner can wait until GitHub cancels it, which
-    // holds the merge with no test having run (DECISIONS #170).
+    // holds the merge with no test having run (DECISIONS #171).
     if (job['runs-on'] !== RUNNER) {
       problems.push(
         `${CI_FILE}:${name}: runs-on must be ${RUNNER}, got ${JSON.stringify(job['runs-on'])}`

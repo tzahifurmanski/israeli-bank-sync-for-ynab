@@ -1,16 +1,16 @@
 name: CI
 
 on:
-  # No path filter on either trigger, docs-only changes included: this is the only workflow that
-  # runs src/ci, whose guards read the docs, the decision index, the module map, the route table
-  # and the instruction files (DECISIONS #98). A workflow that never starts would also leave the
+  # No path filter, docs-only changes included: this is the only workflow that runs src/ci, whose
+  # guards read the docs, the decision index, the module map, the route table and the instruction
+  # files (DECISIONS #98). A workflow that never starts would also leave the
   # checks main requires pending for ever. The `changes` job below skips the heavy jobs instead,
   # and unit-gates always runs (DECISIONS #165). src/ci/ci-gates.test.ts fails if a path filter
   # comes back.
+  #
+  # Nothing runs after a merge: the pull request already tested the change (DECISIONS #166).
   pull_request:
-  push:
-    branches: [main]
-  # Lets the e2e job be run against main by hand (it is PR-only otherwise — see below).
+  # Runs every job on main, or on any branch, by hand.
   workflow_dispatch:
 
 concurrency:
@@ -37,8 +37,8 @@ jobs:
   #
   # GitHub reads a skipped job as passed, so every doubtful case must run the jobs: they run unless
   # this job wrote docs_only=true, and a failed or skipped `changes` writes nothing. It is skipped
-  # on a push to main, on workflow_dispatch, and for a pull request to another branch, which must
-  # not carry a skip along when it is retargeted to main.
+  # on workflow_dispatch, and for a pull request to another branch, which must not carry a skip
+  # along when it is retargeted to main.
   # src/ci/ci-gates.test.ts pins the wiring and runs the script on real merge commits.
   changes:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
@@ -274,13 +274,12 @@ jobs:
   # web/playwright.config.ts boots itself. Hermetic: YNAB_SYNC_FAKE_CREDENTIALS=1 is set
   # per webServer in that config, and every spec stubs its bank/YNAB edges.
   #
-  # PR-only: a push to main is the same commit a green PR just proved. Use workflow_dispatch
-  # to run it on main by hand. It starts with the other heavy jobs; waiting for unit-gates so that a
-  # red lint would not spend e2e minutes cost every PR ~6 minutes for a gate that fired once in
-  # 64 measured runs (DECISIONS #95).
+  # It starts with the other heavy jobs; waiting for unit-gates so that a red lint would not spend
+  # e2e minutes cost every PR ~6 minutes for a gate that fired once in 64 measured runs
+  # (DECISIONS #95).
   e2e:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

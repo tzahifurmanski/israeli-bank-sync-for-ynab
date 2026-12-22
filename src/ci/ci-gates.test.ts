@@ -23,9 +23,10 @@ import { isRecord } from '../credentials/op-exec.js';
  *      `timeout-minutes`.
  *   3. `web/playwright.config.ts` still turns `failOnFlakyTests` and `forbidOnly` on in the CI
  *      profile (read as text, comments stripped).
- *   4. `ci.yml` runs on every change, docs included: neither trigger filters by path. It is the
- *      only workflow that runs `src/ci`, whose guards read the docs, the decision index, the
- *      module map, the route table and the instruction files (DECISIONS #98).
+ *   4. `ci.yml` runs on every pull request, docs included, and on nothing else but a run started
+ *      by hand: no path filter, and no run after a merge (DECISIONS #166). It is the only workflow
+ *      that runs `src/ci`, whose guards read the docs, the decision index, the module map, the
+ *      route table and the instruction files (DECISIONS #98).
  *   5. Neither `ci.yml`'s coverage-gated sync step nor `src/jest.config.js` narrows that suite away
  *      from `src/ci`.
  *   6. `npm run typecheck` checks every `src/` file, because ts-jest only transpiles them.
@@ -54,7 +55,7 @@ const E2E_JOB = 'e2e';
 const MACOS_JOB = 'unit-macos';
 const NODE22_JOB = 'unit-node22';
 const CHANGES_JOB = 'changes';
-const TRIGGERS = ['pull_request', 'push'] as const;
+const TRIGGERS = ['pull_request', 'workflow_dispatch'] as const;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -257,12 +258,10 @@ const SCOPE_KEYS = ['id', 'name', 'run'];
 /** No `ref`: HEAD must be GitHub's merge commit, and depth 2 brings both its parents. */
 const CHANGES_CHECKOUT_WITH = { 'fetch-depth': 2, 'persist-credentials': false };
 
-/** Push to main and workflow_dispatch skip `changes`, so its output is empty and all jobs run. */
+/** A run started by hand skips `changes`, so its output is empty and every job runs. */
 const CHANGES_IF = "github.event_name == 'pull_request' && github.base_ref == 'main'";
 /** `!cancelled()` replaces the implied `success()`: a failed or skipped `changes` skips nothing. */
 const HEAVY_CONDITION = "!cancelled() && needs.changes.outputs.docs_only != 'true'";
-const E2E_EVENTS =
-  "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')";
 
 /** The `needs` and `if:` a job must have. A job added later is a heavy job until this says not. */
 function expectedWiring(name: string): { needs: unknown; if: unknown } {
@@ -272,8 +271,7 @@ function expectedWiring(name: string): { needs: unknown; if: unknown } {
   if (name === CHANGES_JOB) {
     return { needs: undefined, if: CHANGES_IF };
   }
-  const condition = name === E2E_JOB ? `${HEAVY_CONDITION} && ${E2E_EVENTS}` : HEAVY_CONDITION;
-  return { needs: CHANGES_JOB, if: `\${{ ${condition} }}` };
+  return { needs: CHANGES_JOB, if: `\${{ ${HEAVY_CONDITION} }}` };
 }
 
 /** The one `run:` step of the `changes` job, or `undefined` when it has none or several. */
@@ -363,15 +361,20 @@ function findPlaywrightProblems(configText: string): string[] {
 }
 
 /**
- * `ci.yml` runs on every change, docs included (guard 4). A path filter on either trigger would
- * let a docs-only change merge without `src/ci`, the only place the docs guards run.
+ * `ci.yml` runs on every pull request, docs included, and by hand (guard 4). A path filter would
+ * let a docs-only change merge without `src/ci`, the only place the docs guards run. Any other
+ * trigger would test again what the pull request already tested.
  */
 function findTriggerProblems(ci: unknown): string[] {
   const on = isRecord(ci) && isRecord(ci.on) ? ci.on : undefined;
   if (on === undefined) {
     return [`${CI_FILE}: no on: triggers`];
   }
-  const problems: string[] = [];
+  const problems = Object.keys(on)
+    .filter((trigger) => !TRIGGERS.some((allowed) => allowed === trigger))
+    .map(
+      (trigger) => `${CI_FILE}: on.${trigger} is not allowed (CI runs on pull requests, or by hand)`
+    );
   for (const trigger of TRIGGERS) {
     if (!(trigger in on)) {
       problems.push(`${CI_FILE}: on.${trigger} is missing`);
@@ -736,7 +739,7 @@ describe('the real workflows satisfy the CI gate guards', () => {
     expect(findPlaywrightProblems(PLAYWRIGHT_TEXT)).toEqual([]);
   });
 
-  it('ci.yml runs on every change, docs included', () => {
+  it('ci.yml runs on every pull request, docs included, and not after a merge', () => {
     expect(findTriggerProblems(CI)).toEqual([]);
   });
 
@@ -1508,13 +1511,24 @@ describe('findTriggerProblems — negative controls', () => {
     ]);
   });
 
-  it('flags a missing trigger and a workflow with none', () => {
-    const noPush = mutatedCi((c) => {
+  it('flags a run after a merge', () => {
+    const ci = mutatedCi((c) => {
       if (isRecord(c.on)) {
-        delete c.on.push;
+        c.on.push = { branches: ['main'] };
       }
     });
-    expect(findTriggerProblems(noPush)).toEqual([`${CI_FILE}: on.push is missing`]);
+    expect(findTriggerProblems(ci)).toEqual([
+      `${CI_FILE}: on.push is not allowed (CI runs on pull requests, or by hand)`,
+    ]);
+  });
+
+  it('flags a missing trigger and a workflow with none', () => {
+    const noPullRequest = mutatedCi((c) => {
+      if (isRecord(c.on)) {
+        delete c.on.pull_request;
+      }
+    });
+    expect(findTriggerProblems(noPullRequest)).toEqual([`${CI_FILE}: on.pull_request is missing`]);
     expect(findTriggerProblems({})).toEqual([`${CI_FILE}: no on: triggers`]);
   });
 

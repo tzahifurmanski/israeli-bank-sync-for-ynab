@@ -749,12 +749,16 @@ paths:
         for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
         account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
         is not the stored check's), `stale` (the check is over an hour old),
-        `billCommitUnavailable` (the stored check is a bill check, `basis: bill`: a card is never
-        committed through this balance gate, and until the bill commit exists the route refuses
-        it before any YNAB read), `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
+        `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
         cleared balance changed since the check) or `sumMismatch` (the account's rows, read over
         its whole history, do not add up to its cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
         no `cleared` rows and answers 200 with `reconciled: 0`; the record is written again.
+
+        A bill check (`basis: bill`) commits through the bill gate instead: after the same refusals
+        up to `expectedMismatch`, it reads the account's whole history and refuses `billRowsChanged`
+        (a row the bill covers changed), `paymentNotCleared` (the bill's payment is still
+        uncleared) or `sumMismatch`, and compares no cleared balance. It marks the bill's rows and
+        payments `reconciled` and writes the record with the bill's date.
 
         Nothing here is reached by the review MCP server.
       requestBody:
@@ -2709,7 +2713,8 @@ components:
             - noCheck
             - checkChanged
             - stale
-            - billCommitUnavailable
+            - billRowsChanged
+            - paymentNotCleared
             - noBalance
             - expectedMismatch
             - balanceMismatch

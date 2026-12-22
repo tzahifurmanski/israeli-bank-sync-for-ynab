@@ -838,9 +838,9 @@ YNAB.
   `config` before any credential, token or spawn. Isracard and Amex are checked like any provider.
 - **Reconcile commit** (DECISIONS #157, `web/src/lib/reconcile-commit.ts`). One lock per account
   (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`, `waitingSession`,
-  `noCheck`, `checkChanged`, `stale`, `billCommitUnavailable` (a bill check, refused before any
-  YNAB read until the bill commit exists), `noBalance`, `expectedMismatch`, `balanceMismatch` or
-  `sumMismatch`), each a 409 before any write, `sumMismatch` with its own text. The gate is the
+  `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, `balanceMismatch` or
+  `sumMismatch`), each a 409 before any write (a bill check commits through the bill gate,
+  `planBillReconcile`: `billRowsChanged`, `paymentNotCleared` or `sumMismatch`, no cleared balance), `sumMismatch` with its own text. The gate is the
   check's balance, the request's balance, YNAB's `cleared_balance` and the sum of the non-deleted
   `cleared` and `reconciled` rows, all equal (`planReconcile`). Every account read here passes
   `YNAB_FULL_HISTORY_SINCE`: with no `since_date` YNAB lists only about the last year while

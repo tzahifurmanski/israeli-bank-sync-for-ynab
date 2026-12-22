@@ -361,22 +361,6 @@ describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
     );
   });
 
-  it('billCommitUnavailable: a bill check is never committed through the balance gate', async () => {
-    // A bill check whose numbers would pass the old four-number gate if it ran.
-    seedRow('c1', 'cleared');
-    await storeCheck({ basis: 'bill', providerBalanceMilli: await clearedBalance() });
-    const reads = vi.spyOn(deps.client, 'getTransactions');
-    const accounts = vi.spyOn(deps.client, 'getAccounts');
-    await expectRefused(
-      commitReconcile(ACCOUNT, await commitBody(), deps),
-      'billCommitUnavailable',
-      'Reconciling a card by its bill is not available yet.'
-    );
-    expect(reads).not.toHaveBeenCalled();
-    expect(accounts).not.toHaveBeenCalled();
-    expect(await recordOf()).toBeNull();
-  });
-
   it('writes no record on a refusal', async () => {
     await storeCheck();
     state.running = 'sync';
@@ -950,5 +934,177 @@ describe('changeCleared', () => {
       'notInCheck',
       ROW_CHANGED
     );
+  });
+});
+
+describe('commitReconcile: a card checked by its bill', () => {
+  const BILL_CHANGED = 'A row this bill covers changed in YNAB. Check the balance again.';
+  const PAYMENT_FIRST = "Mark the card's payment cleared first, on this page.";
+  const BILLING_DATE = '2026-12-12';
+
+  /** An older reconciled row, two bill rows, a later-bill cleared row and the bill's payment. */
+  function seedBill(payment: 'cleared' | 'uncleared' = 'cleared'): void {
+    seedRow('old', 'reconciled', { amount: -5_000 });
+    seedRow('b1', 'cleared', { amount: -1_000 });
+    seedRow('b2', 'cleared', { amount: -1_000 });
+    seedRow('later', 'cleared', { amount: -2_000 });
+    seedRow('pay', payment, { amount: 1_500 });
+  }
+
+  const billCheck = (overrides: Partial<ReconcileCheck> = {}): Promise<ReconcileCheck> =>
+    storeCheck({
+      basis: 'bill',
+      providerBalanceMilli: -5_500,
+      bill: { billingDate: BILLING_DATE, amountMilli: 5_500, upToMilli: -5_500 },
+      reconcileIds: [
+        { id: 'b1', amountMilli: -1_000 },
+        { id: 'b2', amountMilli: -1_000 },
+      ],
+      laterBillCleared: 1,
+      paymentsToClear: [
+        { id: 'pay', date: '2026-12-05', amountMilli: 1_500, payee: 'Transfer : Checking (OZ)' },
+      ],
+      ...overrides,
+    });
+
+  const billBody = (): { expectedClearedBalance: number; checkedAt: string } => ({
+    expectedClearedBalance: -5_500,
+    checkedAt: CHECKED_AT,
+  });
+
+  it('reconciles the bill rows and the payment, leaves the later bill cleared, records the bill', async () => {
+    seedBill();
+    await billCheck();
+
+    const result = await commitReconcile(ACCOUNT, billBody(), deps);
+
+    expect(updateCalls).toHaveLength(1);
+    const sent = itemAt(updateCalls, 0);
+    expect(sent.map((p) => p.id).sort()).toEqual(['b1', 'b2', 'pay']);
+    expect(sent.every((p) => Object.keys(p).sort().join() === 'cleared,id')).toBe(true);
+    expect(sent.every((p) => p.cleared === 'reconciled')).toBe(true);
+    expect(fake.byId('later')?.cleared).toBe('cleared');
+    expect(fake.byId('b1')?.cleared).toBe('reconciled');
+    expect(result).toEqual({
+      reconciled: 3,
+      reconciledAt: new Date(NOW).toISOString(),
+      clearedBalance: -5_500,
+    });
+    expect(await recordOf()).toEqual({
+      schemaVersion: 1,
+      ynabAccountId: ACCOUNT,
+      reconciledAt: new Date(NOW).toISOString(),
+      clearedBalanceMilli: -5_500,
+      billingDate: BILLING_DATE,
+    });
+  });
+
+  it('billRowsChanged: a row of the bill changed since the check; nothing is sent', async () => {
+    seedBill();
+    await billCheck();
+    // b2 was cleared at the check; a person has since set it back to uncleared.
+    await fake.updateTransactions('b', [{ id: 'b2', cleared: 'uncleared' }]);
+
+    await expectRefused(
+      commitReconcile(ACCOUNT, billBody(), deps),
+      'billRowsChanged',
+      BILL_CHANGED
+    );
+    expect(await recordOf()).toBeNull();
+  });
+
+  it('paymentNotCleared: the payment is still uncleared; nothing is sent', async () => {
+    seedBill('uncleared');
+    await billCheck();
+
+    await expectRefused(
+      commitReconcile(ACCOUNT, billBody(), deps),
+      'paymentNotCleared',
+      PAYMENT_FIRST
+    );
+    expect(await recordOf()).toBeNull();
+  });
+
+  it('sumMismatch: the rows no longer add up to the bill; nothing is sent', async () => {
+    seedBill();
+    seedRow('extra', 'reconciled', { amount: -300 });
+    await billCheck();
+
+    await expectRefused(commitReconcile(ACCOUNT, billBody(), deps), 'sumMismatch', ROWS_SUM);
+  });
+
+  it('does not compare the cleared balance: it differs from the bill and still commits', async () => {
+    seedBill();
+    await billCheck();
+    // YNAB's cleared balance (rows incl. the later bill) is -7000+1500-... not the bill's.
+    expect(await clearedBalance()).not.toBe(-5_500);
+
+    await expect(commitReconcile(ACCOUNT, billBody(), deps)).resolves.toMatchObject({
+      reconciled: 3,
+    });
+  });
+
+  it('still runs the earlier refusals first, before any YNAB read', async () => {
+    seedBill();
+    await billCheck();
+    const reads = vi.spyOn(deps.client, 'getTransactions');
+    state.waiting = true;
+    await expectRefused(commitReconcile(ACCOUNT, billBody(), deps), 'waitingSession', WAITING);
+    state.waiting = false;
+    await expectRefused(
+      commitReconcile(ACCOUNT, { ...billBody(), expectedClearedBalance: 1 }, deps),
+      'expectedMismatch',
+      EXPECTED
+    );
+    expect(reads).not.toHaveBeenCalled();
+  });
+
+  it('reads the whole history, not YNAB default year', async () => {
+    seedBill();
+    await billCheck();
+    const reads = vi.spyOn(deps.client, 'getTransactions');
+    await commitReconcile(ACCOUNT, billBody(), deps);
+    expect(reads.mock.calls[0]?.[1]).toMatchObject({ sinceDate: YNAB_FULL_HISTORY_SINCE });
+  });
+
+  it('with every row already reconciled it writes the record and sends nothing', async () => {
+    seedRow('old', 'reconciled', { amount: -5_500 });
+    await billCheck({ reconcileIds: [], paymentsToClear: [], laterBillCleared: 0 });
+
+    const result = await commitReconcile(ACCOUNT, billBody(), deps);
+
+    expect(updateCalls).toEqual([]);
+    expect(result.reconciled).toBe(0);
+    expect(await recordOf()).toMatchObject({
+      billingDate: BILLING_DATE,
+      clearedBalanceMilli: -5_500,
+    });
+  });
+
+  it('an unknown outcome is read back: success when every id landed, no record otherwise', async () => {
+    seedBill();
+    await billCheck();
+    const base = updateImpl;
+    updateImpl = async (items) => {
+      await base(items);
+      throw new Error('socket hang up');
+    };
+    await expect(commitReconcile(ACCOUNT, billBody(), deps)).resolves.toMatchObject({
+      reconciled: 3,
+    });
+    expectUnknownOutcomeLogged('commit');
+    expect(await recordOf()).toMatchObject({ billingDate: BILLING_DATE });
+  });
+
+  it('an unknown outcome that did not land is a 502 and writes no record', async () => {
+    seedBill();
+    await billCheck();
+    updateImpl = () => Promise.reject(new Error('YNAB API error (400): Bad Request'));
+
+    const error = await refusal(commitReconcile(ACCOUNT, billBody(), deps));
+
+    expect(error.status).toBe(502);
+    expect(error.body).toEqual({ reconciled: 0, remaining: 3 });
+    expect(await recordOf()).toBeNull();
   });
 });

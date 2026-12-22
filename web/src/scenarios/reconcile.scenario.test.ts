@@ -249,6 +249,8 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
   }
 
   const storedCheck = (id: string) => readReconcileCheck(path.join(demoRoot, ...CHECKS_DIR), id);
+  const storedRecord = (id: string) =>
+    readReconcileRecord(path.join(demoRoot, ...RECONCILED_DIR), id);
 
   async function billViews(): Promise<ReconcileAccountView[]> {
     return buildReconcileView({
@@ -363,15 +365,10 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
     expect(amexCheck?.laterBillCleared).toBe(2);
   });
 
-  it('refuses to commit either card: billCommitUnavailable, and the stand-in is untouched', async () => {
+  it('commits the charged bill only: 7106 waits for its payment, 7107 reconciles its two rows', async () => {
     await runBillChecks();
-    const snapshot = async () =>
-      JSON.stringify(
-        (
-          await Promise.all([CAL, AMEX].map((a) => ynab.getTransactions('b', { accountId: a.id })))
-        ).map((r) => r.transactions)
-      );
-    const before = await snapshot();
+    const rowsOf = async (accountId: string) =>
+      (await ynab.getTransactions('b', { accountId })).transactions;
     const deps: ReconcileServiceDeps = {
       client: ynab,
       budgetId: 'b',
@@ -381,23 +378,38 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
       hasWaitingRows: () => Promise.resolve(false),
       now: () => Date.now(),
     };
-    for (const account of [CAL, AMEX]) {
-      const check = await storedCheck(account.id);
-      const error = await commitReconcile(
-        account.id,
+    const commit = async (accountId: string) => {
+      const check = await storedCheck(accountId);
+      return commitReconcile(
+        accountId,
         {
           expectedClearedBalance: check?.providerBalanceMilli ?? 0,
           checkedAt: check?.checkedAt ?? '',
         },
         deps
-      ).then(
-        () => null,
-        (e: unknown) => e
       );
-      expect(error).toBeInstanceOf(ApiError);
-      expect(error).toMatchObject({ status: 409, body: { reason: 'billCommitUnavailable' } });
-    }
-    expect(await snapshot()).toBe(before);
+    };
+
+    // 7106: its payment is still uncleared, so nothing is sent.
+    const calBefore = JSON.stringify(await rowsOf(CAL.id));
+    const error = await commit(CAL.id).then(
+      () => null,
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 409, body: { reason: 'paymentNotCleared' } });
+    expect(JSON.stringify(await rowsOf(CAL.id))).toBe(calBefore);
     expect(ynab.calls.filter((c) => c.method === 'updateTransactions')).toEqual([]);
+
+    // 7107: the charged bill's two rows are reconciled; the later bill's rows stay cleared.
+    const result = await commit(AMEX.id);
+    expect(result.reconciled).toBe(2);
+    const amexRows = await rowsOf(AMEX.id);
+    const clearedOf = (id: string) => amexRows.find((t) => t.id === id)?.cleared;
+    expect(clearedOf('bill-amex-1')).toBe('reconciled');
+    expect(clearedOf('bill-amex-2')).toBe('reconciled');
+    expect(clearedOf('bill-amex-3')).toBe('cleared');
+    expect(clearedOf('bill-amex-4')).toBe('cleared');
+    expect((await storedRecord(AMEX.id))?.billingDate).toBe('2026-05-24');
   });
 });

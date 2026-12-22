@@ -237,6 +237,6 @@ export function reconcileView(account: ReconcileAccount): ReconcileView {
     liveClearedMilli: account.liveClearedMilli,
     checkedAt: account.check?.checkedAt ?? null,
     reconciledAt: account.reconciledAt,
-    billingDate: account.check?.bill?.billingDate ?? null,
+    billingDate: account.billingDate ?? account.check?.bill?.billingDate ?? null,
   };
 }

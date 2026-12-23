@@ -372,20 +372,39 @@ export interface ReconcileRecord {
 }
 
 /**
+ * Whether a bill check agrees with the bill a reconcile recorded: it compares that same bill, the
+ * rows up to it add up to it exactly, and no payment waits to be cleared. False for a check with
+ * no bill, or a record that names none.
+ */
+export function agreesWithBill(
+  check: Pick<ReconcileCheck, 'bill' | 'paymentsToClear'>,
+  recorded: { billingDate?: string | null | undefined }
+): boolean {
+  return (
+    check.bill !== null &&
+    check.bill.billingDate === recorded.billingDate &&
+    check.bill.upToMilli + check.bill.amountMilli === 0 &&
+    check.paymentsToClear.length === 0
+  );
+}
+
+/**
  * One account's state: the stored check against YNAB's cleared balance read now. A record whose
  * balance still equals the live one, and that is not older than the check, says `reconciled`
  * (the check itself may be stale or absent by then); a newer check or a moved balance falls back
- * to the check's own state.
+ * to the check's own state. A card checked by its bill has its own rule (`billState`).
  */
 export function reconcileState(input: {
   check: ReconcileCheck | null;
   record: ReconcileRecord | null;
   liveClearedMilli: number;
   now: number;
+  /** The check was compared with YNAB's rows again just now (`rematchCheck`), not as stored. */
+  comparedAgain: boolean;
 }): { state: ReconcileState; differenceMilli: number | null } {
   const { check, record } = input;
   if (check?.basis === 'bill' || (check === null && record?.billingDate !== undefined)) {
-    return billState(check, record, input.now);
+    return billState(check, record, input.now, input.comparedAgain);
   }
   if (record !== null && input.liveClearedMilli === record.clearedBalanceMilli) {
     const reconciledAt = Date.parse(record.reconciledAt);
@@ -405,18 +424,26 @@ export function reconcileState(input: {
 
 /**
  * A bill check's state (decision 0163): its record counts only with a billing date, and the live
- * balance is never compared; the stored bill and the rows up to it are what must agree.
+ * balance is never compared; the bill and the rows up to it are what must agree.
+ *
+ * A newer record says `reconciled` on its own only when the check was not compared with YNAB again
+ * (stale, YNAB not read, stored without its bills): its figures are then from before the
+ * reconcile. One compared again must agree with the recorded bill (`agreesWithBill`); otherwise it
+ * has something new to say, the next bill or a row changed since, and its own state is the answer.
  */
 function billState(
   check: ReconcileCheck | null,
   record: ReconcileRecord | null,
-  now: number
+  now: number,
+  comparedAgain: boolean
 ): { state: ReconcileState; differenceMilli: number | null } {
   if (record?.billingDate !== undefined) {
     const reconciledAt = Date.parse(record.reconciledAt);
     if (!Number.isNaN(reconciledAt)) {
       const checkedAt = check === null ? Number.NEGATIVE_INFINITY : Date.parse(check.checkedAt);
-      if (check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt) {
+      const newer = check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt;
+      const contradicted = comparedAgain && check !== null && !agreesWithBill(check, record);
+      if (newer && !contradicted) {
         return { state: 'reconciled', differenceMilli: 0 };
       }
     }

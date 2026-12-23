@@ -148,8 +148,10 @@ export async function buildReconcileView(
     const ynab = ynabAccounts.get(mapping.ynabAccountId);
     if (!ynab) return null;
     const stored = await deps.readCheck(mapping.ynabAccountId);
-    const current =
-      stored === null ? null : await currentLists(stored, ynab.cleared_balance, now, deps, ledger);
+    const { check: current, comparedAgain } =
+      stored === null
+        ? { check: null, comparedAgain: false }
+        : await currentLists(stored, ynab.cleared_balance, now, deps, ledger);
     const check = current === null ? null : forPage(current);
     const record = await deps.readRecord(mapping.ynabAccountId);
     // A bill-basis account with no check is reconciled only by a record that names its bill; its
@@ -163,6 +165,7 @@ export async function buildReconcileView(
       record: comparable,
       liveClearedMilli: ynab.cleared_balance,
       now,
+      comparedAgain,
     });
     return {
       ynabAccountId: mapping.ynabAccountId,
@@ -201,6 +204,9 @@ export async function buildReconcileView(
  * set back to `cleared` is one more row to lock. It is compared with the account's whole history,
  * because the bill counts rows from long before the check's window. A card's check stored without
  * its bills could only have its lists matched again, not its bill, so it stands as stored.
+ *
+ * `comparedAgain` is true only when `rematchCheck` ran: a card's newer reconcile record is held
+ * against the check then, and stands on its own over one shown as stored (`reconcileState`).
  */
 async function currentLists(
   check: ReconcileCheck,
@@ -208,25 +214,26 @@ async function currentLists(
   now: number,
   deps: ReconcileViewDeps,
   ledger: () => Promise<DecisionLookup>
-): Promise<ReconcileCheck> {
-  if (check.source === undefined || !isCheckFresh(check.checkedAt, now)) return check;
+): Promise<{ check: ReconcileCheck; comparedAgain: boolean }> {
+  const asStored = { check, comparedAgain: false };
+  if (check.source === undefined || !isCheckFresh(check.checkedAt, now)) return asStored;
   const byBill = check.basis === 'bill';
   if (byBill) {
-    if (check.source.bills === undefined) return check;
+    if (check.source.bills === undefined) return asStored;
   } else {
     const listsRows =
       check.atSourceNotInYnab.length > 0 ||
       check.clearedInYnabNotAtSource.length > 0 ||
       check.pendingAtSource.length > 0 ||
       check.completedAtSourceUnclearedInYnab.length > 0;
-    if (!listsRows && liveClearedMilli === check.ynabClearedAtCheck) return check;
+    if (!listsRows && liveClearedMilli === check.ynabClearedAtCheck) return asStored;
   }
   try {
     const rows = await deps.getAccountRows(
       check.ynabAccountId,
       byBill ? YNAB_FULL_HISTORY_SINCE : addDaysYmd(check.window.start, -HISTORY_LOOKBACK_DAYS)
     );
-    return rematchCheck(check, rows, await ledger());
+    return { check: rematchCheck(check, rows, await ledger()), comparedAgain: true };
   } catch (error) {
     logEvent('reconcile.lists_kept', {
       msg: '[reconcile] check not compared again; it is shown as stored',
@@ -234,7 +241,7 @@ async function currentLists(
       error,
       accountId: check.ynabAccountId,
     });
-    return check;
+    return asStored;
   }
 }
 

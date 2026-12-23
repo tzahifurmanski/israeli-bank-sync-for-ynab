@@ -226,7 +226,9 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
     .getByRole('heading', { name: 'Card payments to clear' })
     .locator('xpath=ancestor::section');
   await payments.getByRole('button', { name: 'Mark cleared' }).click();
-  await expect(payments.getByText('Marked cleared')).toBeVisible();
+  // The card is compared again: the payment is listed no more, and the bill matches as it is.
+  await expect(page.getByRole('heading', { name: 'Card payments to clear' })).toHaveCount(0);
+  await expect(page.getByText(new RegExp(`^Matches the ${BILL_DAY} bill$`))).toBeVisible();
   await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
   const calConfirm = page.getByRole('alertdialog');
   await expect(

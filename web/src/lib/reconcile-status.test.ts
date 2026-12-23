@@ -3,9 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { itemAt, providerTx, reconcileCheck, ynabTx } from '@sync/test-support';
+import { itemAt, providerBill, providerTx, reconcileCheck, ynabTx } from '@sync/test-support';
 import { CHECKS_DIR, RECONCILED_DIR, writeReconcileRecord } from '@sync/reconcile-check-io';
-import type { ReconcileCheck, ReconcileRecord } from '@sync/reconcile-check';
+import {
+  buildReconcileCheck,
+  type ReconcileCheck,
+  type ReconcileRecord,
+} from '@sync/reconcile-check';
+import { YNAB_FULL_HISTORY_SINCE } from '@sync/reconcile-commit';
 import { addDaysYmd } from '@sync/calendar';
 import { HISTORY_LOOKBACK_DAYS } from '@sync/match-criteria';
 import { EMPTY_DECISION_LOOKUP } from '@sync/sync-decisions';
@@ -294,37 +299,392 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
     expect(v).toMatchObject({ state: 'notChecked', differenceMilli: null, billingDate: null });
   });
 
-  it('never matches a bill check again: its stored lists stand and no YNAB row is read', async () => {
-    // A bill check keeps the last charged bill's rows, some from before its window; YNAB's rows
-    // read from the window start would not hold them, so matching again would list them as
-    // missing from YNAB.
-    const earlier = providerTx({ date: '2026-11-05', amount: -42, description: 'Card 7103 shop' });
-    const check = billCheck({
-      window: { start: '2026-12-01', end: '2026-12-19' },
-      atSourceNotInYnab: [],
-      source: { rows: [earlier], directives: [{ kind: 'regular' }] },
+  describe('compared again with YNAB now', () => {
+    // Card 7103, invented sums: a bill of ₪140 charged on 10 December for two purchases.
+    const LAST = '2026-12-10';
+    const bought = providerTx({
+      identifier: 'a-7103',
+      date: '2026-11-20',
+      amount: -100,
+      description: 'Card 7103 shop A',
+      billingDate: LAST,
     });
-    const getAccountRows = vi.fn((_id: string, _since: string) => Promise.resolve([]));
-    const loadDecisions = vi.fn(() => Promise.resolve(EMPTY_DECISION_LOOKUP));
+    const late = providerTx({
+      identifier: 'b-7103',
+      date: '2026-12-01',
+      amount: -40,
+      description: 'Card 7103 shop B',
+      billingDate: LAST,
+    });
+    const boughtRow = ynabTx({
+      id: 'y-a',
+      date: '2026-11-20',
+      amount: -100_000,
+      cleared: 'cleared',
+    });
+    const lateRow = ynabTx({ id: 'y-b', date: '2026-12-01', amount: -40_000, cleared: 'cleared' });
+    const payment = ynabTx({
+      id: 'y-pay',
+      date: '2026-11-10',
+      amount: 30_000,
+      cleared: 'uncleared',
+      transfer_account_id: 'acct-bank',
+    });
 
-    const v = itemAt(
-      await buildReconcileView({
+    /** The check a check job stores when YNAB held `ynabRows`. */
+    const checked = (
+      ynabRows: YnabTransaction[],
+      over: { checkedAt?: string; billShekel?: number } = {}
+    ): ReconcileCheck =>
+      buildReconcileCheck({
+        ynabAccountId: 'acct-1',
+        provider: 'isracard',
+        now: Date.parse(over.checkedAt ?? '2026-12-19T11:30:00.000Z'),
+        window: { start: '2026-11-01', end: '2026-12-19' },
+        balance: { basis: 'bill', expectedClearedMilli: null, balanceDate: null },
+        ynabClearedMilli: -100_000,
+        providerRows: [bought, late],
+        ynabRows,
+        decisions: EMPTY_DECISION_LOOKUP,
+        directives: new Map(),
+        bills: [
+          providerBill({ billingDate: LAST, shekel: over.billShekel ?? 140 }),
+          providerBill({ billingDate: '2026-11-10', shekel: 30 }),
+        ],
+        today: '2026-12-19',
+      });
+
+    const cardView = (
+      check: ReconcileCheck,
+      rows: () => Promise<YnabTransaction[]>,
+      cleared: number,
+      rec: ReconcileRecord | null = null
+    ) => {
+      const getAccountRows = vi.fn((_id: string, _since: string) => rows());
+      const loadDecisions = vi.fn(() => Promise.resolve(EMPTY_DECISION_LOOKUP));
+      const views = buildReconcileView({
         loadAccounts: () => Promise.resolve({ ok: true, mappings: [isracard] }),
-        // The cleared balance moved since the check (−9 at the check).
-        getYnabAccounts: () => Promise.resolve([{ id: 'acct-1', cleared_balance: -5_000 }]),
+        getYnabAccounts: () => Promise.resolve([{ id: 'acct-1', cleared_balance: cleared }]),
         readCheck: () => Promise.resolve(check),
-        readRecord: () => Promise.resolve(null),
+        readRecord: () => Promise.resolve(rec),
         getAccountRows,
         loadDecisions,
         now: () => NOW,
-      }),
-      0
-    );
+      });
+      return { views, getAccountRows, loadDecisions };
+    };
 
-    expect(v.check?.atSourceNotInYnab).toEqual([]);
-    expect(v.liveClearedMilli).not.toBe(v.check?.ynabClearedAtCheck);
-    expect(getAccountRows).not.toHaveBeenCalled();
-    expect(loadDecisions).not.toHaveBeenCalled();
+    it('compares a card again after an import, reading the whole history', async () => {
+      const check = checked([boughtRow]);
+      expect(check.atSourceNotInYnab).toHaveLength(1);
+      const { views, getAccountRows } = cardView(
+        check,
+        () => Promise.resolve([boughtRow, lateRow]),
+        -140_000
+      );
+
+      const v = itemAt(await views, 0);
+
+      expect(v).toMatchObject({
+        state: 'matches',
+        differenceMilli: 0,
+        billingDate: LAST,
+        bill: { billingDate: LAST, amountMilli: 140_000, upToMilli: -140_000 },
+        reconcileCount: 2,
+      });
+      expect(v.check).toMatchObject({ atSourceNotInYnab: [], providerBalanceMilli: -140_000 });
+      expect(getAccountRows.mock.calls).toEqual([['acct-1', YNAB_FULL_HISTORY_SINCE]]);
+    });
+
+    it('never sends the bank rows, the bills or the ids of a card compared again', async () => {
+      const { views } = cardView(
+        checked([boughtRow]),
+        () => Promise.resolve([boughtRow, lateRow]),
+        -140_000
+      );
+
+      const v = itemAt(await views, 0);
+
+      for (const key of ['source', 'reconcileIds', 'laterBillReconciledIds']) {
+        expect(v.check).not.toHaveProperty(key);
+      }
+      expect(JSON.stringify(v)).not.toContain('y-b');
+    });
+
+    it('compares a card again when only its cleared balance moved', async () => {
+      const check = checked([boughtRow, lateRow]);
+      const { views, getAccountRows } = cardView(check, () => Promise.resolve([lateRow]), -40_000);
+
+      expect(itemAt(await views, 0)).toMatchObject({ state: 'mismatch', differenceMilli: 100_000 });
+      expect(getAccountRows).toHaveBeenCalledTimes(1);
+    });
+
+    it('compares a card again while a payment waits to be cleared, its lists empty', async () => {
+      const check = checked([boughtRow, lateRow, payment], { billShekel: 110 });
+      expect(check.paymentsToClear.map((p) => p.id)).toEqual(['y-pay']);
+      expect(check.atSourceNotInYnab).toEqual([]);
+      const { views } = cardView(
+        check,
+        () => Promise.resolve([boughtRow, lateRow, { ...payment, cleared: 'cleared' }]),
+        check.ynabClearedAtCheck
+      );
+
+      const v = itemAt(await views, 0);
+
+      expect(v).toMatchObject({ state: 'matches', reconcileCount: 3 });
+      expect(v.check?.paymentsToClear).toEqual([]);
+    });
+
+    it('shows a payment that arrived uncleared since the check, though no list or balance moved', async () => {
+      const check = checked([boughtRow, lateRow], { billShekel: 110 });
+      expect(check).toMatchObject({ atSourceNotInYnab: [], paymentsToClear: [] });
+      const { views, getAccountRows } = cardView(
+        check,
+        () => Promise.resolve([boughtRow, lateRow, payment]),
+        check.ynabClearedAtCheck
+      );
+
+      const v = itemAt(await views, 0);
+
+      expect(v).toMatchObject({ state: 'matches', reconcileCount: 2 });
+      expect(v.check?.paymentsToClear.map((p) => p.id)).toEqual(['y-pay']);
+      expect(getAccountRows.mock.calls).toEqual([['acct-1', YNAB_FULL_HISTORY_SINCE]]);
+    });
+
+    it('counts a reconciled row set back to cleared, though no list or balance moved', async () => {
+      const check = checked([boughtRow, { ...lateRow, cleared: 'reconciled' }]);
+      expect(check).toMatchObject({ atSourceNotInYnab: [], clearedInYnabNotAtSource: [] });
+      expect(check.reconcileIds.map((r) => r.id)).toEqual(['y-a']);
+      const { views } = cardView(
+        check,
+        () => Promise.resolve([boughtRow, lateRow]),
+        check.ynabClearedAtCheck
+      );
+
+      expect(itemAt(await views, 0)).toMatchObject({ state: 'matches', reconcileCount: 2 });
+    });
+
+    it('reads nothing for a stale card check', async () => {
+      const { views, getAccountRows } = cardView(
+        checked([boughtRow], { checkedAt: '2026-12-18T09:00:00.000Z' }),
+        () => Promise.resolve([boughtRow, lateRow]),
+        -140_000
+      );
+
+      expect(itemAt(await views, 0).state).toBe('stale');
+      expect(getAccountRows).not.toHaveBeenCalled();
+    });
+
+    it('keeps a card check stored without its bills as it was', async () => {
+      // Its bill fields cannot be computed again, so its lists are not either.
+      const { source, ...rest } = checked([boughtRow]);
+      const {
+        bills: _bills,
+        offCycleDebits: _debits,
+        ...rowsOnly
+      } = source ?? {
+        rows: [],
+        directives: [],
+      };
+      const { views, getAccountRows, loadDecisions } = cardView(
+        { ...rest, source: rowsOnly },
+        () => Promise.resolve([boughtRow, lateRow]),
+        -140_000
+      );
+
+      const v = itemAt(await views, 0);
+
+      expect(v.check?.atSourceNotInYnab).toHaveLength(1);
+      expect(v.liveClearedMilli).not.toBe(v.check?.ynabClearedAtCheck);
+      expect(getAccountRows).not.toHaveBeenCalled();
+      expect(loadDecisions).not.toHaveBeenCalled();
+    });
+
+    it('keeps the stored comparison of a card when YNAB cannot be read', async () => {
+      const { views } = cardView(
+        checked([boughtRow]),
+        () => Promise.reject(new Error('timeout')),
+        -140_000
+      );
+
+      const v = itemAt(await views, 0);
+
+      expect(v).toMatchObject({ state: 'mismatch', reconcileCount: 1 });
+      expect(v.check?.atSourceNotInYnab).toHaveLength(1);
+    });
+
+    describe('under a newer reconcile record of the December bill', () => {
+      const reconciledRecord = (over: Partial<ReconcileRecord> = {}): ReconcileRecord => ({
+        ...record,
+        reconciledAt: '2026-12-19T11:45:00.000Z',
+        clearedBalanceMilli: -140_000,
+        billingDate: LAST,
+        ...over,
+      });
+      const locked = (row: YnabTransaction): YnabTransaction => ({ ...row, cleared: 'reconciled' });
+
+      it('is reconciled while the bill still adds up', async () => {
+        const { views } = cardView(
+          checked([boughtRow, lateRow]),
+          () => Promise.resolve([locked(boughtRow), locked(lateRow)]),
+          -140_000,
+          reconciledRecord()
+        );
+
+        expect(itemAt(await views, 0)).toMatchObject({
+          state: 'reconciled',
+          differenceMilli: 0,
+          billingDate: LAST,
+          bill: { billingDate: LAST, upToMilli: -140_000 },
+        });
+      });
+
+      it('shows the January bill once it matches after its payment is cleared', async () => {
+        const january = '2027-01-10';
+        const next = providerTx({
+          identifier: 'c-7103',
+          date: '2026-12-12',
+          amount: -25,
+          description: 'Card 7103 shop C',
+          billingDate: january,
+        });
+        const nextRow = ynabTx({
+          id: 'y-c',
+          date: '2026-12-12',
+          amount: -25_000,
+          cleared: 'cleared',
+        });
+        const paid = ynabTx({
+          id: 'y-paid',
+          date: LAST,
+          amount: 140_000,
+          cleared: 'cleared',
+          transfer_account_id: 'acct-bank',
+        });
+        const check = buildReconcileCheck({
+          ynabAccountId: 'acct-1',
+          provider: 'isracard',
+          now: Date.parse('2026-12-19T11:30:00.000Z'),
+          window: { start: '2026-11-01', end: '2026-12-19' },
+          balance: { basis: 'bill', expectedClearedMilli: null, balanceDate: null },
+          ynabClearedMilli: -165_000,
+          providerRows: [bought, late, next],
+          ynabRows: [boughtRow, lateRow, nextRow],
+          decisions: EMPTY_DECISION_LOOKUP,
+          directives: new Map(),
+          bills: [
+            providerBill({ billingDate: january, shekel: 25 }),
+            providerBill({ billingDate: LAST, shekel: 140 }),
+          ],
+          today: '2026-12-19',
+        });
+        expect(check.bill?.billingDate).toBe(LAST);
+        const { views } = cardView(
+          check,
+          () => Promise.resolve([locked(boughtRow), locked(lateRow), nextRow, paid]),
+          -25_000,
+          reconciledRecord()
+        );
+
+        expect(itemAt(await views, 0)).toMatchObject({
+          state: 'matches',
+          differenceMilli: 0,
+          billingDate: january,
+          bill: { billingDate: january },
+          reconcileCount: 2,
+        });
+      });
+
+      it('is a mismatch once a locked row was deleted', async () => {
+        const { views } = cardView(
+          checked([boughtRow, lateRow]),
+          () => Promise.resolve([locked(boughtRow)]),
+          -100_000,
+          reconciledRecord()
+        );
+
+        expect(itemAt(await views, 0)).toMatchObject({
+          state: 'mismatch',
+          differenceMilli: 40_000,
+          billingDate: LAST,
+        });
+      });
+
+      it('stays reconciled when the check, stored before an import, has gone stale', async () => {
+        const { views, getAccountRows } = cardView(
+          checked([boughtRow], { checkedAt: '2026-12-18T09:00:00.000Z' }),
+          () => Promise.resolve([locked(boughtRow), locked(lateRow)]),
+          -140_000,
+          reconciledRecord()
+        );
+
+        expect(itemAt(await views, 0)).toMatchObject({
+          state: 'reconciled',
+          differenceMilli: 0,
+          billingDate: LAST,
+        });
+        expect(getAccountRows).not.toHaveBeenCalled();
+      });
+
+      it('stays reconciled when YNAB cannot be read, and when the check kept no bills', async () => {
+        const stored = checked([boughtRow]);
+        const failed = cardView(
+          stored,
+          () => Promise.reject(new Error('timeout')),
+          -140_000,
+          reconciledRecord()
+        );
+        expect(itemAt(await failed.views, 0)).toMatchObject({
+          state: 'reconciled',
+          billingDate: LAST,
+        });
+        expect(failed.getAccountRows).toHaveBeenCalledTimes(1);
+
+        const { source: _source, ...withoutSource } = stored;
+        const kept = cardView(
+          withoutSource,
+          () => Promise.resolve([locked(boughtRow), locked(lateRow)]),
+          -140_000,
+          reconciledRecord()
+        );
+        expect(itemAt(await kept.views, 0).state).toBe('reconciled');
+      });
+    });
+
+    it('keeps config order', async () => {
+      // The first account's rows arrive only once the second's have been asked for, so a view
+      // that read one account after another would never finish.
+      let secondAsked = (): void => undefined;
+      const second = new Promise<void>((resolve) => {
+        secondAsked = resolve;
+      });
+      const views = await buildReconcileView({
+        loadAccounts: () =>
+          Promise.resolve({
+            ok: true,
+            mappings: [isracard, { ...isracard, ynabAccountId: 'acct-2' }],
+          }),
+        getYnabAccounts: () =>
+          Promise.resolve([
+            { id: 'acct-2', cleared_balance: -140_000 },
+            { id: 'acct-1', cleared_balance: -140_000 },
+          ]),
+        readCheck: (id) => Promise.resolve({ ...checked([boughtRow]), ynabAccountId: id }),
+        readRecord: () => Promise.resolve(null),
+        getAccountRows: async (id) => {
+          if (id === 'acct-2') secondAsked();
+          else await second;
+          return id === 'acct-1' ? [boughtRow, lateRow] : [boughtRow];
+        },
+        loadDecisions: () => Promise.resolve(EMPTY_DECISION_LOOKUP),
+        now: () => NOW,
+      });
+
+      expect(views.map((v) => [v.ynabAccountId, v.state])).toEqual([
+        ['acct-1', 'matches'],
+        ['acct-2', 'mismatch'],
+      ]);
+    });
   });
 
   it('keeps the old comparison for a provider that is not bill-basis', async () => {

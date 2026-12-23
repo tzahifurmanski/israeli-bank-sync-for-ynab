@@ -460,7 +460,7 @@ takes one of those names must really tell.
 | `reconcile.unverified` | warn | YNAB did not confirm every row of a change, so the account is read back. | `change` |
 | `reconcile.completed` | info | Every row of a change is confirmed in YNAB. The app's own record is written next. | `change`, `rows` |
 | `reconcile.file_unusable` | warn | An account's stored balance check or reconcile record is there but cannot be used. | `file`, `problem` |
-| `reconcile.lists_kept` | warn | A balance check's lists could not be matched again, so the stored ones are shown. | none |
+| `reconcile.lists_kept` | warn | A balance check could not be compared with YNAB again, so it is shown as stored. | none |
 | `store.file_unusable` | error | One of the app's own files could not be read or used, in whole or in part. | `file`, `problem`, `kept` |
 | `store.snapshot_failed` | warn | The daily copy of a store could not be made before a write. The write went ahead. | `file` |
 | `session.file_skipped` | error | A review session is left out of every screen, because its file could not be used. | `problem` |
@@ -544,7 +544,7 @@ takes one of those names must really tell.
 | `IMPORT_NOT_SAVED` | An import wrote to YNAB, or may have, and its session file could not be saved. | The disk is full, or data/sessions cannot be written. | Never import this session again: sync the account. import.accepted of the trace has the ids. |
 | `RECONCILE_UNVERIFIED` | YNAB did not confirm that every row of a reconcile change landed. | YNAB refused the request, did not answer, or left a row as it was. | With a reconcile.completed after it, the read-back found every row; else route.failed says why. |
 | `RECONCILE_FILE_UNUSABLE` | A file under data/reconcile could not be read, so the account shows none. | Its permissions, a hand edit, or a file that a newer version of the app wrote. | Open the file of that account; checking the balance again replaces a stored check. |
-| `RECONCILE_LISTS_KEPT` | The rows of a balance check could not be compared with YNAB's rows of now. | YNAB did not answer, or refused the read. | Read the error, then reload the page; the lists shown are those of the check. |
+| `RECONCILE_LISTS_KEPT` | A balance check could not be compared with YNAB as it is now. | YNAB did not answer, or refused the read. | Read the error, then reload the page; until then the check is shown as stored. |
 | `SESSION_NOT_SAVED` | A small change to a session file could not be saved. | The disk is full, or data/sessions cannot be written. | Check free space and the permissions of data/sessions. |
 | `STORE_CAPTURE_FAILED` | The learned payees or the ledger of decisions did not get what a review decided. | The store file could not be read or written. | Read the error. Closing the session again retries the ledger, never the payees. |
 | `LOG_UNREADABLE` | The server could not read its own earlier log. | data/logs or a file in it belongs to another user, or is a symbolic link. | Look at the owner and permissions of data/logs; the error names the file. |

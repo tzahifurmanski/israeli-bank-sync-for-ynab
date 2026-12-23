@@ -215,6 +215,22 @@ describe('postReconcile and postClearedChange', () => {
     });
   });
 
+  it('posts the rows and the bill a card confirmed, flat, zero rows included', async () => {
+    const fn = stub(200, { reconciled: 3 });
+    const expectedBillingDate = '2026-12-12';
+    await postReconcile('acct-1', -5_000, 'T', { expectedRows: 3, expectedBillingDate });
+    await postReconcile('acct-1', -5_000, 'T', { expectedRows: 0, expectedBillingDate });
+    const sent = { expectedClearedBalance: -5_000, checkedAt: 'T', expectedBillingDate };
+    expect(
+      (fn.mock.calls as unknown as [string, RequestInit][]).map(
+        ([, init]) => JSON.parse(init.body as string) as unknown
+      )
+    ).toEqual([
+      { ...sent, expectedRows: 3 },
+      { ...sent, expectedRows: 0 },
+    ]);
+  });
+
   it('posts the ids and the target to /cleared', async () => {
     const fn = stub(200, { changed: 1 });
     expect(await postClearedChange('acct-1', ['t1'], 'uncleared', 'T')).toEqual({

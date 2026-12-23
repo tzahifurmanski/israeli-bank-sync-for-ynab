@@ -3,9 +3,9 @@
  * account in YNAB, and the account's state from one stored check. Nothing here reads a file, a
  * clock or YNAB; the worker builds the check and the app reads it back. Reaches client bundles.
  */
-import { addDaysYmd } from './calendar.js';
+import { addDaysYmd, israelYmd } from './calendar.js';
 import { toMilliunits } from './milliunits.js';
-import { isIgnoredBankRow } from './match-criteria.js';
+import { isIgnoredBankRow, HISTORY_LOOKBACK_DAYS } from './match-criteria.js';
 import { matchTransactions } from './match-transactions.js';
 import type { DecisionLookup } from './sync-decisions.js';
 import { BALANCE_BASIS, type BalanceBasis, type ProviderBalance } from './provider-balance.js';
@@ -79,16 +79,23 @@ export interface ReconcileCheck {
   completedAtSourceUnclearedInYnab: CheckRow[];
   transfersNotChecked: number;
   /**
-   * The provider rows the check compared, each with the rule directive it was matched under
-   * (index-aligned), so the lists can be matched again against YNAB as it is now
-   * (`rematchCheck`). Absent in a check stored before it was kept. Never sent to a page.
+   * What the check compared from the provider's side, so it can be compared again with YNAB as
+   * it is now (`rematchCheck`): the rows, each with its rule directive, and for a `bill` check
+   * the card's bills and off-cycle debits. Absent in a check stored before it was kept. Never
+   * sent to a page.
    */
   source?: CheckSource;
 }
 
 export interface CheckSource {
+  /** The provider rows the check compared. */
   rows: ProviderTransaction[];
+  /** The rule directive each row was matched under, index-aligned with `rows`. */
   directives: ResolvedRowDirective[];
+  /** A `bill` check only: the card's bills. A file stored before they were kept has none. */
+  bills?: ProviderBill[];
+  /** A `bill` check only, with `bills`: the card's off-cycle debits. */
+  offCycleDebits?: ProviderOffCycleDebit[];
 }
 
 /** The four row lists and the transfer count: what matching the bank's rows with YNAB's gives. */
@@ -109,7 +116,10 @@ export function buildReconcileCheck(input: {
   balance: ProviderBalance;
   ynabClearedMilli: number;
   providerRows: ProviderTransaction[];
-  /** The account's rows from window.start − HISTORY_LOOKBACK_DAYS. */
+  /**
+   * The account's rows from window.start − HISTORY_LOOKBACK_DAYS; for a `bill` basis the whole
+   * history.
+   */
   ynabRows: YnabTransaction[];
   decisions: DecisionLookup;
   directives: ReadonlyMap<ProviderTransaction, ResolvedRowDirective>;
@@ -129,9 +139,7 @@ export function buildReconcileCheck(input: {
     basis: input.balance.basis,
     providerBalanceMilli:
       input.balance.basis === 'bill'
-        ? billFields.bill === null
-          ? null
-          : 0 - billFields.bill.amountMilli
+        ? billBalanceMilli(billFields.bill)
         : input.balance.expectedClearedMilli,
     balanceDate: input.balance.balanceDate,
     ...billFields,
@@ -140,6 +148,12 @@ export function buildReconcileCheck(input: {
     source: {
       rows: input.providerRows,
       directives: input.providerRows.map((tx) => input.directives.get(tx) ?? { kind: 'regular' }),
+      ...(input.balance.basis === 'bill'
+        ? {
+            bills: [...(input.bills ?? [])],
+            offCycleDebits: [...(input.offCycleDebits ?? [])],
+          }
+        : {}),
     },
   };
 }
@@ -165,6 +179,11 @@ const NO_BILL: BillFields = {
   paymentsNotCleared: 0,
   paymentsToClear: [],
 };
+
+/** What a `bill` check's rows must sum to: the bill, signed as YNAB signs a card. */
+function billBalanceMilli(bill: CheckedBill | null): number | null {
+  return bill === null ? null : 0 - bill.amountMilli;
+}
 
 /**
  * The bill fields of a `bill` check: the card's bills against YNAB's rows (`evaluateBills`).
@@ -212,10 +231,13 @@ function billFieldsOf(input: {
 }
 
 /**
- * The same check with its row lists matched again: its stored provider rows (under the rule
- * directives they had at check time) against YNAB's rows read now and the ledger as it is now.
- * The balance, the window and the time stay the check's own. A check stored without its rows
- * is returned as it was.
+ * The same check compared again: its stored provider rows (under the rule directives they had at
+ * check time) against YNAB's rows read now and the ledger as it is now. The row lists are matched
+ * again. A `bill` check that stored its bills also gets its bill fields and balance again, from
+ * the bills picked as of the check's own Israel day; `ynabRows` must then be the account's whole
+ * history. Another basis ignores rows older than the lookback before its window, whatever it is
+ * handed. The window and the time stay the check's own. A check stored without its rows is
+ * returned as it was.
  */
 export function rematchCheck(
   check: ReconcileCheck,
@@ -229,18 +251,29 @@ export function rematchCheck(
     const directive = source.directives[i];
     if (directive !== undefined) directives.set(tx, directive);
   });
-  return {
-    ...check,
-    ...compareRows({
-      ynabAccountId: check.ynabAccountId,
-      provider: check.provider,
-      window: check.window,
-      providerRows: source.rows,
-      ynabRows,
-      decisions,
-      directives,
-    }),
+  let rows = ynabRows;
+  if (check.basis !== 'bill') {
+    const since = addDaysYmd(check.window.start, -HISTORY_LOOKBACK_DAYS);
+    rows = ynabRows.filter((row) => row.date >= since);
+  }
+  const input = {
+    ynabAccountId: check.ynabAccountId,
+    provider: check.provider,
+    window: check.window,
+    providerRows: source.rows,
+    ynabRows: rows,
+    decisions,
+    directives,
   };
+  const again = { ...check, ...compareRows(input) };
+  if (check.basis !== 'bill' || source.bills === undefined) return again;
+  const billFields = billFieldsOf({
+    ...input,
+    bills: source.bills,
+    offCycleDebits: source.offCycleDebits ?? [],
+    today: israelYmd(Date.parse(check.checkedAt)),
+  });
+  return { ...again, ...billFields, providerBalanceMilli: billBalanceMilli(billFields.bill) };
 }
 
 function compareRows(input: {
@@ -339,20 +372,39 @@ export interface ReconcileRecord {
 }
 
 /**
+ * Whether a bill check agrees with the bill a reconcile recorded: it compares that same bill, the
+ * rows up to it add up to it exactly, and no payment waits to be cleared. False for a check with
+ * no bill, or a record that names none.
+ */
+export function agreesWithBill(
+  check: Pick<ReconcileCheck, 'bill' | 'paymentsToClear'>,
+  recorded: { billingDate?: string | null | undefined }
+): boolean {
+  return (
+    check.bill !== null &&
+    check.bill.billingDate === recorded.billingDate &&
+    check.bill.upToMilli + check.bill.amountMilli === 0 &&
+    check.paymentsToClear.length === 0
+  );
+}
+
+/**
  * One account's state: the stored check against YNAB's cleared balance read now. A record whose
  * balance still equals the live one, and that is not older than the check, says `reconciled`
  * (the check itself may be stale or absent by then); a newer check or a moved balance falls back
- * to the check's own state.
+ * to the check's own state. A card checked by its bill has its own rule (`billState`).
  */
 export function reconcileState(input: {
   check: ReconcileCheck | null;
   record: ReconcileRecord | null;
   liveClearedMilli: number;
   now: number;
+  /** The check was compared with YNAB's rows again just now (`rematchCheck`), not as stored. */
+  comparedAgain: boolean;
 }): { state: ReconcileState; differenceMilli: number | null } {
   const { check, record } = input;
   if (check?.basis === 'bill' || (check === null && record?.billingDate !== undefined)) {
-    return billState(check, record, input.now);
+    return billState(check, record, input.now, input.comparedAgain);
   }
   if (record !== null && input.liveClearedMilli === record.clearedBalanceMilli) {
     const reconciledAt = Date.parse(record.reconciledAt);
@@ -372,18 +424,26 @@ export function reconcileState(input: {
 
 /**
  * A bill check's state (decision 0163): its record counts only with a billing date, and the live
- * balance is never compared; the stored bill and the rows up to it are what must agree.
+ * balance is never compared; the bill and the rows up to it are what must agree.
+ *
+ * A newer record says `reconciled` on its own only when the check was not compared with YNAB again
+ * (stale, YNAB not read, stored without its bills): its figures are then from before the
+ * reconcile. One compared again must agree with the recorded bill (`agreesWithBill`); otherwise it
+ * has something new to say, the next bill or a row changed since, and its own state is the answer.
  */
 function billState(
   check: ReconcileCheck | null,
   record: ReconcileRecord | null,
-  now: number
+  now: number,
+  comparedAgain: boolean
 ): { state: ReconcileState; differenceMilli: number | null } {
   if (record?.billingDate !== undefined) {
     const reconciledAt = Date.parse(record.reconciledAt);
     if (!Number.isNaN(reconciledAt)) {
       const checkedAt = check === null ? Number.NEGATIVE_INFINITY : Date.parse(check.checkedAt);
-      if (check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt) {
+      const newer = check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt;
+      const contradicted = comparedAgain && check !== null && !agreesWithBill(check, record);
+      if (newer && !contradicted) {
         return { state: 'reconciled', differenceMilli: 0 };
       }
     }
@@ -458,6 +518,23 @@ function isDirective(value: unknown): value is ResolvedRowDirective {
   }
 }
 
+function isProviderBill(value: unknown): value is ProviderBill {
+  if (typeof value !== 'object' || value === null) return false;
+  const b = value as Record<string, unknown>;
+  return (
+    isString(b['billingDate']) &&
+    isNumber(b['shekel']) &&
+    isNumber(b['dollar']) &&
+    isNumber(b['euro'])
+  );
+}
+
+function isOffCycleDebit(value: unknown): value is ProviderOffCycleDebit {
+  if (typeof value !== 'object' || value === null) return false;
+  const d = value as Record<string, unknown>;
+  return isString(d['date']) && isNumber(d['shekel']);
+}
+
 function isCheckSource(value: unknown): value is CheckSource {
   if (typeof value !== 'object' || value === null) return false;
   const s = value as Record<string, unknown>;
@@ -468,7 +545,9 @@ function isCheckSource(value: unknown): value is CheckSource {
     Array.isArray(directives) &&
     rows.length === directives.length &&
     rows.every(isProviderRow) &&
-    directives.every(isDirective)
+    directives.every(isDirective) &&
+    isOptional(s['bills'], (v) => isList(v, isProviderBill)) &&
+    isOptional(s['offCycleDebits'], (v) => isList(v, isOffCycleDebit))
   );
 }
 

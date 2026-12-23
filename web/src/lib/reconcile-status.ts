@@ -1,11 +1,13 @@
 /**
  * The server-side assembly behind `GET /api/reconcile`: each configured account's stored check
  * (`data/reconcile/checks`) and reconcile record (`data/reconcile/reconciled`) against YNAB's
- * cleared balance read now, as one state per account. A fresh check whose lists name rows, or
- * whose account's cleared balance has moved since, has its lists matched again against the
+ * cleared balance read now, as one state per account. A fresh check is compared again with the
  * account's YNAB rows read now (`rematchCheck`), so a row imported after the check is no longer
- * listed; a bill check's lists are never matched again (decision 0163). Read-only: it reads two files per account, the ledger when a check is matched again,
- * one YNAB call, and one more per account matched again; it writes nothing.
+ * listed: a bank or Max check when its lists name rows or the account's cleared balance has moved
+ * since, a card's check always, its bill, the rows up to it and its balance included, from the
+ * account's whole history (`currentLists` has the reason). Read-only: it reads two files per
+ * account, the ledger when a check is compared again, one YNAB call, and one more per account
+ * compared again; it writes nothing.
  */
 import path from 'path';
 import {
@@ -23,6 +25,7 @@ import {
   type ReconcileRecord,
   type ReconcileState,
 } from '@sync/reconcile-check';
+import { YNAB_FULL_HISTORY_SINCE } from '@sync/reconcile-commit';
 import { BALANCE_BASIS } from '@sync/provider-balance';
 import { isSyncProvider } from '@sync/sync-providers';
 import type { BillCandidate } from '@sync/reconcile-bill';
@@ -34,15 +37,20 @@ import { mapYnabTransactions } from '@sync/ynab-map';
 import { logEvent } from '@sync/log-file';
 import type { YnabTransaction } from '@sync/types';
 import { ApiError } from './api-errors';
-import { loadSyncAccounts, type SyncAccountsResult } from './accounts-config';
+import {
+  loadSyncAccounts,
+  type SyncAccountMapping,
+  type SyncAccountsResult,
+} from './accounts-config';
 import { getBudgetId } from './budget-id';
 import { getProjectRoot } from './project-root';
 import { getYnabClient } from './ynab';
 
 /**
  * A stored check as the page gets it: without the bank rows it keeps (`source`) and without the
- * ids a reconcile would lock (`reconcileIds`, `laterBillReconciledIds`). Those stay on the server,
- * where the commit reads them; the view carries the counts the page shows instead.
+ * ids of a bill's rows (`reconcileIds`, `laterBillReconciledIds`). Those stay on the server, where
+ * the commit works them out again; the view carries the counts the page shows instead, and a
+ * card's Reconcile sends back the count of rows it would lock.
  */
 export type ReconcileCheckView = Omit<
   ReconcileCheck,
@@ -61,8 +69,8 @@ export interface ReconcileAccountView {
   /** When the app's own reconcile last ran (its record's time), or null when it never did. */
   reconciledAt: string | null;
   /**
-   * The stored check for the account's page, its lists matched again against YNAB now where
-   * that applies, without the bank rows and row ids it keeps (`ReconcileCheckView`). The MCP
+   * The stored check for the account's page, compared again with YNAB now where that applies
+   * (`currentLists`), without the bank rows and row ids it keeps (`ReconcileCheckView`). The MCP
    * tool trims it further.
    */
   check: ReconcileCheckView | null;
@@ -121,8 +129,9 @@ function defaultDeps(): ReconcileViewDeps {
 
 /**
  * One view per configured account that YNAB still lists (a deleted or unknown account has no
- * balance to compare). A broken accounts file is a 409 carrying its own message, which names the
- * file and the fix and never a value.
+ * balance to compare), in the configuration's order. The accounts are built at once: a card's read
+ * of its whole history must not hold up the others. A broken accounts file is a 409 carrying its
+ * own message, which names the file and the fix and never a value.
  */
 export async function buildReconcileView(
   overrides: Partial<ReconcileViewDeps> = {}
@@ -135,13 +144,14 @@ export async function buildReconcileView(
   let decisions: Promise<DecisionLookup> | undefined;
   const ledger = (): Promise<DecisionLookup> => (decisions ??= deps.loadDecisions());
 
-  const views: ReconcileAccountView[] = [];
-  for (const mapping of loaded.mappings) {
+  const viewOf = async (mapping: SyncAccountMapping): Promise<ReconcileAccountView | null> => {
     const ynab = ynabAccounts.get(mapping.ynabAccountId);
-    if (!ynab) continue;
+    if (!ynab) return null;
     const stored = await deps.readCheck(mapping.ynabAccountId);
-    const current =
-      stored === null ? null : await currentLists(stored, ynab.cleared_balance, now, deps, ledger);
+    const { check: current, comparedAgain } =
+      stored === null
+        ? { check: null, comparedAgain: false }
+        : await currentLists(stored, ynab.cleared_balance, now, deps, ledger);
     const check = current === null ? null : forPage(current);
     const record = await deps.readRecord(mapping.ynabAccountId);
     // A bill-basis account with no check is reconciled only by a record that names its bill; its
@@ -155,8 +165,9 @@ export async function buildReconcileView(
       record: comparable,
       liveClearedMilli: ynab.cleared_balance,
       now,
+      comparedAgain,
     });
-    views.push({
+    return {
       ynabAccountId: mapping.ynabAccountId,
       ynabAccountName: mapping.ynabAccountName,
       provider: mapping.provider,
@@ -176,18 +187,26 @@ export async function buildReconcileView(
       laterBillReconciled: current?.laterBillReconciledIds.length ?? 0,
       reconcileCount: current?.reconcileIds.length ?? 0,
       paymentsNotCleared: check?.paymentsNotCleared ?? 0,
-    });
-  }
-  return views;
+    };
+  };
+  const views = await Promise.all(loaded.mappings.map(viewOf));
+  return views.filter((view) => view !== null);
 }
 
 /**
- * The check with its lists matched again against YNAB now, when they could have changed: the
- * check keeps its rows and is fresh (a stale one cannot be reconciled), and its lists name rows
- * or the account's cleared balance has moved since. Otherwise, or when YNAB cannot be read, the
- * stored lists stand. A bill check is never matched again (decision 0163): it keeps rows from
- * before its window that YNAB's rows read from the window start would not hold, so its view
- * reads no transactions and shows the stored lists.
+ * The check compared again with YNAB now, while it is fresh (a stale one cannot be reconciled)
+ * and kept its rows. When YNAB cannot be read, the check stands as stored.
+ *
+ * A bank or Max check is compared again only when its lists name rows or the account's cleared
+ * balance has moved since: its state depends on that balance alone. A card's check always is,
+ * because its bill also counts what moves neither: a card payment created from the bank account
+ * arrives `uncleared`, and the page must then show it as a payment to clear; and a reconciled row
+ * set back to `cleared` is one more row to lock. It is compared with the account's whole history,
+ * because the bill counts rows from long before the check's window. A card's check stored without
+ * its bills could only have its lists matched again, not its bill, so it stands as stored.
+ *
+ * `comparedAgain` is true only when `rematchCheck` ran: a card's newer reconcile record is held
+ * against the check then, and stands on its own over one shown as stored (`reconcileState`).
  */
 async function currentLists(
   check: ReconcileCheck,
@@ -195,29 +214,34 @@ async function currentLists(
   now: number,
   deps: ReconcileViewDeps,
   ledger: () => Promise<DecisionLookup>
-): Promise<ReconcileCheck> {
-  if (check.basis === 'bill') return check;
-  if (check.source === undefined || !isCheckFresh(check.checkedAt, now)) return check;
-  const listsRows =
-    check.atSourceNotInYnab.length > 0 ||
-    check.clearedInYnabNotAtSource.length > 0 ||
-    check.pendingAtSource.length > 0 ||
-    check.completedAtSourceUnclearedInYnab.length > 0;
-  if (!listsRows && liveClearedMilli === check.ynabClearedAtCheck) return check;
+): Promise<{ check: ReconcileCheck; comparedAgain: boolean }> {
+  const asStored = { check, comparedAgain: false };
+  if (check.source === undefined || !isCheckFresh(check.checkedAt, now)) return asStored;
+  const byBill = check.basis === 'bill';
+  if (byBill) {
+    if (check.source.bills === undefined) return asStored;
+  } else {
+    const listsRows =
+      check.atSourceNotInYnab.length > 0 ||
+      check.clearedInYnabNotAtSource.length > 0 ||
+      check.pendingAtSource.length > 0 ||
+      check.completedAtSourceUnclearedInYnab.length > 0;
+    if (!listsRows && liveClearedMilli === check.ynabClearedAtCheck) return asStored;
+  }
   try {
     const rows = await deps.getAccountRows(
       check.ynabAccountId,
-      addDaysYmd(check.window.start, -HISTORY_LOOKBACK_DAYS)
+      byBill ? YNAB_FULL_HISTORY_SINCE : addDaysYmd(check.window.start, -HISTORY_LOOKBACK_DAYS)
     );
-    return rematchCheck(check, rows, await ledger());
+    return { check: rematchCheck(check, rows, await ledger()), comparedAgain: true };
   } catch (error) {
     logEvent('reconcile.lists_kept', {
-      msg: '[reconcile] rows not matched again; the stored lists are shown',
+      msg: '[reconcile] check not compared again; it is shown as stored',
       code: 'RECONCILE_LISTS_KEPT',
       error,
       accountId: check.ynabAccountId,
     });
-    return check;
+    return asStored;
   }
 }
 

@@ -9,10 +9,11 @@ export const dynamic = 'force-dynamic';
 
 /**
  * POST /api/reconcile/[accountId]/cleared  { transactionIds, cleared, checkedAt }
- * Marks listed rows of the stored check `uncleared` (YNAB-only cleared rows) or `cleared` (rows
- * done at the source) so the balance can match. At most 200 ids; sends only `{ id, cleared }`; a
- * row that is `reconciled`, deleted or not in the check's lists is a 409 and nothing is sent
- * (DECISIONS #157). The app never changes a `reconciled` row.
+ * Marks rows the account's check lists, compared again with YNAB now, `uncleared` (YNAB-only
+ * cleared rows) or `cleared` (rows done at the source, or a card payment its bill waits for) so
+ * the balance can match. At most 200 ids; sends only `{ id, cleared }`; a row that is
+ * `reconciled`, deleted or not in those lists is a 409 and nothing is sent (DECISIONS #157). The
+ * app never changes a `reconciled` row.
  */
 export async function POST(
   request: Request,

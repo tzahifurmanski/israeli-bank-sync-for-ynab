@@ -629,7 +629,9 @@ sync, reads each account's provider balance and a short window of rows, and comp
 the same account in YNAB (`src/sync/reconcile-check.ts`, exact match tiers only). It writes one
 result file per account and nothing else: no session, and nothing to YNAB. `GET /api/reconcile`
 turns the files and YNAB's cleared balance now into a state per account: matches, mismatch,
-no balance, stale (older than an hour), not checked, or reconciled. The gate is exact, in
+no balance, stale (older than a day), not checked, or reconciled. It also compares a fresh
+check with YNAB's rows again: a card's every time, a bank or Max account's when it lists rows
+or its cleared balance moved. [177][d177] The gate is exact, in
 milliunits, with no adjustment row. An account whose review still has pending rows is refused
 before any sign-in. [155][d155]
 
@@ -639,9 +641,11 @@ the bills into the check, and `src/sync/reconcile-bill.ts` picks the newest bill
 the sum of YNAB's rows up to it (the upcoming bill, else the last one charged). The check
 stores that bill and the ids that would be reconciled, and the chip names the bill. A card
 payment created from the bank stays uncleared on the card's side, so the check also lists the
-payments the bill waits for, and a person marks them cleared on the page first. The commit of a
-bill check has its own gate over the stored ids, those payments and the reconciled sum, never
-the account's cleared balance, and records the bill's date. [163][d163] [164][d164]
+payments the bill waits for, and a person marks them cleared on the page first. The check also
+keeps the bills, so it can be compared again. The commit of a bill check compares it with its
+own read of the account and has its own gate over the rows up to the bill, those payments and
+the reconciled sum, never the account's cleared balance. It refuses another bill than the page
+showed, or more rows, and records the bill's date. [163][d163] [164][d164] [177][d177]
 
 ### Reconciling an account
 
@@ -649,7 +653,8 @@ A matching account is reconciled by a person's click. `POST /api/reconcile/[acco
 (`web/src/lib/reconcile-commit.ts`, the rules in `src/sync/reconcile-commit.ts`) runs under one
 lock per account. It refuses, in a fixed order and before anything is sent, a running job, a
 waiting review session, a session file that cannot be read (it may hold one), a missing, changed
-or stale check, a missing or different balance and a YNAB balance that moved since the check. It then reads the account once and (a bank or Max account) requires four
+or stale check, a missing or different balance and, for a bank or Max account, a YNAB balance that
+moved since the check. A bank or Max account is then read once and requires four
 numbers to be equal: the check's provider balance, the balance the page showed, YNAB's cleared
 balance and the sum of the `cleared` and `reconciled` rows. The write is a bulk
 `PATCH /transactions` of `{ id, cleared: 'reconciled' }` only, in chunks of 200, and each answer
@@ -657,9 +662,13 @@ is verified: every sent id must come back `reconciled`. A chunk that is not conf
 failed, stops the run and the account is read back; only a read-back that finds every row
 reconciled turns it into a success, and otherwise the answer is a 502 with the counts. A success
 writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconcile` say
-`reconciled` while it is newer than the check and YNAB's balance has not moved.
+`reconciled` while it is newer than the check and, for a bank or Max account, YNAB's balance has
+not moved. A card checked by its bill does not compare the balance: once its check is compared
+again, it is `reconciled` only while that check still agrees with the recorded bill, and
+otherwise shows the check's own state. [177][d177]
 `POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
-`cleared`, for at most 200 ids from the stored check. The app never changes a `reconciled` row
+`cleared`, for at most 200 ids that the check lists once it is compared again with YNAB. The app
+never changes a `reconciled` row
 and has no un-reconcile. [157][d157]
 
 ## 7. State models
@@ -732,7 +741,7 @@ has both. [68][d68]
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
 | GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance | nothing |
 | POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
-| POST | `/api/reconcile/[accountId]` | Marks the account's cleared YNAB rows reconciled, when its check is fresh and the balances agree | YNAB, reconcile record |
+| POST | `/api/reconcile/[accountId]` | Marks YNAB rows reconciled when the check is fresh: every cleared row when the balances agree (bank, Max), or a card's rows up to its bill when their sum equals it | YNAB, reconcile record |
 | POST | `/api/reconcile/[accountId]/cleared` | Marks listed rows uncleared or cleared so the balance can match | YNAB |
 | POST | `/api/onezero/otp/request` | Asks OneZero to phone a code through | OneZero, memory |
 | POST | `/api/onezero/otp/verify` | Checks the code and stores the new token | OneZero, 1Password |
@@ -799,7 +808,7 @@ is ignored by git.
 |---|---|---|---|---|
 | `data/sessions/` | One file per account per sync: the rows to review, the suggestions, and a copy of the categories and payees at sync time | The worker creates; the server updates, and removes old finished ones | Server, worker | Sync again. Edits not yet imported are gone |
 | `data/sync-decisions.json` | The ledger: reconciliations and ignores | Server | Server, worker | Reconciled rows are offered once more. **Ignored rows all come back**. Restore from `data/backups/` |
-| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window, the row differences and the bank rows it compared, which the server matches again and never returns) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
+| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window, the row differences, and what it compared, the bank rows and a card's bills and off-cycle debits, which the server compares again and never returns as kept) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
 | `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
 | `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
@@ -1150,3 +1159,4 @@ account.
 [d173]: decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md
 [d175]: decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md
 [d176]: decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md
+[d177]: decisions/0177-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md

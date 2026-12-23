@@ -542,9 +542,10 @@ describe('a bill check and its commit gate agree (the seam)', () => {
     expect(check.laterBillReconciledIds).toEqual(['y-later-rec']);
     expect(check.laterBillCleared).toBe(1);
     expect(check.reconcileIds.map((r) => r.id).sort()).toEqual(['y-a', 'y-old', 'y-p', 'y-paid']);
-    expect(reconcileState({ check, record: null, liveClearedMilli: 0, now: NOW }).state).toBe(
-      'matches'
-    );
+    expect(
+      reconcileState({ check, record: null, liveClearedMilli: 0, now: NOW, comparedAgain: false })
+        .state
+    ).toBe('matches');
 
     // A person marks the payment cleared; the same live rows now pass the gate.
     const live = ynabRows.map((t) =>

@@ -144,7 +144,7 @@ describe('what the bank is asked for', () => {
     const { capture: c, calls } = capture(isracard, [{ rows: [] }, { rows: [], bills: [] }]);
     for (const w of windows) await c.fetchWindow(isracard, w.start, w.end);
 
-    expect(calls).toEqual([
+    expect(calls).toStrictEqual([
       [isracard, '2026-08-24', '2026-11-23'],
       [isracard, START, TODAY, { keepAllRows: true }],
     ]);
@@ -155,14 +155,14 @@ describe('what the bank is asked for', () => {
     const { capture: c, calls } = capture(acct, [{ rows: [] }]);
     await c.fetchWindow(acct, START, TODAY);
 
-    expect(calls).toEqual([[acct, START, TODAY]]);
+    expect(calls).toStrictEqual([[acct, START, TODAY]]);
   });
 
   it("does not keep every row in a card's window that ended before today", async () => {
     const { capture: c, calls } = capture(isracard, [{ rows: [] }]);
     await c.fetchWindow(isracard, START, '2026-12-22');
 
-    expect(calls).toEqual([[isracard, START, '2026-12-22']]);
+    expect(calls).toStrictEqual([[isracard, START, '2026-12-22']]);
   });
 });
 

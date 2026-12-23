@@ -1353,6 +1353,23 @@ describe('a card check that kept its bills is compared again', () => {
     );
   });
 
+  it('needs no count when no row is left to lock', async () => {
+    seedPurchase('a');
+    seedPurchase('b');
+    await storeCardCheck();
+    await commitReconcile(ACCOUNT, confirmed(2), deps);
+    updateCalls = [];
+
+    const again = await commitReconcile(
+      ACCOUNT,
+      { expectedClearedBalance: -140_000, checkedAt: CHECKED_AT, expectedBillingDate: LAST },
+      deps
+    );
+
+    expect(again.reconciled).toBe(0);
+    expect(updateCalls).toEqual([]);
+  });
+
   it('refuses a bill commit that names no bill date', async () => {
     seedPurchase('a');
     seedPurchase('b');

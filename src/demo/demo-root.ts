@@ -7,7 +7,7 @@
  * owner's files (a missing file is an empty config, DECISIONS #92; nothing here is a side door):
  *
  *   package.json, config/accounts.example.json   the two markers `getProjectRoot()` requires
- *   config/accounts.json                         the six demo accounts
+ *   config/accounts.json                         the eight demo accounts
  *   config/provider-rules.json                   a transfer, a card payment, a card-fee skip
  *   config/category-rules.json                   three conventions
  *   config/payee-aliases.json                    two learned aliases (through the alias store)

@@ -16,12 +16,17 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { ReconcileChip, billDayLabel } from '@/components/reconcile/reconcile-chip';
-import { differingRows, postClearedChange, postReconcile } from '@/lib/reconcile-client';
+import {
+  differingRows,
+  postClearedChange,
+  postReconcile,
+  type BillConfirmation,
+} from '@/lib/reconcile-client';
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
 import { toProviderKey } from '@sync/dashboard-view';
 import { formatAmount, formatShekels } from '@sync/money-format';
 import type { BalanceBasis } from '@sync/provider-balance';
-import type { CheckRow, ReconcileCheck } from '@sync/reconcile-check';
+import { agreesWithBill, type CheckRow, type ReconcileCheck } from '@sync/reconcile-check';
 
 /** What the provider's balance means, one line per basis (`BALANCE_BASIS`). */
 const BASIS_LINE: Record<BalanceBasis, string> = {
@@ -64,6 +69,21 @@ const ROW_LABEL: Record<NonNullable<CheckRow['label']>, string> = {
   ignored: 'Ignored',
   skippedByRule: 'Skipped by rule',
 };
+
+/**
+ * What the confirm dialog says and sends, as it was when a person opened it. A refetch can land
+ * while it is open, and a person confirms what they read: the server refuses what moved since.
+ */
+interface ReconcileConfirmation {
+  accountId: string;
+  accountName: string;
+  balanceMilli: number;
+  checkedAt: string;
+  /** A card: its bill and how many rows would lock; null for a bank or Max account. */
+  bill: BillConfirmation | null;
+  /** How many listed rows differ from the bank. */
+  differ: number;
+}
 
 /** An amount, always left-to-right so its sign and shekel sign keep their place in Hebrew pages. */
 function Amount({ milli }: { milli: number }) {
@@ -240,7 +260,8 @@ function checkedLine(check: Pick<ReconcileCheck, 'checkedAt' | 'window'>): strin
  * rows that explain the difference. A matching account has Reconcile; a listed row has a
  * cleared-status button (DECISIONS #157). The rows changed during this visit are kept in state:
  * the refetched view matches the lists again (DECISIONS #161), so a changed row drops off, and
- * one still listed reads as changed.
+ * one still listed reads as changed. The confirm dialog is open exactly while a snapshot of what
+ * it showed exists, so a refetch neither changes, closes nor reopens it.
  * `onChanged` refetches the view; this component stays mounted across it.
  */
 export function ReconcileAccount({
@@ -254,7 +275,7 @@ export function ReconcileAccount({
   onCheckAgain?: () => void;
 }) {
   const { check } = account;
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<ReconcileConfirmation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -285,26 +306,46 @@ export function ReconcileAccount({
       ...check.completedAtSourceUnclearedInYnab,
     ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId)) ||
       check.paymentsToClear.some((payment) => changed.has(payment.id)));
+  // Reconciled by its record alone (the check is stale, or YNAB could not be read): its figures
+  // are from before the reconcile and would contradict the chip.
+  const figuresOutdated =
+    bill && check !== null && account.state === 'reconciled' && !agreesWithBill(check, account);
 
-  const reconcile = async () => {
+  const openConfirm = () => {
     if (!check || providerBalance === null) return;
+    setConfirm({
+      accountId: account.ynabAccountId,
+      accountName: account.ynabAccountName,
+      balanceMilli: providerBalance,
+      checkedAt: check.checkedAt,
+      bill: billDate === null ? null : { expectedRows: billRows, expectedBillingDate: billDate },
+      differ,
+    });
+  };
+
+  /** The error stays on screen while the view is read again. */
+  const showFailure = (result: { error: string; status: number }) => {
+    setError(result.error);
+    // A 409 mostly means the page is out of date; after a 502 the change may have landed in part.
+    if (result.status === 409 || result.status === 502) onChanged?.();
+  };
+
+  const reconcile = async (confirmed: ReconcileConfirmation) => {
     setBusy(true);
     setError(null);
     setDone(null);
     const result = await postReconcile(
-      account.ynabAccountId,
-      providerBalance,
-      check.checkedAt,
-      billDate === null ? undefined : { expectedRows: billRows, expectedBillingDate: billDate }
+      confirmed.accountId,
+      confirmed.balanceMilli,
+      confirmed.checkedAt,
+      confirmed.bill ?? undefined
     );
     setBusy(false);
     if (result.ok) {
       setDone(`Reconciled ${countOf(result.reconciled, 'row')}.`);
       onChanged?.();
     } else {
-      setError(result.error);
-      // A 502 means the change may have landed in part: show it.
-      if (result.status === 502) onChanged?.();
+      showFailure(result);
     }
   };
 
@@ -324,9 +365,7 @@ export function ReconcileAccount({
       setChanged((prev) => new Map(prev).set(ynabId, target));
       onChanged?.();
     } else {
-      setError(result.error);
-      // A 502 means the change may have landed in part: show it.
-      if (result.status === 502) onChanged?.();
+      showFailure(result);
     }
   };
 
@@ -366,7 +405,7 @@ export function ReconcileAccount({
           </Button>
         )}
         {canReconcile && (
-          <Button disabled={busy} onClick={() => setConfirm(true)}>
+          <Button disabled={busy} onClick={openConfirm}>
             Reconcile
           </Button>
         )}
@@ -382,32 +421,32 @@ export function ReconcileAccount({
           {error}
         </p>
       )}
-      {canReconcile && providerBalance !== null && (
-        <AlertDialog open={confirm} onOpenChange={setConfirm}>
+      {confirm !== null && (
+        <AlertDialog open onOpenChange={(open) => !open && setConfirm(null)}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Reconcile {account.ynabAccountName}?</AlertDialogTitle>
-              {billDate !== null ? (
+              <AlertDialogTitle>Reconcile {confirm.accountName}?</AlertDialogTitle>
+              {confirm.bill !== null ? (
                 <AlertDialogDescription>
-                  Reconcile {countOf(billRows, 'row')} up to the {billDay(billDate)} bill? They lock
-                  in YNAB.
+                  Reconcile {countOf(confirm.bill.expectedRows, 'row')} up to the{' '}
+                  {billDay(confirm.bill.expectedBillingDate)} bill? They lock in YNAB.
                 </AlertDialogDescription>
               ) : (
                 <AlertDialogDescription>
                   Marks every cleared row of this account in YNAB as reconciled, at a cleared
-                  balance of <Amount milli={providerBalance} />. {RECONCILE_LOCK_SENTENCE}
+                  balance of <Amount milli={confirm.balanceMilli} />. {RECONCILE_LOCK_SENTENCE}
                 </AlertDialogDescription>
               )}
-              {differ > 0 && (
+              {confirm.differ > 0 && (
                 <p className="text-sm font-semibold text-[color:var(--warn-ink)]">
-                  The balance matches, but {countOf(differ, 'row')} above{' '}
-                  {differ === 1 ? 'differs' : 'differ'} from the bank.
+                  The balance matches, but {countOf(confirm.differ, 'row')} above{' '}
+                  {confirm.differ === 1 ? 'differs' : 'differ'} from the bank.
                 </p>
               )}
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-              <AlertDialogAction disabled={busy} onClick={() => void reconcile()}>
+              <AlertDialogAction disabled={busy} onClick={() => void reconcile(confirm)}>
                 Reconcile
               </AlertDialogAction>
             </AlertDialogFooter>
@@ -420,6 +459,14 @@ export function ReconcileAccount({
           This account has not been checked yet. Check it to read its balance; that signs in to the
           bank once.
         </p>
+      ) : figuresOutdated ? (
+        <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
+          <p className="text-sm text-text-secondary">
+            The figures of this check are from before you reconciled. Check the balance again to see
+            them as they are now.
+          </p>
+          <p className="mt-1 text-xs text-text-muted">{checkedLine(check)}</p>
+        </div>
       ) : (
         <>
           <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">

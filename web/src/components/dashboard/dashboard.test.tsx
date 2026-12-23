@@ -504,6 +504,7 @@ describe('Dashboard: Reconcile all matching', () => {
       {
         ...item('b', 'Visa 7102', 'matches', -6_000, { basis: 'bill', bill: BILL }),
         billingDate: BILL.billingDate,
+        reconcileCount: 4,
       },
       {
         ...item('c', 'Visa 7103', 'matches', -6_000, {
@@ -516,7 +517,7 @@ describe('Dashboard: Reconcile all matching', () => {
     ]);
     fireEvent.click(screen.getByRole('button', { name: 'Reconcile all matching (2)' }));
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('Visa 7102: the 12 Dec bill')).toBeInTheDocument();
+    expect(within(dialog).getByText('Visa 7102: the 12 Dec bill, 4 rows')).toBeInTheDocument();
     expect(within(dialog).queryByText(/Visa 7103/)).toBeNull();
   });
 

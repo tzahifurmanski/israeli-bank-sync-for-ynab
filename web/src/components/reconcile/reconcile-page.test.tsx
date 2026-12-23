@@ -582,6 +582,128 @@ describe('a bill account (decision 0163)', () => {
       />
     );
     expect(screen.getByText('Reconciled to the 12 Dec bill')).toBeInTheDocument();
+    // Its figures are the recorded bill's, so they stay.
+    expect(screen.getByText('Bill of 12 Dec')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Bills compared' })).toBeInTheDocument();
+    expect(screen.queryByText(BEFORE_RECONCILE)).toBeNull();
+  });
+
+  const BEFORE_RECONCILE =
+    'The figures of this check are from before you reconciled. Check the balance again to see them as they are now.';
+
+  it.each([
+    ['adds up to less than the bill', { ...BILL, upToMilli: -1_150_000 }],
+    ['is of another bill', { ...BILL, billingDate: '2026-11-12' }],
+    ['found no bill', null],
+  ])(
+    'shows a sentence, and no figures or lists, when a reconciled check %s',
+    (_name, storedBill) => {
+      const row = (payee: string) => ({
+        ynabId: payee,
+        date: '2026-12-02',
+        amountMilli: -50_000,
+        payee,
+      });
+      render(
+        <ReconcileAccount
+          account={billView({
+            state: 'reconciled',
+            reconciledAt: '2026-12-13T08:00:00.000Z',
+            laterBillCleared: 4,
+            laterBillReconciled: 2,
+            paymentsNotCleared: 3,
+            check: reconcileCheck({
+              basis: 'bill',
+              providerBalanceMilli: null,
+              bill: storedBill,
+              atSourceNotInYnab: [row('Cafe Alex')],
+              clearedInYnabNotAtSource: [row('Shop Sam')],
+              pendingAtSource: [row('Kiosk 7102')],
+              completedAtSourceUnclearedInYnab: [row('Store 7103')],
+            }),
+          })}
+          onCheckAgain={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText(BEFORE_RECONCILE)).toBeInTheDocument();
+      // The heading, the chip, Check again and when the check ran stay.
+      expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Visa 7101']);
+      expect(screen.getByText('Reconciled to the 12 Dec bill')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+      expect(screen.getByText(/^Checked /)).toBeInTheDocument();
+      expect(screen.queryByText(/₪/)).toBeNull();
+      expect(screen.queryByText(/Bill of|YNAB up to|Difference|Provider balance/)).toBeNull();
+      expect(screen.queryByText(/Cafe Alex|Shop Sam|Kiosk 7102|Store 7103/)).toBeNull();
+      expect(screen.queryByText(/later bill/)).toBeNull();
+    }
+  );
+
+  it('keeps the figures of a bill check that is not reconciled, whatever they add up to', () => {
+    render(
+      <ReconcileAccount
+        account={matchingBill(
+          { state: 'mismatch', differenceMilli: 50_000 },
+          { bill: { ...BILL, upToMilli: -1_150_000 } }
+        )}
+      />
+    );
+    expect(screen.getByText('Bill of 12 Dec')).toBeInTheDocument();
+    expect(screen.queryByText(BEFORE_RECONCILE)).toBeNull();
+  });
+
+  it('shows and sends what the dialog showed when it opened, whatever a refetch brings', async () => {
+    const fn = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ reconciled: 2 }),
+    }));
+    vi.stubGlobal('fetch', fn);
+    const listed = { ynabId: 't1', date: '2026-12-02', amountMilli: -5_000, payee: 'Shop Sam' };
+    const { rerender } = render(
+      <ReconcileAccount
+        account={matchingBill({ reconcileCount: 2 }, { clearedInYnabNotAtSource: [listed] })}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    const text = screen.getByRole('alertdialog').textContent;
+    expect(text).toContain('Reconcile 2 rows up to the 12 Dec bill? They lock in YNAB.');
+    expect(text).toContain('The balance matches, but 1 row above differs from the bank.');
+
+    const nextBill = { billingDate: '2027-01-10', amountMilli: 900_000, upToMilli: -900_000 };
+    const next = matchingBill(
+      { reconcileCount: 7, billingDate: nextBill.billingDate, bill: nextBill },
+      { bill: nextBill, providerBalanceMilli: -900_000, checkedAt: '2026-06-01T12:00:00.000Z' }
+    );
+    // Still matching, then not at all: neither changes the dialog nor closes it.
+    for (const account of [next, { ...next, state: 'mismatch' as const }]) {
+      rerender(<ReconcileAccount account={account} />);
+      expect(screen.getByRole('alertdialog').textContent).toBe(text);
+    }
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+
+    expect(await screen.findByText('Reconciled 2 rows.')).toBeInTheDocument();
+    expect(JSON.parse(itemAt(fn.mock.calls, 0)[1]?.body as string)).toEqual({
+      expectedClearedBalance: -1_200_000,
+      checkedAt: '2026-05-31T12:00:00.000Z',
+      expectedRows: 2,
+      expectedBillingDate: '2026-12-12',
+    });
+    // Closed for good: a later refetch does not open it again.
+    rerender(<ReconcileAccount account={matchingBill({ reconcileCount: 2 })} />);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('opens again with what the page shows then, after a cancel', () => {
+    const { rerender } = render(<ReconcileAccount account={matchingBill({ reconcileCount: 2 })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    rerender(<ReconcileAccount account={matchingBill({ reconcileCount: 5 })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Reconcile 5 rows up to the 12 Dec');
   });
 });
 
@@ -946,24 +1068,28 @@ describe('Reconcile actions', () => {
     expect(screen.queryByText('Marked uncleared')).toBeNull();
   });
 
-  it('refetches after a 502 from a row action and still shows the error', async () => {
-    const fn = stubRoutes(
-      () => [withRows({ clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')] })],
-      () => ({ status: 502, body: { error: 'Some rows changed. Check the balance again.' } })
-    );
-    render(<ReconcilePage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Some rows changed.');
-    await waitFor(() =>
-      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
-    );
-    expect(screen.getByRole('alert')).toHaveTextContent('Some rows changed.');
-  });
+  it.each([502, 409])(
+    'refetches after a %i from a row action, still showing the error',
+    async (status) => {
+      const fn = stubRoutes(
+        () => [withRows({ clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')] })],
+        () => ({ status, body: { error: 'Some rows changed. Check the balance again.' } })
+      );
+      render(<ReconcilePage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Some rows changed.');
+      await waitFor(() =>
+        expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent('Some rows changed.');
+    }
+  );
 
-  it('refetches after a 502 from Reconcile, and not after a 409', async () => {
+  it('refetches after a 502 or a 409 from Reconcile, and not after a 500', async () => {
     for (const [status, refetches] of [
       [502, true],
-      [409, false],
+      [409, true],
+      [500, false],
     ] as const) {
       const fn = stubRoutes(
         () => [view(MATCH)],
@@ -978,6 +1104,7 @@ describe('Reconcile actions', () => {
       await new Promise((r) => setTimeout(r, 20));
       const gets = fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length;
       expect(gets > 1).toBe(refetches);
+      expect(screen.getByRole('alert')).toHaveTextContent('Refused.');
       cleanup();
     }
   });

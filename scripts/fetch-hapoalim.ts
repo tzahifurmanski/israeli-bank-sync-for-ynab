@@ -10,7 +10,7 @@
  *   ISRAELI_BANKS_SHOW_BROWSER=true npx tsx scripts/fetch-hapoalim.ts [startDate=YYYY-MM-DD] [itemName]
  *
  * It reads the logins as the app does at start (`config/accounts.json` says where each is in
- * 1Password, DECISIONS #174). `itemName` picks one; the default is the first Hapoalim account.
+ * 1Password, DECISIONS #175). `itemName` picks one; the default is the first Hapoalim account.
  *
  * Writes the fetched transactions to data/hapoalim-fetched.json for manual
  * inspection. (The retired create-*-session scripts used to consume this file;

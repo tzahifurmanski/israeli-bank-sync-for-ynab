@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireSameOrigin } from '@/lib/origin-guard';
 import { observeRoute } from '@/lib/observed-route';
-import { errorResponse, parseJsonObjectBody, refusal } from '@/lib/api-errors';
+import { ApiError, errorResponse, parseJsonObjectBody, refusal } from '@/lib/api-errors';
 import { otpFailureResponse } from '@/lib/onezero-otp-failure';
 import { prepareOneZeroClientCert } from '@/lib/onezero-client-cert';
 import {
@@ -14,8 +14,7 @@ import { updateBankField } from '@/lib/credentials';
 import { markOneZeroTokenFresh } from '@/lib/onezero-token-freshness';
 import { OTP_CODE_RE, type OtpErrorResponse, type OtpVerifyResponse } from '@/lib/onezero-otp-api';
 import { getOneZeroIdToken, verifyOneZeroOtp, OneZeroOtpError } from '@sync/onezero-otp';
-import { describeError } from '@sync/redact';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 
 // Talks to the OneZero identity API + the in-memory credential store — Node runtime.
 export const runtime = 'nodejs';
@@ -88,9 +87,17 @@ export async function POST(request: Request) {
         // API has already invalidated but keeps 4xx-ing).
         if (error.kind === 'http' && error.status !== undefined && error.status < 500) {
           recordFailedAttempt(flowId);
-          return refusal(400, 'The code was not accepted — check it and try again', {
-            errorKind: 'badCode',
-          } satisfies Omit<OtpErrorResponse, 'error'>);
+          const text = 'The code was not accepted — check it and try again';
+          const answer = `The code was not accepted: POST ${error.path} failed: ${error.status}`;
+          return errorResponse(
+            new ApiError(
+              400,
+              text,
+              { errorKind: 'badCode' } satisfies Omit<OtpErrorResponse, 'error'>,
+              { logAs: answer }
+            ),
+            text
+          );
         }
       }
       // Outage/shape drift (a fixed text per error kind) or anything unexpected (the generic
@@ -110,11 +117,11 @@ export async function POST(request: Request) {
         ({ idToken: token } = await getOneZeroIdToken({ otpToken, email, password }));
         reusable = true;
       } catch (error) {
-        logServer(
-          'error',
-          '[onezero] could not exchange the code for the long-lived token; saving the one-sync token instead',
-          { error: describeError(error) }
-        );
+        logEvent('onezero.exchange_failed', {
+          msg: '[onezero] could not exchange the code for the long-lived token; saving the one-sync token instead',
+          code: 'ONEZERO_EXCHANGE_FAILED',
+          error,
+        });
       }
     }
 
@@ -129,17 +136,15 @@ export async function POST(request: Request) {
       if (flow.phoneFromClient) {
         persisted = updateBankField(resolution.itemName, ONEZERO_PHONE_FIELD, flow.phone).persisted;
       }
-    } catch {
+    } catch (error) {
       // The credential store changed between the resolve above and this write
       // (flipped non-ready / the item vanished). The one-shot code is SPENT
       // either way — the identity API already accepted it — so delete the flow;
       // re-verifying against a consumed context can't succeed. Fixed value-free
-      // message: a thrown error's text could carry values.
+      // message: a thrown error's text could carry values, so only the redacted log keeps it.
       deleteFlow(flowId);
-      return refusal(
-        503,
-        'Credential store changed — reload credentials and run the refresh again.'
-      );
+      const text = 'Credential store changed — reload credentials and run the refresh again.';
+      return errorResponse(new ApiError(503, text, {}, { cause: error }), text);
     }
 
     // A single-use token has not logged in yet — the one sync it is good for may use it (see
@@ -147,6 +152,10 @@ export async function POST(request: Request) {
     // Memory is what the sync reads, so a still-pending 1Password save does not matter here.
     if (!reusable) markOneZeroTokenFresh(resolution.itemName);
     deleteFlow(flowId);
+    logEvent('onezero.token_saved', {
+      msg: '[onezero] the phone code was accepted',
+      attrs: { reusable, persisted },
+    });
     return NextResponse.json({ ok: true, persisted, reusable } satisfies OtpVerifyResponse);
   });
 }

@@ -1,5 +1,5 @@
 /**
- * The app's vault, and the item name its token item is named after (DECISIONS #162, #174):
+ * The app's vault, and the item name its token item is named after (DECISIONS #162, #175):
  * explicit options, then the environment, then the defaults, in one place. The same name was the
  * retired single note's title, which `op-note.ts` and the migration still use.
  */

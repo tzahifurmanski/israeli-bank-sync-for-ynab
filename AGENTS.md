@@ -181,11 +181,11 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 ## Credentials, secrets and logs
 
-- Each login is read from its own 1Password item: `config/accounts.json`'s `logins`, keyed by `itemName`, gives its `vault`, `item` and `fields`, each optional, and `planCredentialSources` is the one rule that turns them into references (DECISIONS #174).
-- `bootServer()` reads them all in one `op inject` (`op-inject.ts`, the template on stdin) and registers every value with `redact()`; no route returns a value. Never add an `op` call per login or field to the app's start (DECISIONS #174).
-- A mistake in `logins`, or a login that is not where it says, is an error naming the login, never a fallback to another item, which could be an old copy (DECISIONS #174).
+- Each login is read from its own 1Password item: `config/accounts.json`'s `logins`, keyed by `itemName`, gives its `vault`, `item` and `fields`, each optional, and `planCredentialSources` is the one rule that turns them into references (DECISIONS #175).
+- `bootServer()` reads them all in one `op inject` (`op-inject.ts`, the template on stdin) and registers every value with `redact()`; no route returns a value. Never add an `op` call per login or field to the app's start (DECISIONS #175).
+- A mistake in `logins`, or a login that is not where it says, is an error naming the login, never a fallback to another item, which could be an old copy (DECISIONS #175).
 - The app never writes to a login: its one write is the `<item>-tokens` item (`op-token-item.ts`, always in the app's vault), through stdin, never argv, and `updateBankField` accepts only a OneZero login's `otpLongTermToken` and `phone` (DECISIONS #162).
-- `op-note.ts`, `migrate-*.ts` and `npm run setup:credentials` served the retired single note and stay one release for going back: nothing new uses them (DECISIONS #174).
+- `op-note.ts`, `migrate-*.ts` and `npm run setup:credentials` served the retired single note and stay one release for going back: nothing new uses them (DECISIONS #175).
 - Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in the bank MCP server and `src/ynab/ynab-client.ts`) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
 - The israeli-banks server runs `op` by argv `execFileSync`, validates every name against `OP_NAME_PATTERN` and follows the same `logins`; only its `index.ts` imports `accounts-logins.ts`, because the sync worker shares `scraper-client.ts`.
 - A test runs a stub `op` by absolute path, never the bare name: under Jest a PATH set in a test does not reach the child, and the real 1Password CLI runs.
@@ -197,6 +197,9 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - The worker logs through the `log` it is handed (`SyncJobDeps.log`), with an event marked `worker: true`: a record goes out on stderr as one `workerRecordLine`, never on stdout, and the server checks it before writing it (DECISIONS #173).
 - The YNAB client reports a call as method, path template, status and time: never an id, a query, a body or YNAB's error text, which `redactForLog` also takes out of every record (`ynab-client.test.ts`, `log-record.test.ts`, DECISIONS #173).
 - A text the scraper library or YNAB can put a row or an account number in is taken out in `redactForLog` (`src/sync/log-record.ts`), with a test in the library's own wording; check its error texts again on a scraper bump (DECISIONS #173).
+- An import's writes are recorded through `web/src/lib/import/attempt.ts`: a new way for a row to fail has a code, the log gets the code and the row's id, and the row's text stays in the session file (DECISIONS #174).
+- An id YNAB accepted, or a reconcile it confirmed, is logged before the app's own file is written; an `ApiError` made from a caught error passes it as `cause`, which never reaches the answer (DECISIONS #174).
+- Only `ENOENT` means "nothing there": any other failure to read a file or a folder is thrown or logged (DECISIONS #174).
 - A new matching tier has a name in `MatchRule` and in `docs/openapi.yaml`, and nothing decides anything by `matchedBy` (DECISIONS #173).
 - Log lines are redacted; never log a request body, a row, a payee or an amount (DECISIONS #125), and never declare one as an event's attribute (`log-events.test.ts`).
 - An event or a code added to a catalogue is added to the tables of `docs/reference/observability.md`; a code never changes its meaning (`src/ci/observability-docs.test.ts`, DECISIONS #170).

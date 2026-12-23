@@ -19,7 +19,7 @@
  * across them — see the identical rationale + pattern in `web/src/lib/sync-jobs.ts`.
  * A globalThis singleton survives that.
  *
- * The loader (`@credentials/credential-load`, DECISIONS #174) reads each login from its own
+ * The loader (`@credentials/credential-load`, DECISIONS #175) reads each login from its own
  * 1Password item, as `config/accounts.json` says, in one `op inject`. The app never writes a
  * login: the one thing it saves, a OneZero sign-in's token and phone, goes to an item of its own
  * (`<item>-tokens`, `@credentials/op-token-item`, DECISIONS #162).
@@ -43,7 +43,7 @@ import {
 } from '@credentials/types';
 import { describeError, redact, registerSecretValues } from '@sync/redact';
 import { demoCredentialBundle, isDemoMode } from '@sync/demo-mode';
-import { activeLogFile } from '@sync/log-file';
+import { activeLogFile, logEvent } from '@sync/log-file';
 import { getConfigDir } from './accounts-config';
 import { requireYnabAcknowledged } from './ynab-acknowledgement';
 
@@ -165,6 +165,15 @@ export function loadCredentials(): Promise<LoadResult> {
   return inFlight;
 }
 
+/** Every load is logged here, so one from the credentials screen is recorded like the boot's. */
+function logLoaded(bundle: CredentialBundle): void {
+  const bankItems = Object.keys(bundle.banks).length;
+  logEvent('credentials.loaded', {
+    msg: `[credentials] loaded OK (${bankItems} bank item(s))`,
+    attrs: { bankItems },
+  });
+}
+
 /** Whether a bundle entry is a OneZero login, the only kind the token item holds. */
 function isOneZero(entry: { provider: string }): boolean {
   return entry.provider === 'oneZero';
@@ -210,6 +219,7 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     delete state.errorKind;
     delete state.dirty;
     delete state.pendingPersistError;
+    logLoaded(state.bundle);
     return { status: 'ready' };
   }
 
@@ -245,6 +255,7 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     // Additive for the process lifetime: after a reload with rotated values the old ones
     // stay registered too — over-redacting a stale secret is harmless.
     registerSecretValues(collectSecretValues(bundle));
+    logLoaded(bundle);
   } catch (error) {
     state.status = 'error';
     delete state.bundle;
@@ -262,6 +273,12 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
       state.errorKind = 'unknown';
       state.errorMessage = describeError(error);
     }
+    logEvent('credentials.load_failed', {
+      msg: '[credentials] failed to load',
+      code: 'CREDENTIALS_LOAD_FAILED',
+      error,
+      attrs: { kind: state.errorKind },
+    });
   }
 
   return state.errorMessage !== undefined
@@ -382,7 +399,15 @@ export function updateBankField(
   return writeTokens(state, tokens);
 }
 
-/** One token-item write; records the outcome on `state`. Never throws. */
+function logSaveFailed(error: unknown): void {
+  logEvent('credentials.save_failed', {
+    msg: '[credentials] could not save to 1Password; the value is in memory only',
+    code: 'CREDENTIALS_SAVE_FAILED',
+    error,
+  });
+}
+
+/** One token-item write; records the outcome on `state` and in the log. Never throws. */
 function writeTokens(
   state: CredentialState,
   tokens: TokenItemContent
@@ -391,8 +416,10 @@ function writeTokens(
     writeTokenItem(tokens);
     delete state.dirty;
     delete state.pendingPersistError;
+    logEvent('credentials.saved', { msg: '[credentials] saved to 1Password' });
     return { persisted: true };
   } catch (error) {
+    logSaveFailed(error);
     const message = describeError(error);
     state.dirty = true;
     state.pendingPersistError = message;
@@ -419,6 +446,7 @@ export function persistPendingChanges(): { persisted: boolean; error?: string } 
     return { persisted: true };
   }
   if (state.status !== 'ready' || !state.bundle || !state.tokens) {
+    logSaveFailed(new CredentialsNotLoadedError());
     return { persisted: false, error: 'credentials not loaded' };
   }
   return writeTokens(state, state.tokens);

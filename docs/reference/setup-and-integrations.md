@@ -383,7 +383,7 @@ of `classifyScraperError`, as `config`, because its message carries the user's p
 - Fetches transactions from Israeli banks and credit cards with `israeli-bank-scrapers`.
   Credentials are in 1Password and read with the `op` CLI, one per-field `op read` per fetch.
 - **Where a login is** comes from `logins` in `config/accounts.json`, as for the app (DECISIONS
-  #174; `src/accounts-logins.ts`, read again on every fetch). A login with no entry is the item
+  #175; `src/accounts-logins.ts`, read again on every fetch). A login with no entry is the item
   named after it, in `ISRAELI_BANKS_VAULT`. A `logins` the server cannot use fails the fetch before
   1Password or the bank is reached: reading the default item instead could use an old password.
 - **OneZero's token** is the one the app saved in its token item, when `logins` has an entry for
@@ -834,7 +834,7 @@ The provider-rules and category-rules files are the only classifiers, and the sy
 
 ## Credentials
 
-(DECISIONS #174.) The app reads each login from its own 1Password item, all of them in ONE `op`
+(DECISIONS #175.) The app reads each login from its own 1Password item, all of them in ONE `op`
 call at boot, and keeps them in memory. Nothing is copied: a password is changed in one place, and
 the app has it after a restart.
 

@@ -26,7 +26,7 @@ import { checkConfigDocument } from '../sync/config-files.js';
  *   4. The review server's README names its app URL default and variable, and every example
  *      sets that URL to the code default (DECISIONS #131).
  *
- *   5. The `logins` example in both documents fits the schema and the planner (DECISIONS #174).
+ *   5. The `logins` example in both documents fits the schema and the planner (DECISIONS #175).
  *
  * Pure fs, repo root = `process.cwd()`. Run via `npm run test:sync -- src/ci/docs-defaults.test.ts`.
  */

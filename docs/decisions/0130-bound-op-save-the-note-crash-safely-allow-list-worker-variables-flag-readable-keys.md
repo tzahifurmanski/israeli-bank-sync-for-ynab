@@ -1,10 +1,10 @@
 # 130. Bound op, save the note crash-safely, allow-list worker variables, flag readable keys
 
-- **Status:** Amended by [#162](0162-keep-onezero-s-token-in-its-own-1password-item.md), [#174](0174-read-each-login-from-its-own-1password-item-in-one-call.md)
+- **Status:** Amended by [#162](0162-keep-onezero-s-token-in-its-own-1password-item.md), [#175](0175-read-each-login-from-its-own-1password-item-in-one-call.md)
 - **Date:** 2026-11-28
 - **Area:** Credentials and security
 - **Amends:** [#55](0055-keep-every-credential-in-one-1password-note-read-once-at-boot.md), [#63](0063-run-op-with-an-argument-list-only-and-never-print-a-secret.md), [#86](0086-the-server-removes-the-browser-profiles-a-killed-worker-leaves.md), [#119](0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md), [#129](0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md)
-- **Since then:** [#162](0162-keep-onezero-s-token-in-its-own-1password-item.md) moved the app's one write, the OneZero token and phone, to its own `<item>-tokens` item. The app no longer calls `writeNote`; the crash-safe save below is the migration script's. [#174](0174-read-each-login-from-its-own-1password-item-in-one-call.md) stopped reading the note; its script and its crash-safe save stay for one release.
+- **Since then:** [#162](0162-keep-onezero-s-token-in-its-own-1password-item.md) moved the app's one write, the OneZero token and phone, to its own `<item>-tokens` item. The app no longer calls `writeNote`; the crash-safe save below is the migration script's. [#175](0175-read-each-login-from-its-own-1password-item-in-one-call.md) stopped reading the note; its script and its crash-safe save stay for one release.
 
 **Context.** YNA-165 listed three places where the app handled secrets less safely than its own description said, and YNA-201 a fourth.
 

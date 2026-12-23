@@ -2,7 +2,7 @@
  * The credential bundle and the errors of loading it.
  *
  * A `CredentialBundle` is what the app holds in memory after reading each login from its own
- * 1Password item at start (`credential-load.ts`, DECISIONS #174), and what it injects into its
+ * 1Password item at start (`credential-load.ts`, DECISIONS #175), and what it injects into its
  * clients. It is never written anywhere by the app.
  */
 
@@ -62,7 +62,7 @@ export class CredentialReadError extends Error {
 }
 
 /**
- * Thrown when `config/accounts.json` cannot say where the logins are (DECISIONS #174): the file is
+ * Thrown when `config/accounts.json` cannot say where the logins are (DECISIONS #175): the file is
  * unusable, or its `logins` map names a login, a key or a field that does not exist. Nothing was
  * asked of 1Password. The message names the file, the login and the fix, never a credential.
  */

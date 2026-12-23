@@ -439,7 +439,7 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/credentials/op-read.ts'
       ),
-      // The one read of every login at start (DECISIONS #174).
+      // The one read of every login at start (DECISIONS #175).
       [path.resolve(__dirname, '../src/credentials/credential-load.js')]: path.resolve(
         __dirname,
         '../src/credentials/credential-load.ts'

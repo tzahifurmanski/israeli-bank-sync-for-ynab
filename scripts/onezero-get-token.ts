@@ -3,7 +3,7 @@
  *
  * This script:
  * 1. Reads the logins as the app does at start: `config/accounts.json` says where each one is in
- *    1Password (DECISIONS #174), and one `op` call reads them
+ *    1Password (DECISIONS #175), and one `op` call reads them
  * 2. Requests an OTP via the chosen channel (default CALL_OTP: SMS is often
  *    Twilio-blocked and EMAIL_OTP tokens don't work for getIdToken)
  * 3. Prompts you to enter the OTP code

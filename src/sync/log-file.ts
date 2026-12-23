@@ -74,7 +74,7 @@ import {
   redactForLog,
   resealRecord,
   sealRecord,
-  type LogAttrs,
+  type UnsealedAttrs,
   type LogRecord,
   type LogService,
 } from './log-record.js';
@@ -314,7 +314,7 @@ interface RecordFields {
   /** The caught value. */
   error?: unknown;
   code?: ErrorCode | undefined;
-  attrs?: Readonly<Record<string, string | number | boolean | undefined>> | undefined;
+  attrs?: Readonly<Record<string, UnsealedAttrs[string] | undefined>> | undefined;
   /** `null` for a record about the log itself, which belongs to no operation. */
   trace?: null;
 }
@@ -350,7 +350,7 @@ function makeRecord(
     ...(hasError
       ? { error: describeThrown('error' in fields ? fields.error : msg, fields.code ?? 'UNCODED') }
       : {}),
-    ...(attrs ? { attrs: present(attrs) as LogAttrs } : {}),
+    ...(attrs ? { attrs: present(attrs) as UnsealedAttrs } : {}),
   });
 }
 

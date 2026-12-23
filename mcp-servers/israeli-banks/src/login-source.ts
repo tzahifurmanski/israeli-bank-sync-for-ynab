@@ -1,5 +1,5 @@
 /**
- * Where one login is in 1Password (DECISIONS #174), and the one rule that turns it into an
+ * Where one login is in 1Password (DECISIONS #175), and the one rule that turns it into an
  * `op://` reference. `config/accounts.json`'s optional `logins` map holds a `LoginSource` per
  * login, keyed by the account's `itemName`; the app and this server both read it.
  *

@@ -913,7 +913,7 @@ function isSummaryShaped(value: unknown): value is SyncSession {
 /**
  * List all available sync sessions, sorted by createdAt descending.
  * Returns summary info only (not full transaction data).
- * Returns an empty array if the sessions directory doesn't exist.
+ * Returns an empty array if the sessions directory doesn't exist, and throws if it cannot be read.
  * An unreadable or malformed file (a hand-edited or pre-atomic-write legacy file, or a stray
  * non-session .json), or one from a newer version of the app, is skipped with a logged line
  * rather than throwing — a listing is used by the dashboard, /sessions and /review, so one bad
@@ -959,19 +959,26 @@ async function statStamp(filePath: string): Promise<{ stamp: string; mtimeMs: nu
   }
 }
 
+/**
+ * The directory's file names; none when it does not exist. Any other failure is thrown: taken for
+ * an empty folder, it would say that no session waits, which the reconcile gate would believe.
+ */
+async function sessionFileNames(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).filter((file) => file.endsWith('.json'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
 /** The directory's signature alone: a `readdir` and a `stat` per file, no reads. */
 export async function sessionDirectorySignature(
   sessionsDir?: string
 ): Promise<SessionDirectorySignature> {
   const dir = getSessionsDir(sessionsDir);
   const signature: SessionDirectorySignature = new Map();
-  let files: string[];
-  try {
-    files = await readdir(dir);
-  } catch {
-    return signature;
-  }
-  for (const file of files.filter((f) => f.endsWith('.json'))) {
+  for (const file of await sessionFileNames(dir)) {
     const st = await statStamp(path.join(dir, file));
     if (st) signature.set(file, st.stamp);
   }
@@ -989,14 +996,8 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
   const dir = getSessionsDir(sessionsDir);
   const signature: SessionDirectorySignature = new Map();
   const entries: SessionFileEntry[] = [];
-  let files: string[];
-  try {
-    files = await readdir(dir);
-  } catch {
-    return { entries, signature };
-  }
 
-  for (const file of files.filter((f) => f.endsWith('.json'))) {
+  for (const file of await sessionFileNames(dir)) {
     const filePath = path.join(dir, file);
     let parsed: unknown;
     let st: { stamp: string; mtimeMs: number } | null;

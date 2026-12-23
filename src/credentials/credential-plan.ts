@@ -1,5 +1,5 @@
 /**
- * Which 1Password fields the app reads at start (DECISIONS #174). Pure: `config/accounts.json`'s
+ * Which 1Password fields the app reads at start (DECISIONS #175). Pure: `config/accounts.json`'s
  * mappings and `logins` in, `op://` references out. No `op`, no file, no environment.
  *
  * A mistake in `logins` is refused here rather than passed over: the default it would fall back

@@ -161,7 +161,7 @@ exactly once, then, when retention is switched on, starts the session prune in t
 - `config/accounts.json` says which logins there are and where each one is in 1Password; one
   `op inject` reads them all, with the YNAB token and the saved OneZero token. Like every `op`
   call it is bounded at 120 seconds, so a 1Password prompt nobody answers ends in the gate's
-  Retry instead of holding the server. [174][d174] [130][d130]
+  Retry instead of holding the server. [175][d175] [130][d130]
 - The bundle is held in memory for the life of the process. Its state is one of `unloaded`,
   `loading`, `ready`, `error`.
 - Every secret value is registered with `src/sync/redact.ts` before anything can log.
@@ -544,7 +544,7 @@ sequenceDiagram
 
 The route file is this sequence and nothing more. Each step is a stage module under
 `web/src/lib/import/`: the approval gate and partitions, the batch create with its read-back,
-the pending updates, the fold into rows and answer, and the captures. The route takes the YNAB
+the pending updates, the fold into rows and answer, the record of the attempt, and the captures. The route takes the YNAB
 client inside the lock and hands it to the two stages that call YNAB; no stage can reach YNAB,
 the session or the stores any other way. [135][d135]
 
@@ -845,11 +845,11 @@ they stop:
 
 **Credentials**
 - Each login stays in its own 1Password item. The server reads the fields it needs once, at boot,
-  and never writes to a login. [174][d174] [2][d2]
+  and never writes to a login. [175][d175] [2][d2]
 - Its one write is the OneZero token and phone, to an item of its own, `<item>-tokens`.
   [162][d162]
 - One approval of `op` opens the whole 1Password account to that terminal session, whatever vault
-  a login is in. [174][d174]
+  a login is in. [175][d175]
 - No route returns a credential value. The status route returns names only.
 - The worker receives the credentials it needs on standard input, never as arguments or
   environment, and never calls `op`. Its environment is an allow-list (`src/sync/worker-env.ts`),
@@ -1146,4 +1146,4 @@ account.
 [d170]: decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md
 [d172]: decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md
 [d173]: decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md
-[d174]: decisions/0174-read-each-login-from-its-own-1password-item-in-one-call.md
+[d175]: decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md

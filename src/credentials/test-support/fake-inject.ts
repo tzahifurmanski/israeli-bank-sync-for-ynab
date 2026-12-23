@@ -1,6 +1,6 @@
 /**
  * A fake `op inject` over a set of 1Password fields, for the modules that read every login in one
- * call (DECISIONS #174). Like op 2.44.0, it fills each `{{ op://… }}` of the template it is given
+ * call (DECISIONS #175). Like op 2.44.0, it fills each `{{ op://… }}` of the template it is given
  * on standard input, or prints nothing and throws op's own wording for the first thing missing.
  * Refuses any other command: the test is wrong, not op.
  */

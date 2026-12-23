@@ -1,4 +1,4 @@
-# 174. Read each login from its own 1Password item, in one call
+# 175. Read each login from its own 1Password item, in one call
 
 - **Status:** Active
 - **Date:** 2026-12-23

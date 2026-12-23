@@ -18,7 +18,7 @@ import {
   readTimingReport,
 } from './sync-timings-io.js';
 import { formatSummary, summarizeReport, TIMINGS_DIR } from './sync-timings.js';
-import type { MatchedBy, SyncSession, SyncSessionCandidate } from './types.js';
+import type { ImportAttempt, MatchedBy, SyncSession, SyncSessionCandidate } from './types.js';
 
 export const LOGS_USAGE = `Usage: npm run logs -- <command> [--json]
   failures [n]      the last n warnings and errors (default 50), and what each code means
@@ -95,7 +95,23 @@ interface SessionFacts {
   heading: string[];
   /** The sync that wrote it, when the file names it. */
   jobId?: string;
-  traceId?: string;
+  /** Of that sync, and of each import the file keeps. */
+  traceIds: string[];
+}
+
+/** One import of the session: how much it wrote, and why the rest failed, by code. */
+function attemptLine({ at, traceId, created, updated, errors }: Partial<ImportAttempt>): string {
+  const count = (list: unknown): number => (Array.isArray(list) ? list.length : 0);
+  const codes = new Map<string, number>();
+  for (const error of Array.isArray(errors) ? errors : []) {
+    const { code, rowIds } = (error ?? {}) as Partial<ImportAttempt['errors'][number]>;
+    codes.set(String(code), (codes.get(String(code)) ?? 0) + (count(rowIds) || 1));
+  }
+  const failed = [...codes].map(([code, n]) => `${code} ${n}`).join(', ');
+  return (
+    `  import at ${String(at)}: created ${count(created)}, updated ${count(updated)}, ` +
+    `failed ${failed || 'none'}, trace ${typeof traceId === 'string' ? traceId.slice(0, 8) : 'unknown'}`
+  );
 }
 
 async function sessionFacts(root: string, id: string): Promise<SessionFacts | null> {
@@ -112,7 +128,7 @@ async function sessionFacts(root: string, id: string): Promise<SessionFacts | nu
     session = JSON.parse(text) as typeof session;
   } catch {
     // Said without the parser's message, which quotes content.
-    return { heading: [`Session ${id}: the file is there but is not valid JSON.`] };
+    return { heading: [`Session ${id}: the file is there but is not valid JSON.`], traceIds: [] };
   }
   const field = (name: keyof SyncSession): string => {
     const value = session[name];
@@ -138,6 +154,9 @@ async function sessionFacts(root: string, id: string): Promise<SessionFacts | nu
     const rule = String((match as Partial<MatchedBy> | null)?.rule);
     byRule.set(rule, (byRule.get(rule) ?? 0) + 1);
   }
+  const attempts = (Array.isArray(session.importAttempts) ? session.importAttempts : []).filter(
+    (attempt): attempt is Partial<ImportAttempt> => typeof attempt === 'object' && attempt !== null
+  );
   const heading = [
     `Session ${id}: ${field('status')}`,
     `  provider ${field('provider')}, YNAB account ${field('ynabAccountId')}`,
@@ -148,11 +167,14 @@ async function sessionFacts(root: string, id: string): Promise<SessionFacts | nu
       ? [`  matched by: ${[...byRule].map(([rule, n]) => `${rule} ${n}`).join(', ')}`]
       : []),
     ...(typeof jobId === 'string' ? [`  written by job ${jobId}`] : []),
+    ...attempts.map(attemptLine),
   ];
   return {
     heading,
     ...(typeof jobId === 'string' ? { jobId } : {}),
-    ...(typeof traceId === 'string' ? { traceId } : {}),
+    traceIds: [traceId, ...attempts.map((attempt) => attempt.traceId)].filter(
+      (id) => typeof id === 'string'
+    ),
   };
 }
 
@@ -188,7 +210,7 @@ async function find(argv: string[], all: LogRecord[], root: string): Promise<Fin
         (r) =>
           r.sessionId === arg ||
           (facts?.jobId !== undefined && r.jobId === facts.jobId) ||
-          (facts?.traceId !== undefined && r.traceId === facts.traceId)
+          (r.traceId !== undefined && facts?.traceIds.includes(r.traceId))
       );
       return {
         ...withRelated(all, matching),

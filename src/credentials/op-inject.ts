@@ -1,5 +1,5 @@
 /**
- * Many 1Password fields in one `op` call (DECISIONS #174): one `op inject` over a template that
+ * Many 1Password fields in one `op` call (DECISIONS #175): one `op inject` over a template that
  * holds references only, given on standard input.
  *
  * `--in-file /dev/stdin`, not plain `op inject`: `execFileSync` connects the child's standard

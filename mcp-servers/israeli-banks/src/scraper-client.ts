@@ -80,7 +80,7 @@ export interface ScraperClientConfig {
   vault?: string;
   /**
    * Where each login is, keyed by its item name (`config/accounts.json`'s `logins`, DECISIONS
-   * #174). Read again on every fetch; what it throws becomes the fetch's error.
+   * #175). Read again on every fetch; what it throws becomes the fetch's error.
    */
   logins?: () => Readonly<Record<string, LoginSource>>;
   /** The reference of the item the app keeps its OneZero tokens in (`savedTokensRef`). */

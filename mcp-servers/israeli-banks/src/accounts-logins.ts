@@ -1,6 +1,6 @@
 /**
  * Where this server finds the logins when they are not one item per provider in one vault
- * (DECISIONS #174): the `logins` map of the app's `config/accounts.json`, and the item the app
+ * (DECISIONS #175): the `logins` map of the app's `config/accounts.json`, and the item the app
  * keeps its OneZero token in. The app validates the whole file against its schema; this server
  * reads `logins` alone and refuses one it cannot use, because reading the default item instead
  * could sign in with an old copy of a password.

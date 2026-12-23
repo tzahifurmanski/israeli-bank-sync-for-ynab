@@ -76,7 +76,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         const decisions = await captureWithNotices(
           'ledger',
           notices,
-          '[close] re-recording reconciliations failed (non-fatal)',
+          {
+            msg: '[close] re-recording reconciliations failed (non-fatal)',
+            sessionId: session.id,
+          },
           (onKept) =>
             captureDecisions(decisionsForSession(session, providerKey, toMilliunits), now, onKept)
         );
@@ -85,7 +88,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         const ignores = await captureWithNotices(
           'ledger',
           notices,
-          '[close] recording ignored rows failed (non-fatal)',
+          { msg: '[close] recording ignored rows failed (non-fatal)', sessionId: session.id },
           (onKept) =>
             captureIgnores(ignoresForSession(session, providerKey, toMilliunits), now, onKept)
         );

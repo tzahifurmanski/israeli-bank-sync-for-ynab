@@ -1,5 +1,5 @@
 /**
- * Loads every credential the app uses, once at start (DECISIONS #174): `config/accounts.json`
+ * Loads every credential the app uses, once at start (DECISIONS #175): `config/accounts.json`
  * says which logins there are and where, `credential-plan.ts` turns that into references, and one
  * `op inject` (`op-inject.ts`) reads them all, with one approval.
  *

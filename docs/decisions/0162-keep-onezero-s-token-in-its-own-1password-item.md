@@ -1,10 +1,10 @@
 # 162. Keep OneZero's token in its own 1Password item
 
-- **Status:** Amended by [#174](0174-read-each-login-from-its-own-1password-item-in-one-call.md)
+- **Status:** Amended by [#175](0175-read-each-login-from-its-own-1password-item-in-one-call.md)
 - **Date:** 2026-12-19
 - **Area:** Credentials and security
 - **Amends:** [#89](0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md), [#94](0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md), [#130](0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md)
-- **Since then:** The logins the token is laid over now come from their own items, not the note, and a OneZero login has no other source for its token ([#174](0174-read-each-login-from-its-own-1password-item-in-one-call.md)).
+- **Since then:** The logins the token is laid over now come from their own items, not the note, and a OneZero login has no other source for its token ([#175](0175-read-each-login-from-its-own-1password-item-in-one-call.md)).
 
 **Context.** A review of YNAB's terms on 2026-12-19 read item 2 of YNAB's API terms ("NEVER ALLOWED to directly request, handle or store credentials associated with users' financial accounts") against what the app does. The user keeps their bank credentials in their own 1Password, and `scripts/migrate-credentials-to-note.ts` gathers them into one secure note before the app runs; the app reads that note at boot. It wrote it in one case only: a OneZero sign-in in the app saved the long-lived `idToken` ([#94](0094-store-and-reuse-onezero-s-long-lived-idtoken-not-the-single-use-otp-token.md)) and the captured phone ([#89](0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md)) with `writeNote`, which rebuilds the whole note ([#130](0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md)). Every such save wrote every bank password again, unchanged, to save one value the app obtained itself. The owner asked to keep that token apart, so the app never writes the note that holds the passwords.
 

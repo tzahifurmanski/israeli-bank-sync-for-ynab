@@ -268,7 +268,7 @@ export const PATTERN_WORDS: Readonly<Record<string, string>> = {
   '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$':
     'must be a YNAB account id: lowercase hex in UUID shape (00000000-0000-0000-0000-000000000000)',
   '^[0-9]{4}$': 'must be exactly 4 digits',
-  // A login's vault and item (accounts.json, DECISIONS #174): `OP_NAME_PATTERN`.
+  // A login's vault and item (accounts.json, DECISIONS #175): `OP_NAME_PATTERN`.
   '^[\\p{L}\\p{N}][\\p{L}\\p{N} ._()-]{0,127}$':
     'must be a 1Password name of letters, digits, spaces and . _ ( ) - only; for any other ' +
     'name, use the ID',

@@ -11,10 +11,15 @@
  * answer's `created` and `updated`.
  */
 import { ApiError } from '@/lib/api-errors';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 import { LOG_FILE_RELATIVE_PATH } from '@sync/log-path';
 
 export interface ImportProgress {
+  /** ISO 8601. */
+  startedAt: string;
+  /** YNAB's ids behind `created`, and of every update it accepted (`ImportAttempt`). */
+  createdIds: string[];
+  updatedIds: string[];
   /** YNAB has already accepted at least one create or update for this import. */
   ynabWritten: boolean;
   /**
@@ -31,7 +36,15 @@ export interface ImportProgress {
 
 /** A fresh record for one import: nothing written yet. */
 export function startImportProgress(): ImportProgress {
-  return { ynabWritten: false, ynabMayHaveWritten: false, created: 0, updated: 0 };
+  return {
+    startedAt: new Date().toISOString(),
+    createdIds: [],
+    updatedIds: [],
+    ynabWritten: false,
+    ynabMayHaveWritten: false,
+    created: 0,
+    updated: 0,
+  };
 }
 
 /** Whether YNAB has, or may have, writes from this import. */
@@ -55,11 +68,17 @@ export function ynabMayHoldWrites(progress: ImportProgress): boolean {
  * import dialog can refuse to offer Import again whichever happened.
  */
 export function unsavedImportError(id: string, progress: ImportProgress, error: unknown): ApiError {
-  logServer(
-    'error',
-    `[import] session ${id}: YNAB has, or may have, writes from this import but the session could not be saved`,
-    { error }
-  );
+  logEvent('import.not_saved', {
+    msg: `[import] session ${id}: YNAB has, or may have, writes from this import but the session could not be saved`,
+    code: 'IMPORT_NOT_SAVED',
+    error,
+    sessionId: id,
+    attrs: {
+      created: progress.created,
+      updated: progress.updated,
+      unanswered: progress.ynabMayHaveWritten,
+    },
+  });
   return new ApiError(
     500,
     progress.ynabMayHaveWritten
@@ -70,6 +89,7 @@ export function unsavedImportError(id: string, progress: ImportProgress, error: 
       ...(progress.ynabMayHaveWritten ? { ynabMayHaveWritten: true } : {}),
       created: progress.created,
       updated: progress.updated,
-    }
+    },
+    { cause: error }
   );
 }

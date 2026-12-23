@@ -1,5 +1,5 @@
 /**
- * `npm run doctor`'s 1Password check (DECISIONS #149, #174): is the 1Password CLI on PATH and
+ * `npm run doctor`'s 1Password check (DECISIONS #149, #175): is the 1Password CLI on PATH and
  * signed in, and is every item the app reads at start where `config/accounts.json` says? One
  * `op item list --vault <vault> --format json` per vault answers it, through the one bounded
  * runner (`src/credentials/op-exec.ts`: argv only, 120 s, SIGKILL) and `op-list.ts`, which keeps

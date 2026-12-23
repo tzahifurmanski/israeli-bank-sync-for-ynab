@@ -22,6 +22,7 @@ import type {
   SyncSessionCandidate,
   YnabCreateTransaction,
 } from '@sync/types';
+import { logAccepted } from './attempt';
 import type { ImportProgress } from './progress';
 import type { RowError } from './select-rows';
 
@@ -67,8 +68,8 @@ export interface CreatedRows {
   duplicateImportIds: string[];
   /** Every row that built one of those ids. The fold narrows both lists to the rows it skips. */
   duplicateRowIds: string[];
-  /** Live transactions in this account per import id, from the read-back. */
-  liveCount: Map<string, number>;
+  /** The ids of the live transactions in this account per import id, from the read-back. */
+  liveIds: Map<string, string[]>;
   /** Rows whose read-back failed: their outcome stays unknown. */
   unconfirmable: Set<string>;
   /** The batch's own error, then one per row the read-back could not confirm. */
@@ -113,7 +114,7 @@ export function buildCreates(
   };
   const heldBack = (t: SyncSessionCandidate, importId: string | undefined): boolean => {
     if (!t.createOutcomeUnknown || importId) return false;
-    errors.push({ rowId: t.rowId, error: HELD_UNCONFIRMED });
+    errors.push({ rowId: t.rowId, error: HELD_UNCONFIRMED, code: 'IMPORT_ROW_HELD' });
     return true;
   };
 
@@ -143,6 +144,7 @@ export function buildCreates(
       errors.push({
         rowId: t.rowId,
         error: describeError(error),
+        code: 'IMPORT_ROW_UNBUILDABLE', // no `cause`: its message names the payee
       });
     }
   }
@@ -181,11 +183,11 @@ export function buildCreates(
 /** Send the batch, when it carries anything, and read back what an unanswered attempt may have left. */
 export async function createNewRows(
   client: CreateClient,
-  session: Pick<SyncSession, 'ynabAccountId'>,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId'>,
   built: BuiltCreates,
   progress: ImportProgress
 ): Promise<CreatedRows> {
-  const sent = await sendBatch(client, session.ynabAccountId, built, progress);
+  const sent = await sendBatch(client, session, built, progress);
   const readBack = await readBackUnanswered(
     client,
     session.ynabAccountId,
@@ -195,7 +197,7 @@ export async function createNewRows(
   return {
     duplicateImportIds: sent.duplicateImportIds,
     duplicateRowIds: sent.duplicateRowIds,
-    liveCount: readBack.liveCount,
+    liveIds: readBack.liveIds,
     unconfirmable: readBack.unconfirmable,
     errors: [...sent.errors, ...readBack.errors],
   };
@@ -203,7 +205,7 @@ export async function createNewRows(
 
 async function sendBatch(
   client: CreateClient,
-  accountId: string,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId'>,
   built: BuiltCreates,
   progress: ImportProgress
 ): Promise<{ duplicateImportIds: string[]; duplicateRowIds: string[]; errors: RowError[] }> {
@@ -216,9 +218,10 @@ async function sendBatch(
       // A created transfer comes back TWICE — YNAB also saves (and returns) its mirror in the
       // target account — so count only this session's account, or "1 row" reads "2 created"
       // (live, 2026-09-30). Without `transactions`, the ids are all we have.
-      progress.created = result.transactions
-        ? result.transactions.filter((t) => t.account_id === accountId).length
-        : result.transaction_ids.length;
+      progress.createdIds = result.transactions
+        ? result.transactions.filter((t) => t.account_id === session.ynabAccountId).map((t) => t.id)
+        : [...result.transaction_ids];
+      progress.created = progress.createdIds.length;
       duplicateImportIds = result.duplicate_import_ids;
       duplicateRowIds = duplicateImportIds.flatMap(
         (importId) => built.importIdToRowIds.get(importId) ?? []
@@ -227,6 +230,7 @@ async function sendBatch(
       // on must be reported as "already in YNAB, do not retry", never as the generic 500 (see
       // `unsavedImportError` in ./progress.ts).
       progress.ynabWritten = true;
+      logAccepted(session, 'create', progress.createdIds);
     } catch (error) {
       // Only a 4xx answer proves YNAB wrote nothing. After anything else (a timeout, a network
       // failure, a 5xx) it may have created every row of the batch, so each row is marked, and
@@ -238,9 +242,12 @@ async function sendBatch(
       }
       errors.push({
         rowId: 'batch-create',
+        rowIds: [...built.regular, ...built.transfers].map((t) => t.rowId),
         error: refused
           ? describeError(error)
           : `${describeError(error)}. YNAB may have saved these rows anyway: importing again does not create a second copy.`,
+        code: refused ? 'IMPORT_CREATE_REFUSED' : 'IMPORT_CREATE_UNANSWERED',
+        cause: error,
       });
     }
   }
@@ -265,12 +272,12 @@ async function readBackUnanswered(
   accountId: string,
   sentRows: SyncSessionCandidate[],
   duplicateRowIds: string[]
-): Promise<{ liveCount: Map<string, number>; unconfirmable: Set<string>; errors: RowError[] }> {
+): Promise<{ liveIds: Map<string, string[]>; unconfirmable: Set<string>; errors: RowError[] }> {
   const duplicateSet = new Set(duplicateRowIds);
   const toConfirm = sentRows.filter(
     (t) => duplicateSet.has(t.rowId) && t.createOutcomeUnknown && !t.duplicateImportId
   );
-  const liveCount = new Map<string, number>();
+  const liveIds = new Map<string, string[]>();
   const unconfirmable = new Set<string>();
   const errors: RowError[] = [];
   if (toConfirm.length > 0) {
@@ -282,7 +289,7 @@ async function readBackUnanswered(
       });
       for (const tx of transactions) {
         if (tx.deleted || tx.account_id !== accountId || !tx.import_id) continue;
-        liveCount.set(tx.import_id, (liveCount.get(tx.import_id) ?? 0) + 1);
+        liveIds.set(tx.import_id, [...(liveIds.get(tx.import_id) ?? []), tx.id]);
       }
     } catch (error) {
       for (const t of toConfirm) {
@@ -290,9 +297,11 @@ async function readBackUnanswered(
         errors.push({
           rowId: t.rowId,
           error: `YNAB answered that it already has this row's import id, but reading the account back to check failed (${describeError(error)}), so the app could not confirm the row is in YNAB. It stays approved. Import again, or sync this account again.`,
+          code: 'IMPORT_ROW_UNCONFIRMED',
+          cause: error,
         });
       }
     }
   }
-  return { liveCount, unconfirmable, errors };
+  return { liveIds, unconfirmable, errors };
 }

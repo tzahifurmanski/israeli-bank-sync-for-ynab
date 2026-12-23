@@ -21,6 +21,7 @@ import {
   type SyncSessionCandidate,
   type SyncSessionPendingUpdate,
 } from '@sync/types';
+import { importAttempt } from './attempt';
 import type { BuiltCreates, CreatedRows } from './create-rows';
 import type { ImportProgress } from './progress';
 import type { PendingPartition, RowError } from './select-rows';
@@ -34,6 +35,11 @@ export interface AliasPair {
 /** What the locked section hands the route: the answer, and what the captures record after the write. */
 export interface ImportOutcome {
   body: ImportRouteResponse;
+  /** The session as it was saved, and the rows' errors with their codes: for the log. */
+  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'status'>;
+  failures: RowError[];
+  /** YNAB's ids of the rows an earlier, unanswered attempt had created: for the log. */
+  confirmedIds: string[];
   aliasPairs: AliasPair[];
   drafts: DecisionDraft[];
   ignoreDrafts: IgnoreDraft[];
@@ -59,7 +65,8 @@ export function foldImportResults(
   progress: ImportProgress
 ): ImportOutcome {
   const marked = markRows(results);
-  progress.created += marked.confirmed;
+  progress.created += marked.confirmedIds.length;
+  progress.createdIds.push(...marked.confirmedIds);
 
   // ── Payee aliases — computed here, CAPTURED after the durable write. Reuse the
   // already-partitioned non-transfer sets (including the locked pending rows — a categoryLocked
@@ -85,15 +92,28 @@ export function foldImportResults(
   session.status = results.errors.length > 0 ? 'partially_imported' : 'imported';
   // When it finished: the retention rule's clock (DECISIONS #125).
   if (isSessionDone(session.status)) session.finishedAt = new Date().toISOString();
+  session.importAttempts = [
+    ...(session.importAttempts ?? []),
+    importAttempt(progress, results.errors),
+  ];
 
   const body: ImportRouteResponse = {
     created: progress.created,
     updated: progress.updated,
-    errors: results.errors,
+    errors: results.errors.map(({ rowId, error }) => ({ rowId, error })),
     duplicateImportIds: marked.duplicateImportIds,
     duplicateRowIds: marked.duplicateRowIds,
   };
-  return { body, aliasPairs, drafts, ignoreDrafts };
+  const { id, ynabAccountId, status } = session;
+  return {
+    body,
+    session: { id, ynabAccountId, status },
+    failures: results.errors,
+    confirmedIds: marked.confirmedIds,
+    aliasPairs,
+    drafts,
+    ignoreDrafts,
+  };
 }
 
 /**
@@ -117,23 +137,23 @@ export function foldImportResults(
  * read-back failed stays approved and marked, with its own error.
  */
 function markRows({ newRows, pendingRows, built, created, errors }: StageResults): {
-  confirmed: number;
+  /** YNAB's ids of the rows an earlier, unanswered attempt had created. */
+  confirmedIds: string[];
   duplicateRowIds: string[];
   duplicateImportIds: string[];
 } {
   const failedRowIds = new Set(errors.map((e) => e.rowId));
   const duplicateRows = new Set(created.duplicateRowIds);
   // One live copy confirms one row: two rows sharing an id need two copies.
-  const liveCount = new Map(created.liveCount);
+  const liveIds = new Map([...created.liveIds].map(([importId, ids]) => [importId, [...ids]]));
+  const confirmedIds: string[] = [];
   const confirmedLive = (t: SyncSessionCandidate): boolean => {
-    const id = built.rowImportId.get(t.rowId);
-    const left = id ? (liveCount.get(id) ?? 0) : 0;
-    if (left === 0) return false;
-    liveCount.set(id!, left - 1);
+    const live = liveIds.get(built.rowImportId.get(t.rowId) ?? '')?.shift();
+    if (live === undefined) return false;
+    confirmedIds.push(live);
     return true;
   };
 
-  let confirmed = 0;
   const skippedDuplicates = new Set<string>();
   for (const t of newRows) {
     if (duplicateRows.has(t.rowId) && created.unconfirmable.has(t.rowId)) {
@@ -146,7 +166,6 @@ function markRows({ newRows, pendingRows, built, created, errors }: StageResults
     ) {
       t.reviewStatus = 'imported';
       delete t.createOutcomeUnknown;
-      confirmed++;
     } else if (duplicateRows.has(t.rowId)) {
       t.reviewStatus = 'skipped';
       // The IMPORT's skip, not the user's: `ignoresForSession` records it with its reason, and
@@ -168,7 +187,7 @@ function markRows({ newRows, pendingRows, built, created, errors }: StageResults
   // The two lists name exactly the rows skipped as duplicates and their ids, so they agree: a
   // confirmed row, or one left unknown, is in neither.
   return {
-    confirmed,
+    confirmedIds,
     duplicateRowIds: created.duplicateRowIds.filter((rowId) => skippedDuplicates.has(rowId)),
     duplicateImportIds: created.duplicateImportIds.filter((importId) =>
       (built.importIdToRowIds.get(importId) ?? []).some((rowId) => skippedDuplicates.has(rowId))

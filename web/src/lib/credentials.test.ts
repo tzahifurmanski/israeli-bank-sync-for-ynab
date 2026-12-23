@@ -13,7 +13,7 @@ import {
 } from '@credentials/types';
 
 // Mock the I/O boundaries `lib/credentials.ts` talks to — `loadConfiguredCredentials` (the one
-// `op inject`, DECISIONS #174) and `writeTokenItem` (the token item, DECISIONS #162) — so these
+// `op inject`, DECISIONS #175) and `writeTokenItem` (the token item, DECISIONS #162) — so these
 // tests exercise the REAL in-memory state machine (globalThis-backed) without touching
 // 1Password. `writeNote` is mocked too, only so a test can prove the app never calls it.
 const mocks = vi.hoisted(() => ({
@@ -52,6 +52,7 @@ import {
   persistPendingChanges,
   __resetCredentialStateForTests,
 } from './credentials';
+import { logCapture } from './test-support/log-capture';
 
 function makeBundle(overrides: Partial<CredentialBundle> = {}): CredentialBundle {
   return {
@@ -734,5 +735,53 @@ describe('concurrent loads share ONE op read', () => {
     await Promise.all([loadCredentials(), loadCredentials()]);
 
     expect(Object.keys(getCredentialStatus()).sort()).toEqual(['bankItemNames', 'status']);
+  });
+});
+
+describe('what the log keeps of a load and a save (DECISIONS #174)', () => {
+  const log = logCapture();
+  beforeEach(() => log.start());
+  afterEach(() => log.stop());
+  const logged = async () =>
+    (await log.records()).map((r) => [r.event, r.attrs, r.error?.code, r.error?.message]);
+
+  it('records each load, the one a person retries from the gate included', async () => {
+    mocks.loadConfiguredCredentials.mockRejectedValueOnce(
+      new CredentialReadError('1Password is locked')
+    );
+    await loadCredentials();
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
+    await loadCredentials();
+
+    expect(await logged()).toEqual([
+      [
+        'credentials.load_failed',
+        { kind: 'read' },
+        'CREDENTIALS_LOAD_FAILED',
+        '1Password is locked',
+      ],
+      ['credentials.loaded', { bankItems: 2 }, undefined, undefined],
+    ]);
+  });
+
+  it('records two loads in flight at once as the one load they share', async () => {
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
+    await Promise.all([loadCredentials(), loadCredentials()]);
+    expect(await logged()).toHaveLength(1);
+  });
+
+  it('records a save that 1Password did not take, and the retry that worked', async () => {
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
+    await loadCredentials();
+    mocks.writeTokenItem.mockImplementationOnce(() => {
+      throw new Error('op refused NEW_SENTINEL_TOKEN');
+    });
+    updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
+    persistPendingChanges();
+
+    expect((await logged()).slice(1)).toEqual([
+      ['credentials.save_failed', undefined, 'CREDENTIALS_SAVE_FAILED', 'op refused [redacted]'],
+      ['credentials.saved', undefined, undefined, undefined],
+    ]);
   });
 });

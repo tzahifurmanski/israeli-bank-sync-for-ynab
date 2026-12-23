@@ -128,6 +128,9 @@ describe('fetchTransferAccounts', () => {
     await store().fetchTransferAccounts();
     expect(store().transferAccounts).toEqual([]);
     expect(store().error).toBeNull();
+    expect(store().notification).toMatch(
+      /no transfer can be picked: 500, reference [0-9a-f]{8}\. Open the list again to retry\.$/
+    );
   });
 
   it('degrades to an empty list with no global error when fetch throws', async () => {
@@ -137,6 +140,9 @@ describe('fetchTransferAccounts', () => {
     await store().fetchTransferAccounts();
     expect(store().transferAccounts).toEqual([]);
     expect(store().error).toBeNull();
+    expect(store().notification).toBe(
+      "Couldn't load your accounts, so no transfer can be picked. Open the list again to retry."
+    );
   });
 
   it('ignores a non-array JSON body', async () => {

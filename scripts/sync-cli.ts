@@ -56,7 +56,7 @@ import {
   workerCrashLine,
   type WorkerGuards,
 } from '../src/sync/worker-lifecycle.js';
-import { workerRecordLine, type WorkerLog } from '../src/sync/log-file.js';
+import { logAsWorker, logEvent, type WorkerLog } from '../src/sync/log-file.js';
 import { ynabCallLogger } from '../src/sync/ynab-call-log.js';
 import { stepWatcher } from '../src/sync/step-log.js';
 import type { JobSpec } from '../src/sync/sync-events.js';
@@ -140,9 +140,8 @@ async function main(): Promise<void> {
 /** The job itself: build the real adapters, sync, write the timing report, end the process. */
 async function runJob(spec: JobSpec, guards: WorkerGuards, demo: boolean): Promise<void> {
   // Records go to stderr like the diagnostics below, for the server to check and write.
-  const log: WorkerLog = (event, fields) => {
-    process.stderr.write(workerRecordLine(event, fields) + '\n');
-  };
+  logAsWorker((line) => process.stderr.write(line + '\n'));
+  const log: WorkerLog = logEvent;
   const trace = currentTrace();
   log('worker.started', {
     msg: `[sync-cli] worker ${process.pid} started`,

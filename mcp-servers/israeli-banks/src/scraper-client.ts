@@ -202,22 +202,26 @@ export class ScraperClient {
     const savedRef = this.config.oneZeroTokenRef;
     const ownRef = loginFieldRef(itemName, field, undefined, this.vault);
     if (savedRef === undefined) return readField(field, 'oneZero', ownRef);
+    let cause: unknown;
     try {
       const saved = savedOneZeroToken(readField(field, 'oneZero', savedRef), itemName);
       if (saved !== undefined) return saved;
     } catch (error) {
       if (error instanceof OpReadTimeoutError) throw error;
+      cause = error;
     }
     if (source === undefined) {
       try {
         return readField(field, 'oneZero', ownRef);
       } catch (error) {
         if (error instanceof OpReadTimeoutError) throw error;
+        cause ??= error;
       }
     }
     throw new Error(
       `1Password has no saved OneZero token for "${itemName}" (looked in ${savedRef}). Start the ` +
-        `app, sync OneZero and click "Refresh token" there: one phone call saves it.`
+        `app, sync OneZero and click "Refresh token" there: one phone call saves it.`,
+      { cause }
     );
   }
 

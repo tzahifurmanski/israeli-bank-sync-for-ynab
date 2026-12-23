@@ -4,7 +4,7 @@
 - **Date:** 2026-11-27
 - **Area:** Credentials and security
 - **Amends:** [#71](0071-a-finished-review-and-an-imported-row-cannot-be-edited.md)
-- **Since then:** The writer gained `logServerAtExit`, for a process `'exit'` listener: a synchronous print and append, because a queued entry's write never finishes in an exiting process. Demo mode's server uses it for its network-guard report, and its log file lives in the demo's temporary root ([#129](0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md)). The file is now `data/logs/events.jsonl`, one JSON record per line with an event name, an error code and trace ids, ten files of 5 MB ([#170](0170-log-json-records-with-event-names-error-codes-and-traces.md)).
+- **Since then:** The writer gained `logServerAtExit` (now `logEventAtExit`), for a process `'exit'` listener: a synchronous print and append, because a queued entry's write never finishes in an exiting process. Demo mode's server uses it for its network-guard report, and its log file lives in the demo's temporary root ([#129](0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md)). The file is now `data/logs/events.jsonl`, one JSON record per line with an event name, an error code and trace ids, ten files of 5 MB ([#170](0170-log-json-records-with-event-names-error-codes-and-traces.md)).
 
 **Context.** The project is about to be published, so strangers will run it day to day. Three gaps in how it runs were tracked together (YNA-131):
 

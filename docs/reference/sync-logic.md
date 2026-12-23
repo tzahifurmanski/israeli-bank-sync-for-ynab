@@ -830,11 +830,11 @@ YNAB.
   with the recorded bill (`agreesWithBill`: the same `billingDate`, `upToMilli` plus
   `amountMilli` equal to 0, no `paymentsToClear`); otherwise the check's own state is returned, so
   the next bill or a deleted row shows. One not compared again (stale, YNAB not read, stored
-  without its bills) stays `reconciled` by its record (DECISIONS #176).
+  without its bills) stays `reconciled` by its record (DECISIONS #177).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
   Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
-- **Compared again** (DECISIONS #161, #176). The check keeps the rows it compared and their
+- **Compared again** (DECISIONS #161, #177). The check keeps the rows it compared and their
   directives (`source`), and a bill check also the card's bills and off-cycle debits
   (`source.bills`, `source.offCycleDebits`; optional, still schema 2). `rematchCheck` matches the
   rows again against YNAB's rows read now, under the ledger as it is now; the window and the
@@ -870,7 +870,7 @@ YNAB.
   later chunk is sent, and a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is
   `isCheckFresh` in `src/sync/reconcile-check.ts` (24 hours plus the clock-skew bound), used by
   the status view and both routes; `readReconcileRecord` rejects a file naming another account.
-- **Bill commit** (DECISIONS #164, #176). A bill check runs the same refusals up to `stale`,
+- **Bill commit** (DECISIONS #164, #177). A bill check runs the same refusals up to `stale`,
   reads the whole history once and compares the check again with that read (`rematchCheck`).
   Everything after that uses the result. It refuses `noBalance`, then `expectedMismatch` (the
   bill's date is not `expectedBillingDate`, because two bills in a row can be equal, then the
@@ -890,7 +890,7 @@ YNAB.
   verified chunked one above, the bill's rows then the payments, and the record carries
   `billingDate`.
 - **Cleared route** (`planClearedChange`). It refuses a running job but not a waiting session.
-  It compares the stored check again with its own read, for every basis (DECISIONS #176), and
+  It compares the stored check again with its own read, for every basis (DECISIONS #177), and
   accepts at most `MAX_CLEARED_IDS` (200) ids that the check lists then, or that are one of its
   payments to clear, and that are still in the expected state; a `reconciled`, deleted or
   unlisted row refuses all.

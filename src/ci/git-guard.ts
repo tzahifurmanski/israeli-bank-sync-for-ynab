@@ -66,6 +66,7 @@ function compile(source: string): RegExp | null {
   try {
     return new RegExp(source, 'i');
   } catch {
+    // silent-ok: the caller reports an invalid pattern, by its line.
     return null;
   }
 }

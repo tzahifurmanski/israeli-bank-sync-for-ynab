@@ -1,9 +1,10 @@
 # 173. Log the sync worker's steps, failures, YNAB calls and matching rules
 
-- **Status:** Active
+- **Status:** Amended by [#176](0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md)
 - **Date:** 2026-12-22
 - **Area:** Credentials and security
 - **Amends:** [#170](0170-log-json-records-with-event-names-error-codes-and-traces.md)
+- **Since then:** [#176](0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md) lets a module that the server and the worker share log through `logEvent` in both.
 
 **Context.** After [#170](0170-log-json-records-with-event-names-error-codes-and-traces.md) and [#172](0172-take-error-reports-from-the-app-s-pages-without-their-message.md) the log could follow a click to the start of a sync and no further. The sync itself runs in a separate process, and what that process knew was mostly lost:
 

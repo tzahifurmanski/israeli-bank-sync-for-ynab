@@ -127,7 +127,7 @@ async function sessionFacts(root: string, id: string): Promise<SessionFacts | nu
   try {
     session = JSON.parse(text) as typeof session;
   } catch {
-    // Said without the parser's message, which quotes content.
+    // silent-ok: said without the parser's message, which quotes content.
     return { heading: [`Session ${id}: the file is there but is not valid JSON.`], traceIds: [] };
   }
   const field = (name: keyof SyncSession): string => {
@@ -290,6 +290,7 @@ function codeLines(records: LogRecord[]): string[] {
 
 /** Old text logs are not read; say they are there, so nobody takes them for missing. */
 async function olderLogNote(dir: string): Promise<string[]> {
+  // silent-ok: this is only a hint; reading the log itself fails aloud.
   const names = await readdir(dir).catch((): string[] => []);
   return names.some((name) => /^[\w-]+\.log(\.\d+)?$/.test(name))
     ? [`Text logs from before the record format are in ${LOG_DIR_RELATIVE} too; read them as text.`]

@@ -108,7 +108,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   port 3141, the web build, and the 1Password CLI with each login in its vault), one line each
   with what to do. It never reads a credential or contacts a bank or YNAB.
 - Diagnostics, from the server and from each sync, are kept in `data/logs/events.jsonl`, so a
-  failed sync can be explained after its terminal is closed. `npm run logs` reads them back, by
+  failed sync can be explained after its terminal is closed. An error the app catches is recorded
+  or has its reason to be quiet in the code. `npm run logs` reads them back, by
   failure, job, session or server run. Session files carry a schema
   version; a file from a newer version of the app is left untouched.
 - The server listens on `127.0.0.1` only. It refuses a request with a foreign `Host` header or

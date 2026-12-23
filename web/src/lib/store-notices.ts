@@ -32,6 +32,7 @@ function keptPathOf(file: string): string {
   try {
     return relativeToProjectRoot(file, getProjectRoot());
   } catch {
+    // silent-ok: with no project folder the file name alone tells which copy it is.
     return path.basename(file);
   }
 }

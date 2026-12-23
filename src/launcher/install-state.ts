@@ -140,6 +140,7 @@ function readText(path: string): string | null {
   try {
     return readFileSync(path, 'utf8');
   } catch {
+    // silent-ok: this only decides whether to print advice, and npm reports a broken install.
     return null;
   }
 }
@@ -150,6 +151,7 @@ function readJson(path: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch {
+    // silent-ok: as for a file that cannot be read.
     return undefined;
   }
 }
@@ -160,6 +162,7 @@ export function missingPatches(rootDir: string): MissingPatch[] {
   try {
     names = readdirSync(join(rootDir, 'patches')).filter((name) => name.endsWith('.patch'));
   } catch {
+    // silent-ok: no patches folder, so no patch can be missing.
     return [];
   }
   const missing: MissingPatch[] = [];

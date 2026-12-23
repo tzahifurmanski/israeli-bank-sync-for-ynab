@@ -28,7 +28,7 @@ export function logRecord(overrides: Partial<LogRecord> = {}): LogRecord {
     v: 1,
     ts: '2026-12-22T10:00:00.000Z',
     level: 'info',
-    event: 'log.message',
+    event: 'demo.started',
     msg: 'hello',
     service: 'server',
     bootId: '00f067aa0ba902b7',

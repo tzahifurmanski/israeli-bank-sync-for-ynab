@@ -36,7 +36,7 @@ const fsPaths = ({ fsWrite, fsAppend }) => {
     name,
     importNames,
     message:
-      'Write JSON through writeJsonAtomic (src/sync/write-json-atomic.ts) and log through logServer (src/sync/log-file.ts, the one appender); any other write belongs on the allow-list in eslint.config.mjs.',
+      'Write JSON through writeJsonAtomic (src/sync/write-json-atomic.ts) and log through logEvent (src/sync/log-file.ts, the one appender); any other write belongs on the allow-list in eslint.config.mjs.',
   }));
 };
 const restrictedImports = ({ childProcess, fsWrite, fsAppend = true }) => [

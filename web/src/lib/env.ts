@@ -1,4 +1,4 @@
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 
 /**
  * Read an integer from the environment, or fall back. `Number('abc')` is NaN and `Number('')`
@@ -23,7 +23,11 @@ export function envInt(
     const lo = bounds.min !== undefined ? `[${bounds.min}` : '(-∞';
     const hi = bounds.max !== undefined ? `${bounds.max}]` : '∞)';
     const range = bounds.min !== undefined || bounds.max !== undefined ? ` in ${lo}, ${hi}` : '';
-    logServer('warn', `[env] ${name}="${raw}" is not an integer${range} — using ${fallback}`);
+    logEvent('config.value_ignored', {
+      msg: `[env] ${name}="${raw}" is not an integer${range} — using ${fallback}`,
+      code: 'CONFIG_VALUE_IGNORED',
+      attrs: { name },
+    });
     return fallback;
   }
   return value;

@@ -40,6 +40,7 @@ async function getStatus(
     const res = await fetch(`http://localhost:${port}/api/credentials/status`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
+    // silent-ok: an answer that is not JSON is not from this app, which the launcher says.
     return { reachable: true, body: await res.json().catch(() => undefined) };
   } catch (error) {
     return { reachable: false, error };
@@ -64,6 +65,7 @@ function isAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
+    // silent-ok: the refusal is the answer: the process exists or it does not.
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }

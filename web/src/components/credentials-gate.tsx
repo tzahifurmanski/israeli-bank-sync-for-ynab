@@ -73,7 +73,7 @@ export function CredentialsGate({ children }: { children: React.ReactNode }) {
         try {
           setState(await fetchStatus());
         } catch {
-          // Transient network hiccup while polling — keep showing the previous state and
+          // silent-ok: transient network hiccup while polling — keep showing the previous state and
           // try again on the next tick rather than flashing an error the server never reported.
         }
         if (!pendingRef.current) {

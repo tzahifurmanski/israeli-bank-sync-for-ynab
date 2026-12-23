@@ -203,6 +203,7 @@ function jwtClaims(token: string | undefined): Record<string, unknown> | undefin
   try {
     return asRecord(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')));
   } catch {
+    // silent-ok: a token with no claims to read is not the long-lived one, which is the answer.
     return undefined;
   }
 }

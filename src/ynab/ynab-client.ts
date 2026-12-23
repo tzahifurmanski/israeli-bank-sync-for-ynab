@@ -317,7 +317,7 @@ export class YnabClient {
       try {
         this.config.onCall?.({ method, path: pathTemplate(path), durationMs, ...call });
       } catch {
-        // A log that fails must not make a request that YNAB applied look like one that failed.
+        // silent-ok: A log that fails must not make a request that YNAB applied look like one that failed.
       }
     };
 
@@ -363,6 +363,7 @@ export class YnabClient {
         errorDetail = errorJson.error?.detail ?? errorText;
         refusal = refusalName(errorJson.error);
       } catch {
+        // silent-ok: the refusal is thrown below, with the text as it came.
         errorDetail = errorText;
       }
       report({ ...refused, ...(refusal !== undefined ? { refusal } : {}) });

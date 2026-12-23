@@ -180,6 +180,7 @@ function homeFolder(): string {
   try {
     return homedir();
   } catch {
+    // silent-ok: without a home folder there is no path to shorten.
     return '';
   }
 }
@@ -352,6 +353,7 @@ export function parseLogRecord(line: string): LogRecord | null {
   try {
     value = JSON.parse(line);
   } catch {
+    // silent-ok: the reader counts the lines that are no record.
     return null;
   }
   if (!isObject(value) || value.v !== LOG_RECORD_VERSION) return null;
@@ -382,8 +384,7 @@ export function errorText(error: LoggedError): string {
 
 /**
  * A record as text: `<time> <service>[ job=<id>] <level>[ <event>][ [<code>]]: <message>[: <error>]`,
- * any further line indented so it cannot pass for a record of its own. The old helper's records
- * carry no event name and no code, and a worker line says `stderr` where the level would be.
+ * any further line indented so it cannot pass for a record of its own. A worker line says `stderr` where the level would be.
  * `ids` adds the other ids a reader can look up next: the trace (its first 8 characters are
  * enough), the session and the account.
  */
@@ -397,12 +398,7 @@ export function formatRecord(record: LogRecord, { ids = false } = {}): string {
         id('session', record.sessionId) +
         id('account', record.accountId)
       : '');
-  const kind =
-    record.event === 'worker.stderr'
-      ? 'stderr'
-      : record.event === 'log.message'
-        ? record.level
-        : `${record.level} ${record.event}`;
+  const kind = record.event === 'worker.stderr' ? 'stderr' : `${record.level} ${record.event}`;
   // Another build may have written a list or an object, which text cannot always be made of.
   const attrs = Object.entries(record.attrs ?? {}).map(
     ([name, value]: [string, unknown]) =>
@@ -410,7 +406,7 @@ export function formatRecord(record: LogRecord, { ids = false } = {}): string {
   );
   if (ids && record.durationMs !== undefined) attrs.push(`took=${record.durationMs}ms`);
   const { error } = record;
-  const code = error && error.code !== 'UNCODED' ? ` [${error.code}]` : '';
+  const code = error ? ` [${error.code}]` : '';
   // A record with a code and no caught value repeats its message as the error's.
   const detail = error && error.message !== record.msg ? `: ${errorText(error)}` : '';
   const text = record.msg + (attrs.length > 0 ? ` (${attrs.join(', ')})` : '') + detail;

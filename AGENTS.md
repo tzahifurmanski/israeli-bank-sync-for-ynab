@@ -19,7 +19,8 @@ repository and approves every merge.
 - [Commands](#commands)
 - [Rules for every change](#rules-for-every-change)
 - [Money: matching, review and import](#money-matching-review-and-import)
-- [Credentials, secrets and logs](#credentials-secrets-and-logs)
+- [Credentials and secrets](#credentials-and-secrets)
+- [Observability](#observability)
 - [Privacy and private references](#privacy-and-private-references)
 - [Banks and their limits](#banks-and-their-limits)
 - [The scraper library and its patch](#the-scraper-library-and-its-patch)
@@ -137,16 +138,16 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A check is schema 2 and stores the bill it compared (`bill`, `billCandidates`, `reconcileIds`, `laterBillReconciledIds`, `laterBillCleared`, `paymentsNotCleared`, `paymentsToClear`); a bill check's state never compares the live balance, `bill: null` is `noBalance`, and a version 1 file is read only for a bank or Max basis, any other (`cardList`, `nextCharge`) is no check (DECISIONS #163).
 - A bill-basis card (`BALANCE_BASIS` `bill`: Isracard, Amex, Visa Cal) is checked with `keepAllRows` and a window from the first of the previous month (`billCheckStart`); only that check carries rows' `billingDate`, the bills and the off-cycle debits, a sync's rows, sessions and sign-in cache key never do, and `billingDate` never touches an `import_id` (DECISIONS #163).
 - Rows up to a bill (`evaluateBills`, `src/sync/reconcile-bill.ts`): the newest matching bill wins, the upcoming one before the last charged; a row is up to it when `reconciled` (unless the strong tiers put it on a later bill), `cleared` and matched by the strong tiers to a fetched row billed on or before it, a `cleared` transfer within `BILL_PAYMENT_DAYS` of an earlier payment date, or `cleared` and dated before the window (and, unless a transfer, before the earliest fetched row); any other row stays cleared and never blocks a match; a bill with a foreign-currency part is skipped (DECISIONS #163).
-- A check stores what it compared (`source`: the rows, and for a bill check the bills and off-cycle debits), and `GET /api/reconcile` compares a fresh one with YNAB again: a card check with its bills always, from the whole history, a bank or Max check only when it lists rows or its cleared balance moved; `source`, `reconcileIds` and `laterBillReconciledIds` never leave the server (the view carries counts), and a failed read keeps the stored check (DECISIONS #161, #163, #176).
+- A check stores what it compared (`source`: the rows, and for a bill check the bills and off-cycle debits), and `GET /api/reconcile` compares a fresh one with YNAB again: a card check with its bills always, from the whole history, a bank or Max check only when it lists rows or its cleared balance moved; `source`, `reconcileIds` and `laterBillReconciledIds` never leave the server (the view carries counts), and a failed read keeps the stored check (DECISIONS #161, #163, #177).
 - A check's timing reports go under `<timingsDir>/checks`, never beside a sync's, and `loadLoginOutcomes` reads both so the Cal retry guard sees a check's sign-ins (DECISIONS #155).
 - A commit needs four equal numbers read now (the check's balance, the request's, YNAB's `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows of the whole history, read from `YNAB_FULL_HISTORY_SINCE`, split parents counted once) and a check that `isCheckFresh` accepts, the one freshness rule; its PATCH sends `{ id, cleared }` only, in chunks of `RECONCILE_PATCH_CHUNK` (200) (DECISIONS #157).
-- A bill check (`basis: 'bill'`) commits through the bill gate (`planBillReconcile`), not the four-number gate: it compares the check again on the one read it judges, then gates on those rows up to the bill, the card payments to clear and the reconciled sum, and `cleared_balance` is not part of it (DECISIONS #164, #176).
-- A card's commit refuses, in order, `noBalance`, `expectedMismatch` (`expectedBillingDate`, then the balance), `billRowsChanged` (more rows than `expectedRows`; fewer are accepted, so a retry works), then the bill gate's `billRowsChanged`, `paymentNotCleared` and `sumMismatch`; a request that names no bill confirms none, and one with no row count is refused when there are rows to lock; a second click answers 200 with `reconciled: 0` (DECISIONS #164, #176).
-- A card's newer reconcile record makes it `reconciled` on its own only when its check was not compared again; one compared again must agree with the recorded bill (`agreesWithBill`: that bill, an exact sum, no payment to clear), otherwise its own state is shown, and the page hides figures that disagree with the record (DECISIONS #176).
-- A reconcile confirm dialog shows and sends a snapshot taken at the click that opened it, never the live view, and names a card's bill and row count (DECISIONS #176).
+- A bill check (`basis: 'bill'`) commits through the bill gate (`planBillReconcile`), not the four-number gate: it compares the check again on the one read it judges, then gates on those rows up to the bill, the card payments to clear and the reconciled sum, and `cleared_balance` is not part of it (DECISIONS #164, #177).
+- A card's commit refuses, in order, `noBalance`, `expectedMismatch` (`expectedBillingDate`, then the balance), `billRowsChanged` (more rows than `expectedRows`; fewer are accepted, so a retry works), then the bill gate's `billRowsChanged`, `paymentNotCleared` and `sumMismatch`; a request that names no bill confirms none, and one with no row count is refused when there are rows to lock; a second click answers 200 with `reconciled: 0` (DECISIONS #164, #177).
+- A card's newer reconcile record makes it `reconciled` on its own only when its check was not compared again; one compared again must agree with the recorded bill (`agreesWithBill`: that bill, an exact sum, no payment to clear), otherwise its own state is shown, and the page hides figures that disagree with the record (DECISIONS #177).
+- A reconcile confirm dialog shows and sends a snapshot taken at the click that opened it, never the live view, and names a card's bill and row count (DECISIONS #177).
 - A card payment created from the bank stays `uncleared` on the card's side: a bill matches when the rows up to it plus those payments (`pendingPaymentsMilli`) equal it, and the payments are listed as "Card payments to clear" even when the bill does not match (DECISIONS #164).
 - Never change a `reconciled` row in any route, and never add an un-reconcile: a person does that in YNAB (DECISIONS #157).
-- The cleared route compares the stored check again on its own read, then changes only ids it lists now, or its payments to clear, and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #157, #164, #176).
+- The cleared route compares the stored check again on its own read, then changes only ids it lists now, or its payments to clear, and still in their expected live state, at most `MAX_CLEARED_IDS` (200), to `uncleared` or `cleared`; any other id is a 409 and nothing is sent (DECISIONS #157, #164, #177).
 - The commit and cleared routes run under `sharedWriteLock('reconcile:<ynabAccountId>')` and refuse while a job runs; only the commit also refuses while the account has a waiting review session (DECISIONS #157).
 - A PATCH answer is verified per id, never trusted: a chunk with a missing or different id, or a thrown error, stops the run before any later chunk and goes to a read-back; a 4xx (`isYnabRefusal`) proves nothing was written; the record is written only when every id is verified (DECISIONS #128, #157).
 - YNAB's API cannot set `last_reconciled_at`: a commit only marks rows `reconciled`, so the app's own record is its reconcile date; never claim or test that a commit moves YNAB's date (DECISIONS #157).
@@ -181,7 +182,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Only a 4xx proves a create wrote nothing (`isYnabRefusal`); any other failure marks the batch `createOutcomeUnknown`, and only a live transaction with that import id, read back under the session lock, confirms it (DECISIONS #128).
 - Splits: create with `category_id: null` and subtransactions that sum exactly; a category change on an existing split is silently ignored (DECISIONS #25). Never correct these facts from memory.
 
-## Credentials, secrets and logs
+## Credentials and secrets
 
 - Each login is read from its own 1Password item: `config/accounts.json`'s `logins`, keyed by `itemName`, gives its `vault`, `item` and `fields`, each optional, and `planCredentialSources` is the one rule that turns them into references (DECISIONS #175).
 - `bootServer()` reads them all in one `op inject` (`op-inject.ts`, the template on stdin) and registers every value with `redact()`; no route returns a value. Never add an `op` call per login or field to the app's start (DECISIONS #175).
@@ -194,8 +195,20 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - `YNAB_SYNC_FAKE_CREDENTIALS=1` (Playwright only) never calls `op`.
 - `YNAB_SYNC_TEST_YNAB_BASE_URL` is test-only and loopback-only; the worker sends the YNAB token there, so never widen `src/sync/ynab-base-url.ts` (DECISIONS #73).
 - The worker gets `workerEnv`, an allow-list: a variable it newly reads joins the list in the same change, and `NODE_OPTIONS`, `DEBUG*` and secret-looking names stay off (Puppeteer's debug output carries typed passwords; `src/ci/worker-env.test.ts`).
-- `src/sync/log-file.ts` is the one log writer. New server code logs through `logEvent`, with an event from `log-events.ts` and, for a failure, a code from `error-codes.ts`; `logServer` is the older helper (DECISIONS #170). Nothing uses `console` or a direct `process.stdout`/`process.stderr` write (`server-log-coverage.test.ts`).
-- The worker logs through the `log` it is handed (`SyncJobDeps.log`), with an event marked `worker: true`: a record goes out on stderr as one `workerRecordLine`, never on stdout, and the server checks it before writing it (DECISIONS #173).
+- A change to the security model (bind, `Host` and origin guards, credentials, redaction, what the MCP servers can do) updates `SECURITY.md` in the same change.
+
+## Observability
+
+What failed must be findable afterwards from the files alone, by an engineer or by an AI session
+they start. [observability.md](docs/reference/observability.md) has the record, the events, the
+codes and how to investigate.
+
+- No failure is quiet by accident: a `catch`, a `.catch(…)` or a second argument of `.then(…)` acts on every path (throws, logs, answers an error, shows it, or hands the caught error on), or a `// silent-ok: <reason>` comment says who does know, or why nobody has to (`src/ci/silent-failure.test.ts`, DECISIONS #176).
+- Never write `silent-ok` to pass the guard: first ask what a person would see when it happens. If that is a missing row, an empty list or an old value with no word said, log it.
+- A new way to fail ships with its code, its record and a test that reads the record, in one change. A fallback, a retry and a part left out are each logged.
+- Levels: `error` when a person has to act, `warn` when it was degraded, retried or fell back and the work went on, `info` for a change of state or a write of money. The catalogue fixes an event's level.
+- `src/sync/log-file.ts` is the one log writer. Code logs through `logEvent`, with an event from `log-events.ts` and, for a failure, a code from `error-codes.ts` (DECISIONS #170). Nothing uses `console` or a direct `process.stdout`/`process.stderr` write (`server-log-coverage.test.ts`).
+- The worker's own code logs through the `log` it is handed (`SyncJobDeps.log`), and a module it shares with the server through `logEvent`, which `logAsWorker` sends the same way. The event is marked `worker: true`: a record goes out on stderr as one `workerRecordLine`, never on stdout, and the server checks it before writing it (DECISIONS #173).
 - The YNAB client reports a call as method, path template, status and time: never an id, a query, a body or YNAB's error text, which `redactForLog` also takes out of every record (`ynab-client.test.ts`, `log-record.test.ts`, DECISIONS #173).
 - A text the scraper library or YNAB can put a row or an account number in is taken out in `redactForLog` (`src/sync/log-record.ts`), with a test in the library's own wording; check its error texts again on a scraper bump (DECISIONS #173).
 - An import's writes are recorded through `web/src/lib/import/attempt.ts`: a new way for a row to fail has a code, the log gets the code and the row's id, and the row's text stays in the session file (DECISIONS #174).
@@ -205,7 +218,6 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Log lines are redacted; never log a request body, a row, a payee or an amount (DECISIONS #125), and never declare one as an event's attribute (`log-events.test.ts`).
 - An event or a code added to a catalogue is added to the tables of `docs/reference/observability.md`; a code never changes its meaning (`src/ci/observability-docs.test.ts`, DECISIONS #170).
 - To explain a failure, start with `npm run logs -- failures` and the recipes in `docs/reference/observability.md`. The app records and never diagnoses itself, sends nothing anywhere, and no route serves the log (DECISIONS #170).
-- A change to the security model (bind, `Host` and origin guards, credentials, redaction, what the MCP servers can do) updates `SECURITY.md` in the same change.
 
 ## Privacy and private references
 

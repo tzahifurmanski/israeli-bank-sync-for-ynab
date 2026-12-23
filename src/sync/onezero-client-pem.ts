@@ -85,6 +85,7 @@ export function oneZeroClientPemOpenMode(
   try {
     info = deps.stat(pemPath);
   } catch {
+    // silent-ok: the loader runs next and says what is wrong with the file.
     return undefined;
   }
   if (!info.isFile()) return undefined;

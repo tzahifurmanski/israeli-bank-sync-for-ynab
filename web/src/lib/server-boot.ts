@@ -1,5 +1,5 @@
 import path from 'path';
-import { configureLogFile, logEvent, logServer } from '@sync/log-file';
+import { configureLogFile, logEvent } from '@sync/log-file';
 import { LOG_DIR_RELATIVE } from '@sync/log-path';
 import { newTrace, runWithTrace } from '@sync/trace-context';
 import { getProjectRoot } from './project-root';
@@ -50,10 +50,10 @@ export async function bootServer({
     try {
       demoLine = await bootDemoMode();
     } catch (error) {
-      logServer(
-        'error',
-        `[demo] refusing to start: ${error instanceof Error ? error.message : String(error)}`
-      );
+      logEvent('server.start_refused', {
+        msg: `[demo] refusing to start: ${error instanceof Error ? error.message : String(error)}`,
+        code: 'DEMO_START_REFUSED',
+      });
       exit(1);
       return;
     }
@@ -63,7 +63,7 @@ export async function bootServer({
     watchServerProcess(events);
     await reportServerStart();
     reportPreviousRun(previous);
-    if (demoLine) logServer('info', demoLine);
+    if (demoLine) logEvent('demo.started', { msg: demoLine });
 
     // Never throws, and logs its own outcome; a failure leaves status 'error' and the server boots.
     await loadCredentials();
@@ -122,13 +122,11 @@ export function configureServerLogFile(): string | null {
     configureLogFile({ dir });
     return dir;
   } catch (error) {
-    logServer(
-      'error',
-      '[log] no log file: the project root was not found, so this terminal is the only log',
-      {
-        error,
-      }
-    );
+    logEvent('log.no_file', {
+      msg: '[log] no log file: the project root was not found, so this terminal is the only log',
+      error,
+      code: 'LOG_NO_FILE',
+    });
     return null;
   }
 }

@@ -117,7 +117,7 @@ describe('bootServer', () => {
     expect(order).toEqual(['demo', 'credentials']);
     const lines = (await readLog()).split('\n').filter(Boolean);
     expect(lines[0]).toContain('server info server.started: [server] starting');
-    expect(lines[1]).toContain('server info: [demo] demo boot line');
+    expect(lines[1]).toContain('server info demo.started: [demo] demo boot line');
   });
 
   it('stops a demo that fails its checks before the log file, the credentials or the prune', async () => {

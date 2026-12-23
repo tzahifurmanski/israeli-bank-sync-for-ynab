@@ -1,4 +1,4 @@
-# 176. A card's check is compared again with YNAB when read and reconciled
+# 177. A card's check is compared again with YNAB when read and reconciled
 
 - **Status:** Active
 - **Date:** 2026-12-23

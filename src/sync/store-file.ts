@@ -30,7 +30,7 @@ import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'nod
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { israelYmd } from './calendar.js';
-import { logServer } from './log-file.js';
+import { logEvent } from './log-file.js';
 import { writeJsonAtomic } from './write-json-atomic.js';
 
 /** The directory, beside a store file, that holds its snapshots and set-aside copies. */
@@ -86,6 +86,7 @@ async function readStoreFile<T>(
   try {
     parsed = JSON.parse(text);
   } catch {
+    // silent-ok: the caller logs the reason, without the text the parser quotes.
     return { status: 'unusable', reason: 'it is not valid JSON' };
   }
   const verdict = validate(parsed);
@@ -114,24 +115,27 @@ export async function lookAtStoreFile<T>(
     case 'missing':
       return null;
     case 'unreadable':
-      logServer(
-        'error',
-        `[store] could not read ${name}. ${consequence} The file is left as it is.`,
-        { error: read.error }
-      );
+      logEvent('store.file_unusable', {
+        msg: `[store] could not read ${name}. ${consequence} The file is left as it is.`,
+        error: read.error,
+        code: 'STORE_FILE_UNUSABLE',
+        attrs: { file: name, problem: 'unreadable' },
+      });
       return null;
     case 'unusable':
-      logServer(
-        'error',
-        `[store] ${name} cannot be used: ${read.reason}. ${consequence} The file is left as it is.`
-      );
+      logEvent('store.file_unusable', {
+        msg: `[store] ${name} cannot be used: ${read.reason}. ${consequence} The file is left as it is.`,
+        code: 'STORE_FILE_UNUSABLE',
+        attrs: { file: name, problem: 'unusable' },
+      });
       return null;
     case 'ok':
       if (read.dropped) {
-        logServer(
-          'error',
-          `[store] ${name} holds ${read.dropped}. That part is passed over. The file is left as it is.`
-        );
+        logEvent('store.file_unusable', {
+          msg: `[store] ${name} holds ${read.dropped}. That part is passed over. The file is left as it is.`,
+          code: 'STORE_FILE_UNUSABLE',
+          attrs: { file: name, problem: 'entries' },
+        });
       }
       return read.value;
   }
@@ -194,7 +198,8 @@ async function keepOriginal(
   await (how === 'move'
     ? rename(filePath, target)
     : copyFile(filePath, target, constants.COPYFILE_EXCL));
-  // Owner-only, like the store itself. Best effort: the copy exists either way.
+  // Owner-only, like the store itself.
+  // silent-ok: the copy is there either way, in a folder only the owner can open.
   await chmod(target, 0o600).catch(() => undefined);
   return target;
 }
@@ -285,33 +290,36 @@ export async function updateStoreFile<T>(
   if (read.status === 'unusable') {
     const kept = await keepOriginal(filePath, 'move', 'set-aside', now);
     onKept?.({ kind: 'set-aside', path: kept });
-    logServer(
-      'error',
-      `[store] ${name} could not be used: ${read.reason}. It was moved, unchanged, to ${kept} ` +
+    logEvent('store.file_unusable', {
+      msg:
+        `[store] ${name} could not be used: ${read.reason}. It was moved, unchanged, to ${kept} ` +
         `and a new ${name} is being started. Nothing was deleted. To bring its entries back: ` +
         `stop the app, repair that copy, add to it what the new ${name} has gained, and put it ` +
-        `in place of the new one.`
-    );
+        `in place of the new one.`,
+      code: 'STORE_FILE_UNUSABLE',
+      attrs: { file: name, problem: 'unusable', kept: 'set-aside' },
+    });
   } else if (read.status === 'ok' && read.dropped) {
     const kept = await keepOriginal(filePath, 'copy', 'before-drop', now);
     onKept?.({ kind: 'before-drop', path: kept });
-    logServer(
-      'error',
-      `[store] ${name} holds ${read.dropped}, which is not carried into the file being ` +
-        `written. A copy of the file as it was is at ${kept}.`
-    );
+    logEvent('store.file_unusable', {
+      msg:
+        `[store] ${name} holds ${read.dropped}, which is not carried into the file being ` +
+        `written. A copy of the file as it was is at ${kept}.`,
+      code: 'STORE_FILE_UNUSABLE',
+      attrs: { file: name, problem: 'entries', kept: 'before-drop' },
+    });
   }
 
   try {
     await snapshotBeforeWrite(filePath, now);
   } catch (error) {
-    logServer(
-      'error',
-      `[store] could not snapshot ${name} before writing it. The write goes ahead.`,
-      {
-        error,
-      }
-    );
+    logEvent('store.snapshot_failed', {
+      msg: `[store] could not snapshot ${name} before writing it. The write goes ahead.`,
+      error,
+      code: 'STORE_SNAPSHOT_FAILED',
+      attrs: { file: name },
+    });
   }
   await writeJsonAtomic(filePath, after);
   return after;

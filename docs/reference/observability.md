@@ -16,6 +16,7 @@ nothing off the machine, and no route serves the log
 - [Traces](#traces)
 - [What a record may never hold](#what-a-record-may-never-hold)
 - [Adding an event or a code](#adding-an-event-or-a-code)
+- [A failure that is caught](#a-failure-that-is-caught)
 - [Events](#events)
 - [Error codes](#error-codes)
 
@@ -180,6 +181,22 @@ in a form the app could not read.
    `/api/sessions/[id]`, `data/sessions/<session id>.json`. Move it out of `data/sessions/` and sync
    the account again; YNAB has every row that was imported.
 
+### A session is missing from the list
+
+In `failures`, find `session.file_skipped`: it names the file and what is wrong with it. While the
+file is still valid JSON, `npm run logs -- session <id>` also shows the sync that wrote it; of a torn
+file it cannot tell, so look for a `worker.started` record near the file's time and take its job. The
+file is left as it is. When it cannot be repaired, move it out of `data/sessions/` and sync the
+account again. With no such record, look under History on the sessions page, where finished sessions
+are, or for a `session.retention_completed` record: retention removes old ones.
+
+### Learned names are not applied, or ignored rows came back
+
+In `failures`, find `store.file_unusable`: it names the file (`payee-aliases.json` or
+`sync-decisions.json`), what is wrong with it and the copy that was kept, if one was. A sync goes on
+without the file, so its steps end well. `server.started` gives the state of the config files as it
+was when the app started, not later.
+
 ### A sync did not start
 
 In `failures`, find `route.refused` or `route.failed` of `POST /api/sync` (a balance check:
@@ -202,7 +219,8 @@ started, such as a balance check of an account whose review is still waiting. Th
   read. To print the place:
   `sed -n 1p web/.next/static/chunks/x.js | cut -c2300-2400`.
 - Without a reference, the server did not get the report: it was down, or the error came from a
-  browser extension. Read the browser's console.
+  browser extension. A `route.refused` record of `POST /api/client-errors` is a report the server did
+  not accept: too many in a minute, or one from a page of an older build. Read the browser's console.
 
 ### A sync was not cancelled
 
@@ -237,6 +255,7 @@ Know these before you conclude that nothing happened:
   file has each match;
 - the text of a row's error in an import: the log has its code, the session file its text;
 - the ids of the rows a reconcile commit marked: the log has the number;
+- a failure the code passes over on purpose: a `silent-ok:` comment beside its `catch` says why;
 - which budget, account or transaction a YNAB call was about, and what YNAB wrote in a refusal,
   because it can name a row. The screen shows it; the log has the status and YNAB's name for the
   refusal, such as `404.2 resource_not_found`;
@@ -365,17 +384,41 @@ hold what the bank put there. So treat the log as private: read it before you sh
 5. Run `npm run test:sync -- src/ci/observability-docs.test.ts`. It prints the rows the two
    tables below must hold.
 
-`logServer` is the older helper. It writes a `log.message` record with only a text, so new code
-does not use it.
+A module the server and the worker share uses `logEvent` in both: in the worker it prints the record
+for the server to write (`logAsWorker`), as long as the event is marked `worker: true`.
+
+## A failure that is caught
+
+Every `catch`, `.catch(…)` and second argument of `.then(…)` in the code that ships does one of these
+on every path: it throws, logs, prints (in a command), answers an error or `{ ok: false }`, shows it
+on the screen, or hands the caught error on. The one path that needs no words is a file that is not
+there (`ENOENT`). `src/ci/silent-failure.test.ts` reads them all and names the line of one that does
+not.
+
+A failure that really needs no record says why beside the `catch`:
+
+```ts
+} catch {
+  // silent-ok: the loader runs next and says what is wrong with the file.
+  return undefined;
+}
+```
+
+The reason says who does know, or why nobody has to. If all that would be seen is a missing row, an
+empty list or an old value, it is not a reason: log it. The guard cannot see three things, so a
+reviewer looks for them: a function that takes the error and drops it, a second quiet path in a
+`catch` that already gives a reason, and a branch that gives up with no error at all. It also takes
+a call by its name (`logEvent`, `log`, `warn`, `reject` and the others in `ACTS`), so a function that
+takes one of those names must really tell.
 
 ## Events
 
 | Event | Level | Meaning | Attributes |
 |---|---|---|---|
-| `log.message` | any | A line from the old helper, logServer: its text is all there is. | none |
 | `log.repeated` | warn | The same record came again and again; the repeats were counted, not written. | `of`, `count` |
 | `log.records_lost` | warn | Records were lost here: the queue was full, or the file could not be written. | `count`, `since`, `reason` |
 | `log.unreadable` | warn | The log of earlier runs could not be read when the server started. | none |
+| `log.no_file` | error | The server found no place for its log, so its terminal is the only one. | none |
 | `worker.stderr` | info | One line of the sync worker's error output, with its job id. | none |
 | `job.started` | info | A sync or a balance check started, with its worker about to be spawned. | `kind`, `accounts`, `providers` |
 | `job.completed` | info | A job reached its end; the accounts that failed have records of their own. | `kind`, `synced`, `failed` |
@@ -400,11 +443,11 @@ does not use it.
 | `worker.lane_failed` | error | An error outside any account ended one bank's turn; the other banks went on. | none |
 | `worker.setup_failed` | error | The worker could not begin: a rules file or the first reads from YNAB failed. | `stage` |
 | `worker.account_failed` | warn | Why an account failed, as the worker caught it: the stack and the causes. | `errorType` |
-| `worker.history_unreadable` | warn | The results of earlier sign-ins could not be read, so no sign-in is repeated. | none |
+| `worker.history_unreadable` | warn | Results of earlier sign-ins could not be read, so a sign-in may not be repeated. | none |
 | `bank.fetch_failed` | warn | A bank's sign-in or download failed, in the scraper's own words. | `scraperError`, `errorType`, `login`, `retryable` |
 | `bank.no_account` | warn | A sign-in worked but the bank returned no account, so no row was read. | `login`, `window` |
 | `bank.rows_after_window` | info | Rows dated after the last day asked for were left out, as they should be. | `count` |
-| `bank.entries_dropped` | warn | Entries the bank sent could not be read and were left out. | `what`, `count` |
+| `bank.entries_dropped` | warn | Something the bank sent could not be read: an entry, or a part of one, was passed over. | `what`, `count` |
 | `match.completed` | info | How an account's rows were matched to YNAB, counted by the rule that matched them. | `rules`, `fetched`, `new`, `matched`, `pending`, `ignored`, `skipped` |
 | `import.started` | info | An import is about to write to YNAB. With no import.completed after it, it did not end. | `creates`, `updates` |
 | `import.accepted` | info | YNAB took these rows of an import (its ids), or was found to hold them (change: confirmed). | `change`, `ids` |
@@ -417,6 +460,13 @@ does not use it.
 | `reconcile.completed` | info | Every row of a change is confirmed in YNAB. The app's own record is written next. | `change`, `rows` |
 | `reconcile.file_unusable` | warn | An account's stored balance check or reconcile record is there but cannot be used. | `file`, `problem` |
 | `reconcile.lists_kept` | warn | A balance check could not be compared with YNAB again, so it is shown as stored. | none |
+| `store.file_unusable` | error | One of the app's own files could not be read or used, in whole or in part. | `file`, `problem`, `kept` |
+| `store.snapshot_failed` | warn | The daily copy of a store could not be made before a write. The write went ahead. | `file` |
+| `session.file_skipped` | error | A review session is left out of every screen, because its file could not be used. | `problem` |
+| `session.retention_started` | info | Old finished sessions are about to be removed, as the retention setting asks. | `count`, `days` |
+| `session.retention_completed` | info | Old finished sessions were removed. | `count` |
+| `session.retention_passed_over` | warn | Retention left session files alone, because their name is not the id inside them. | `count` |
+| `session.retention_failed` | error | An old finished session, or all of them, could not be removed. | none |
 | `store.capture_failed` | error | What a finished review teaches the app was not saved to its store. | `store` |
 | `ynab.call` | info | YNAB answered a request. The path has its ids left out. | `method`, `path`, `status` |
 | `ynab.call_failed` | warn | A request to YNAB was refused, failed or was not answered. | `method`, `path`, `status`, `outcome`, `refusal` |
@@ -425,6 +475,12 @@ does not use it.
 | `server.stopped` | info | The server ended in the normal way. | `exitCode`, `uptimeMs` |
 | `server.previous_run_unclean` | warn | The run before this one never wrote server.stopped: it crashed, was killed, or still runs. | `previousBootId`, `lastSeen`, `pid`, `pidInUse` |
 | `server.uncaught` | error | An error nothing caught reached the process. Next keeps the server running. | `origin` |
+| `server.start_refused` | error | A demo server ended at once, because its folder or addresses are not those of a demo. | none |
+| `demo.started` | info | The server runs in demo mode, on invented data. | none |
+| `demo.network_report` | info | A demo server ended and had asked for no address off this machine. | none |
+| `demo.network_refused` | error | A demo server asked for an address off this machine, and the guard refused it. | `count` |
+| `config.value_ignored` | warn | A setting has a value the app cannot use, so another one is used. | `name` |
+| `config.file_open` | warn | A private file can be read by other users of this computer. | `file` |
 | `config.unusable` | error | A configuration file could not be used when the server started. | `file` |
 | `credentials.loaded` | info | The logins were read from 1Password, at start or from the credentials screen. | `bankItems` |
 | `credentials.load_failed` | error | The logins could not be read from 1Password, at start or from the credentials screen. | `kind` |
@@ -443,7 +499,6 @@ does not use it.
 
 | Code | Meaning | Usual cause | Check |
 |---|---|---|---|
-| `UNCODED` | A failure logged through the old helper, which has no code yet. | The call site still uses logServer and has not moved to logEvent. | Read the message and the stack; give the call site a code when you fix it. |
 | `CREDENTIALS_LOAD_FAILED` | The app has no 1Password credentials. | 1Password was locked, the prompt was not answered, or a login is not where config/accounts.json says. | Run npm run doctor, then retry from the credentials screen. |
 | `CREDENTIALS_SAVE_FAILED` | The OneZero token or phone could not be saved to 1Password. | 1Password was locked, the prompt was not answered, or two items share the title. | Read the error, unlock 1Password and press Retry save before the app is stopped. |
 | `ONEZERO_EXCHANGE_FAILED` | OneZero took the phone code but gave no long-lived token. | OneZero did not answer, or refused the login: its email or password may be wrong. | Read the path and status in the error; the next sync works, the one after needs a code. |
@@ -474,7 +529,7 @@ does not use it.
 | `LOGIN_HISTORY_UNREADABLE` | The results of earlier sign-ins could not be read. | data/sync-timings or a file in it is damaged or belongs to another user. | Look at the files and permissions of data/sync-timings. |
 | `BANK_FETCH_FAILED` | The bank's site or service did not let the app sign in or download. | A wrong password, a block, a page that changed, or a bank that is down. | Read scraperError and the text; AGENTS.md has what each bank does. |
 | `BANK_NO_ACCOUNT` | The bank accepted the sign-in and listed no account. | The login has no active account or card, or the bank changed its answer. | Sign in to the bank's site with the same login and see what it lists. |
-| `BANK_ENTRIES_DROPPED` | The bank sent entries the app could not use, so they were left out. | A date or a sum in a form the app does not know. | If a bill or a row is missing, compare with the bank and look at the parser. |
+| `BANK_ENTRIES_DROPPED` | The bank sent something the app could not read, so it was passed over. | A date or a sum in a form the app does not know. | Read what it names. If a bill, or the day of a row, is missing, compare it with the bank and look at the parser. |
 | `YNAB_CALL_FAILED` | A request to YNAB did not succeed. | YNAB was down, slow or out of reach, or refused the request. | outcome and status say which: 401 is the token, 429 the hourly limit, 5xx is YNAB. |
 | `YNAB_RATE_LIMITED` | YNAB's limit of requests an hour was reached. | Many syncs or checks in one hour, or another app with the same token. | Count the ynab.call records of the last hour; wait for the hour to pass. |
 | `IMPORT_ROW_REFUSED` | The app's own check stopped a row before it was sent to YNAB. | No category, a category its amount may not have, or a payee that names a transfer. | Read the error of the row in the session's importAttempts, then fix the row in review. |
@@ -493,3 +548,13 @@ does not use it.
 | `STORE_CAPTURE_FAILED` | The learned payees or the ledger of decisions did not get what a review decided. | The store file could not be read or written. | Read the error. Closing the session again retries the ledger, never the payees. |
 | `LOG_UNREADABLE` | The server could not read its own earlier log. | data/logs or a file in it belongs to another user, or is a symbolic link. | Look at the owner and permissions of data/logs; the error names the file. |
 | `LOG_RECORDS_LOST` | Records are missing from the log at this point. | The disk was full, data/logs could not be written, or a flood filled the queue. | Check free space and the permissions of data/logs; the count is on the record. |
+| `LOG_NO_FILE` | The server could not find the project folder, so it writes no log file. | It was started from outside the project. | Start the app with npm run app from the project folder. |
+| `STORE_FILE_UNUSABLE` | One of the app's own files under data/ or config/ cannot be read, or not all of it. | It was edited by hand, a newer version wrote it, or it cannot be read. | Read the message: it names the file, what is wrong and, if one was kept, where the copy is. |
+| `STORE_SNAPSHOT_FAILED` | A store was written without its daily copy. | The disk is full, or the backups folder beside the store cannot be written. | Check free space and the permissions of the backups folder. |
+| `SESSION_FILE_SKIPPED` | A file in data/sessions cannot be read as a session, so no screen shows it. | It was edited by hand, a newer version wrote it, or it cannot be read. | Read the message: it names the file. Its rows wait there until it can be read. |
+| `SESSION_NAME_MISMATCH` | A session file does not have the name its id asks for, so retention keeps it. | The file was copied or renamed by hand. | Compare the names in data/sessions with the id inside each file. |
+| `SESSION_RETENTION_FAILED` | Finished sessions that are past the retention setting are still there. | data/sessions cannot be read or written. | Check the permissions of data/sessions; the next import or start tries again. |
+| `CONFIG_VALUE_IGNORED` | A setting in the environment has a value the app cannot use. | A typing error in .env, or a value outside the allowed range. | Read the message: it names the setting and what is used instead. |
+| `CONFIG_FILE_OPEN` | A file that holds a private key can be read by other users of this computer. | It was copied without tightening its permissions. | Run the chmod command the message gives. |
+| `DEMO_START_REFUSED` | A server in demo mode did not start, to keep the demo away from real data. | Demo mode was switched on by hand and not by npm run demo. | Start the demo with npm run demo, and remove YNAB_SYNC_DEMO from the environment. |
+| `DEMO_NETWORK_REFUSED` | Something in the demo tried to reach the network, which the demo never does. | A demo path runs code that is meant for a real sync. | Read the message: it names the addresses. No connection was made. |

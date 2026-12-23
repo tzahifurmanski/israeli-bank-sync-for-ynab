@@ -208,12 +208,14 @@ record, the events, the error codes and how to investigate a failure.
 
 - Server code logs through `logEvent`: an event of the catalogue (`log-events.ts`), which fixes
   its level and the attributes it may carry, and for a failure a code (`error-codes.ts`) that says
-  what to check. `logServer` is the older helper, a text with no event name or code. Both print
-  text to the terminal and append the record.
+  what to check. It prints text to the terminal and appends the record.
+- A failure that is caught acts on every path or says beside the `catch` why it is quiet
+  (`silent-ok:`). `src/ci/silent-failure.test.ts` reads every one. [176][d176]
 - The worker never opens the file: only the server configures one, at boot. The worker prints each
   of its records on stderr as one marked line (`workerRecordLine`), and the server, which reads that
   stream anyway, checks it and writes it under the job's ids (`logWorkerOutput`). Any other line is
-  kept as text. [173][d173]
+  kept as text. In the worker `logEvent` prints such a line too (`logAsWorker`), so a module both
+  share logs the same way in each. [173][d173], [176][d176]
 - A sync or a check is a step of the request that started it: the job carries a `traceparent`, and
   each timed step of the worker (`step-log.ts`) and each YNAB call (`ynab-call-log.ts`) is logged
   inside it. The session file names the job and the trace that wrote it, and the rule behind each
@@ -629,7 +631,7 @@ result file per account and nothing else: no session, and nothing to YNAB. `GET 
 turns the files and YNAB's cleared balance now into a state per account: matches, mismatch,
 no balance, stale (older than a day), not checked, or reconciled. It also compares a fresh
 check with YNAB's rows again: a card's every time, a bank or Max account's when it lists rows
-or its cleared balance moved. [176][d176] The gate is exact, in
+or its cleared balance moved. [177][d177] The gate is exact, in
 milliunits, with no adjustment row. An account whose review still has pending rows is refused
 before any sign-in. [155][d155]
 
@@ -643,7 +645,7 @@ payments the bill waits for, and a person marks them cleared on the page first. 
 keeps the bills, so it can be compared again. The commit of a bill check compares it with its
 own read of the account and has its own gate over the rows up to the bill, those payments and
 the reconciled sum, never the account's cleared balance. It refuses another bill than the page
-showed, or more rows, and records the bill's date. [163][d163] [164][d164] [176][d176]
+showed, or more rows, and records the bill's date. [163][d163] [164][d164] [177][d177]
 
 ### Reconciling an account
 
@@ -663,7 +665,7 @@ writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconci
 `reconciled` while it is newer than the check and, for a bank or Max account, YNAB's balance has
 not moved. A card checked by its bill does not compare the balance: once its check is compared
 again, it is `reconciled` only while that check still agrees with the recorded bill, and
-otherwise shows the check's own state. [176][d176]
+otherwise shows the check's own state. [177][d177]
 `POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
 `cleared`, for at most 200 ids that the check lists once it is compared again with YNAB. The app
 never changes a `reconciled` row
@@ -1152,8 +1154,9 @@ account.
 [d159]: decisions/0159-move-the-scraper-to-6-13-3-with-the-patch-unchanged.md
 [d163]: decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md
 [d164]: decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md
-[d176]: decisions/0176-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md
 [d170]: decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md
 [d172]: decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md
 [d173]: decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md
 [d175]: decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md
+[d176]: decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md
+[d177]: decisions/0177-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md

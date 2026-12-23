@@ -1,13 +1,15 @@
 /**
  * Set ONE field on an existing 1Password item without the value ever touching argv:
  * `op item get <item> --format json` → patch the field in the returned JSON →
- * `op item edit <item> --template /dev/stdin` with the item JSON on stdin (the same
- * stdin-template delivery `op-note.ts` proves works under execFileSync's socketpair).
+ * `op item edit <item> --template /dev/stdin` with the item JSON on stdin (see
+ * `op-token-item.ts` for why not `-`).
  * Its one caller is the app's own token item (`op-token-item.ts`), never a person's login.
  */
-import { assertSafeOpName } from '../../mcp-servers/israeli-banks/src/op-name.js';
+import {
+  assertSafeOpField,
+  assertSafeOpName,
+} from '../../mcp-servers/israeli-banks/src/op-name.js';
 import { defaultExec, execMessageOnly, isRecord, type OpExec } from './op-exec.js';
-import { assertSafeOpField } from './op-read.js';
 
 interface OpItemField {
   id?: string;

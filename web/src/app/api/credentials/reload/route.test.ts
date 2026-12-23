@@ -4,12 +4,10 @@ import { CredentialReadError } from '@credentials/types';
 
 const mocks = vi.hoisted(() => ({
   loadConfiguredCredentials: vi.fn(),
-  writeNote: vi.fn(),
 }));
 vi.mock('@credentials/credential-load', () => ({
   loadConfiguredCredentials: mocks.loadConfiguredCredentials,
 }));
-vi.mock('@credentials/op-note', () => ({ writeNote: mocks.writeNote }));
 
 import { __resetCredentialStateForTests } from '@/lib/credentials';
 import { POST } from './route';
@@ -21,7 +19,6 @@ function req() {
 beforeEach(() => {
   __resetCredentialStateForTests();
   mocks.loadConfiguredCredentials.mockReset();
-  mocks.writeNote.mockReset();
 });
 
 describe('POST /api/credentials/reload', () => {

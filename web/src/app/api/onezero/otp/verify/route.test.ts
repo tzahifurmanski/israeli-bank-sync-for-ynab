@@ -153,7 +153,7 @@ describe('POST /api/onezero/otp/verify', () => {
     expect(mocks.updateBankField).toHaveBeenNthCalledWith(2, 'OneZero', 'phone', '+15550001111');
   });
 
-  it('phoneFromClient persisted is LAST-write-wins: failed token write + successful phone write → persisted:true (writeNote saves the whole bundle)', async () => {
+  it('phoneFromClient persisted is LAST-write-wins: failed token write + successful phone write → persisted:true (one save writes both fields)', async () => {
     const flowId = storedFlow({ phone: '+15550001111', phoneFromClient: true });
     mocks.updateBankField
       .mockReturnValueOnce({ persisted: false, error: 'transient op failure' }) // token write

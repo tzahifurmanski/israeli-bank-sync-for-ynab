@@ -113,16 +113,12 @@ Test fixtures shared by every suite live in `src/sync/test-support/`.
 |---|---|---|
 | `credential-load.ts` | Loads every credential the app uses: `config/accounts.json`, the plan, one `op inject`, the token item laid over the OneZero logins; words each failure by login and field; reads once more without the token item when only that is missing (DECISIONS #175) | `op`, `config/` |
 | `credential-plan.ts` | Which 1Password fields the app reads at start: `config/accounts.json`'s accounts and `logins` in, one `op://` reference per field out; a mistake in `logins` is refused (DECISIONS #175) | none |
-| `credential-store.ts` | Parses and validates a `CredentialBundle`, loads it with one `op read` (a timeout gets its own message; a missing or ambiguous note one listing of the vault, to name the copy an interrupted save left or the two notes, DECISIONS #130), collects its secret values | `op` |
-| `migrate-cli.ts` | Argument parsing and orchestration for the one-time migration, with every side effect injected; refuses while an interrupted save's copy is the only note, or a legacy `<item>-new` is beside it | injected |
-| `migrate-core.ts` | Pure planning, assembly and round-trip check for the migration | none |
+| `credential-store.ts` | Guards a loaded `CredentialBundle` against being printed, and collects its secret values for `redact()` | none |
 | `op-exec.ts` | The `op` runner: argv array, optional stdin, message-only errors, every call bounded at 120 s and SIGKILLed at the bound (`OpTimeoutError`, DECISIONS #130), refused before any spawn in demo mode (DECISIONS #129); test seams for the bound and the process runner | `op` |
 | `op-inject.ts` | Many fields in one `op inject`: references on standard input, each value taken exactly from between two marker lines (DECISIONS #175) | `op` |
 | `op-item-field.ts` | Sets one field on an existing item, with the value sent on stdin | `op` |
-| `op-location.ts` | Resolves vault, item and reference from options, environment and defaults; the titles an interrupted save can leave (`<item>-previous`, `<item>-new`) | environment |
+| `op-location.ts` | Resolves the app's vault and the token item's name from options, environment and defaults; builds and parses an `op://` reference, checking its names | environment |
 | `op-list.ts` | Lists a vault's items by title and ID in one `op item list`: no field is read, and a listing's other metadata is dropped | `op` |
-| `op-note.ts` | Reads, checks and writes the credentials note (the migration script's write; the app never calls it, DECISIONS #162); a write sets the old note aside, creates the new one under its name, then deletes the old one, re-listing the vault after any failed step; it refuses two notes with one title and a legacy `<item>-new` (DECISIONS #130) | `op` |
-| `op-read.ts` | Reads one field by reference, after validating the names | `op` |
 | `op-token-item.ts` | Reads and writes the token item (`<item>-tokens`): the OneZero token and phone the app saves, the one 1Password item it writes; creates it or edits its one field in place, values on stdin (DECISIONS #162) | `op` |
 | `types.ts` | `CredentialBundle`, `BankCredentialEntry` and the error classes | none |
 
@@ -199,7 +195,6 @@ Run with `npx tsx`. Only the first three are part of the app. No suite measures 
 | `sync-timings.ts` | Reads the sync timing reports: `list`, `show`, `baseline` (median of runs), `compare` against the baseline (logic in `src/sync/sync-timings-io.ts`) | files under `data/sync-timings/` |
 | `logs.ts` | `npm run logs`: reads the app's log back, by failure, trace, job, session or server run (logic in `src/sync/logs-command.ts`; DECISIONS #170) | files under `data/`, read only |
 | `doctor.ts` | `npm run doctor`: what a first real sync needs, one line per check, exit 1 on a problem (logic in `src/launcher/doctor*.ts`; DECISIONS #149). A one-shot `tsx` script; `--no-op` skips the 1Password check | reads files, probes 3141, starts Chrome briefly, one `op item list` |
-| `migrate-credentials-to-note.ts` | `npm run setup:credentials`: builds the single credentials note from the per-item 1Password entries, the first time and again with `--force` | `op` reads and one write |
 | `fetch-hapoalim.ts` | Fallback: Hapoalim fetch in a visible browser, outside the app | bank, one file under `data/` |
 | `onezero-get-token.ts` | Fallback: obtains a OneZero long-term token from the terminal | OneZero API, `op` write |
 | `git-guard.ts` | The entry point of the opt-in local git hooks (`.githooks/pre-push`, `.githooks/commit-msg`): refuses a push to `main`, scans outgoing commits and messages with gitleaks and the private denylist (logic in `src/ci/git-guard.ts`; DECISIONS #113) | git, gitleaks (reads) |

@@ -15,20 +15,15 @@ import {
 // Mock the I/O boundaries `lib/credentials.ts` talks to — `loadConfiguredCredentials` (the one
 // `op inject`, DECISIONS #175) and `writeTokenItem` (the token item, DECISIONS #162) — so these
 // tests exercise the REAL in-memory state machine (globalThis-backed) without touching
-// 1Password. `writeNote` is mocked too, only so a test can prove the app never calls it.
+// 1Password.
 const mocks = vi.hoisted(() => ({
   loadConfiguredCredentials: vi.fn(),
   writeTokenItem: vi.fn(),
-  writeNote: vi.fn(),
   requireYnabAcknowledged: vi.fn(),
 }));
 
 vi.mock('@credentials/credential-load', () => ({
   loadConfiguredCredentials: mocks.loadConfiguredCredentials,
-}));
-vi.mock('@credentials/op-note', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@credentials/op-note')>()),
-  writeNote: mocks.writeNote,
 }));
 vi.mock('@credentials/op-token-item', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/op-token-item')>()),
@@ -95,7 +90,6 @@ beforeEach(() => {
   __resetCredentialStateForTests();
   mocks.loadConfiguredCredentials.mockReset();
   mocks.writeTokenItem.mockReset();
-  mocks.writeNote.mockReset();
   mocks.requireYnabAcknowledged.mockReset();
 });
 
@@ -286,7 +280,6 @@ describe('loadCredentials', () => {
       expect(getCredentialStatus()).toMatchObject({ status: 'ready', dirty: true });
       // The in-memory edit (and the rest of the bundle) survives untouched.
       expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('NEW_SENTINEL_TOKEN');
-      expect(mocks.writeNote).not.toHaveBeenCalled();
     });
 
     it('lets the reload proceed when a pending edit is dirty but the persist retry succeeds', async () => {
@@ -376,7 +369,6 @@ describe('fake-credentials mode (YNAB_SYNC_FAKE_CREDENTIALS)', () => {
 
     expect(result).toEqual({ persisted: true });
     expect(mocks.writeTokenItem).not.toHaveBeenCalled();
-    expect(mocks.writeNote).not.toHaveBeenCalled();
   });
 
   it('is read fresh per call, not cached at import time — flipping mid-run takes effect immediately', async () => {
@@ -422,7 +414,6 @@ describe('demo mode (YNAB_SYNC_DEMO, DECISIONS #129)', () => {
     expect(getCredentialStatus().bankItemNames).toContain('Demo-VisaCal');
     expect(updateBankField('Demo-OneZero', 'otpLongTermToken', 'x')).toEqual({ persisted: true });
     expect(mocks.writeTokenItem).not.toHaveBeenCalled();
-    expect(mocks.writeNote).not.toHaveBeenCalled();
   });
 
   it('is off for any value but 1: the real load runs and the status carries no demo flag', async () => {
@@ -511,7 +502,6 @@ describe('updateBankField', () => {
     updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
     updateBankField('OneZero-Alex', 'phone', '+15550001111');
 
-    expect(mocks.writeNote).not.toHaveBeenCalled();
     expect(mocks.writeTokenItem).toHaveBeenCalledTimes(2);
     const written = mocks.writeTokenItem.mock.calls.at(-1)?.[0] as unknown;
     expect(written).toMatchObject({
@@ -569,7 +559,6 @@ describe('updateBankField', () => {
 
     expect(getBankCredentialsMap()).toEqual(before);
     expect(mocks.writeTokenItem).not.toHaveBeenCalled();
-    expect(mocks.writeNote).not.toHaveBeenCalled();
   });
 
   it('a persist failure sets dirty + pendingPersistError but keeps the in-memory update', async () => {
@@ -618,7 +607,6 @@ describe('persistPendingChanges', () => {
     expect(mocks.writeTokenItem.mock.calls.at(-1)?.[0]).toMatchObject({
       oneZero: { 'OneZero-Alex': { otpLongTermToken: 'NEW_SENTINEL_TOKEN' } },
     });
-    expect(mocks.writeNote).not.toHaveBeenCalled();
     expect(getCredentialStatus().dirty).toBeFalsy();
     expect(getCredentialStatus().pendingPersistError).toBeUndefined();
   });

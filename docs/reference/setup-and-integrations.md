@@ -69,8 +69,8 @@ the layout alone does not say:
 
 - `src/credentials/op-exec.ts` is the ONE `op` process runner: argv only, and `opFailure` rethrows
   with the message only, never `cause`, because an exec error may carry `op`'s output.
-  `op-read.ts` (`readOpField`) does validated field reads for the CLIs, and `op-item-field.ts`
-  (`setOpItemField`) writes one field, with the value on stdin only.
+  `op-inject.ts` reads every field in one call, and `op-item-field.ts` (`setOpItemField`) writes
+  one field, with the value on stdin only.
 - `scripts/sync-cli.ts` is the spawned sync worker, a thin shell over
   `src/sync/sync-cli-core.ts` (ports, `parseJobSpec`, `runSyncJob`). It is the only session
   creator and the only place `ScraperClient` and Puppeteer run.
@@ -181,7 +181,7 @@ iframe to `connect.cal-online.co.il/error;…;error=<message>`, and the page nev
 Unpatched, `postAction` then rethrows Puppeteer's `Navigation timeout of 30000 ms exceeded`, so
 the account would show a raw timeout. The hunk reads the invalid-password message off that frame
 URL and lets `possibleResults` report `INVALID_PASSWORD`. It reaches `/sync` as "Sign-in failed —
-wrong username or password", naming the credentials-note entry. Upstream has the same code, so
+wrong username or password", naming the login. Upstream has the same code, so
 keep this hunk on upgrade unless it is fixed there.
 
 **Hunk 6: Cloudflare challenge.** `navigateTo` waits out a Cloudflare bot challenge

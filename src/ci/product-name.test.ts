@@ -182,7 +182,7 @@ const OLD_NAME_FILES: ReadonlyMap<string, string> = new Map([
 ]);
 const OLD_NAME_TOKENS: ReadonlyMap<string, string> = new Map([
   ['YNAB_SYNC_', 'the environment variables keep their prefix: installed setups set them'],
-  ['YNAB-Sync-Credentials', 'the 1Password note name: an installed note is found by it'],
+  ['YNAB-Sync-Credentials', 'the prefix of the token item (`-tokens`): an installed item is found by it'],
   ['ynab-sync.log', 'the log file of builds before DECISIONS #170, still on disk where one ran'],
   [
     'ynab-sync.config-notice.dismissed',

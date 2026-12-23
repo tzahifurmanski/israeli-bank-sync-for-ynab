@@ -253,19 +253,15 @@ describe('ScraperClient', () => {
         expect(refsRead()).not.toContain('op://Alex/OneZero/otpLongTermToken');
       });
 
-      it('OneZero with no entry keeps the token of its own item, else the saved one', async () => {
-        const item = { 'op://Finance/OneZero/email': 'e', 'op://Finance/OneZero/password': 'p' };
+      it("OneZero with no entry prefers the app's saved token, else its own item's", async () => {
+        const item = {
+          'op://Finance/OneZero/email': 'e',
+          'op://Finance/OneZero/password': 'p',
+          'op://Finance/OneZero/otpLongTermToken': 'old',
+        };
         const plain = new ScraperClient({ vault: 'Finance', oneZeroTokenRef: TOKENS_REF });
 
-        vault({ ...item, 'op://Finance/OneZero/otpLongTermToken': 'own' });
-        await plain.fetchTransactions('oneZero', new Date('2026-01-01'));
-        expect(mockScrape).toHaveBeenLastCalledWith({
-          email: 'e',
-          password: 'p',
-          otpLongTermToken: 'own',
-        });
-        expect(refsRead()).not.toContain(TOKENS_REF);
-
+        // A new sign-in is saved by the app alone, and OneZero ends the older token.
         vault({ ...item, [TOKENS_REF]: saved({ OneZero: { otpLongTermToken: 'token-1' } }) });
         await plain.fetchTransactions('oneZero', new Date('2026-01-01'));
         expect(mockScrape).toHaveBeenLastCalledWith({
@@ -273,6 +269,29 @@ describe('ScraperClient', () => {
           password: 'p',
           otpLongTermToken: 'token-1',
         });
+
+        vault(item);
+        await plain.fetchTransactions('oneZero', new Date('2026-01-01'));
+        expect(mockScrape).toHaveBeenLastCalledWith({
+          email: 'e',
+          password: 'p',
+          otpLongTermToken: 'old',
+        });
+      });
+
+      it('no answer about the saved token stops there, and never takes the older one', async () => {
+        mockExecFileSync.mockImplementation((_file, args) => {
+          if (args[1] !== TOKENS_REF) return 'value\n';
+          throw Object.assign(new Error('spawnSync op ETIMEDOUT'), { code: 'ETIMEDOUT' });
+        });
+        const plain = new ScraperClient({ vault: 'Finance', oneZeroTokenRef: TOKENS_REF });
+
+        const result = await plain.fetchTransactions('oneZero', new Date('2026-01-01'));
+
+        expect(result.success).toBe(false);
+        if (!result.success) expect(result.errorMessage).toContain('did not answer within');
+        expect(refsRead()).not.toContain('op://Finance/OneZero/otpLongTermToken');
+        expect(mockScrape).not.toHaveBeenCalled();
       });
 
       it.each([

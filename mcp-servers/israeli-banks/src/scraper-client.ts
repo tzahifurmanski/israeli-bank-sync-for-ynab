@@ -193,15 +193,21 @@ export class ScraperClient {
   }
 
   /**
-   * A OneZero login's long-lived token. A login the settings place is the person's own item, which
-   * never holds one: the token is the app's saved one. Any other login keeps the token in its own
-   * item, as before, and falls back to the saved one when that field is not there.
+   * A OneZero login's long-lived token: the one the app saved. It comes first because every new
+   * sign-in is saved there and ends the older token (DECISIONS #100). With none saved, a login
+   * with no entry in the settings may still hold one in its own item, as before.
    */
   private readOneZeroToken(itemName: string, source: LoginSource | undefined): string {
     const field = 'otpLongTermToken';
     const savedRef = this.config.oneZeroTokenRef;
     const ownRef = loginFieldRef(itemName, field, undefined, this.vault);
     if (savedRef === undefined) return readField(field, 'oneZero', ownRef);
+    try {
+      const saved = savedOneZeroToken(readField(field, 'oneZero', savedRef), itemName);
+      if (saved !== undefined) return saved;
+    } catch (error) {
+      if (error instanceof OpReadTimeoutError) throw error;
+    }
     if (source === undefined) {
       try {
         return readField(field, 'oneZero', ownRef);
@@ -209,19 +215,10 @@ export class ScraperClient {
         if (error instanceof OpReadTimeoutError) throw error;
       }
     }
-    let saved: string | undefined;
-    try {
-      saved = savedOneZeroToken(readField(field, 'oneZero', savedRef), itemName);
-    } catch (error) {
-      if (error instanceof OpReadTimeoutError) throw error;
-    }
-    if (saved === undefined) {
-      throw new Error(
-        `1Password has no saved OneZero token for "${itemName}" (looked in ${savedRef}). Start the ` +
-          `app, sync OneZero and click "Refresh token" there: one phone call saves it.`
-      );
-    }
-    return saved;
+    throw new Error(
+      `1Password has no saved OneZero token for "${itemName}" (looked in ${savedRef}). Start the ` +
+        `app, sync OneZero and click "Refresh token" there: one phone call saves it.`
+    );
   }
 
   /**

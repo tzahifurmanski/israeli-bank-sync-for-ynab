@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isRecord, type LoginSource } from './login-source.js';
+import { CREDENTIAL_FIELDS, resolveCredentialItemName, type ProviderType } from './types.js';
 
 type EnvLike = Record<string, string | undefined>;
 
@@ -41,6 +42,28 @@ function unusable(what: string): Error {
   );
 }
 
+const isProvider = (value: unknown): value is ProviderType =>
+  typeof value === 'string' && Object.hasOwn(CREDENTIAL_FIELDS, value);
+
+/**
+ * The fields `logins` may rename, per login an account uses: the app's own rule
+ * (`credential-plan.ts`), so a misspelt login or field is refused here too.
+ */
+function renamableFields(mappings: unknown): Map<string, string[]> {
+  if (!Array.isArray(mappings)) throw unusable('has "logins" but no list of accounts');
+  const byLogin = new Map<string, string[]>();
+  for (const mapping of mappings as unknown[]) {
+    if (!isRecord(mapping) || !isProvider(mapping.provider) || !isOptionalText(mapping.itemName)) {
+      throw unusable('has an account that cannot be used');
+    }
+    byLogin.set(
+      resolveCredentialItemName(mapping.provider, mapping.itemName),
+      CREDENTIAL_FIELDS[mapping.provider].filter((field) => field !== 'otpLongTermToken')
+    );
+  }
+  return byLogin;
+}
+
 /** The `logins` of `<projectRoot>/config/accounts.json`; empty with no file or no `logins`. */
 export function readConfiguredLogins(projectRoot: string): Record<string, LoginSource> {
   let text: string;
@@ -59,9 +82,15 @@ export function readConfiguredLogins(projectRoot: string): Record<string, LoginS
   if (!isRecord(doc)) throw unusable('is not a JSON object');
   if (doc.logins === undefined) return {};
   if (!isRecord(doc.logins)) throw unusable('has a "logins" that is not an object');
+  const renamable = renamableFields(doc.mappings);
   const logins: Record<string, LoginSource> = {};
   for (const [itemName, source] of Object.entries(doc.logins)) {
     if (!isLoginSource(source)) throw unusable('has a "logins" entry that cannot be used');
+    const known = renamable.get(itemName);
+    if (known === undefined) throw unusable('has a "logins" entry that no account uses');
+    if (!Object.keys(source.fields ?? {}).every((field) => known.includes(field))) {
+      throw unusable('has a "logins" entry with a field its bank does not have');
+    }
     logins[itemName] = source;
   }
   return logins;

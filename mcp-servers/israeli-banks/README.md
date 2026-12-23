@@ -12,7 +12,7 @@ It offers every provider the library knows (seventeen), because it calls the lib
   - `logins` in this repository's `config/accounts.json` says which vault, item and field names each login has, the same map the app uses ([where each login is](../../README.md#where-each-login-is)). It is read again on every fetch. One that cannot be used fails the fetch, because reading another item instead could use an old password.
   - A login with no entry is the item of its own name in the vault `ISRAELI_BANKS_VAULT`: the provider's default name (`Hapoalim`, `CAL` for Visa Cal, `Max`, `Isracard`, `OneZero`, and so on) unless the call passes `itemName`.
   - The fields per provider come from `israeli_banks_list_providers`. Examples: `userCode` and `password` (Hapoalim); `username` and `password` (Max, Visa Cal); `id`, `card6Digits` and `password` (Isracard, Amex); `email` and `password` (OneZero).
-  - OneZero also needs a sign-in token, `otpLongTermToken`. The server uses the one the app saved: sync OneZero in the app once and click "Refresh token". A OneZero login with no `logins` entry may hold the token in its own `otpLongTermToken` field instead.
+  - OneZero also needs a sign-in token, `otpLongTermToken`. The server uses the one the app saved: sync OneZero in the app once and click "Refresh token". If the app saved none, a OneZero login with no `logins` entry may hold the token in its own `otpLongTermToken` field.
 - OneZero only: the client certificate file described in [docs/reference/setup-and-integrations.md](../../docs/reference/setup-and-integrations.md#onezero-client-certificate).
 
 ## Build and register

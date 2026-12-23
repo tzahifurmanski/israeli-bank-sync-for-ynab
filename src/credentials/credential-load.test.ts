@@ -246,6 +246,29 @@ describe('readPlannedCredentials', () => {
   });
 });
 
+describe('a vault that is not there', () => {
+  const failing = (text: string) => (): string => {
+    throw opError(text);
+  };
+
+  it.each([
+    `"Sam" isn't a vault in this account. Specify the vault with its ID or name.`,
+    'could not find vault Sam',
+  ])('names the vault and its login, not "unlock 1Password" (%s)', (text) => {
+    const { message } = errorOf(() => read(failing(text)));
+    expect(message).toContain('no vault "Sam", where the login "Isracard-Sam" should be');
+    expect(message).toContain('"logins"');
+    expect(message).not.toContain('Unlock');
+    expect(message).not.toContain('"OneZero"');
+  });
+
+  it("the app's own vault: names what is looked for there and the setting", () => {
+    const { message } = errorOf(() => read(failing(`"App" isn't a vault in this account.`)));
+    expect(message).toContain('the YNAB token or the login "Isracard"');
+    expect(message).toContain('YNAB_SYNC_OP_VAULT');
+  });
+});
+
 describe('loadConfiguredCredentials', () => {
   let dir: string;
   const saved = { ...process.env };

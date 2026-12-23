@@ -76,7 +76,20 @@ function refParts(ref: string): { vault: string; item: string; field: string } {
 const MISSING_FIELD = /item '([^/']+)\/([^/']+)' does not have a field '([^']+)'/;
 const MISSING_ITEM = /could not (?:find|resolve) item/i;
 const AMBIGUOUS_ITEM = /(?:more than one|multiple) items?/i;
+/** The first wording is op 2.44.0's own; the second is how it words the other missing things. */
+const MISSING_VAULT = /isn't a vault|could not (?:find|resolve|get) vault/i;
 const REFUSED_NAME = /invalid character|invalid secret reference/i;
+
+/** Of the fields whose vault or item appears in op's text, those with the longest such name. */
+function longestNamed(
+  text: string,
+  fields: readonly PlannedField[],
+  part: 'vault' | 'item'
+): PlannedField[] {
+  const named = fields.filter(({ ref }) => text.includes(refParts(ref)[part]));
+  const longest = Math.max(0, ...named.map(({ ref }) => refParts(ref)[part].length));
+  return named.filter(({ ref }) => refParts(ref)[part].length === longest);
+}
 
 /**
  * The planned fields op's text is about. A missing field is named exactly. A missing item is
@@ -90,9 +103,7 @@ function fieldsNamedIn(text: string, fields: readonly PlannedField[]): PlannedFi
     return fields.filter(({ ref }) => ref === `op://${vault}/${item}/${field}`);
   }
   if (!MISSING_ITEM.test(text) && !AMBIGUOUS_ITEM.test(text)) return [];
-  const named = fields.filter(({ ref }) => text.includes(refParts(ref).item));
-  const longest = Math.max(0, ...named.map(({ ref }) => refParts(ref).item.length));
-  return named.filter(({ ref }) => refParts(ref).item.length === longest);
+  return longestNamed(text, fields, 'item');
 }
 
 const owners = (fields: readonly PlannedField[]): string =>
@@ -107,6 +118,16 @@ function readFailure(error: unknown, fields: readonly PlannedField[]): Credentia
   if (error instanceof OpTimeoutError) return new CredentialReadError(error.message);
   const text = error instanceof Error ? error.message : '';
   const detail = text === '' ? '' : ` op error: ${text}`;
+  if (MISSING_VAULT.test(text)) {
+    const inVault = longestNamed(text, fields, 'vault');
+    const [one] = inVault;
+    if (one !== undefined) {
+      return new CredentialReadError(
+        `1Password has no vault "${refParts(one.ref).vault}", where ${owners(inVault)} should be. ` +
+          `${HOW_TO_POINT}.${detail}`
+      );
+    }
+  }
   const named = fieldsNamedIn(text, fields);
   const [first] = named;
 

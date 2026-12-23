@@ -3,8 +3,7 @@
  * `op item get <item> --format json` → patch the field in the returned JSON →
  * `op item edit <item> --template /dev/stdin` with the item JSON on stdin (the same
  * stdin-template delivery `op-note.ts` proves works under execFileSync's socketpair).
- * Used by `scripts/onezero-get-token.ts` to save `otpLongTermToken` itself instead of
- * printing it and asking the user to paste it on a command line.
+ * Its one caller is the app's own token item (`op-token-item.ts`), never a person's login.
  */
 import { assertSafeOpName } from '../../mcp-servers/israeli-banks/src/op-name.js';
 import { defaultExec, execMessageOnly, isRecord, type OpExec } from './op-exec.js';

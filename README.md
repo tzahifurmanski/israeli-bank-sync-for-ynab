@@ -258,14 +258,16 @@ default name):
 - **`item`**: the item's title; without it, the key.
 - **`fields`**: this project's field name, then the name in your item, for the ones that differ. An
   item that 1Password saved from a website usually calls them `username` and `password`. A detail
-  your item does not have yet, such as an Isracard card's six digits, is a field you add to it.
+  your item does not have yet, such as an Isracard card's six digits, is a field you add to it. The
+  name here is letters, digits and `_` only: rename a field called `user name`, or use its ID.
 
 A vault or item can be given by its ID instead of its name. Use the ID when the name holds a
 character `op` does not take in a reference (`&`, for example) or when two items have the same
-title. This prints both IDs and no secret:
+title. This prints those IDs and each field's, and no secret:
 
 ```bash
-op item get "Isracard website" --vault "Sam" --format json | jq '{vault: .vault.id, item: .id}'
+op item get "Isracard website" --vault "Sam" --format json |
+  jq '{vault: .vault.id, item: .id, fields: [.fields[] | {label, id}]}'
 ```
 
 A mistake here stops the start with a message naming the login; the app never falls back to

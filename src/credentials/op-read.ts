@@ -1,6 +1,5 @@
 /**
- * Argv-only `op read` for the fallback CLIs (`scripts/onezero-get-token.ts`,
- * `scripts/migrate-credentials-to-note.ts`). Never a shell string; vault/item/field
+ * Argv-only `op read` for `scripts/migrate-credentials-to-note.ts`. Never a shell string; vault/item/field
  * names are validated with the same charset the MCP server uses (`op-name.ts`).
  * `exec` is injectable so tests never spawn `op`.
  */

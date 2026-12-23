@@ -22,6 +22,14 @@ function rootWith(text?: string): string {
   return root;
 }
 
+const MAPPINGS = [
+  { provider: 'max', itemName: 'Max-Alex' },
+  { provider: 'max' },
+  { provider: 'oneZero' },
+];
+
+const withLogins = (logins: unknown): string => JSON.stringify({ mappings: MAPPINGS, logins });
+
 describe('readConfiguredLogins', () => {
   it('is empty with no file, and with no "logins"', () => {
     expect(readConfiguredLogins(rootWith())).toEqual({});
@@ -33,7 +41,7 @@ describe('readConfiguredLogins', () => {
       'Max-Alex': { vault: 'Family' },
       OneZero: { item: 'Bank (Alex)', fields: { email: 'username' } },
     };
-    expect(readConfiguredLogins(rootWith(JSON.stringify({ mappings: [], logins })))).toEqual(
+    expect(readConfiguredLogins(rootWith(JSON.stringify({ mappings: MAPPINGS, logins })))).toEqual(
       logins
     );
   });
@@ -42,11 +50,37 @@ describe('readConfiguredLogins', () => {
     ['not JSON', '{ "private-value"'],
     ['a list', '["private-value"]'],
     ['logins that are a list', '{"logins": ["private-value"]}'],
-    ['a login that is a text', '{"logins": {"Max": "private-value"}}'],
-    ['a vault that is a number', '{"logins": {"Max": {"vault": 7}}}'],
-    ['fields that are a text', '{"logins": {"Max": {"fields": "private-value"}}}'],
-    ['a field that is a list', '{"logins": {"Max": {"fields": {"username": ["private-value"]}}}}'],
-    ['a misspelt key', '{"logins": {"Max": {"valut": "private-value"}}}'],
+    [
+      'a login that is a text',
+      '{"mappings": [{"provider": "max"}], "logins": {"Max": "private-value"}}',
+    ],
+    [
+      'a vault that is a number',
+      '{"mappings": [{"provider": "max"}], "logins": {"Max": {"vault": 7}}}',
+    ],
+    [
+      'fields that are a text',
+      '{"mappings": [{"provider": "max"}], "logins": {"Max": {"fields": "private-value"}}}',
+    ],
+    [
+      'a field that is a list',
+      '{"mappings": [{"provider": "max"}], "logins": {"Max": {"fields": {"username": ["private-value"]}}}}',
+    ],
+    [
+      'a misspelt key',
+      '{"mappings": [{"provider": "max"}], "logins": {"Max": {"valut": "private-value"}}}',
+    ],
+    ['no accounts', '{"logins": {"Max": {"vault": "private-value"}}}'],
+    ['a login no account uses', withLogins({ 'Max-Alx': { vault: 'private-value' } })],
+    ['a field the bank has not', withLogins({ Max: { fields: { usrname: 'private-value' } } })],
+    [
+      'a OneZero token, which the app keeps',
+      withLogins({ OneZero: { fields: { otpLongTermToken: 'private-value' } } }),
+    ],
+    [
+      'an account of an unknown bank',
+      '{"mappings": [{"provider": "private-value"}], "logins": {"Max": {}}}',
+    ],
   ])('refuses %s, naming the file and no content', (_name, text) => {
     let message = '';
     try {
@@ -58,6 +92,12 @@ describe('readConfiguredLogins', () => {
     expect(message).toContain('npm run doctor');
     expect(message).not.toContain('private-value');
   });
+});
+
+it('a file that is there and cannot be opened is refused, not taken as no logins', () => {
+  const root = rootWith();
+  fs.mkdirSync(path.join(root, 'config', 'accounts.json'));
+  expect(() => readConfiguredLogins(root)).toThrow('config/accounts.json cannot be opened');
 });
 
 describe('savedTokensRef', () => {

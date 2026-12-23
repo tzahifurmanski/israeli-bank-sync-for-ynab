@@ -10,7 +10,9 @@ All notable changes to this project are recorded here. The format follows
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The
   single `YNAB-Sync-Credentials` note is no longer read, and `npm run setup:credentials` is no
-  longer part of the setup. If you kept the items the note was built from, there is nothing to do.
+  longer part of the setup. If you kept the items the note was built from, they are read as they are.
+  **If you ever changed a password in the note itself, first put it in that login's item too:** an
+  old password there would be sent to the bank, and repeated wrong ones can lock the account.
   To drop those copies and use your original logins, point to them with `logins` (below). Go
   through one start and one sync before you delete the note or a copy. OneZero needs one phone
   call unless its token is already in the `YNAB-Sync-Credentials-tokens` item.

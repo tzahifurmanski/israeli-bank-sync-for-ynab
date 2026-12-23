@@ -386,9 +386,10 @@ of `classifyScraperError`, as `config`, because its message carries the user's p
   #175; `src/accounts-logins.ts`, read again on every fetch). A login with no entry is the item
   named after it, in `ISRAELI_BANKS_VAULT`. A `logins` the server cannot use fails the fetch before
   1Password or the bank is reached: reading the default item instead could use an old password.
-- **OneZero's token** is the one the app saved in its token item, when `logins` has an entry for
-  the login. With no entry it is the item's own `otpLongTermToken` field, else the saved one. With
-  neither, the error says to sign in to OneZero in the app.
+- **OneZero's token** is the one the app saved in its token item, first because a new sign-in is
+  saved only there and ends the older token. With none saved, a login with no `logins` entry may
+  hold one in its own `otpLongTermToken` field. With neither, the error says to sign in to OneZero
+  in the app.
 - Several accounts per provider are chosen with the `itemName` parameter. It is validated at the
   tool boundary and again in `ScraperClient` against the safe-name charset `OP_NAME_PATTERN`
   (`mcp-servers/israeli-banks/src/op-name.ts`): letters and digits in any script, space and

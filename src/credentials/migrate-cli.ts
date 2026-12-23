@@ -364,10 +364,8 @@ export function runMigration(
 
   deps.log('Migration complete.');
   deps.log(`  Note: op://${vault}/${item}/credentials`);
-  deps.log('  Next: start the app with `npm run app` — it will load this note at startup.');
-  deps.log(
-    '  The old per-item 1Password entries still work for the MCP servers — do not delete them yet.'
-  );
+  deps.log('  But the app no longer reads this note. It reads each login from its own 1Password');
+  deps.log('  item when it starts, so change a password there (README, "Where each login is").');
 
   return { ok: true };
 }

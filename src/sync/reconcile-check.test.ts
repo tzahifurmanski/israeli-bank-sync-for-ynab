@@ -6,6 +6,7 @@ import {
   buildReconcileCheck,
   isReconcileCheck,
   rematchCheck,
+  syncedCheck,
   reconcileState,
   isReconcileRecord,
   type ReconcileRecord,
@@ -483,6 +484,15 @@ describe('isReconcileCheck', () => {
     expect(isReconcileCheck({ ...check, source: null })).toBe(false);
   });
 
+  it('accepts a check a sync saved or one with no savedBy, and refuses any other value of it', () => {
+    const check = build();
+    expect(check).not.toHaveProperty('savedBy');
+    expect(isReconcileCheck({ ...check, savedBy: 'sync' })).toBe(true);
+    for (const savedBy of ['check', '', null, true]) {
+      expect(isReconcileCheck({ ...check, savedBy })).toBe(false);
+    }
+  });
+
   it('refuses another schemaVersion, a version 1 file among them', () => {
     expect(isReconcileCheck({ ...build(), schemaVersion: 3 })).toBe(false);
     expect(isReconcileCheck({ ...build(), schemaVersion: 1 })).toBe(false);
@@ -898,6 +908,93 @@ describe('rematchCheck of a bill check', () => {
     expect(again.reconcileIds).toEqual(check.reconcileIds);
     expect(again.providerBalanceMilli).toBe(-100_000);
   });
+});
+
+describe('syncedCheck', () => {
+  const skip: ResolvedRowDirective = { kind: 'skip', reason: 'a rule' };
+  const regular: ResolvedRowDirective = { kind: 'regular' };
+  const bankRow = providerTx({ identifier: 'ref-1', date: '2026-12-10', amount: -42 });
+  const skipped = providerTx({ identifier: 'ref-2', date: '2026-12-11', amount: -7 });
+  const cases = [
+    {
+      kind: 'a bank',
+      input: {
+        ynabAccountId: 'acct-1',
+        provider: 'hapoalim',
+        now: NOW,
+        window: WINDOW,
+        balance: BALANCE,
+        ynabClearedMilli: 4_900_000,
+        providerRows: [bankRow, skipped],
+        directives: [regular, skip],
+      },
+      ynabRows: [ynabTx({ id: 'y-extra', date: '2026-12-12', amount: -1000, cleared: 'cleared' })],
+    },
+    {
+      kind: 'a card',
+      input: {
+        ynabAccountId: 'acct-1',
+        provider: 'isracard',
+        now: NOW,
+        window: { start: '2026-11-01', end: '2026-12-19' },
+        balance: { basis: 'bill', expectedClearedMilli: null, balanceDate: null } as const,
+        ynabClearedMilli: -100_000,
+        providerRows: [BILL_TX],
+        directives: [regular],
+        bills: [providerBill({ billingDate: '2026-12-10', shekel: 100 })],
+        offCycleDebits: [offCycleDebit()],
+      },
+      ynabRows: [BILL_YNAB],
+    },
+  ];
+
+  it.each(cases)('$kind: passes isReconcileCheck after a JSON round trip', ({ input }) => {
+    const check = syncedCheck(input);
+
+    expect(check.savedBy).toBe('sync');
+    const stored: unknown = JSON.parse(JSON.stringify(check));
+    expect(stored).toEqual(check);
+    expect(isReconcileCheck(stored)).toBe(true);
+  });
+
+  it.each(cases)('$kind: says nothing of YNAB before it is compared', ({ input }) => {
+    expect(syncedCheck(input)).toMatchObject({
+      bill: null,
+      billCandidates: [],
+      reconcileIds: [],
+      paymentsToClear: [],
+      atSourceNotInYnab: [],
+      clearedInYnabNotAtSource: [],
+      pendingAtSource: [],
+      completedAtSourceUnclearedInYnab: [],
+      transfersNotChecked: 0,
+    });
+  });
+
+  it.each(cases)(
+    '$kind: compared again, it is the check a check job would have stored',
+    ({ input, ynabRows }) => {
+      const built = buildReconcileCheck({
+        ...input,
+        ynabRows,
+        decisions: EMPTY_DECISION_LOOKUP,
+        directives: new Map(
+          input.providerRows.map((tx, i) => [tx, itemAt<ResolvedRowDirective>(input.directives, i)])
+        ),
+        today: '2026-12-19',
+      });
+      // Not empty, so the comparison below has something to compare.
+      expect(built.clearedInYnabNotAtSource.length + built.reconcileIds.length).toBeGreaterThan(0);
+
+      const { savedBy, ...again } = rematchCheck(
+        syncedCheck(input),
+        ynabRows,
+        EMPTY_DECISION_LOOKUP
+      );
+      expect(savedBy).toBe('sync');
+      expect(again).toStrictEqual(built);
+    }
+  );
 });
 
 describe('isReconcileCheck with the bill fields', () => {

@@ -85,6 +85,11 @@ export interface ReconcileCheck {
    * sent to a page.
    */
   source?: CheckSource;
+  /**
+   * Set when a sync saved the bank's half (`syncedCheck`): the lists and the bill fields are empty
+   * until `rematchCheck` compares it with YNAB. A check job's own check has none.
+   */
+  savedBy?: 'sync';
 }
 
 export interface CheckSource {
@@ -145,16 +150,74 @@ export function buildReconcileCheck(input: {
     ...billFields,
     ynabClearedAtCheck: input.ynabClearedMilli,
     ...compareRows(input),
-    source: {
-      rows: input.providerRows,
-      directives: input.providerRows.map((tx) => input.directives.get(tx) ?? { kind: 'regular' }),
-      ...(input.balance.basis === 'bill'
-        ? {
-            bills: [...(input.bills ?? [])],
-            offCycleDebits: [...(input.offCycleDebits ?? [])],
-          }
-        : {}),
-    },
+    source: checkSource(
+      input,
+      input.providerRows.map((tx) => input.directives.get(tx))
+    ),
+  };
+}
+
+/** What a check stores of the provider's side; a row with no directive is `regular`. */
+function checkSource(
+  input: {
+    balance: ProviderBalance;
+    providerRows: ProviderTransaction[];
+    bills?: readonly ProviderBill[];
+    offCycleDebits?: readonly ProviderOffCycleDebit[];
+  },
+  directives: readonly (ResolvedRowDirective | undefined)[]
+): CheckSource {
+  return {
+    rows: input.providerRows,
+    directives: input.providerRows.map((_tx, i) => directives[i] ?? { kind: 'regular' }),
+    ...(input.balance.basis === 'bill'
+      ? {
+          bills: [...(input.bills ?? [])],
+          offCycleDebits: [...(input.offCycleDebits ?? [])],
+        }
+      : {}),
+  };
+}
+
+/**
+ * The bank's half of a check, saved by a sync: the balance or the bills and the rows, compared with
+ * nothing yet. `rematchCheck` makes it the check a check job would have stored; until then its
+ * lists and bill fields are empty, which says nothing about the account.
+ */
+export function syncedCheck(input: {
+  ynabAccountId: string;
+  provider: string;
+  now: number;
+  window: { start: string; end: string };
+  balance: ProviderBalance;
+  ynabClearedMilli: number;
+  providerRows: ProviderTransaction[];
+  /** One per row, index-aligned with `providerRows`. */
+  directives: ResolvedRowDirective[];
+  /** A `bill` basis only: the card's bills and its off-cycle debits. */
+  bills?: ProviderBill[];
+  offCycleDebits?: ProviderOffCycleDebit[];
+}): ReconcileCheck {
+  const { balance, window } = input;
+  return {
+    schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION,
+    ynabAccountId: input.ynabAccountId,
+    provider: input.provider,
+    checkedAt: new Date(input.now).toISOString(),
+    window: { start: window.start, end: window.end },
+    basis: balance.basis,
+    // Which bill the rows add up to is not known before they are compared.
+    providerBalanceMilli: balance.basis === 'bill' ? null : balance.expectedClearedMilli,
+    balanceDate: balance.balanceDate,
+    ...NO_BILL,
+    ynabClearedAtCheck: input.ynabClearedMilli,
+    atSourceNotInYnab: [],
+    clearedInYnabNotAtSource: [],
+    pendingAtSource: [],
+    completedAtSourceUnclearedInYnab: [],
+    transfersNotChecked: 0,
+    source: checkSource(input, input.directives),
+    savedBy: 'sync',
   };
 }
 
@@ -169,7 +232,7 @@ type BillFields = Pick<
   | 'paymentsToClear'
 >;
 
-/** What every check but a bill check stores for the bill fields. */
+/** The bill fields of a check that compared no bill: another basis, or not compared yet. */
 const NO_BILL: BillFields = {
   bill: null,
   billCandidates: [],
@@ -618,7 +681,8 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     isRowList(c['pendingAtSource']) &&
     isRowList(c['completedAtSourceUnclearedInYnab']) &&
     isNumber(c['transfersNotChecked']) &&
-    isOptional(c['source'], isCheckSource)
+    isOptional(c['source'], isCheckSource) &&
+    isOptional(c['savedBy'], (v) => v === 'sync')
   );
 }
 

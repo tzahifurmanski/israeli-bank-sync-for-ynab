@@ -601,7 +601,7 @@ async function fetchWindowDetailVia(
       ...(options?.keepAllRows === true ? [options] : [])
     );
     if (result.loginCheck) loginAttrs = loginCheckAttrs(result.loginCheck);
-    const window = span.run(() => scrapedWindow(input, result, `${start}..${end}`, log, options));
+    const window = span.run(() => scrapedWindow(input, result, { start, end }, log, options));
     outcome = 'ok';
     rows = window.rows.length;
     return window;
@@ -661,7 +661,7 @@ export interface ScrapedWindow {
 function scrapedWindow(
   input: AccountSyncInput,
   result: ScraperFetchResult,
-  range: string,
+  asked: { start: string; end: string },
   log: WorkerLog,
   options?: FetchOptions
 ): ScrapedWindow {
@@ -691,17 +691,16 @@ function scrapedWindow(
       msg: `[sync] ${input.provider}: the sign-in listed no account, so there are no rows`,
       ...about,
       code: 'BANK_NO_ACCOUNT',
-      attrs: { login, window: range },
+      attrs: { login, window: `${asked.start}..${asked.end}` },
     });
   }
   const picked = pickAccount(result.accounts, input.providerAccountNumber);
   // Never guessed (DECISIONS #33): the mapping in config/accounts.json needs a fix.
   if ('error' in picked) throw makeSyncError('config', picked.error);
   const account = picked.account;
+  const keepAllRows = options?.keepAllRows === true;
   const withBills =
-    options?.keepAllRows === true &&
-    isSyncProvider(input.provider) &&
-    BALANCE_BASIS[input.provider] === 'bill';
+    keepAllRows && isSyncProvider(input.provider) && BALANCE_BASIS[input.provider] === 'bill';
   if (!account) return { rows: [] };
   if (account.rowsAfterEnd !== undefined) {
     log('bank.rows_after_window', {
@@ -717,30 +716,51 @@ function scrapedWindow(
       code: 'BANK_ENTRIES_DROPPED',
       attrs: { what, count },
     });
-  // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
-  // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
-  // (unlike the script, which nothing type-checks under this setting) rejects an explicit
-  // `memo: undefined` against `normalizeProviderTransaction`'s equally-optional param type.
-  const rows = account.txns.map((t) =>
-    normalizeProviderTransaction({
-      date: t.date,
-      chargedAmount: t.chargedAmount,
-      description: t.description,
-      type: t.type,
-      status: t.status,
-      ...(withBills ? { processedDate: t.processedDate, billingDateFrom: true } : {}),
-      ...(t.memo !== undefined ? { memo: t.memo } : {}),
-      ...(t.identifier !== undefined ? { identifier: t.identifier } : {}),
-      ...(t.category !== undefined ? { category: t.category } : {}),
-    })
-  );
+  // A plain fetch never reads a row dated outside the window, or one with no readable date: the
+  // library's date filter and the client's end filter drop them first. A fetch that keeps every row
+  // turns both off, so such a row is left out here instead of failing the account.
+  const from = toDate(asked.start, false).getTime();
+  const to = toDate(asked.end, true).getTime();
+  const read: { row: ProviderTransaction; hasBillingDay: boolean }[] = [];
+  const unreadable: unknown[] = [];
+  let undatable = 0;
+  for (const t of account.txns) {
+    const at = Date.parse(t.date);
+    if (keepAllRows && Number.isNaN(at)) {
+      undatable++;
+      continue;
+    }
+    try {
+      // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
+      // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
+      // (unlike the script, which nothing type-checks under this setting) rejects an explicit
+      // `memo: undefined` against `normalizeProviderTransaction`'s equally-optional param type.
+      const row = normalizeProviderTransaction({
+        date: t.date,
+        chargedAmount: t.chargedAmount,
+        description: t.description,
+        type: t.type,
+        status: t.status,
+        ...(withBills ? { processedDate: t.processedDate, billingDateFrom: true } : {}),
+        ...(t.memo !== undefined ? { memo: t.memo } : {}),
+        ...(t.identifier !== undefined ? { identifier: t.identifier } : {}),
+        ...(t.category !== undefined ? { category: t.category } : {}),
+      });
+      read.push({ row, hasBillingDay: t.processedDate !== undefined });
+    } catch (error) {
+      // Judged by the two filters' own instants, both ends included: a row inside still fails.
+      const outside = at < from || at > to;
+      if (!keepAllRows || !outside) throw error;
+      unreadable.push(error);
+    }
+  }
+  if (undatable > 0) dropped('rows with no readable date', undatable);
+  if (unreadable.length > 0) dropped('rows outside the window', unreadable.length);
+  const rows = read.map(({ row }) => row);
   if (withBills) {
     // A row with no billing day is up to no bill, so the check could not say why it is left over.
-    const undated = rows.filter(
-      (row, i) =>
-        !row.pending &&
-        row.billingDate === undefined &&
-        account.txns[i]?.processedDate !== undefined
+    const undated = read.filter(
+      ({ row, hasBillingDay }) => !row.pending && row.billingDate === undefined && hasBillingDay
     ).length;
     if (undated > 0) dropped('billing days of rows', undated);
   }
@@ -1393,7 +1413,7 @@ export async function runInLanes(
           return scrapedWindow(
             input,
             await shared,
-            `${start}..${end}`,
+            { start, end },
             deps.log ?? NO_WORKER_LOG,
             options
           );

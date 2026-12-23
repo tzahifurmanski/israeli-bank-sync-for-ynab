@@ -169,6 +169,127 @@ describe('what a bank gave back with a part missing', () => {
     ]);
   });
 
+  it('keeps every row but one with no readable date, which it counts without naming it', async () => {
+    const { log, logged } = workerLogRecorder();
+    const acct = accountInput({ provider: 'isracard', itemName: 'Isracard-A' });
+    const { processedDate: _none, ...unbilled } = scrapedTxn({ date: 'some day' });
+    let rows: unknown[] = [];
+    await runInLanes(
+      jobSpec({ kind: 'check', accounts: [acct] }),
+      jobDeps({
+        log,
+        scraperFor: () =>
+          scriptedScraper([
+            {
+              success: true,
+              accounts: [
+                {
+                  accountNumber: '7101',
+                  txns: [
+                    // First, and with no billing day: it must not shift the rows after it.
+                    { ...unbilled, description: 'Undated' } as ReturnType<typeof scrapedTxn>,
+                    scrapedTxn({ processedDate: 'one day' }),
+                    scrapedTxn({ description: 'Shop B' }),
+                  ],
+                },
+              ],
+            },
+          ]),
+      }),
+      () => {},
+      NO_SPAN,
+      async (a, ctx) => {
+        rows = (await ctx.fetchWindow(a, '2026-05-01', '2026-05-31', { keepAllRows: true })).rows;
+      },
+      { loginOutcomes: new Map() }
+    );
+    expect(rows).toMatchObject([
+      { description: 'Shop' },
+      { description: 'Shop B', billingDate: '2026-05-10' },
+    ]);
+    // The row left out is not counted again as one with no billing day.
+    expect(of(logged, 'bank.entries_dropped').map((l) => l.fields.attrs)).toEqual([
+      { what: 'rows with no readable date', count: 1 },
+      { what: 'billing days of rows', count: 1 },
+    ]);
+    expect(JSON.stringify(logged)).not.toContain('Undated');
+  });
+
+  it('leaves out and counts a row outside the window it cannot read, and pairs the rest', async () => {
+    const { log, logged } = workerLogRecorder();
+    const acct = accountInput({ provider: 'isracard', itemName: 'Isracard-A' });
+    const { processedDate: _none, ...unbilled } = scrapedTxn({ date: '2026-04-20T00:00:00.000Z' });
+    let rows: unknown[] = [];
+    await runInLanes(
+      jobSpec({ kind: 'check', accounts: [acct] }),
+      jobDeps({
+        log,
+        scraperFor: () =>
+          scriptedScraper([
+            {
+              success: true,
+              accounts: [
+                {
+                  accountNumber: '7101',
+                  txns: [
+                    // First, and with no billing day: it must not shift the rows after it.
+                    { ...unbilled, description: null } as unknown as ReturnType<typeof scrapedTxn>,
+                    scrapedTxn({ processedDate: 'one day' }),
+                    scrapedTxn({ description: 'Shop B' }),
+                  ],
+                },
+              ],
+            },
+          ]),
+      }),
+      () => {},
+      NO_SPAN,
+      async (a, ctx) => {
+        rows = (await ctx.fetchWindow(a, '2026-05-01', '2026-05-31', { keepAllRows: true })).rows;
+      },
+      { loginOutcomes: new Map() }
+    );
+    expect(rows).toMatchObject([{ description: 'Shop' }, { description: 'Shop B' }]);
+    expect(of(logged, 'bank.entries_dropped').map((l) => l.fields.attrs)).toEqual([
+      { what: 'rows outside the window', count: 1 },
+      { what: 'billing days of rows', count: 1 },
+    ]);
+  });
+
+  it('still fails a plain fetch that holds a row it cannot read, whatever its date', async () => {
+    const nameless = { description: null } as unknown as Partial<ReturnType<typeof scrapedTxn>>;
+    const run = await runJob(
+      [accountInput()],
+      scriptedScraper([
+        {
+          success: true,
+          accounts: [
+            {
+              accountNumber: '7101',
+              txns: [scrapedTxn({ date: '2020-01-01T00:00:00.000Z', ...nameless })],
+            },
+          ],
+        },
+      ])
+    );
+    expect(of(run.logged, 'worker.account_failed')).toHaveLength(1);
+    expect(of(run.logged, 'bank.entries_dropped')).toEqual([]);
+  });
+
+  it('still fails a plain fetch that holds a row with no readable date', async () => {
+    const run = await runJob(
+      [accountInput()],
+      scriptedScraper([
+        {
+          success: true,
+          accounts: [{ accountNumber: '7101', txns: [scrapedTxn({ date: 'some day' })] }],
+        },
+      ])
+    );
+    expect(of(run.logged, 'worker.account_failed')).toHaveLength(1);
+    expect(of(run.logged, 'bank.entries_dropped')).toEqual([]);
+  });
+
   it('says nothing about a bank that gave everything', async () => {
     const run = await runJob([accountInput()], scriptedScraper([SIGNED_IN]));
     expect(run.logged.filter((l) => l.event.startsWith('bank.'))).toEqual([]);

@@ -1,25 +1,25 @@
 /**
- * `npm run doctor`'s 1Password check (DECISIONS #149): is the 1Password CLI on PATH and signed
- * in, and is the credentials note the app reads at start in its vault? One `op` call answers all
- * three: `op item list --vault <vault> --format json`, through the one bounded runner
- * (`src/credentials/op-exec.ts`: argv only, 120 s, SIGKILL) and the listing the note's writer
- * already uses (`listNoteCopies`, which keeps only each entry's id, title and date).
+ * `npm run doctor`'s 1Password check (DECISIONS #149, #174): is the 1Password CLI on PATH and
+ * signed in, and is every item the app reads at start where `config/accounts.json` says? One
+ * `op item list --vault <vault> --format json` per vault answers it, through the one bounded
+ * runner (`src/credentials/op-exec.ts`: argv only, 120 s, SIGKILL) and `op-list.ts`, which keeps
+ * only each entry's id, title and date.
  *
  * Why that call: a listing reads item overviews, never an item's fields, so no secret is
- * fetched, and it is the least access that also proves the vault and the note are reachable.
- * `op whoami` would prove only that a session exists, which says nothing about the vault, so it
- * would add a call without answering the question. The call can make 1Password ask for approval,
- * so the check carries a notice the runner prints first, and `--no-op` skips it.
+ * fetched, and it is the least access that also proves the vaults and items are reachable. So it
+ * cannot see a field's name; the app checks those when it starts. The call can make 1Password ask
+ * for approval, so the check carries a notice the runner prints first, and `--no-op` skips it.
  *
- * Nothing op prints reaches the output: no title but the note's own names (which the doctor
- * knows already), no metadata, no error text. A failure is classified by op's message and
+ * Nothing op prints reaches the output: no title but the ones the configuration names (which the
+ * doctor knows already), no metadata, no error text. A failure is classified by op's message and
  * answered with fixed words. In demo mode the check refuses before any runner is called; demo
  * mode never runs `op` (DECISIONS #129).
  */
 import { DEMO_OP_REFUSED, OpTimeoutError, isRecord, type OpExec } from '../credentials/op-exec.js';
-import { legacyNewNoteTitle, previousNoteTitle } from '../credentials/op-location.js';
-import { listNoteCopies, type ListedItem } from '../credentials/op-note.js';
-import { OP_NAME_PATTERN } from '../../mcp-servers/israeli-banks/src/op-name.js';
+import type { CredentialPlan } from '../credentials/credential-plan.js';
+import { listVault, type ListedItem } from '../credentials/op-list.js';
+import { parseOpRef } from '../credentials/op-location.js';
+import { CredentialConfigError } from '../credentials/types.js';
 import type { CheckResult, DoctorCheck } from './doctor.js';
 import { cleanTerminalText } from './probe.js';
 
@@ -30,11 +30,16 @@ export interface OnePasswordDeps {
   demo: boolean;
   /** The `op` runner: `defaultExec` in production. */
   exec: OpExec;
-  /** Where the app reads its note (`resolveNoteLocation()`). */
-  location: { vault: string; item: string };
+  /** What the app reads at start, and from where; a `CredentialConfigError` for a mistake. */
+  plan: () => Promise<CredentialPlan>;
+  /** The app's own vault, `YNAB_SYNC_OP_VAULT`: a login with no vault of its own is in it. */
+  appVault: string;
 }
 
 const NAME = '1Password';
+
+/** Room for a settings mistake said in full, with the names it lists. */
+const MAX_CONFIG_MESSAGE = 1000;
 
 const SIGN_IN =
   "turn on the 1Password app's CLI integration (Settings, Developer), or run op signin, then " +
@@ -58,7 +63,7 @@ const DEMO_RESULT: CheckResult = {
 };
 
 /** A failed listing, answered with fixed words: nothing of op's message is repeated. */
-function classifyFailure(error: unknown, vault: string): CheckResult {
+function classifyFailure(error: unknown, vault: string, vaultFix: string): CheckResult {
   if (error instanceof OpTimeoutError) {
     return {
       status: 'problem',
@@ -81,7 +86,7 @@ function classifyFailure(error: unknown, vault: string): CheckResult {
     return {
       status: 'problem',
       detail: `the 1Password CLI found no vault named "${vault}".`,
-      fix: 'create it, or set YNAB_SYNC_OP_VAULT to the vault that holds the credentials note',
+      fix: vaultFix,
     };
   }
   if (NOT_SIGNED_IN.test(message)) {
@@ -103,119 +108,183 @@ function classifyFailure(error: unknown, vault: string): CheckResult {
   };
 }
 
-/** What the listing says about the note: its own titles only, counted. */
-function judgeCopies(copies: readonly ListedItem[], vault: string, item: string): CheckResult {
-  const named = (title: string): number => copies.filter((c) => c.title === title).length;
-  const notes = named(item);
-  const legacy = legacyNewNoteTitle(item);
-  if (notes === 1 && named(legacy) > 0) {
-    return {
-      status: 'warning',
-      detail:
-        `the 1Password CLI is signed in and the credentials note "${item}" is in vault ` +
-        `"${vault}", but "${legacy}" is beside it: a save by an older version was interrupted, ` +
-        'and the app refuses to save until one is left.',
-      fix: `keep the newer one as "${item}" and delete the other in 1Password`,
-    };
+/** One 1Password item the app reads, and what for. */
+interface NeededItem {
+  vault: string;
+  item: string;
+  kind: 'ynab' | 'login' | 'tokens';
+  /** The login's name; empty for the other two. */
+  login: string;
+}
+
+/** The plan's items: a login's fields are all in one item, so its first reference names it. */
+function neededItems(plan: CredentialPlan): NeededItem[] {
+  const at = (ref: string, kind: NeededItem['kind'], login = ''): NeededItem => {
+    const { vault, item } = parseOpRef(ref);
+    return { vault, item, kind, login };
+  };
+  return [
+    at(plan.ynabTokenRef, 'ynab'),
+    ...plan.logins.flatMap(({ itemName, refs }) =>
+      Object.values(refs)
+        .slice(0, 1)
+        .map((ref) => at(ref, 'login', itemName))
+    ),
+    ...(plan.tokenItemRef === null ? [] : [at(plan.tokenItemRef, 'tokens')]),
+  ];
+}
+
+const quoted = (names: readonly string[]): string => names.map((name) => `"${name}"`).join(', ');
+
+/** What to change when op knows no vault of this name. */
+function vaultFix(vault: string, needed: readonly NeededItem[], appVault: string): string {
+  if (vault === appVault) {
+    return 'create it, or set YNAB_SYNC_OP_VAULT to the vault that holds the YNAB token and your logins';
   }
-  if (notes === 1) {
-    return {
-      status: 'ok',
-      detail: `the 1Password CLI is signed in, and the credentials note "${item}" is in vault "${vault}".`,
-    };
+  const logins = needed.filter((n) => n.vault === vault && n.kind === 'login').map((n) => n.login);
+  return logins.length === 0
+    ? 'correct the vault in YNAB_TOKEN_REF'
+    : `correct the "vault" of ${quoted(logins)} under "logins" in config/accounts.json`;
+}
+
+/** op finds an item by its ID or by its title, in any case. */
+function matches(entry: ListedItem, item: string): boolean {
+  return entry.id === item || entry.title.toLowerCase() === item.toLowerCase();
+}
+
+/** What the listings say: every item missing or doubled, by the configuration's own names. */
+function judgeItems(
+  needed: readonly NeededItem[],
+  listings: ReadonlyMap<string, readonly ListedItem[]>
+): CheckResult {
+  const found: string[] = [];
+  const fixes = new Set<string>();
+  let noSavedToken = false;
+  for (const { vault, item, kind, login } of needed) {
+    const count = (listings.get(vault) ?? []).filter((entry) => matches(entry, item)).length;
+    if (count === 1) continue;
+    if (count === 0 && kind === 'tokens') {
+      noSavedToken = true;
+      continue;
+    }
+    const what = {
+      ynab: 'the YNAB token',
+      login: `the login "${login}"`,
+      tokens: 'the saved OneZero token',
+    }[kind];
+    found.push(
+      `${count === 0 ? 'no item' : `${count} items`} "${item}" in vault "${vault}" (${what})`
+    );
+    if (kind === 'tokens') {
+      fixes.add('keep the newest saved OneZero token item and delete the others in 1Password');
+    } else {
+      const where =
+        kind === 'ynab' ? 'YNAB_TOKEN_REF' : '"logins" in config/accounts.json (README, "Set up")';
+      fixes.add(
+        count > 1
+          ? `use the ID of the right one in ${where}`
+          : kind === 'ynab'
+            ? 'create the item, or set YNAB_TOKEN_REF to the one that holds the token'
+            : `create the item, or say where it is under ${where}`
+      );
+    }
   }
-  if (notes > 1) {
+  if (found.length > 0) {
     return {
       status: 'problem',
-      detail:
-        `the 1Password CLI is signed in, but ${notes} items in vault "${vault}" are named ` +
-        `"${item}", and the app refuses to save while there is more than one.`,
-      fix:
-        'keep the newer one and delete the other in 1Password (a deleted item stays in Recently ' +
-        'Deleted for 30 days)',
+      detail: `the 1Password CLI is signed in, but there is ${found.join('; ')}.`,
+      fix: [...fixes].join('; '),
     };
   }
-  const leftover = [previousNoteTitle(item), legacy].find((title) => named(title) > 0);
-  if (leftover !== undefined) {
-    return {
-      status: 'problem',
-      detail:
-        `the 1Password CLI is signed in; no item is named "${item}", but "${leftover}" is in ` +
-        `vault "${vault}": an earlier save was interrupted.`,
-      fix: `rename "${leftover}" to "${item}" in 1Password`,
-    };
-  }
+  const vaults = [...listings.keys()];
+  const logins = needed.filter((n) => n.kind === 'login').length;
+  const subject =
+    logins === 0
+      ? 'the YNAB token is'
+      : `the YNAB token and ${logins} login${logins === 1 ? '' : 's'} are`;
   return {
-    status: 'problem',
-    detail: `the 1Password CLI is signed in, but vault "${vault}" has no item named "${item}".`,
-    fix:
-      'create the per-provider items and the ynab_api_token item, then run ' +
-      'npm run setup:credentials (README, "Set up", step 3)',
+    status: 'ok',
+    detail:
+      `the 1Password CLI is signed in, and ${subject} in vault${vaults.length === 1 ? '' : 's'} ` +
+      `${quoted(vaults)}. Their fields are checked when the app starts.` +
+      (noSavedToken ? ' No OneZero token is saved yet, so OneZero will ask for a code once.' : ''),
   };
 }
 
-/** A name `op` could misread (a leading `-` reads as a flag) is refused before any call. */
-function unsafeName(location: { vault: string; item: string }): CheckResult | null {
-  const rule = '(only letters, digits, spaces, ".", "_", "(", ")" and "-", not first, are allowed)';
-  for (const [kind, value, variable] of [
-    ['vault', location.vault, 'YNAB_SYNC_OP_VAULT'],
-    ['item', location.item, 'YNAB_SYNC_OP_ITEM'],
-  ] as const) {
-    if (!OP_NAME_PATTERN.test(value)) {
-      return {
-        status: 'problem',
-        detail: `the ${kind} name from ${variable} cannot be passed to op ${rule}.`,
-        fix:
-          kind === 'vault'
-            ? `set ${variable} to the vault that holds the credentials note`
-            : `set ${variable} to the credentials note's title, or unset it`,
-      };
+/** List each vault once, stopping at the first that fails. */
+function checkItems(
+  needed: readonly NeededItem[],
+  deps: Pick<OnePasswordDeps, 'exec' | 'appVault'>
+): CheckResult {
+  const listings = new Map<string, ListedItem[]>();
+  for (const vault of new Set(needed.map((n) => n.vault))) {
+    let failure: unknown;
+    const recording: OpExec = (cmd, args, input) => {
+      try {
+        return deps.exec(cmd, args, input);
+      } catch (error) {
+        failure = error;
+        throw error;
+      }
+    };
+    try {
+      listings.set(vault, listVault(recording, vault));
+    } catch (error) {
+      return classifyFailure(failure ?? error, vault, vaultFix(vault, needed, deps.appVault));
     }
   }
-  return null;
+  return judgeItems(needed, listings);
 }
 
 /** The check, with the notice the runner prints before it when it will run `op`. */
 export function onePasswordCheck(deps: OnePasswordDeps): DoctorCheck {
-  const refused = unsafeName(deps.location);
-  const willRun = !deps.skip && !deps.demo && refused === null;
-  const vault = cleanTerminalText(deps.location.vault);
+  let planned: Promise<NeededItem[]> | undefined;
+  const needed = (): Promise<NeededItem[]> => (planned ??= deps.plan().then(neededItems));
+
+  const notice = async (): Promise<string | undefined> => {
+    let items: NeededItem[];
+    try {
+      items = await needed();
+    } catch {
+      return undefined; // the check itself says what is wrong, and runs no op
+    }
+    const calls = [...new Set(items.map((n) => n.vault))].map(
+      (vault) => `op item list --vault "${vault}"`
+    );
+    return (
+      `next, ${calls.join(' and ')} (item titles only, never an item's content). ` +
+      '1Password may ask you to approve access. To skip this check: npm run doctor -- --no-op'
+    );
+  };
+
   return {
     name: NAME,
-    notice: willRun
-      ? `next, op item list --vault "${vault}" (item titles only, never an item's content). ` +
-        '1Password may ask you to approve access. To skip this check: npm run doctor -- --no-op'
-      : undefined,
-    run: (): CheckResult => {
+    notice: deps.skip || deps.demo ? undefined : notice,
+    run: async (): Promise<CheckResult> => {
       if (deps.demo) return DEMO_RESULT;
       if (deps.skip) {
         return {
           status: 'warning',
           detail:
-            'not checked (--no-op). A real sync needs the 1Password CLI signed in and the ' +
-            'credentials note in place.',
+            'not checked (--no-op). A real sync needs the 1Password CLI signed in and every ' +
+            'login in place.',
           fix: 'run npm run doctor without --no-op',
           skipped: '--no-op',
         };
       }
-      if (refused !== null) return refused;
-      const { item } = deps.location;
-      let failure: unknown;
-      const recording: OpExec = (cmd, args, input) => {
-        try {
-          return deps.exec(cmd, args, input);
-        } catch (error) {
-          failure = error;
-          throw error;
-        }
-      };
-      let copies: ListedItem[];
+      let items: NeededItem[];
       try {
-        copies = listNoteCopies(recording, deps.location.vault, item);
+        items = await needed();
       } catch (error) {
-        return classifyFailure(failure ?? error, vault);
+        if (!(error instanceof CredentialConfigError)) throw error;
+        return {
+          status: 'problem',
+          detail: `not checked: ${cleanTerminalText(error.message, MAX_CONFIG_MESSAGE)}`,
+          fix: 'correct it, then run npm run doctor again',
+          skipped: 'the settings need a fix',
+        };
       }
-      return judgeCopies(copies, vault, cleanTerminalText(item));
+      return checkItems(items, deps);
     },
   };
 }

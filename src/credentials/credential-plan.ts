@@ -17,6 +17,7 @@ import {
 } from '../../mcp-servers/israeli-banks/src/login-source.js';
 import { parseOpRef } from './op-location.js';
 import { opFieldRef } from './op-read.js';
+import { assertSafeOpName } from '../../mcp-servers/israeli-banks/src/op-name.js';
 import { TOKEN_ITEM_FIELD, tokenItemTitle } from './op-token-item.js';
 import { CredentialConfigError } from './types.js';
 
@@ -65,7 +66,7 @@ function fail(detail: string): CredentialConfigError {
 }
 
 /** Build a reference, naming what it is for when a name in it is not one op takes. */
-function refFor(what: string, build: () => string): string {
+function refFor<T>(what: string, build: () => T): T {
   try {
     return build();
   } catch (error) {
@@ -120,6 +121,8 @@ export function planCredentialSources(
   config: AccountsCredentialConfig,
   loc: CredentialPlanLocation
 ): CredentialPlan {
+  // First, so a bad app vault is not blamed on the logins that default to it.
+  refFor('YNAB_SYNC_OP_VAULT', () => assertSafeOpName('vault', loc.vault));
   const configured = configuredLogins(config);
   const sources = config.logins ?? {};
 
@@ -148,14 +151,12 @@ export function planCredentialSources(
   const custom = loc.ynabTokenRef;
   return {
     logins,
-    ynabTokenRef: refFor(
-      custom === undefined ? 'The vault of the YNAB token (YNAB_SYNC_OP_VAULT)' : 'YNAB_TOKEN_REF',
-      () =>
-        opFieldRef(
-          custom === undefined
-            ? { vault: loc.vault, item: YNAB_TOKEN_ITEM, field: YNAB_TOKEN_FIELD }
-            : parseOpRef(custom)
-        )
+    ynabTokenRef: refFor('YNAB_TOKEN_REF', () =>
+      opFieldRef(
+        custom === undefined
+          ? { vault: loc.vault, item: YNAB_TOKEN_ITEM, field: YNAB_TOKEN_FIELD }
+          : parseOpRef(custom)
+      )
     ),
     tokenItemRef: logins.some((login) => login.provider === 'oneZero')
       ? refFor('The OneZero token item (YNAB_SYNC_OP_VAULT and YNAB_SYNC_OP_ITEM)', () =>

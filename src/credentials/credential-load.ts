@@ -225,14 +225,14 @@ export function readPlannedCredentials(
 }
 
 /**
- * Load the credentials `<configDir>/accounts.json` calls for. No file means no accounts yet
+ * What `<configDir>/accounts.json` calls for, before any `op` call. No file means no accounts yet
  * (DECISIONS #92): the YNAB token alone. A file the shared validator refuses, or a mistake in its
- * `logins`, is a {@link CredentialConfigError}, and op is never run.
+ * `logins`, is a {@link CredentialConfigError}.
  */
-export async function loadConfiguredCredentials(
+export async function planConfiguredCredentials(
   configDir: string,
-  opts: LoadOptions = {}
-): Promise<LoadedCredentials> {
+  opts: NoteLocationOptions = {}
+): Promise<CredentialPlan> {
   let config: AccountsCredentialConfig = { mappings: [] };
   try {
     const read = await readConfigFile(configDir, 'accounts');
@@ -244,10 +244,17 @@ export async function loadConfiguredCredentials(
   }
   const { vault, item } = resolveNoteLocation(opts);
   const custom = process.env.YNAB_TOKEN_REF;
-  const plan = planCredentialSources(config, {
+  return planCredentialSources(config, {
     vault,
     item,
     ynabTokenRef: custom === '' ? undefined : custom,
   });
-  return readPlannedCredentials(plan, opts);
+}
+
+/** Plan, then read it all with one `op inject`. A mistake in the plan runs no `op`. */
+export async function loadConfiguredCredentials(
+  configDir: string,
+  opts: LoadOptions = {}
+): Promise<LoadedCredentials> {
+  return readPlannedCredentials(await planConfiguredCredentials(configDir, opts), opts);
 }

@@ -17,7 +17,8 @@ import { DOCTOR_PORT, doctorChecks, nodeDoctorDeps, type DoctorDeps } from './do
 import type { ProbeOutcome } from './probe.js';
 
 const PAIR = makeThrowawayClientPem();
-const NOTE = 'YNAB-Sync-Credentials';
+const TITLES = ['ynab_api_token', 'OneZero', 'Max', 'YNAB-Sync-Credentials-tokens'];
+const LISTING = JSON.stringify(TITLES.map((title) => ({ id: title, title })));
 const VAULT = 'YNAB-Automation';
 
 // Nothing here may reach port 3141, a real Chrome or the real `op`: the probe is a fake or a
@@ -30,6 +31,7 @@ const savedEnv = {
   demo: process.env[DEMO_ENV],
   vault: process.env['YNAB_SYNC_OP_VAULT'],
   item: process.env['YNAB_SYNC_OP_ITEM'],
+  tokenRef: process.env['YNAB_TOKEN_REF'],
 };
 function restore(name: string, value: string | undefined): void {
   if (value === undefined) delete process.env[name];
@@ -48,6 +50,7 @@ beforeAll(() => {
     DEMO_ENV,
     'YNAB_SYNC_OP_VAULT',
     'YNAB_SYNC_OP_ITEM',
+    'YNAB_TOKEN_REF',
   ]) {
     delete process.env[name];
   }
@@ -64,6 +67,7 @@ afterAll(() => {
   restore(DEMO_ENV, savedEnv.demo);
   restore('YNAB_SYNC_OP_VAULT', savedEnv.vault);
   restore('YNAB_SYNC_OP_ITEM', savedEnv.item);
+  restore('YNAB_TOKEN_REF', savedEnv.tokenRef);
   fs.rmSync(scratch, { recursive: true, force: true });
   fs.rmSync(emptyCache, { recursive: true, force: true });
 });
@@ -112,14 +116,14 @@ const notListening = async (): Promise<ProbeOutcome> => ({
   detail: 'ECONNREFUSED',
 });
 
-/** A fake `op` that lists the note, recording every call. */
-function noteListing(): { exec: OpExec; calls: string[][] } {
+/** A fake `op` that lists every item, recording each call. */
+function itemListing(): { exec: OpExec; calls: string[][] } {
   const calls: string[][] = [];
   return {
     calls,
     exec: (_cmd, args) => {
       calls.push(args);
-      return JSON.stringify([{ id: 'n1', title: NOTE }]);
+      return LISTING;
     },
   };
 }
@@ -130,7 +134,7 @@ function fakedDeps(root: string, overrides: Partial<DoctorDeps> = {}): DoctorDep
     ...nodeDoctorDeps(root, { port: 1 }),
     probe: notListening,
     launchChrome: async () => undefined,
-    exec: noteListing().exec,
+    exec: itemListing().exec,
     ...overrides,
   };
 }
@@ -175,7 +179,7 @@ describe('doctorChecks', () => {
       'node_modules/.package-lock.json': JSON.stringify({ packages: installed }),
     });
     fs.chmodSync(path.join(root, 'config', 'onezero-client.pem'), 0o600);
-    const op = noteListing();
+    const op = itemListing();
     const { lines: out, exitCode } = await lines(
       doctorChecks(fakedDeps(root, { exec: op.exec }), { skipOp: false })
     );
@@ -310,21 +314,26 @@ describe('doctorChecks', () => {
     );
   });
 
-  it('the vault and note come from the same variables the app reads', async () => {
+  it('the vaults and items come from the same settings the app reads', async () => {
     process.env['YNAB_SYNC_OP_VAULT'] = 'Other-Vault';
-    process.env['YNAB_SYNC_OP_ITEM'] = 'Other-Note';
     try {
-      const op = noteListing();
+      const op = itemListing();
+      const config = JSON.parse(accountsWith(['max', 'oneZero'])) as Record<string, unknown>;
+      const root = makeRoot({
+        'config/accounts.json': JSON.stringify({
+          ...config,
+          logins: { Max: { vault: 'Family', item: 'Max (Alex)' } },
+        }),
+      });
       const { lines: out } = await lines(
-        doctorChecks(fakedDeps(makeRoot(), { exec: op.exec }), { skipOp: false })
+        doctorChecks(fakedDeps(root, { exec: op.exec }), { skipOp: false })
       );
-      expect(op.calls).toEqual([['item', 'list', '--vault', 'Other-Vault', '--format', 'json']]);
+      expect(op.calls.map((args) => args[3])).toEqual(['Other-Vault', 'Family']);
       expect(lineFor(out, '1Password')).toContain(
-        'vault "Other-Vault" has no item named "Other-Note"'
+        'no item "Max (Alex)" in vault "Family" (the login "Max")'
       );
     } finally {
       delete process.env['YNAB_SYNC_OP_VAULT'];
-      delete process.env['YNAB_SYNC_OP_ITEM'];
     }
   });
 });
@@ -344,7 +353,7 @@ describe('nodeDoctorDeps, the real effects', () => {
     }> = [];
     const restoreRunner = __setOpProcessRunnerForTests((file, args, options) => {
       calls.push({ file, args, options: { ...options } });
-      return JSON.stringify([{ id: 'n1', title: NOTE }]);
+      return LISTING;
     });
     try {
       const deps = {

@@ -454,6 +454,10 @@ const nextConfig: NextConfig = {
       ),
       // op-token-item (the token item the app writes, DECISIONS #162) and the single-field
       // writer it edits that item with.
+      [path.resolve(__dirname, '../src/credentials/op-list.js')]: path.resolve(
+        __dirname,
+        '../src/credentials/op-list.ts'
+      ),
       [path.resolve(__dirname, '../src/credentials/op-token-item.js')]: path.resolve(
         __dirname,
         '../src/credentials/op-token-item.ts'

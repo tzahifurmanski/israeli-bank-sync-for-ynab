@@ -14,12 +14,8 @@ import { CREDENTIAL_FIELDS, type ProviderType } from '../../mcp-servers/israeli-
 import { CredentialBundleParseError, CredentialReadError, type CredentialBundle } from './types.js';
 import { legacyNewNoteTitle, previousNoteTitle, resolveNoteLocation } from './op-location.js';
 import { OpTimeoutError, defaultExec, isRecord, type OpExec } from './op-exec.js';
-import {
-  duplicateNotesMessage,
-  interruptedSaveMessage,
-  listNoteCopies,
-  type ListedItem,
-} from './op-note.js';
+import { duplicateNotesMessage, interruptedSaveMessage, listNoteCopies } from './op-note.js';
+import type { ListedItem } from './op-list.js';
 
 function isProviderType(value: string): value is ProviderType {
   return value in CREDENTIAL_FIELDS;

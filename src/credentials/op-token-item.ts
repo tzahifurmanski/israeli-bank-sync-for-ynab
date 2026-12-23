@@ -16,7 +16,7 @@
 
 import { CredentialBundleParseError, CredentialReadError } from './types.js';
 import { resolveNoteLocation, type NoteLocationOptions } from './op-location.js';
-import { listItems } from './op-note.js';
+import { listItems } from './op-list.js';
 import { setOpItemField } from './op-item-field.js';
 import { opFieldRef } from './op-read.js';
 import { defaultExec, execMessageOnly, isRecord, OpTimeoutError, type OpExec } from './op-exec.js';

@@ -758,8 +758,9 @@ paths:
 
         A refusal is a 409 `{ error, reason }`, checked in this order, and nothing is sent to YNAB
         for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
-        account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
-        is not the stored check's), `stale` (the check is over a day old),
+        account's waiting review session still has rows), `sessionUnreadable` (a file in
+        `data/sessions` cannot be read and may hold that review; the message names it),
+        `noCheck`, `checkChanged` (`checkedAt` is not the stored check's), `stale` (the check is over a day old),
         `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
         cleared balance changed since the check) or `sumMismatch` (the account's rows, read over
         its whole history, do not add up to its cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
@@ -853,8 +854,9 @@ paths:
         nothing is sent. A `reconciled` row is never changed.
 
         The 409 refusals are the reconcile's first ones, in the same order and with the same
-        reasons: `jobRunning`, `noCheck`, `checkChanged`, `stale` (a waiting session and a missing
-        provider balance do not refuse this route), then one of `notInCheck`, `notInExpectedState`,
+        reasons: `jobRunning`, `noCheck`, `checkChanged`, `stale` (a waiting session, an unreadable
+        session file and a missing provider balance do not refuse this route), then one of
+        `notInCheck`, `notInExpectedState`,
         `empty` or `tooMany`.
       requestBody:
         required: true
@@ -2865,12 +2867,13 @@ components:
       properties:
         error:
           type: string
-          description: Fixed text for the reason.
+          description: Fixed text for the reason; `sessionUnreadable` also names the files.
         reason:
           type: string
           enum:
             - jobRunning
             - waitingSession
+            - sessionUnreadable
             - noCheck
             - checkChanged
             - stale

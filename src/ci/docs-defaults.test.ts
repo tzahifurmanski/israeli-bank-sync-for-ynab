@@ -42,10 +42,7 @@ const MCP_VAULT = fromSource(
   'mcp-servers/israeli-banks/src/index.ts',
   /process\.env\.ISRAELI_BANKS_VAULT \?\? '([^']+)'/
 );
-const SCRIPT_VAULT = fromSource(
-  'scripts/fetch-hapoalim.ts',
-  /process\.env\.ISRAELI_BANKS_VAULT \?\? '([^']+)'/
-);
+const BANKS_LOGINS = 'mcp-servers/israeli-banks/src/accounts-logins.ts';
 const TOKEN_REF = fromSource('src/ynab/ynab-client.ts', /accessTokenRef \?\? '(op:\/\/[^']+)'/);
 const APP_URL = fromSource(
   'mcp-servers/review/src/app-url.ts',
@@ -67,8 +64,15 @@ describe('documented defaults match the code', () => {
   it('reads sane values from the source', () => {
     expect(WEB_VAULT).not.toBe(MCP_VAULT); // the split the docs must explain
     expect(APP_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/); // loopback, as the validator demands
-    expect(TOKEN_REF.startsWith(`op://${SCRIPT_VAULT}/`)).toBe(true);
+    expect(TOKEN_REF.startsWith(`op://${WEB_VAULT}/`)).toBe(true);
+    expect(read('scripts/fetch-hapoalim.ts')).not.toContain('ISRAELI_BANKS_VAULT');
+    expect(read('scripts/onezero-get-token.ts')).not.toContain('ISRAELI_BANKS_VAULT');
     expect(Object.values(ITEM_DEFAULTS)).toHaveLength(6);
+  });
+
+  it('the bank server looks for the saved OneZero token where the app writes it', () => {
+    expect(fromSource(BANKS_LOGINS, /YNAB_SYNC_OP_VAULT \?\? '([^']+)'/)).toBe(WEB_VAULT);
+    expect(fromSource(BANKS_LOGINS, /YNAB_SYNC_OP_ITEM \?\? '([^']+)'/)).toBe(WEB_ITEM);
   });
 
   it.each(['README.md', 'docs/reference/setup-and-integrations.md'])(

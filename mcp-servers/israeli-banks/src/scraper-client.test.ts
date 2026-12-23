@@ -187,6 +187,150 @@ describe('ScraperClient', () => {
       });
     });
 
+    describe('logins from config/accounts.json (DECISIONS #174)', () => {
+      const TOKENS_REF = 'op://App/Creds-tokens/tokens';
+      const saved = (oneZero: unknown): string =>
+        JSON.stringify({ schemaVersion: 1, updatedAt: '2026-12-23T10:00:00.000Z', oneZero });
+
+      /** An `op read` over these references; any other one is not there. */
+      function vault(fields: Record<string, string>): void {
+        mockExecFileSync.mockImplementation((_file, args) => {
+          const value = fields[args[1] ?? ''];
+          if (value === undefined) throw new Error(`${args[1]} isn't a field`);
+          return `${value}\n`;
+        });
+      }
+      const refsRead = (): unknown[] => mockExecFileSync.mock.calls.map(([, args]) => args[1]);
+
+      beforeEach(() => {
+        mockScrape.mockResolvedValue({ success: true, accounts: [] });
+      });
+
+      it('reads each field from where the login is', async () => {
+        vault({ 'op://Family/Max (Alex)/email': 'alex', 'op://Family/Max (Alex)/password': 'pw' });
+        const withLogins = new ScraperClient({
+          vault: 'Finance',
+          logins: () => ({
+            'Max-Alex': { vault: 'Family', item: 'Max (Alex)', fields: { username: 'email' } },
+          }),
+        });
+
+        await withLogins.fetchTransactions('max', new Date('2026-01-01'), undefined, 'Max-Alex');
+
+        expect(mockScrape).toHaveBeenCalledWith({ username: 'alex', password: 'pw' });
+      });
+
+      it('a login with no entry is read as before', async () => {
+        vault({ 'op://Finance/Max/username': 'u', 'op://Finance/Max/password': 'p' });
+        const withLogins = new ScraperClient({
+          vault: 'Finance',
+          logins: () => ({ 'Max-Alex': { vault: 'Family' } }),
+        });
+
+        await withLogins.fetchTransactions('max', new Date('2026-01-01'));
+
+        expect(refsRead()).toEqual(['op://Finance/Max/username', 'op://Finance/Max/password']);
+      });
+
+      it("OneZero with an entry takes its token from the app's token item", async () => {
+        vault({
+          'op://Alex/OneZero/username': 'alex@example.invalid',
+          'op://Alex/OneZero/password': 'pw',
+          [TOKENS_REF]: saved({ OneZero: { otpLongTermToken: 'token-1' } }),
+        });
+        const withLogins = new ScraperClient({
+          logins: () => ({ OneZero: { vault: 'Alex', fields: { email: 'username' } } }),
+          oneZeroTokenRef: TOKENS_REF,
+        });
+
+        await withLogins.fetchTransactions('oneZero', new Date('2026-01-01'));
+
+        expect(mockScrape).toHaveBeenCalledWith({
+          email: 'alex@example.invalid',
+          password: 'pw',
+          otpLongTermToken: 'token-1',
+        });
+        expect(refsRead()).not.toContain('op://Alex/OneZero/otpLongTermToken');
+      });
+
+      it('OneZero with no entry keeps the token of its own item, else the saved one', async () => {
+        const item = { 'op://Finance/OneZero/email': 'e', 'op://Finance/OneZero/password': 'p' };
+        const plain = new ScraperClient({ vault: 'Finance', oneZeroTokenRef: TOKENS_REF });
+
+        vault({ ...item, 'op://Finance/OneZero/otpLongTermToken': 'own' });
+        await plain.fetchTransactions('oneZero', new Date('2026-01-01'));
+        expect(mockScrape).toHaveBeenLastCalledWith({
+          email: 'e',
+          password: 'p',
+          otpLongTermToken: 'own',
+        });
+        expect(refsRead()).not.toContain(TOKENS_REF);
+
+        vault({ ...item, [TOKENS_REF]: saved({ OneZero: { otpLongTermToken: 'token-1' } }) });
+        await plain.fetchTransactions('oneZero', new Date('2026-01-01'));
+        expect(mockScrape).toHaveBeenLastCalledWith({
+          email: 'e',
+          password: 'p',
+          otpLongTermToken: 'token-1',
+        });
+      });
+
+      it.each([
+        ['another login only', saved({ 'OneZero-Sam': { otpLongTermToken: 'secret-token' } })],
+        ['not JSON', 'secret-token {'],
+        ['no item', undefined],
+      ])('no usable saved token (%s): sign in to OneZero in the app', async (_name, content) => {
+        vault({
+          'op://Alex/OneZero/email': 'e',
+          'op://Alex/OneZero/password': 'p',
+          ...(content !== undefined && { [TOKENS_REF]: content }),
+        });
+        const withLogins = new ScraperClient({
+          logins: () => ({ OneZero: { vault: 'Alex' } }),
+          oneZeroTokenRef: TOKENS_REF,
+        });
+
+        const result = await withLogins.fetchTransactions('oneZero', new Date('2026-01-01'));
+
+        expect(result.success).toBe(false);
+        if (!result.success) {
+          expect(result.errorMessage).toContain('"Refresh token"');
+          expect(result.errorMessage).not.toContain('secret-token');
+        }
+        expect(mockCreateScraper).not.toHaveBeenCalled();
+      });
+
+      it('settings that cannot be used stop the fetch before op or the bank', async () => {
+        const withLogins = new ScraperClient({
+          logins: () => {
+            throw new Error('config/accounts.json: is not valid JSON');
+          },
+        });
+
+        const result = await withLogins.fetchTransactions('max', new Date('2026-01-01'));
+
+        expect(result).toMatchObject({
+          success: false,
+          errorMessage: 'config/accounts.json: is not valid JSON',
+        });
+        expect(mockExecFileSync).not.toHaveBeenCalled();
+        expect(mockCreateScraper).not.toHaveBeenCalled();
+      });
+
+      it('an injected bundle wins, and the settings are not read', async () => {
+        const logins = jest.fn(() => ({}));
+        const injected = new ScraperClient({
+          credentials: { Max: { username: 'u', password: 'p' } },
+          logins,
+        });
+
+        await injected.fetchTransactions('max', new Date('2026-01-01'));
+
+        expect(mockScrape).toHaveBeenCalledWith({ username: 'u', password: 'p' });
+        expect(logins).not.toHaveBeenCalled();
+      });
+    });
+
     it('should return error when 1Password fails', async () => {
       mockExecFileSync.mockImplementation(() => {
         throw new Error('1Password not signed in');

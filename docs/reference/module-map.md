@@ -325,7 +325,8 @@ Optional. See [the MCP section](../ARCHITECTURE.md#13-the-optional-mcp-servers).
 | `index.ts` | Standard-input bootstrap for the server |
 | `israel-day.ts` | A copy of two helpers from `src/sync/calendar.ts`. Keep the two in step |
 | `login-check.ts` | Watches Visa Cal's login request and reports, as yes/no only, whether it carried the saved username and password, plus the response status (DECISIONS #96) |
-| `login-source.ts` | Where one login is in 1Password (a `logins` entry of `config/accounts.json`: vault, item, field names, each optional) and the one rule that makes its `op://` reference (DECISIONS #174) |
+| `accounts-logins.ts` | Reads `logins` from `config/accounts.json` for the server, refusing one it cannot use without quoting it, and names the app's token item; imported by `index.ts` alone, because it reads a file and the environment (DECISIONS #174) |
+| `login-source.ts` | Where one login is in 1Password (a `logins` entry of `config/accounts.json`: vault, item, field names, each optional) the one rule that makes its `op://` reference, and one login's saved OneZero token in the token item's JSON (DECISIONS #174) |
 | `onezero-client-pem.ts` | `pinOneZeroClientPemPath`: names OneZero's client certificate file (`<root>/config/onezero-client.pem` unless the user set `YNAB_SYNC_ONEZERO_CLIENT_PEM`) for the patched library, in every process that calls OneZero; `repoRootOfServerModule` (DECISIONS #119) |
 | `op-name.ts` | The patterns a 1Password vault, item or field name must match |
 | `scraper-client.ts` | `ScraperClient`: wraps `israeli-bank-scrapers`. Given credentials it never calls `op`; without them it reads each field with `op read` |

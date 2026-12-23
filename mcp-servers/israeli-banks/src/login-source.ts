@@ -35,3 +35,21 @@ export function loginFieldRef(
   assertSafeOpField(itemField);
   return `op://${vault}/${item}/${itemField}`;
 }
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** One login's saved OneZero token in the item's JSON; undefined when it holds none. */
+export function savedOneZeroToken(raw: string, itemName: string): string | undefined {
+  let content: unknown;
+  try {
+    content = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const logins = isRecord(content) ? content.oneZero : undefined;
+  const entry = isRecord(logins) ? logins[itemName] : undefined;
+  const token = isRecord(entry) ? entry.otpLongTermToken : undefined;
+  return typeof token === 'string' && token !== '' ? token : undefined;
+}

@@ -15,6 +15,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { readConfiguredLogins, savedTokensRef } from './accounts-logins.js';
 import { ScraperClient } from './scraper-client.js';
 import { TOOLS, handleToolCall } from './tools.js';
 import { pinOneZeroClientPemPath, repoRootOfServerModule } from './onezero-client-pem.js';
@@ -25,10 +26,13 @@ import { pinOneZeroClientPemPath, repoRootOfServerModule } from './onezero-clien
 async function main(): Promise<void> {
   // OneZero's client certificate file: <repo>/config/onezero-client.pem unless
   // YNAB_SYNC_ONEZERO_CLIENT_PEM names another (DECISIONS #119). Read only by a OneZero fetch.
-  pinOneZeroClientPemPath(repoRootOfServerModule(import.meta.url));
+  const root = repoRootOfServerModule(import.meta.url);
+  pinOneZeroClientPemPath(root);
 
   const client = new ScraperClient({
     vault: process.env.ISRAELI_BANKS_VAULT ?? 'Finance',
+    logins: (): ReturnType<typeof readConfiguredLogins> => readConfiguredLogins(root),
+    oneZeroTokenRef: savedTokensRef(process.env),
     showBrowser: process.env.ISRAELI_BANKS_SHOW_BROWSER === 'true',
     timeout: 120000,
   });

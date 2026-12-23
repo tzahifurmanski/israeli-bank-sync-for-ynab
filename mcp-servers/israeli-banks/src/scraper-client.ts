@@ -6,8 +6,8 @@
  * `ScraperClientConfig.credentials`), or, when no bundle is configured,
  * per-fetch 1Password `op read` calls (credentials are never stored). Reads
  * go through `execFileSync('op', ['read', ref], …)` (argv, never a shell
- * string) and the vault/item names are validated by `assertSafeOpName`
- * before they ever reach `op` — see `op-name.ts`.
+ * string) and every name is validated by `loginFieldRef` before it ever
+ * reaches `op` — see `op-name.ts`.
  */
 
 import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'child_process';
@@ -20,7 +20,7 @@ import {
   type ScraperResult,
   type ScraperErrorType,
 } from './types.js';
-import { assertSafeOpName } from './op-name.js';
+import { loginFieldRef, savedOneZeroToken, type LoginSource } from './login-source.js';
 import { LOGIN_REQUEST_URLS, createLoginWatch, type LoginWatch } from './login-check.js';
 
 /**
@@ -48,10 +48,43 @@ function isExecTimeout(error: unknown): boolean {
   );
 }
 
+/** 1Password did not answer in time: said at once, never followed by another read. */
+class OpReadTimeoutError extends Error {}
+
+/** One `op read`, trimmed. Its error names the field and the reference, never op's output. */
+function readField(field: string, provider: ProviderType, ref: string): string {
+  try {
+    // argv, never a shell string: an item name can come from MCP tool input.
+    return execFileSync('op', ['read', ref], OP_READ_OPTIONS).trim();
+  } catch (error) {
+    if (isExecTimeout(error)) {
+      // Message only, no `cause`: the exec error's .stdout IS the secret value.
+      throw new OpReadTimeoutError(
+        `1Password did not answer within ${OP_READ_TIMEOUT_MS / 1000} seconds while reading ` +
+          `${field} for ${provider} from ${ref}, so the server stopped waiting. If 1Password ` +
+          `asked you to approve access, approve it (or unlock the 1Password app), then retry.`
+      );
+    }
+    // eslint-disable-next-line preserve-caught-error -- message only: the exec error's .stdout IS the secret value
+    throw new Error(
+      `Failed to fetch ${field} for ${provider} from 1Password. ` +
+        `Make sure you're signed in (run 'op signin') and the secret exists at ${ref}. ` +
+        `Original error: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
 /** Configuration for the scraper client */
 export interface ScraperClientConfig {
   /** 1Password vault name for credentials (default: "Finance") */
   vault?: string;
+  /**
+   * Where each login is, keyed by its item name (`config/accounts.json`'s `logins`, DECISIONS
+   * #174). Read again on every fetch; what it throws becomes the fetch's error.
+   */
+  logins?: () => Readonly<Record<string, LoginSource>>;
+  /** The reference of the item the app keeps its OneZero tokens in (`savedTokensRef`). */
+  oneZeroTokenRef?: string;
   /** Show browser during scraping (default: false) */
   showBrowser?: boolean;
   /** Timeout in milliseconds (default: 120000) */
@@ -99,6 +132,8 @@ export class ScraperClient {
       timeout: config.timeout ?? 120000,
       ...(config.credentials !== undefined && { credentials: config.credentials }),
       ...(config.args !== undefined && { args: config.args }),
+      ...(config.logins !== undefined && { logins: config.logins }),
+      ...(config.oneZeroTokenRef !== undefined && { oneZeroTokenRef: config.oneZeroTokenRef }),
     };
     this.vault = config.vault ?? 'Finance';
   }
@@ -145,35 +180,48 @@ export class ScraperClient {
       return credentials as unknown as ProviderCredentials;
     }
 
-    assertSafeOpName('vault', this.vault);
-    assertSafeOpName('item', itemName);
+    const source = this.config.logins?.()[itemName];
     const credentials: Record<string, string> = {};
-
     for (const field of fields) {
-      const ref = `op://${this.vault}/${itemName}/${field}`;
-      try {
-        // argv, never a shell string — `itemName` can come from MCP tool input.
-        const value = execFileSync('op', ['read', ref], OP_READ_OPTIONS).trim();
-        credentials[field] = value;
-      } catch (error) {
-        if (isExecTimeout(error)) {
-          // eslint-disable-next-line preserve-caught-error -- message only: the exec error's .stdout IS the secret value
-          throw new Error(
-            `1Password did not answer within ${OP_READ_TIMEOUT_MS / 1000} seconds while reading ` +
-              `${field} for ${provider} from ${ref}, so the server stopped waiting. If 1Password ` +
-              `asked you to approve access, approve it (or unlock the 1Password app), then retry.`
-          );
-        }
-        // eslint-disable-next-line preserve-caught-error -- message only: the exec error's .stdout IS the secret value
-        throw new Error(
-          `Failed to fetch ${field} for ${provider} from 1Password. ` +
-            `Make sure you're signed in (run 'op signin') and the secret exists at ${ref}. ` +
-            `Original error: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
+      credentials[field] =
+        field === 'otpLongTermToken'
+          ? this.readOneZeroToken(itemName, source)
+          : readField(field, provider, loginFieldRef(itemName, field, source, this.vault));
     }
 
     return credentials as unknown as ProviderCredentials;
+  }
+
+  /**
+   * A OneZero login's long-lived token. A login the settings place is the person's own item, which
+   * never holds one: the token is the app's saved one. Any other login keeps the token in its own
+   * item, as before, and falls back to the saved one when that field is not there.
+   */
+  private readOneZeroToken(itemName: string, source: LoginSource | undefined): string {
+    const field = 'otpLongTermToken';
+    const savedRef = this.config.oneZeroTokenRef;
+    const ownRef = loginFieldRef(itemName, field, undefined, this.vault);
+    if (savedRef === undefined) return readField(field, 'oneZero', ownRef);
+    if (source === undefined) {
+      try {
+        return readField(field, 'oneZero', ownRef);
+      } catch (error) {
+        if (error instanceof OpReadTimeoutError) throw error;
+      }
+    }
+    let saved: string | undefined;
+    try {
+      saved = savedOneZeroToken(readField(field, 'oneZero', savedRef), itemName);
+    } catch (error) {
+      if (error instanceof OpReadTimeoutError) throw error;
+    }
+    if (saved === undefined) {
+      throw new Error(
+        `1Password has no saved OneZero token for "${itemName}" (looked in ${savedRef}). Start the ` +
+          `app, sync OneZero and click "Refresh token" there: one phone call saves it.`
+      );
+    }
+    return saved;
   }
 
   /**

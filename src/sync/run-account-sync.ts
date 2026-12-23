@@ -20,12 +20,14 @@
 import { splitDateRange, formatWindowLog } from './sync-windows.js';
 import { addDaysYmd, israelYmd } from './calendar.js';
 import { matchTransactions, HISTORY_LOOKBACK_DAYS } from './matcher.js';
-import { createSyncSession, requireDirective } from './session-writer.js';
+import { createSyncSession, requireDirective, type SessionOrigin } from './session-writer.js';
+import type { WorkerLog } from './log-file.js';
 import { isIgnoredBankRow } from './match-criteria.js';
 import { type CategoryRules } from './category-rules.js';
 import { type DecisionLookup } from './sync-decisions.js';
 import { redact } from './redact.js';
 import type {
+  MatchedBy,
   ProviderTransaction,
   YnabTransaction,
   SplitShape,
@@ -118,6 +120,10 @@ export interface AccountSyncDeps {
    * The fetch windows are recorded by the injected `fetchWindow` itself. Absent → not timed.
    */
   span?: SpanHandle;
+  /** The worker's records in the app's log (DECISIONS #173). Absent → none. */
+  log?: WorkerLog;
+  /** The run the session file is stamped with. */
+  origin?: SessionOrigin;
 }
 
 export interface AccountSyncResult {
@@ -199,6 +205,13 @@ export function dedupeAcrossWindows(rows: ProviderTransaction[]): {
   return { rows: kept, dropped };
 }
 
+/** `importId=12 ledger=1`: how many rows each matching rule decided, in the order first used. */
+function ruleCounts(matchedBy: readonly MatchedBy[]): string {
+  const counts = new Map<string, number>();
+  for (const { rule } of matchedBy) counts.set(rule, (counts.get(rule) ?? 0) + 1);
+  return [...counts].map(([rule, n]) => `${rule}=${n}`).join(' ');
+}
+
 const ZERO_STATS = { fetched: 0, matched: 0, neu: 0, pending: 0, skipped: 0 } as const;
 
 export async function runAccountSync(
@@ -221,6 +234,14 @@ export async function runAccountSync(
     return await syncAccountBody(input, deps, emit, accountId);
   } catch (err) {
     const error = classifyError(err);
+    deps.log?.('worker.account_failed', {
+      msg: `[sync] ${input.provider}/${accountId}: failed (${error.type})`,
+      provider: input.provider,
+      accountId,
+      error: err,
+      code: 'ACCOUNT_FAILED',
+      attrs: { errorType: error.type },
+    });
     emit({ type: 'account-error', errorType: error.type, message: error.message });
     return { accountId, error };
   }
@@ -386,6 +407,21 @@ async function syncAccountBody(
     pending: matchResult.stats.pending - ignoredPending.length,
   };
   emit({ type: 'counts', ...counts });
+  // How each row was decided, in counts: the rows themselves are in the session file, never here.
+  deps.log?.('match.completed', {
+    msg: `[sync] ${input.provider}/${accountId}: compared ${counts.fetched} bank row(s) with YNAB, ${counts.neu} new`,
+    provider: input.provider,
+    accountId,
+    attrs: {
+      rules: ruleCounts(matchResult.matchedBy ?? []) || undefined,
+      fetched: counts.fetched,
+      new: counts.neu,
+      matched: counts.matched,
+      pending: counts.pending,
+      ignored: ignoredNew.length + ignoredPending.length,
+      skipped: skippedTransactions.length,
+    },
+  });
 
   // Categorize + persist (createSyncSession auto-resolves payee/category).
   emit({ type: 'phase', phase: 'categorize' });
@@ -415,6 +451,7 @@ async function syncAccountBody(
     ...(deps.categoryRules !== undefined ? { categoryRules: deps.categoryRules } : {}),
     skippedTransactions,
     ignores: deps.decisions,
+    ...(deps.origin ? { origin: deps.origin } : {}),
     // Same injected clock the windowing/future-date logic above already uses — so the
     // session id is deterministic under a pinned/fake clock instead of a second,
     // uncontrolled `new Date()` read inside session creation.

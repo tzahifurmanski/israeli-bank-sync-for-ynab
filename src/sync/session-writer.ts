@@ -75,6 +75,12 @@ export function requireDirective(
   return found;
 }
 
+/** The run a session comes from: its job, and its trace in the app's log (DECISIONS #173). */
+export interface SessionOrigin {
+  traceId?: string;
+  jobId?: string;
+}
+
 export interface CreateSyncSessionParams {
   matchResult: MatchResult;
   provider: string;
@@ -126,6 +132,8 @@ export interface CreateSyncSessionParams {
    *  pinned clock gets a deterministic, controllable session id instead of an uncontrolled
    *  second `new Date()` call inside session creation. */
   now?: Date;
+  /** The run this session comes from. Absent → the file names none. */
+  origin?: SessionOrigin;
 }
 
 /**
@@ -559,6 +567,7 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     skippedTransactions,
     ignores,
     now,
+    origin,
   } = params;
 
   /**
@@ -742,6 +751,9 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     existingPayees,
     status: 'pending_review',
     splitShapes: splitShapesArray,
+    ...(origin?.traceId !== undefined ? { traceId: origin.traceId } : {}),
+    ...(origin?.jobId !== undefined ? { jobId: origin.jobId } : {}),
+    ...(matchResult.matchedBy?.length ? { matchedBy: matchResult.matchedBy } : {}),
   };
 }
 

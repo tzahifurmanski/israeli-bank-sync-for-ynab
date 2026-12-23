@@ -502,7 +502,8 @@ a fake process.
   `phase`/`account-done`/`account-error` through the guards' wrapped `emit`) and exits 130 unless
   `finished()`. It is the only way to end an in-flight scrape: `ScraperClient` has no abort.
 - `unhandledRejection`, `uncaughtException` and a stdout `error` (EPIPE) → one
-  `describeError`-redacted stderr line and exit 1, never stdout. The exit waits for that line's
+  redacted stderr line and exit 1, never stdout. The line is a log record with the stack and the
+  causes (`worker.crashed`, DECISIONS #173). The exit waits for that line's
   flush callback, or `DIE_FLUSH_MS` (500 ms), whichever comes first: the worker's stderr is a
   pipe, a pipe write is asynchronous on macOS and Linux, and `process.exit` drops pending
   stdio, so exiting right after the write could lose the one line that says why.

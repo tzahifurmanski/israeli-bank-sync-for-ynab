@@ -7,7 +7,9 @@
  *   - `logEvent(event, fields)`: the way to log. The catalogue gives the level and the attributes.
  *   - `logServer(level, message, …)`: the older helper, kept until its last call site has moved.
  *     It writes a `log.message` record with the text and nothing to search on.
- *   - `logWorkerLine(jobId, line)`: a line of the worker's stderr the server read.
+ *   - `logWorkerOutput(jobId, line)`: a line of the worker's stderr the server read. A line the
+ *     worker made with `workerRecordLine` becomes the record it holds (DECISIONS #173); any other
+ *     is `logWorkerLine`, a `worker.stderr` record with the text.
  * `logEventAtExit` and `logServerAtExit` are for a process `'exit'` listener only.
  * A record takes its trace and span from the running code (`./trace-context.ts`).
  *
@@ -45,21 +47,22 @@
  * - At process exit, records still queued are written synchronously. A batch whose write was
  *   already in progress at that moment can be lost.
  * - Only a configured process writes. The server configures the file at boot
- *   (`web/src/lib/server-boot.ts`). The worker never does: its own log lines go to its stderr,
- *   which the server reads, redacts and writes here, tagged with the job id. The worker gets no
- *   file handle of its own.
+ *   (`web/src/lib/server-boot.ts`). The worker never does: its own log lines and records go to its
+ *   stderr, which the server reads, checks, redacts and writes here, tagged with the job id. The
+ *   worker gets no file handle of its own.
  */
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, lstatSync, mkdirSync, openSync, writeSync } from 'node:fs';
 import { appendFile, chmod, lstat, mkdir, open, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { ErrorCode } from './error-codes.js';
+import { isErrorCode, type ErrorCode } from './error-codes.js';
 import {
   eventInfo,
   LOG_EVENTS,
   type AttrsOf,
   type LogEventName,
   type LogLevel,
+  type WorkerEventName,
 } from './log-events.js';
 import { LOG_FILE_NAME, LOG_FILE_RELATIVE_PATH } from './log-path.js';
 import {
@@ -67,13 +70,15 @@ import {
   errorText,
   escapeControls,
   LOG_RECORD_VERSION,
+  parseLogRecord,
+  redactForLog,
   resealRecord,
   sealRecord,
   type LogAttrs,
   type LogRecord,
   type LogService,
 } from './log-record.js';
-import { describeError, redact } from './redact.js';
+import { describeError } from './redact.js';
 import { currentTrace } from './trace-context.js';
 
 export type { LogLevel } from './log-events.js';
@@ -450,16 +455,97 @@ export function logEventAtExit<E extends LoggableEvent>(event: E, fields: EventF
 }
 
 /**
- * One line of a sync worker's stderr, as the server read it (already redacted by the caller):
- * printed as before (`[sync-cli] <line>`) and appended as a `worker.stderr` record with the job
- * id. Redacted again here. Never throws.
+ * One line of a sync worker's stderr, as the server read it: printed as before (`[sync-cli] <line>`) and appended as a `worker.stderr` record with the job
+ * id, redacted in both. Never throws.
  */
 export function logWorkerLine(jobId: string, line: string): void {
   try {
-    console.error('[sync-cli]', escapeControls(redact(line)));
+    console.error('[sync-cli]', escapeControls(redactForLog(line)));
     enqueue(
       makeRecord('worker', 'worker.stderr', LOG_EVENTS['worker.stderr'].level, line, { jobId })
     );
+  } catch {
+    // As above.
+  }
+}
+
+/** What opens a line of the worker's stderr that holds a record. */
+const WORKER_RECORD_PREFIX = '@log ';
+
+/** How the worker's code logs: `logEvent` for the events a worker may write. */
+export type WorkerLog = <E extends WorkerEventName>(event: E, fields: EventFields<E>) => void;
+
+/** The `WorkerLog` of code that runs with no log: it writes nothing. */
+export const NO_WORKER_LOG: WorkerLog = () => undefined;
+
+/**
+ * An event as one line for the worker's stderr, already redacted, with the trace of the running
+ * code. Stderr, never stdout: a line there re-arms the server's watchdog and marks a OneZero
+ * token as used. Never throws.
+ */
+export function workerRecordLine<E extends WorkerEventName>(
+  event: E,
+  fields: EventFields<E>
+): string {
+  try {
+    const record = makeRecord('worker', event, LOG_EVENTS[event].level, fields.msg, fields);
+    return `${WORKER_RECORD_PREFIX}${JSON.stringify(record)}`;
+  } catch {
+    // The crash handlers call this: a text is better than a second crash.
+    return escapeControls(redactForLog(fields.msg)).replace(/\n/g, ' ');
+  }
+}
+
+const SPAN_ID = /^[0-9a-f]{16}$/;
+
+/**
+ * The record in a line `workerRecordLine` made, checked and stamped by the server, or null for any
+ * other line. The worker shares its stderr with a scraper library and a browser, so nothing in it
+ * is taken on trust: the event must be one a worker may write, at its own level, with a known
+ * code, and the server run, the job and the trace are the server's own (it runs in the job's).
+ */
+function workerRecord(jobId: string, line: string): LogRecord | null {
+  if (!line.startsWith(WORKER_RECORD_PREFIX)) return null;
+  const record = parseLogRecord(line.slice(WORKER_RECORD_PREFIX.length));
+  if (!record) return null;
+  const info = eventInfo(record.event);
+  if (!info?.worker || info.level !== record.level) return null;
+  if (record.error && !isErrorCode(record.error.code)) return null;
+  if (record.durationMs !== undefined && !Number.isFinite(record.durationMs)) return null;
+  if (record.provider !== undefined && typeof record.provider !== 'string') return null;
+  const { traceId: _trace, spanId, parentSpanId, ...rest } = record;
+  const job = currentTrace();
+  const ownSpan = SPAN_ID.test(spanId ?? '') && SPAN_ID.test(parentSpanId ?? '');
+  return sealRecord({
+    ...rest,
+    service: 'worker',
+    bootId: logState().bootId,
+    jobId,
+    ...(job ? present({ ...job }) : {}),
+    ...(job && ownSpan ? present({ spanId, parentSpanId }) : {}),
+  });
+}
+
+/**
+ * One line of a sync worker's stderr, as the server read it: the record it holds, or else the line
+ * itself (`logWorkerLine`). Call it inside the job's trace. Never throws.
+ */
+export function logWorkerOutput(jobId: string, line: string): void {
+  try {
+    // A library can print without ending its line, and a record then starts in the middle of one.
+    const at = line.indexOf(`${WORKER_RECORD_PREFIX}{`);
+    if (at > 0) {
+      logWorkerLine(jobId, line.slice(0, at));
+      logWorkerOutput(jobId, line.slice(at));
+      return;
+    }
+    const record = workerRecord(jobId, line);
+    if (!record) {
+      logWorkerLine(jobId, line);
+      return;
+    }
+    printRecord(record, true);
+    enqueue(record);
   } catch {
     // As above.
   }

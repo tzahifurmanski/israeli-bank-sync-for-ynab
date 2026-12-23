@@ -37,6 +37,9 @@ when the existing YNAB transactions carry no import_id (DECISIONS #4).
   `import-id.ts` (DECISIONS #133).
 - `matcher.ts` only re-exports them, so older imports through it still work. New code imports
   the owning module and never adds code to `matcher.ts`.
+- Each entry of `PASS_1` and `PASS_2` is a pair, the rule's name and its tier. The name goes with
+  each claim into `MatchResult.matchedBy`, the session file and, counted, the log, to explain a match
+  later; nothing decides anything by it (DECISIONS #173).
 - `match-transactions.test.ts` pins every adjacent pair of tiers. A new or changed tier needs a
   permutation test (DECISIONS #70).
 - `MatchOptions.provider` is required (DECISIONS #31). It is the same string `toYnabTransactions`

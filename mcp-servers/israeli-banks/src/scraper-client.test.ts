@@ -333,7 +333,8 @@ describe('ScraperClient', () => {
     it('should handle scraper exceptions', async () => {
       mockExecFileSync.mockReturnValueOnce('test-user').mockReturnValueOnce('test-pass');
 
-      mockScrape.mockRejectedValue(new Error('Network error'));
+      const thrown = new Error('Network error');
+      mockScrape.mockRejectedValue(thrown);
 
       const result = await client.fetchTransactions('visaCal', new Date('2024-01-01'));
 
@@ -341,6 +342,8 @@ describe('ScraperClient', () => {
       if (!result.success) {
         expect(result.errorType).toBe('generic');
         expect(result.errorMessage).toBe('Network error');
+        // For the log: its stack says where the library failed.
+        expect(result.thrown).toBe(thrown);
       }
     });
 
@@ -813,6 +816,9 @@ describe('ScraperClient', () => {
         new Date('2024-01-15')
       );
       expect(dropped.success && dropped.accounts[0]?.txns).toHaveLength(0);
+      // Said, so a missing row can be told from one the bank never sent.
+      expect(dropped.success && dropped.accounts[0]?.rowsAfterEnd).toBe(1);
+      expect(kept.success && kept.accounts[0]).not.toHaveProperty('rowsAfterEnd');
     });
 
     it('sets no outputData without the option, so a sync filters as before', async () => {

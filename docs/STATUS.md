@@ -201,8 +201,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 - The app's diagnostics go to its terminal and to `data/logs/events.jsonl` (owner-only,
   rotated, credentials removed). Messages from Next.js itself reach the terminal only and are
-  not redacted. No route serves the log. It does not hold a request the app refused on purpose,
-  the tier that matched a row, the calls to YNAB's API or an error in the browser.
+  not redacted. No route serves the log. It does not hold which rows matched (the session file
+  does), what YNAB wrote when it refused a request, or the message of an error in the browser.
 - The israeli-banks MCP server reads each credential on every fetch.
 - Every 1Password call is bounded at 120 seconds, per call, and the server waits for it. Saving
   the credentials note makes several calls, so a save that times out at several steps can hold

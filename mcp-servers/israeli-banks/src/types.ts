@@ -143,6 +143,8 @@ export interface ScrapedAccount {
   bills?: ScrapedBill[];
   /** Isracard and Amex only: the off-cycle debits across the fetched months, once per date and sum. */
   offCycleDebits?: ScrapedOffCycleDebit[];
+  /** How many rows dated after the requested end the client left out; absent when none. */
+  rowsAfterEnd?: number;
 }
 
 /**
@@ -183,6 +185,8 @@ export interface ScraperFailureResult {
   errorType: ScraperErrorType;
   errorMessage: string;
   loginCheck?: LoginCheckResult;
+  /** What the library threw, when it threw instead of reporting a failure: its stack and causes. */
+  thrown?: unknown;
 }
 
 /** Union type for scraper results */

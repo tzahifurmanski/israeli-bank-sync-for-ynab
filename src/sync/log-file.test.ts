@@ -28,12 +28,14 @@ import {
   logServer,
   logServerAtExit,
   logWorkerLine,
+  logWorkerOutput,
+  workerRecordLine,
 } from './log-file.js';
 import { LOG_FILE_NAME, LOG_FILE_RELATIVE_PATH } from './log-path.js';
 import type { LogRecord } from './log-record.js';
 import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
 import { itemAt, logRecordsOf, readableLog } from './test-support/index.js';
-import { newTrace, runWithTrace } from './trace-context.js';
+import { childOf, newTrace, runWithTrace } from './trace-context.js';
 
 /**
  * The one log writer (DECISIONS #125, #170). Real files in a temp directory, real timers:
@@ -655,5 +657,124 @@ describe('a gap in the log is said', () => {
     logServer('info', 'later');
     await flushLogFile();
     expect(await readRecords()).toHaveLength(3); // said once
+  });
+});
+
+describe("the worker's own records (DECISIONS #173)", () => {
+  /** What the server does with a line of the worker's stderr. */
+  const receive = async (line: string, jobId = 'job-1'): Promise<LogRecord[]> => {
+    logWorkerOutput(jobId, line);
+    await flushLogFile();
+    return readRecords();
+  };
+  /** A worker's line with parts of its record replaced, as only a broken or forged one is. */
+  const altered = (over: Record<string, unknown>): string => {
+    const line = workerRecordLine('worker.started', { msg: 'started', attrs: { pid: 4242 } });
+    const at = line.indexOf('{');
+    return line.slice(0, at) + JSON.stringify({ ...JSON.parse(line.slice(at)), ...over });
+  };
+
+  it('cross as one line of text and are written as a record of the job, in its trace', async () => {
+    const job = newTrace();
+    const step = childOf(job);
+    const line = runWithTrace(step, () =>
+      workerRecordLine('worker.crashed', {
+        msg: '[sync-cli] uncaught exception',
+        error: new TypeError('two\nlines', { cause: new Error('the reason') }),
+        code: 'WORKER_CRASHED',
+        attrs: { origin: 'uncaughtException' },
+      })
+    );
+    expect(line).not.toContain('\n');
+
+    const record = itemAt(await runWithTrace(job, () => receive(line)), 0);
+
+    expect(record).toMatchObject({
+      service: 'worker',
+      event: 'worker.crashed',
+      level: 'error',
+      jobId: 'job-1',
+      traceId: job.traceId,
+      spanId: step.spanId,
+      parentSpanId: job.spanId,
+      attrs: { origin: 'uncaughtException' },
+      error: { code: 'WORKER_CRASHED', name: 'TypeError', message: 'two\nlines' },
+    });
+    expect(record.error?.stack).toContain('log-file.test');
+    expect(record.error?.causes).toMatchObject([{ message: 'the reason' }]);
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('uncaught exception');
+  });
+
+  it("take the server's run and job, never the ones the line names", async () => {
+    logServer('info', 'the server');
+    const forged = altered({ bootId: 'f'.repeat(16), jobId: 'other', service: 'server' });
+    const [server, record] = await receive(forged);
+    expect(record).toMatchObject({ jobId: 'job-1', service: 'worker', bootId: server?.bootId });
+  });
+
+  it("stay in the job's trace when the worker had none to give", async () => {
+    const job = newTrace();
+    const [record] = await runWithTrace(job, () => receive(altered({})));
+    expect(record).toMatchObject({ traceId: job.traceId, spanId: job.spanId });
+  });
+
+  it.each([
+    ['an event that is not in the catalogue', { event: 'no.such' }],
+    ['an event only the server may write', { event: 'server.stopped' }],
+    ["a level that is not the event's own", { level: 'error' }],
+    ['an unknown error code', { error: { code: 'NOPE', message: 'x' } }],
+    ['a duration that is not a number', { durationMs: 'long' }],
+    ['a provider that is not text', { provider: { name: 'x' } }],
+  ])('are kept as plain text when they carry %s', async (_what, over) => {
+    const [record] = await receive(altered(over));
+    expect(record).toMatchObject({ event: 'worker.stderr', jobId: 'job-1' });
+  });
+
+  it('are found behind a text that a library printed without ending its line', async () => {
+    const records = await receive(`progress 50%${altered({})}`);
+    expect(records.map((r) => [r.event, r.msg])).toEqual([
+      ['worker.stderr', 'progress 50%'],
+      ['worker.started', 'started'],
+    ]);
+  });
+
+  it('are kept as plain text when the worker died in the middle of one', async () => {
+    const line = altered({});
+    const [record] = await receive(line.slice(0, line.length / 2));
+    expect(record).toMatchObject({ event: 'worker.stderr' });
+  });
+
+  it("drop a span id of another shape, and keep the job's trace", async () => {
+    const job = newTrace();
+    const forged = altered({ traceId: 'x', spanId: 'not hex', parentSpanId: '1' });
+    const [record] = await runWithTrace(job, () => receive(forged));
+    expect(record).toMatchObject({ traceId: job.traceId, spanId: job.spanId });
+  });
+
+  it('never carry a secret, on either side', async () => {
+    registerSecretValues([SECRET]);
+    const line = workerRecordLine('worker.crashed', {
+      msg: `at ${SECRET}`,
+      error: new Error(SECRET),
+      code: 'WORKER_CRASHED',
+    });
+    expect(line).not.toContain(SECRET);
+    clearRegisteredSecretValues();
+    // Known to the server only: the worker could not have taken it out.
+    const open = altered({ msg: 'the late-secret-value was typed' });
+    registerSecretValues(['late-secret-value']);
+    await receive(open);
+    expect(await readRaw()).not.toContain('late-secret-value');
+  });
+
+  it('reach only the file when the event says so', async () => {
+    await receive(altered({}));
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(await readRecords()).toHaveLength(1);
+  });
+
+  it('leave an ordinary line as it was', async () => {
+    const [record] = await receive('[sync] max: signing in');
+    expect(record).toMatchObject({ event: 'worker.stderr', msg: '[sync] max: signing in' });
   });
 });

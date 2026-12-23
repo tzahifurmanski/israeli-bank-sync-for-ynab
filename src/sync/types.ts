@@ -85,6 +85,25 @@ export interface YnabTransaction {
   matched_transaction_id?: string | null;
 }
 
+/** The matching rules, by the tier of `match-transactions.ts` that applies each. */
+export type MatchRule =
+  | 'importId'
+  | 'ledger'
+  | 'clearedDateAmount'
+  | 'pendingDateAmount'
+  | 'restatementRepair'
+  | 'legacyIdDateOnly'
+  | 'transferPlaceholder'
+  | 'pendingPayee'
+  | 'pendingFuzzyPayee'
+  | 'scheduleMerged';
+
+/** Which rule decided that a bank row is this YNAB row. */
+export interface MatchedBy {
+  ynabId: string;
+  rule: MatchRule;
+}
+
 /**
  * Result of matching provider transactions against YNAB
  */
@@ -101,6 +120,11 @@ export interface MatchResult {
     provider: ProviderTransaction;
     ynab: YnabTransaction;
   }>;
+  /**
+   * The rule behind each entry of `matchedTransactions` and `pendingMatches`, in the order the
+   * rows were placed. For diagnosis only: nothing decides anything by it.
+   */
+  matchedBy?: MatchedBy[];
   /** Summary statistics */
   stats: {
     total: number;
@@ -435,6 +459,13 @@ export interface SyncSession {
    *  session-creation time. Optional so OLD session JSON (written before splits existed)
    *  round-trips unchanged instead of failing to parse. */
   splitShapes?: SplitShape[];
+  /** The sync run that wrote this file, as the app's log names it (DECISIONS #173). Absent on
+   *  files written before it was recorded, and on demo or test sessions no run wrote. */
+  traceId?: string;
+  jobId?: string;
+  /** Which rule matched each bank row to its YNAB row, to explain a wrong match later. Absent on
+   *  older files. Nothing in the app reads it. */
+  matchedBy?: MatchedBy[];
 }
 
 /**

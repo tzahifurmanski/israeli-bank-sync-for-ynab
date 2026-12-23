@@ -26,7 +26,9 @@ import {
   type Tier,
 } from './match-tiers.js';
 import type {
+  MatchedBy,
   MatchResult,
+  MatchRule,
   ProviderTransaction,
   ResolvedRowDirective,
   YnabTransaction,
@@ -71,22 +73,25 @@ export interface MatchOptions {
   exactOnly?: boolean;
 }
 
+/** A tier and the name of its rule, which the match result keeps for diagnosis. */
+type NamedTier<S extends MatchState = MatchState> = readonly [MatchRule, Tier<S>];
+
 /** Pass 1, strongest claim first. Every fetched row goes through it. */
-const PASS_1: readonly Tier[] = [
-  importIdTier, // 1: its reserved exact id, else a legacy id at the same amount
-  ledgerTier, // 1.5: reconciled with this YNAB row in an earlier review
-  clearedDateAmountTier, // 2: a cleared row, ±1 day, exact amount
-  pendingDateAmountTier, // 3: a pending row, ±1 day, exact amount
+const PASS_1: readonly NamedTier[] = [
+  ['importId', importIdTier], // 1: its reserved exact id, else a legacy id at the same amount
+  ['ledger', ledgerTier], // 1.5: reconciled with this YNAB row in an earlier review
+  ['clearedDateAmount', clearedDateAmountTier], // 2: a cleared row, ±1 day, exact amount
+  ['pendingDateAmount', pendingDateAmountTier], // 3: a pending row, ±1 day, exact amount
 ];
 
 /** Pass 2: only the rows pass 1 left, once every exact claim has its YNAB row. */
-const PASS_2: readonly Tier<Pass2State>[] = [
-  restatementRepairTier, // 3.25: our own import, at an amount the provider re-stated
-  legacyIdDateOnlyTier, // 3.3: a legacy id on date alone
-  transferPlaceholderTier, // 3.5: a rule's transfer → its pending placeholder, ±3 days
-  pendingPayeeTier, // 4: a pending row, same payee, exact amount, ±3 days
-  pendingFuzzyPayeeTier, // 5: a pending row, same payee, ±400 ILS, ±3 days, never a guess
-  scheduleMergedTier, // 5.5: the row YNAB merged our import into, ±10 days
+const PASS_2: readonly NamedTier<Pass2State>[] = [
+  ['restatementRepair', restatementRepairTier], // 3.25: our own import, at an amount the provider re-stated
+  ['legacyIdDateOnly', legacyIdDateOnlyTier], // 3.3: a legacy id on date alone
+  ['transferPlaceholder', transferPlaceholderTier], // 3.5: a rule's transfer → its pending placeholder, ±3 days
+  ['pendingPayee', pendingPayeeTier], // 4: a pending row, same payee, exact amount, ±3 days
+  ['pendingFuzzyPayee', pendingFuzzyPayeeTier], // 5: a pending row, same payee, ±400 ILS, ±3 days, never a guess
+  ['scheduleMerged', scheduleMergedTier], // 5.5: the row YNAB merged our import into, ±10 days
 ];
 
 /**
@@ -121,9 +126,11 @@ export function matchTransactions(
   const newTransactions: ProviderTransaction[] = [];
   const matchedTransactions: MatchResult['matchedTransactions'] = [];
   const pendingMatches: MatchResult['pendingMatches'] = [];
-  const place = (row: MatchRow, claim: Claim): void => {
+  const matchedBy: MatchedBy[] = [];
+  const place = (row: MatchRow, { claim, rule }: RuledClaim): void => {
     const into = claim.as === 'pending' ? pendingMatches : matchedTransactions;
     into.push({ provider: row.tx, ynab: claim.ynab });
+    matchedBy.push({ ynabId: claim.ynab.id, rule });
     claimed.add(claim.ynab.id);
   };
 
@@ -150,6 +157,7 @@ export function matchTransactions(
     newTransactions,
     matchedTransactions,
     pendingMatches,
+    matchedBy,
     stats: {
       total: providerTransactions.length,
       new: newTransactions.length,
@@ -159,15 +167,20 @@ export function matchTransactions(
   };
 }
 
-/** The first tier's claim, in order; later tiers are not asked. */
+interface RuledClaim {
+  claim: Claim;
+  rule: MatchRule;
+}
+
+/** The first tier's claim, in order, with its rule; later tiers are not asked. */
 function firstClaim<S extends MatchState>(
-  tiers: readonly Tier<S>[],
+  tiers: readonly NamedTier<S>[],
   row: MatchRow,
   state: S
-): Claim | undefined {
-  for (const tier of tiers) {
+): RuledClaim | undefined {
+  for (const [rule, tier] of tiers) {
     const claim = tier(row, state);
-    if (claim) return claim;
+    if (claim) return { claim, rule };
   }
   return undefined;
 }

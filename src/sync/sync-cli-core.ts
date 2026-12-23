@@ -48,8 +48,10 @@ import type {
   ResolvedRowDirective,
 } from './types.js';
 import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
+import type { SessionOrigin } from './session-writer.js';
 import { runCheckBody } from './run-account-check.js';
 import type { ReconcileCheck } from './reconcile-check.js';
+import { NO_WORKER_LOG, type WorkerLog } from './log-file.js';
 import { redact, registerSecretValues } from './redact.js';
 import { isSyncProvider } from './sync-providers.js';
 import { BALANCE_BASIS } from './provider-balance.js';
@@ -114,6 +116,8 @@ export interface ScraperFetchFailure {
   errorType: string;
   errorMessage: string;
   loginCheck?: LoginCheckResult;
+  /** What the scraper library threw, if it did: for the log, with its stack and causes. */
+  thrown?: unknown;
 }
 export type ScraperFetchResult = ScraperFetchSuccess | ScraperFetchFailure;
 
@@ -548,7 +552,8 @@ export async function fetchWindowVia(
   parent: SpanHandle = NO_SPAN,
   retry = false
 ): Promise<ProviderTransaction[]> {
-  return (await fetchWindowDetailVia(scraper, input, start, end, parent, retry)).rows;
+  return (await fetchWindowDetailVia(scraper, input, start, end, parent, retry, NO_WORKER_LOG))
+    .rows;
 }
 
 /** `fetchWindowVia`, with the picked card's balance beside its rows (a check job reads both). */
@@ -559,6 +564,7 @@ async function fetchWindowDetailVia(
   end: string,
   parent: SpanHandle,
   retry: boolean,
+  log: WorkerLog,
   options?: FetchOptions
 ): Promise<ScrapedWindow> {
   if (!canSignIn(input.provider)) {
@@ -595,7 +601,7 @@ async function fetchWindowDetailVia(
       ...(options?.keepAllRows === true ? [options] : [])
     );
     if (result.loginCheck) loginAttrs = loginCheckAttrs(result.loginCheck);
-    const window = scrapedWindow(input, result, options);
+    const window = span.run(() => scrapedWindow(input, result, `${start}..${end}`, log, options));
     outcome = 'ok';
     rows = window.rows.length;
     return window;
@@ -648,12 +654,19 @@ export interface ScrapedWindow {
  * A scrape's result as the account's window; a failure throws, classified. A check that kept
  * every row (`keepAllRows`) of a bill-basis card also carries each row's `billingDate`, the
  * bills and (Isracard, Amex) the off-cycle debits; a sync's window never has any of them.
+ *
+ * It logs what the window alone cannot show: the scraper's own words behind a failure, a sign-in
+ * that listed no account, and what was left out (DECISIONS #173).
  */
 function scrapedWindow(
   input: AccountSyncInput,
   result: ScraperFetchResult,
+  range: string,
+  log: WorkerLog,
   options?: FetchOptions
 ): ScrapedWindow {
+  const about = { provider: input.provider, accountId: input.ynabAccountId };
+  const login = loginNameOf(input);
   if (!result.success) {
     const failure = describeScraperError(
       input.provider,
@@ -661,13 +674,26 @@ function scrapedWindow(
       result.errorMessage,
       resolveCredentialItemName(input.provider as ProviderType, input.itemName)
     );
-    throw makeSyncError(
-      failure.type,
-      failure.message,
-      retryableSignInFailure(input.provider, result.errorType, result.errorMessage)
-    );
+    const retryable = retryableSignInFailure(input.provider, result.errorType, result.errorMessage);
+    log('bank.fetch_failed', {
+      msg: `[sync] ${input.provider}: the sign-in or the download failed`,
+      ...about,
+      error: result.thrown ?? result.errorMessage,
+      code: 'BANK_FETCH_FAILED',
+      attrs: { scraperError: result.errorType, errorType: failure.type, login, retryable },
+    });
+    throw makeSyncError(failure.type, failure.message, retryable);
   }
 
+  // Before the pick, which calls it a mistake in the configuration when a card is named there.
+  if (result.accounts.length === 0) {
+    log('bank.no_account', {
+      msg: `[sync] ${input.provider}: the sign-in listed no account, so there are no rows`,
+      ...about,
+      code: 'BANK_NO_ACCOUNT',
+      attrs: { login, window: range },
+    });
+  }
   const picked = pickAccount(result.accounts, input.providerAccountNumber);
   // Never guessed (DECISIONS #33): the mapping in config/accounts.json needs a fix.
   if ('error' in picked) throw makeSyncError('config', picked.error);
@@ -677,6 +703,20 @@ function scrapedWindow(
     isSyncProvider(input.provider) &&
     BALANCE_BASIS[input.provider] === 'bill';
   if (!account) return { rows: [] };
+  if (account.rowsAfterEnd !== undefined) {
+    log('bank.rows_after_window', {
+      msg: `[sync] ${input.provider}: left out ${account.rowsAfterEnd} row(s) dated after the window`,
+      ...about,
+      attrs: { count: account.rowsAfterEnd },
+    });
+  }
+  const dropped = (what: string, count: number): void =>
+    log('bank.entries_dropped', {
+      msg: `[sync] ${input.provider}: could not read ${count} of the bank's ${what}`,
+      ...about,
+      code: 'BANK_ENTRIES_DROPPED',
+      attrs: { what, count },
+    });
   // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
   // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
   // (unlike the script, which nothing type-checks under this setting) rejects an explicit
@@ -698,19 +738,34 @@ function scrapedWindow(
     rows,
     ...(account.balance !== undefined ? { balance: account.balance } : {}),
     ...(account.balanceDate !== undefined ? { balanceDate: account.balanceDate } : {}),
-    ...(withBills ? billData(input.provider, account) : {}),
+    ...(withBills ? billData(input.provider, account, dropped) : {}),
   };
 }
 
-/** A bill-basis card's bills, and its off-cycle debits where its card company has them. */
+/**
+ * A bill-basis card's bills, and its off-cycle debits where its card company has them. `dropped`
+ * is told how many of each could not be read.
+ */
 function billData(
   provider: string,
-  account: ScrapedAccount
+  account: ScrapedAccount,
+  dropped: (what: string, count: number) => void
 ): Pick<ScrapedWindow, 'bills' | 'offCycleDebits'> {
+  const readable = <T>(what: string, raw: unknown[] | undefined, parsed: T[]): T[] => {
+    const missing = (raw?.length ?? 0) - parsed.length;
+    if (missing > 0) dropped(what, missing);
+    return parsed;
+  };
   return {
-    bills: parseBills(account.bills),
+    bills: readable('bills', account.bills, parseBills(account.bills)),
     ...(isSyncProvider(provider) && OFF_CYCLE_PROVIDERS.has(provider)
-      ? { offCycleDebits: parseOffCycleDebits(account.offCycleDebits) }
+      ? {
+          offCycleDebits: readable(
+            'off-cycle debits',
+            account.offCycleDebits,
+            parseOffCycleDebits(account.offCycleDebits)
+          ),
+        }
       : {}),
   };
 }
@@ -734,7 +789,7 @@ async function fetchWindowWithRetry(
     loginOutcomes: Map<string, SpanOutcome>;
     staggerMs: number;
   },
-  deps: Pick<SyncJobDeps, 'sleep' | 'isCancelled' | 'logDiag'>,
+  deps: Pick<SyncJobDeps, 'sleep' | 'isCancelled' | 'logDiag' | 'log'>,
   options?: FetchOptions
 ): Promise<ScrapedWindow> {
   const login = loginNameOf(input);
@@ -747,6 +802,7 @@ async function fetchWindowWithRetry(
         end,
         job.span,
         retry,
+        deps.log ?? NO_WORKER_LOG,
         options
       );
       if (login !== undefined) job.loginOutcomes.set(login, 'ok');
@@ -819,6 +875,13 @@ export interface SyncJobDeps {
   writeSession(session: SyncSession, sessionsDir?: string): Promise<string>;
   /** Server-side diagnostic sink (stderr in the real worker) — the fetch-window summary log and unresolved-transfer-target notices. Never carries the NDJSON event stream. */
   logDiag(line: string): void;
+  /**
+   * The worker's records in the app's log (`workerRecordLine` on stderr in the real worker,
+   * DECISIONS #173): an error with its stack, a count, an id, never a row. Absent → none.
+   */
+  log?: WorkerLog;
+  /** What a session file is stamped with, so it can be traced back to this run in the log. */
+  origin?: SessionOrigin;
   sleep(ms: number): Promise<void>;
   /** Called ONCE per run — preserves the script's "one clock for the whole run" semantics. */
   now(): number;
@@ -880,7 +943,14 @@ export async function runSyncJob(
   const job = (deps.timer ?? NO_TIMING).start('job');
   try {
     if (spec.kind === 'check') {
-      await runCheckBody(spec, deps, emit, job, { runInLanes, loginKeyOf, rowClassifier });
+      await runCheckBody(spec, deps, emit, job, {
+        runInLanes,
+        loginKeyOf,
+        rowClassifier,
+        loadLoginHistory,
+        logSetupFailure,
+        logAccountFailure,
+      });
     } else await runJobBody(spec, deps, emit, job);
   } finally {
     job.end();
@@ -917,6 +987,7 @@ async function runJobBody(
   } catch (err) {
     setup.end({ outcome: 'error' });
     if (!isConfigFileError(err)) throw err;
+    logSetupFailure(deps.log, 'rules', err);
     emit(jobErrorEvent('config', redact(err.message)));
     return;
   }
@@ -944,11 +1015,7 @@ async function runJobBody(
   // Names of CLOSED (not deleted) accounts — only to word the fail-loud message below.
   // Each login's last attempt, for the rejected-sign-in retry (DECISIONS #96). Never a setup
   // failure: no history only means no retry. A copy: this job's attempts update it.
-  const loginOutcomes = new Map(
-    await timed(setup, 'setup.loginHistory', () =>
-      deps.loadLoginOutcomes().catch(() => new Map<string, SpanOutcome>())
-    )
-  );
+  const loginOutcomes = await loadLoginHistory(setup, deps);
   try {
     // The reads are independent, so they all start at once and setup costs the slowest, the
     // budget's history (DECISIONS #102). They start in this order, which is the order the
@@ -980,6 +1047,7 @@ async function runJobBody(
     transferTargets = indexAccounts(budgetAccounts);
   } catch (err) {
     setup.end({ outcome: 'error' });
+    logSetupFailure(deps.log, 'ynab', err);
     // Setup failed (e.g. YNAB token) — fail every account with a safe message, then finish.
     const message = redact(err instanceof Error ? err.message : String(err));
     for (const event of buildSetupFailureEvents(
@@ -1095,6 +1163,8 @@ async function runJobBody(
         classifyRows: rowClassifier(deps, providerRules, transferTargets),
         now,
         span: ctx.accountSpan,
+        ...(deps.log ? { log: deps.log } : {}),
+        ...(deps.origin ? { origin: deps.origin } : {}),
       };
       await runAccount(acct, accountDeps, ctx.accountEmit);
     },
@@ -1119,6 +1189,59 @@ async function runJobBody(
   );
 
   emit({ v: 1, accountId: '', type: 'all-done' });
+}
+
+/** Log why a job ended before any sign-in, with the error the accounts' message is made from. */
+export function logSetupFailure(
+  log: WorkerLog = NO_WORKER_LOG,
+  stage: 'rules' | 'ynab',
+  error: unknown
+): void {
+  log('worker.setup_failed', {
+    msg: `[sync] the job could not be prepared (${stage}), so nothing was signed in to`,
+    error,
+    code: 'WORKER_SETUP_FAILED',
+    attrs: { stage },
+  });
+}
+
+/**
+ * Each login's last attempt, as a copy this job may update. A history that cannot be read is no
+ * history, which only means that a rejected sign-in is not repeated: it is logged, never a failure.
+ */
+export async function loadLoginHistory(
+  setup: SpanHandle,
+  deps: Pick<SyncJobDeps, 'loadLoginOutcomes' | 'log'>
+): Promise<Map<string, SpanOutcome>> {
+  return timed(setup, 'setup.loginHistory', async () => {
+    try {
+      return new Map(await deps.loadLoginOutcomes());
+    } catch (error) {
+      (deps.log ?? NO_WORKER_LOG)('worker.history_unreadable', {
+        msg: '[sync] the record of earlier sign-ins could not be read',
+        error,
+        code: 'LOGIN_HISTORY_UNREADABLE',
+      });
+      return new Map<string, SpanOutcome>();
+    }
+  });
+}
+
+/** Log an account that failed, with the thrown error beside the message the screen shows. */
+export function logAccountFailure(
+  log: WorkerLog = NO_WORKER_LOG,
+  acct: AccountSyncInput,
+  error: unknown,
+  errorType: SyncErrorType
+): void {
+  log('worker.account_failed', {
+    msg: `[sync] ${acct.provider}/${acct.ynabAccountId}: failed (${errorType})`,
+    provider: acct.provider,
+    accountId: acct.ynabAccountId,
+    error,
+    code: 'ACCOUNT_FAILED',
+    attrs: { errorType },
+  });
 }
 
 /**
@@ -1256,7 +1379,13 @@ export async function runInLanes(
             `[${spec.kind === 'check' ? 'check' : 'sync'}] ${input.provider}/${input.ynabAccountId}: reusing the "${loginNameOf(input)}" ` +
               `sign-in for ${start}..${end}`
           );
-          return scrapedWindow(input, await shared, options);
+          return scrapedWindow(
+            input,
+            await shared,
+            `${start}..${end}`,
+            deps.log ?? NO_WORKER_LOG,
+            options
+          );
         }
         // Every account on a login has the same windows, so a later one signs in only for a
         // window the first never reached, and pauses first like any repeat sign-in.
@@ -1281,7 +1410,7 @@ export async function runInLanes(
     };
 
     try {
-      await perAccount(acct, ctx);
+      await accountSpan.run(() => perAccount(acct, ctx));
     } catch (err) {
       // Last-resort net: `runAccountSync` isolates its OWN body (per-account failure
       // isolation lives there — see its module header), so this only fires on a bug in the
@@ -1290,6 +1419,7 @@ export async function runInLanes(
       // remaining accounts never run, and `all-done` never fires. Redacted explicitly (not
       // relying on the caller's `emit` being `makeEmitter`-wrapped) so a secret-bearing message
       // never reaches this event either way.
+      logAccountFailure(deps.log, acct, err, 'unknown');
       const message = redact(err instanceof Error ? err.message : String(err));
       accountEmit({
         v: 1,
@@ -1321,6 +1451,18 @@ export async function runInLanes(
   // sign-in in progress at another. A broken lane (a throw outside any account) still fails the
   // job afterwards, with no `all-done`, as one did before the lanes.
   const settled = await Promise.allSettled([...lanes.values()].map(runLane));
-  const broken = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
-  if (broken) throw broken.reason;
+  const broken = settled.flatMap((s, i) =>
+    s.status === 'rejected' ? [{ bank: [...lanes.keys()][i], reason: s.reason as unknown }] : []
+  );
+  // The job rejects with the first one, so each is logged here.
+  for (const { bank, reason } of broken) {
+    (deps.log ?? NO_WORKER_LOG)('worker.lane_failed', {
+      msg: `[sync] ${bank}: its remaining accounts did not run`,
+      provider: bank,
+      error: reason,
+      code: 'WORKER_LANE_FAILED',
+    });
+  }
+  const first = broken[0];
+  if (first) throw first.reason;
 }

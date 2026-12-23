@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
+import { homedir } from 'node:os';
+import { basename } from 'node:path';
 import {
   describeThrown,
   formatRecord,
@@ -7,6 +9,7 @@ import {
   parseLogRecord,
   resealRecord,
   sealRecord,
+  shortenHome,
   type LogRecord,
 } from './log-record.js';
 import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
@@ -157,6 +160,100 @@ describe('a file that is not valid JSON', () => {
   });
 });
 
+describe("YNAB's own words in a refusal", () => {
+  const refusal = (): Error =>
+    new Error('YNAB API error (400): Corner Shop -123450\nis not a valid row');
+
+  it('are left out of the message, the error, its stack and its causes; the status stays', () => {
+    const thrown = new Error('import failed', { cause: refusal() });
+    const sealed = sealRecord(
+      record({
+        msg: `[sync] account failed [auth]: ${refusal().message}`,
+        error: describeThrown(thrown, 'UNCODED'),
+      })
+    );
+    const direct = sealRecord(record({ error: describeThrown(refusal(), 'UNCODED') }));
+    const text = JSON.stringify([sealed, direct]);
+    expect(text).not.toMatch(/Corner Shop|123450|valid row/);
+    expect(sealed.msg).toContain('[auth]: YNAB API error (400)');
+    expect(direct.error?.message).toContain('YNAB API error (400)');
+    // The frames after it are the reason a stack is kept.
+    expect(direct.error?.stack).toMatch(/\n\s+at /);
+    expect(resealRecord(direct)).toEqual(direct);
+  });
+});
+
+describe("a request the scraper library quotes in its error (the library's own wording)", () => {
+  const sealedText = (message: string): string => {
+    const error = new Error(message);
+    const sealed = sealRecord(record({ msg: message, error: describeThrown(error, 'UNCODED') }));
+    expect(sealed.error?.stack).toMatch(/\n\s+at /); // the real frames stay
+    return JSON.stringify(sealed);
+  };
+
+  it('keeps the address without its query, which can hold an account number', () => {
+    const text = sealedText(
+      'Automation detected and blocked by server. Status: 429, URL: ' +
+        'https://bank.example/current-account/transactions?accountId=12-345-678901&numItems=150. ' +
+        'The site is actively blocking automated access.'
+    );
+    expect(text).not.toContain('678901');
+    expect(text).toContain('Status: 429, URL: https://bank.example/current-account/transactions?');
+    expect(text).toContain('actively blocking');
+  });
+
+  it.each([
+    [
+      'fetchGetWithinPage',
+      'fetchGetWithinPage parse error: Unexpected end of JSON input\nSyntaxError: Unexpected end\n' +
+        '    at JSON.parse (<anonymous>), url: https://bank.example/x?accountId=12-345-678901, ' +
+        'result: {"rows":[{"name":"Corner Shop",\n"sum":-123450, status: 200',
+    ],
+    [
+      'fetchPostWithinPage',
+      'fetchPostWithinPage parse error: Unexpected end of JSON input, url: https://bank.example/x, ' +
+        'data: {"card":"678901"}, extraHeaders: {"auth":"678901"}, result: {"name":"Corner Shop","sum":-123450',
+    ],
+  ])('leaves out what was sent and the answer: %s', (name, message) => {
+    const text = sealedText(message);
+    expect(text).not.toMatch(/Corner Shop|123450|678901/);
+    expect(text).toContain(`${name} parse error: Unexpected end of JSON input`);
+    expect(text).toContain('https://bank.example/x');
+  });
+});
+
+describe("the home folder's path", () => {
+  it('is written as ~ in a message and a stack, so a login value inside it shows no gap', () => {
+    const home = homedir();
+    registerSecretValues([basename(home).slice(0, 4)]);
+    const error = new Error(`ENOENT: no such file, open '${home}/app/data/x.json'`);
+    error.stack = `Error: ${error.message}\n    at read (file://${home}/app/src/x.ts:1:2)`;
+
+    const sealed = sealRecord(
+      record({ msg: `timings → ${home}/app/x.json`, error: describeThrown(error, 'UNCODED') })
+    );
+
+    expect(sealed.msg).toBe('timings → ~/app/x.json');
+    expect(sealed.error?.message).toBe("ENOENT: no such file, open '~/app/data/x.json'");
+    expect(sealed.error?.stack).toContain('at read (file://~/app/src/x.ts:1:2)');
+  });
+
+  it.each([
+    ['the folder itself', 'cwd /Users/alex', '/Users/alex', 'cwd ~'],
+    ["another person's folder", '/Users/alexandra/x', '/Users/alex', '/Users/alexandra/x'],
+    [
+      'a space, as a file address writes it',
+      'file:///Users/al%20ex/x',
+      '/Users/al ex',
+      'file://~/x',
+    ],
+    ['a home that is the root', '/app/x', '/', '/app/x'],
+    ['no home', '/app/x', '', '/app/x'],
+  ])('%s', (_what, text, home, expected) => {
+    expect(shortenHome(text, home)).toBe(expected);
+  });
+});
+
 describe('describeThrown', () => {
   it("keeps the system's own code, the frames without the message, and at most three causes", () => {
     let error = new Error('root');
@@ -200,6 +297,7 @@ describe('parseLogRecord', () => {
     ['a newer format', JSON.stringify({ ...record(), v: 2 })],
     ['no message', JSON.stringify({ ...record(), msg: undefined })],
     ['a time that is none', JSON.stringify({ ...record(), ts: 'soon' })],
+    ['a time with a text in it', JSON.stringify({ ...record(), ts: 'Dec 22 2026 (Corner Shop)' })],
     ['an error that is none', JSON.stringify({ ...record(), error: 'x' })],
     ['an error with no code', JSON.stringify({ ...record(), error: { message: 'x' } })],
     ['causes that are no list', JSON.stringify({ ...record(), error: { ...ERROR, causes: 1 } })],

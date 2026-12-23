@@ -23,7 +23,7 @@ nothing off the machine, and no route serves the log
 
 | Where | What | Kept |
 |---|---|---|
-| `data/logs/events.jsonl` | The server's records and the sync worker's error output, one JSON record per line. Copies are numbered from `.1`, the newest | 10 files of 5 MB |
+| `data/logs/events.jsonl` | The records of the server and of the sync worker, and whatever else the worker printed as an error, one JSON record per line. Copies are numbered from `.1`, the newest | 10 files of 5 MB |
 | `data/sync-timings/` | One report per sync: each account, sign-in, pause and step, with its length | The newest 100 |
 | `data/sync-timings/checks/` | The same for each balance check | The newest 100 |
 | `data/sessions/` | One review session per account per sync, with its rows and their states | Until the retention setting removes finished ones |
@@ -39,7 +39,7 @@ the ledger hold payees and amounts: read them on this machine, and do not paste 
 npm run logs -- failures          # the last warnings and errors, and what each code means
 npm run logs -- recent 100        # the last records of any kind
 npm run logs -- job <id>          # one sync or check: its records and its timings
-npm run logs -- session <id>      # one review session: its counts and its records
+npm run logs -- session <id>      # one review session: its counts, its records and its sync's
 npm run logs -- trace <id>        # one operation, end to end; takes the reference a screen shows
 npm run logs -- run [id]          # one server run (the newest without an id)
 ```
@@ -67,31 +67,64 @@ build than the code you read is a common reason for a puzzle.
 
 1. In `failures`, find the line `[sync] account <id> (<provider>) failed [<type>]`. It carries
    `job=<id>`.
-2. `npm run logs -- job <id>` shows the job's start, every line the worker printed, each
-   account's failure and the job's end, then where the time went.
-3. In the timings, look at the account's sign-in: a sign-in of about 30 seconds that then failed
+2. `npm run logs -- job <id>` shows the job from the click to the worker's exit, then where the
+   time went.
+3. `worker.account_failed` has the error itself, with its stack and causes. When the bank was the
+   problem, `bank.fetch_failed` just before it has what the scraper said, in its own words, and
+   `retryable` when the worker may sign in once more. When YNAB was, `ynab.call_failed` has the
+   status, or `timeout` or `network` when YNAB did not answer. With `bank.no_account` in the job,
+   the bank listed no account at that sign-in, so advice to change the account's number in
+   `config/accounts.json` is beside the point: sync again first.
+4. In the timings, look at the account's sign-in: a sign-in of about 30 seconds that then failed
    is the bank refusing or not answering, not the app.
-4. The `<type>` says what to do. `blocked` means wait. `config` names a file in `config/`.
-   `tokenExpired` is OneZero's token. The bank rules are in `AGENTS.md` under "Banks and their
+5. The `<type>` says what to do. `blocked` means wait. `config` is something to put right on this
+   machine first: the text says what, a file in `config/` or a review that is still waiting.
+   `tokenExpired` is OneZero's token. `auth` is the bank refusing the sign-in, but it is also the
+   type of every failure before the sign-in, YNAB being down included: with a
+   `worker.setup_failed` record in the job, go by that. `network` is a bank that did not answer in
+   time, and `unknown` is anything else: read the error. The bank rules are in `AGENTS.md` under "Banks and their
    limits".
-5. "exited unexpectedly" means the worker process died: its last `worker` lines are the nearest
-   thing to a cause.
+6. `worker.setup_failed` means no bank was contacted: its `stage` is `rules` (a file in
+   `config/`) or `ynab`. Every account of the job then failed with that one error.
+
+### A sync stopped in the middle
+
+1. `npm run logs -- job <id>`, and look for how the worker ended: `worker.died` (its exit code or
+   the signal that ended it), `worker.crashed` (an error nothing caught, with its stack),
+   `worker.silent` (the server gave up waiting for it) or `worker.forced_exit` (it was told to stop
+   and did not in time).
+2. Find where it was: the same command names the steps with no end (`worker.step_started` records
+   with no `worker.step_ended` of the same `spanId`). The last one is the step it died in. A killed worker leaves no timing report, so
+   these records are all there is. The parts of a sign-in (`login.page`, `login.signin`,
+   `login.download`) are known only once it is over, so they have an end and no start: a worker that
+   died while signing in was in `fetch`.
+3. `worker.signalled` says which signals the server sent. A `worker.died` with `SIGKILL` and no
+   `worker.signalled` before it was ended by something else: the system, for want of memory, or a
+   person.
 
 ### An import failed
 
 1. The review screen names each row that failed and why. Those reasons are not in the log.
 2. In `failures`, look for `[import]` lines around the time, and for a `route.failed` or
    `route.refused` record of `POST /api/sessions/[id]/import`. `route.completed` with no failure
-   beside it means the import route answered normally.
+   beside it means the import route answered normally. A `ynab.call_failed` record in the same
+   trace has YNAB's status and its name for the refusal.
 3. `npm run logs -- session <id>` counts the session's rows by state. A row still `approved` was
    not confirmed as imported; importing again is safe, because YNAB refuses an import id it has
    seen.
 
 ### A row matched the wrong YNAB transaction
 
-The log does not name the tier that matched. Open the session file on this machine and compare
-the row's `date`, `amount` and import id with the YNAB transaction, following the tier order in
-[sync-logic.md](sync-logic.md). A row that was reconciled once is also in the ledger.
+1. Open the session file on this machine. `matchedBy` lists, for each YNAB transaction a bank row
+   was tied to, its id and the rule that did it.
+2. Look the rule up under "Tier order" in [sync-logic.md](sync-logic.md), and compare the `date`,
+   the `amount` and the import id of the two rows with it. A row that was reconciled once is also
+   in the ledger.
+3. `npm run logs -- session <id>` counts the matches by rule and shows the sync that made them. A
+   session with no `matchedBy` had no match, or, when it has no `jobId` either, is from before the
+   rule was recorded: then follow the tier order by hand.
+
+A balance check matches again each time it is shown, so it names no rule.
 
 ### A bank row is missing
 
@@ -99,8 +132,13 @@ the row's `date`, `amount` and import id with the YNAB transaction, following th
    `skipped` and `ignored` are where the rows went.
 2. A fetched row that is not on the review screen is in the session's `skippedTransactions`, each
    with its reason, or in `ignoredRows`.
-3. If `totalFetched` is itself too low, the bank did not send the row: check the session's
-   `fetchDateRange`.
+3. If `totalFetched` is itself too low, the row was lost before matching. Look at the sync's
+   records: `bank.no_account` (the sign-in listed no account), `bank.rows_after_window` (rows
+   dated after the last day asked for, left out on purpose), and a line "dropped N duplicate
+   row(s)". With none of them, the bank did not send it: check the session's `fetchDateRange`.
+
+A bill a balance check does not know may be in a `bank.entries_dropped` record: the bank sent it
+in a form the app could not read.
 
 ### A session or a page did not load
 
@@ -115,6 +153,9 @@ the row's `date`, `amount` and import id with the YNAB transaction, following th
 In `failures`, find `route.refused` or `route.failed` of `POST /api/sync` (a balance check:
 `POST /api/reconcile/check`). "Already running" carries the running job's id: follow that with
 `npm run logs -- job <id>`.
+
+A job with a `job.account_failed` record and no `job.started` was turned down before a worker was
+started, such as a balance check of an account whose review is still waiting. The text says why.
 
 ### A screen crashed
 
@@ -135,8 +176,11 @@ In `failures`, find `route.refused` or `route.failed` of `POST /api/sync` (a bal
 
 `npm run logs -- job <id>` holds the cancel: a `route.completed` record of `POST /api/sync/cancel`
 means the server answered it, whether the job was stopped or already over, and `route.refused` or
-`route.failed` says why it did not. No record of that route means the request never arrived. The
-job's last record says how the job really ended.
+`route.failed` says why it did not. No record of that route means the request never arrived.
+`job.cancel_requested` is the cancel reaching the job, `worker.signalled` the signal to its worker,
+and `job.cancelled`, `job.completed` or `job.failed` how the job really ended. A cancel that
+arrives while an account is being finished can leave that account's session behind, although the
+job counts it as cancelled: `match.completed` after `worker.stopping` says so.
 
 ### Something else called the app
 
@@ -157,10 +201,14 @@ job's last record says how the job really ended.
 Know these before you conclude that nothing happened:
 
 - a read that succeeded (a GET answered below 400), because the sync screen polls;
-- which tier matched a row, and each call to the YNAB API, retries included;
+- which rows matched and by which rule: the log has the counts (`match.completed`), the session
+  file has each match;
+- which budget, account or transaction a YNAB call was about, and what YNAB wrote in a refusal,
+  because it can name a row. The screen shows it; the log has the status and YNAB's name for the
+  refusal, such as `404.2 resource_not_found`;
 - the message of an error in the page, and an error whose report did not reach the server;
 - what an MCP server did, beyond its requests to the app;
-- the trace of a sync past its start: the job is followed by its job id.
+- what the fallback scripts in `scripts/` did: they print, and write no log.
 
 A `log.records_lost` record marks a place where records are missing. Messages Next.js prints
 itself reach the terminal only.
@@ -193,7 +241,7 @@ itself reach the terminal only.
 | `level` | `error`, `warn` or `info` |
 | `event` | What kind of thing happened: a name from [Events](#events) |
 | `msg` | One line for a person |
-| `service` | `server`, or `worker` for a line the sync worker printed |
+| `service` | `server`, or `worker` for a record or a line of the sync worker |
 | `bootId` | One server run |
 | `traceId`, `spanId`, `parentSpanId` | The operation, and the step in it ([Traces](#traces)) |
 | `jobId` | A sync or check job |
@@ -216,7 +264,8 @@ and a page's error the limit is 300, so that a reference on the screen leads to 
 
 The catalogue fixes an event's level, so the same event is never an error in one place and a
 warning in another. A few events are written to the file only, not to the terminal, because they are
-many: `route.completed` and `request.rejected`.
+many or say again what another line says: `route.completed`, `request.rejected`, the worker's steps
+and each YNAB call that worked, for example.
 
 ## Traces
 
@@ -231,10 +280,22 @@ with its id in `x-trace-id`. A route's record without a `parentSpanId` is of a r
 trace. The reference a failure shows on the screen is that id's first 8
 characters.
 
+A sync or a check belongs to the trace of the click that started it, to its end. The server hands
+the worker its place in the trace (`traceparent` in the job), and each step of the worker is a span:
+`worker.step_started` and `worker.step_ended` share a `spanId`, and a step's `parentSpanId` is the
+step it is part of. A YNAB call has the `spanId` of the step it was made for. A cancel is a request
+of its own, so its records are in another trace; the job id ties them.
+
+The worker holds no handle on the log. It prints each record on its standard error as one line that
+starts with `@log `, and the server checks the line (an event the worker may write, at its own
+level, with a known code) before it writes it, under the job's own ids. A line that fails the check
+is kept as text, a `worker.stderr` record. Never on standard output: a line there counts as progress
+and marks a OneZero token as used.
+
 ## What a record may never hold
 
 A payee, a memo, a bank description, an amount, a balance, a request body, a row or a credential.
-Six things keep it so:
+Eight things keep it so:
 
 1. An event declares its attributes, and an undeclared one is dropped.
    `src/sync/log-events.test.ts` refuses an attribute named like bank content.
@@ -246,7 +307,12 @@ Six things keep it so:
    as text.
 4. Control characters are written as visible escapes.
 5. The piece of a file that Node quotes when it is not valid JSON is left out.
-6. An error in the page is reported without its message, and the server rebuilds the report from
+6. What YNAB wrote after its status in an error is left out. So are an address's query, which can
+   hold an account number, and what the scraper library quotes of a request and its answer when it
+   could not parse the answer (`redactForLog`, `src/sync/log-record.ts`).
+7. The path of your home folder is written as `~`, so a login value that is a part of your user
+   name does not show as a gap in it.
+8. An error in the page is reported without its message, and the server rebuilds the report from
    strict patterns (`web/src/lib/client-error-report.ts`).
 
 A message can still name a YNAB account, a 1Password item or a session. A text from a bank can
@@ -258,7 +324,8 @@ hold what the bank put there. So treat the log as private: read it before you sh
    attributes.
 2. For a failure, add a code to `src/sync/error-codes.ts`: what it means, the usual cause and what
    to check. A code names what failed, never who or how much, and never changes its meaning.
-3. Log it with `logEvent` from `src/sync/log-file.ts`. A caught value goes in `error`, and does
+3. Log it with `logEvent` from `src/sync/log-file.ts`; in the worker, with the `log` it is handed
+   (`SyncJobDeps.log`), and mark the event `worker: true`. A caught value goes in `error`, and does
    not compile without a `code`.
 4. Test that the failure writes the record.
 5. Run `npm run test:sync -- src/ci/observability-docs.test.ts`. It prints the rows the two
@@ -276,6 +343,38 @@ does not use it.
 | `log.records_lost` | warn | Records were lost here: the queue was full, or the file could not be written. | `count`, `since`, `reason` |
 | `log.unreadable` | warn | The log of earlier runs could not be read when the server started. | none |
 | `worker.stderr` | info | One line of the sync worker's error output, with its job id. | none |
+| `job.started` | info | A sync or a balance check started, with its worker about to be spawned. | `kind`, `accounts`, `providers` |
+| `job.completed` | info | A job reached its end; the accounts that failed have records of their own. | `kind`, `synced`, `failed` |
+| `job.cancelled` | info | A job ended because a person cancelled it. | `kind`, `synced`, `failed` |
+| `job.failed` | error | A job as a whole failed: it could not start, or its worker did not finish. | `kind`, `errorType`, `synced`, `failed` |
+| `job.account_failed` | warn | One account of a job failed, with the text the screen shows for it. | `errorType` |
+| `job.cancel_requested` | info | A person asked for a running job to stop. | `workerRunning` |
+| `worker.spawned` | info | The server started a worker process for a job. | `pid` |
+| `worker.spawn_failed` | error | The worker process could not be started, or could not be given its job. | `stage` |
+| `worker.exited` | info | A worker process ended after its job was over. | `pid`, `exitCode`, `signal` |
+| `worker.died` | error | A worker process ended before its job was over. | `pid`, `exitCode`, `signal` |
+| `worker.silent` | error | A worker reported nothing for too long and was stopped. | `limitMs` |
+| `worker.signalled` | info | The server sent a signal to a worker, or to a browser it left behind. | `target`, `pid`, `signal`, `delivered` |
+| `worker.output_unusable` | error | A line the worker reported could not be used; its content is never logged. | `why` |
+| `worker.leftover_kept` | warn | A worker's temporary browser folder could not be removed. | none |
+| `worker.started` | info | The worker process read its job and is starting on it. | `pid`, `node`, `kind`, `accounts` |
+| `worker.step_started` | info | The worker began a step. With no step_ended beside it, the worker ended inside it. | `step`, `login`, `window`, `waitsOnUser`, `reason` |
+| `worker.step_ended` | info | A step of the worker ended: how, and after how long. | `step`, `login`, `window`, `waitsOnUser`, `reason`, `outcome`, `rows`, `loginSubmitted`, `loginMatchesSaved`, `loginStatus` |
+| `worker.stopping` | warn | The worker was told to stop, or the server that started it is gone. | `reason` |
+| `worker.forced_exit` | warn | The worker did not reach the end of its step in time after it was told to stop. | `graceMs` |
+| `worker.crashed` | error | An error nothing caught ended the worker. | `origin` |
+| `worker.lane_failed` | error | An error outside any account ended one bank's turn; the other banks went on. | none |
+| `worker.setup_failed` | error | The worker could not begin: a rules file or the first reads from YNAB failed. | `stage` |
+| `worker.account_failed` | warn | Why an account failed, as the worker caught it: the stack and the causes. | `errorType` |
+| `worker.history_unreadable` | warn | The results of earlier sign-ins could not be read, so no sign-in is repeated. | none |
+| `bank.fetch_failed` | warn | A bank's sign-in or download failed, in the scraper's own words. | `scraperError`, `errorType`, `login`, `retryable` |
+| `bank.no_account` | warn | A sign-in worked but the bank returned no account, so no row was read. | `login`, `window` |
+| `bank.rows_after_window` | info | Rows dated after the last day asked for were left out, as they should be. | `count` |
+| `bank.entries_dropped` | warn | Entries the bank sent could not be read and were left out. | `what`, `count` |
+| `match.completed` | info | How an account's rows were matched to YNAB, counted by the rule that matched them. | `rules`, `fetched`, `new`, `matched`, `pending`, `ignored`, `skipped` |
+| `ynab.call` | info | YNAB answered a request. The path has its ids left out. | `method`, `path`, `status` |
+| `ynab.call_failed` | warn | A request to YNAB was refused, failed or was not answered. | `method`, `path`, `status`, `outcome`, `refusal` |
+| `ynab.rate_limited` | warn | YNAB asked the app to wait (429). The request is sent once more after the wait. | `method`, `path`, `waitMs` |
 | `server.started` | info | The server started: what runs, on what, with which configuration. | `version`, `build`, `commit`, `builtAt`, `node`, `platform`, `pid`, `demo`, `budgetIdConfigured`, `configFiles` |
 | `server.stopped` | info | The server ended in the normal way. | `exitCode`, `uptimeMs` |
 | `server.previous_run_unclean` | warn | The run before this one never wrote server.stopped: it crashed, was killed, or still runs. | `previousBootId`, `lastSeen`, `pid`, `pidInUse` |
@@ -309,5 +408,22 @@ does not use it.
 | `UNCAUGHT_ERROR` | An error or a rejected promise that no code caught. | A defect: a promise nobody awaited, or a callback that threw. | Read the stack for the first frame in this repository, and handle the failure there. |
 | `BROWSER_ERROR` | An error nothing caught in the app's page. | A defect in a screen, or a page of an older build left open after an update. | Open the first of the record's frames under web/.next/static at that line and column. |
 | `CONFIG_FILE_UNUSABLE` | A file in config/ is there but could not be used. | A typing mistake: the file is not valid JSON or breaks its schema. | The message names the file and the place; its .example.json file shows the format. |
+| `JOB_FAILED` | A sync or a balance check failed as a whole. | A file in config/ or the credentials could not be used, or the worker ended early. | Read the error text, then the other records of the same job: npm run logs -- job. |
+| `JOB_ACCOUNT_FAILED` | One account of a job failed. Any other account of the job goes on. | The bank refused or did not answer; the errorType says which kind it was. | Read that account's worker.account_failed record, and bank.fetch_failed if there is one. |
+| `WORKER_SPAWN_FAILED` | The server could not start the sync worker or hand it its job. | The install is incomplete, or the worker ended before it read its job. | Run npm install, then read the worker lines of the same job. |
+| `WORKER_DIED` | The worker process ended before it reported the end of its job. | It crashed (an exitCode), or something killed it (a signal; SIGKILL can be a machine out of memory). | Find the job's last worker.step_started with no worker.step_ended: it ended there. |
+| `WORKER_SILENT` | The worker reported nothing for too long, so the server stopped it. | A browser window waited for a person who did not answer, or a page hung. | Find the job's last worker.step_started with no worker.step_ended: it hung there. |
+| `WORKER_OUTPUT_UNUSABLE` | The server could not use a line the worker reported. | A library printed to the output that carries the events, or a defect in an event. | Read the why of the record, then the worker records just before it. |
+| `WORKER_LEFTOVER_KEPT` | A worker's temporary browser folder is still there. | A browser was still writing to it, or its permissions changed. | Close any leftover Chrome for Testing, then delete the folder the error names. |
+| `WORKER_CRASHED` | An error nothing caught ended the worker. | A defect, or a failure of the machine such as a closed pipe or a full disk. | Read the stack for the first frame in this repository. |
+| `WORKER_LANE_FAILED` | One bank's accounts stopped part way, outside any single account. | A defect in how the worker orders sign-ins and pauses. | Read the stack. Accounts of that bank with no account_failed record never ran. |
+| `WORKER_SETUP_FAILED` | The worker stopped before any sign-in. | A rules file in config/ could not be used, or YNAB refused or did not answer. | Read the error, then the ynab.call_failed records of the same job. |
+| `ACCOUNT_FAILED` | An account's sync or check stopped on an error. | The bank failed, YNAB failed, or a defect: the stack says where. | Read the stack, and the job's bank.fetch_failed record for the same account. |
+| `LOGIN_HISTORY_UNREADABLE` | The results of earlier sign-ins could not be read. | data/sync-timings or a file in it is damaged or belongs to another user. | Look at the files and permissions of data/sync-timings. |
+| `BANK_FETCH_FAILED` | The bank's site or service did not let the app sign in or download. | A wrong password, a block, a page that changed, or a bank that is down. | Read scraperError and the text; AGENTS.md has what each bank does. |
+| `BANK_NO_ACCOUNT` | The bank accepted the sign-in and listed no account. | The login has no active account or card, or the bank changed its answer. | Sign in to the bank's site with the same login and see what it lists. |
+| `BANK_ENTRIES_DROPPED` | The bank sent entries the app could not use, so they were left out. | A date or a sum in a form the app does not know. | If a bill or a row is missing, compare with the bank and look at the parser. |
+| `YNAB_CALL_FAILED` | A request to YNAB did not succeed. | YNAB was down, slow or out of reach, or refused the request. | outcome and status say which: 401 is the token, 429 the hourly limit, 5xx is YNAB. |
+| `YNAB_RATE_LIMITED` | YNAB's limit of requests an hour was reached. | Many syncs or checks in one hour, or another app with the same token. | Count the ynab.call records of the last hour; wait for the hour to pass. |
 | `LOG_UNREADABLE` | The server could not read its own earlier log. | data/logs or a file in it belongs to another user, or is a symbolic link. | Look at the owner and permissions of data/logs; the error names the file. |
 | `LOG_RECORDS_LOST` | Records are missing from the log at this point. | The disk was full, data/logs could not be written, or a flood filled the queue. | Check free space and the permissions of data/logs; the count is on the record. |

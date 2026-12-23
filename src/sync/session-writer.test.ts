@@ -181,6 +181,23 @@ describe('createSyncSession', () => {
     expect(session.categories).toEqual(makeCategories());
   });
 
+  it('keeps the run it came from and the rule behind each match', () => {
+    const matchedBy = [{ ynabId: 'y-1', rule: 'ledger' as const }];
+    const session = createSyncSession({
+      ...makeBaseParams(),
+      matchResult: makeMatchResult({ matchedBy }),
+      origin: { traceId: 'a'.repeat(32), jobId: 'job-1' },
+    });
+    expect(session).toMatchObject({ traceId: 'a'.repeat(32), jobId: 'job-1', matchedBy });
+  });
+
+  it('names no run and no rule when it was given none', () => {
+    const keys = Object.keys(
+      createSyncSession({ ...makeBaseParams(), matchResult: makeMatchResult({ matchedBy: [] }) })
+    );
+    for (const key of ['traceId', 'jobId', 'matchedBy']) expect(keys).not.toContain(key);
+  });
+
   it('populates stats from matchResult and skipped count', () => {
     const params = makeBaseParams();
     params.skippedTransactions = [

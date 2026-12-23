@@ -23,7 +23,7 @@ import { startYnabStandIn, type YnabStandIn } from '../demo/ynab-stand-in.js';
  * Demo mode never leaves this machine, and never loads the bank scrapers (DECISIONS #129).
  *
  * These run the REAL sync worker (`scripts/sync-cli.ts`, spawned with the server's own
- * `workerCommand`) in demo mode over all six demo accounts, against the real stand-in YNAB, in a
+ * `workerCommand`) in demo mode over all eight demo accounts, against the real stand-in YNAB, in a
  * real demo root, and read the evidence each process leaves:
  *   - the network guard's exit report on the worker's stderr: every connection was to the
  *     stand-in on 127.0.0.1, and none was refused;

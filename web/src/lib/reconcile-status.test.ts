@@ -434,16 +434,33 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
       expect(v.check?.paymentsToClear).toEqual([]);
     });
 
-    it('reads nothing for a card whose lists are empty and balance unmoved', async () => {
-      const { views, getAccountRows, loadDecisions } = cardView(
-        checked([boughtRow, lateRow]),
-        () => Promise.resolve([]),
-        -100_000
+    it('shows a payment that arrived uncleared since the check, though no list or balance moved', async () => {
+      const check = checked([boughtRow, lateRow], { billShekel: 110 });
+      expect(check).toMatchObject({ atSourceNotInYnab: [], paymentsToClear: [] });
+      const { views, getAccountRows } = cardView(
+        check,
+        () => Promise.resolve([boughtRow, lateRow, payment]),
+        check.ynabClearedAtCheck
+      );
+
+      const v = itemAt(await views, 0);
+
+      expect(v).toMatchObject({ state: 'matches', reconcileCount: 2 });
+      expect(v.check?.paymentsToClear.map((p) => p.id)).toEqual(['y-pay']);
+      expect(getAccountRows.mock.calls).toEqual([['acct-1', YNAB_FULL_HISTORY_SINCE]]);
+    });
+
+    it('counts a reconciled row set back to cleared, though no list or balance moved', async () => {
+      const check = checked([boughtRow, { ...lateRow, cleared: 'reconciled' }]);
+      expect(check).toMatchObject({ atSourceNotInYnab: [], clearedInYnabNotAtSource: [] });
+      expect(check.reconcileIds.map((r) => r.id)).toEqual(['y-a']);
+      const { views } = cardView(
+        check,
+        () => Promise.resolve([boughtRow, lateRow]),
+        check.ynabClearedAtCheck
       );
 
       expect(itemAt(await views, 0)).toMatchObject({ state: 'matches', reconcileCount: 2 });
-      expect(getAccountRows).not.toHaveBeenCalled();
-      expect(loadDecisions).not.toHaveBeenCalled();
     });
 
     it('reads nothing for a stale card check', async () => {

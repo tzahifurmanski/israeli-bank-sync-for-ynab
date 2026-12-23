@@ -1,12 +1,13 @@
 /**
  * The server-side assembly behind `GET /api/reconcile`: each configured account's stored check
  * (`data/reconcile/checks`) and reconcile record (`data/reconcile/reconciled`) against YNAB's
- * cleared balance read now, as one state per account. A fresh check whose lists name rows, or
- * whose account's cleared balance has moved since, is compared again with the account's YNAB rows
- * read now (`rematchCheck`), so a row imported after the check is no longer listed. A card's check
- * gets its bill, the rows up to it and its balance again too, from the account's whole history.
- * Read-only: it reads two files per account, the ledger when a check is compared again, one YNAB
- * call, and one more per account compared again; it writes nothing.
+ * cleared balance read now, as one state per account. A fresh check is compared again with the
+ * account's YNAB rows read now (`rematchCheck`), so a row imported after the check is no longer
+ * listed: a bank or Max check when its lists name rows or the account's cleared balance has moved
+ * since, a card's check always, its bill, the rows up to it and its balance included, from the
+ * account's whole history (`currentLists` has the reason). Read-only: it reads two files per
+ * account, the ledger when a check is compared again, one YNAB call, and one more per account
+ * compared again; it writes nothing.
  */
 import path from 'path';
 import {
@@ -190,12 +191,16 @@ export async function buildReconcileView(
 }
 
 /**
- * The check compared again with YNAB now, when its answer could have changed: the check keeps its
- * rows and is fresh (a stale one cannot be reconciled), and its lists name rows, a payment waits
- * to be cleared, or the account's cleared balance has moved since. Otherwise, or when YNAB cannot
- * be read, the check stands as stored. A card's check is compared with the account's whole
- * history, because its bill counts rows from long before its window; one stored without its bills
- * could only have its lists matched again, not its bill, so it stands as stored.
+ * The check compared again with YNAB now, while it is fresh (a stale one cannot be reconciled)
+ * and kept its rows. When YNAB cannot be read, the check stands as stored.
+ *
+ * A bank or Max check is compared again only when its lists name rows or the account's cleared
+ * balance has moved since: its state depends on that balance alone. A card's check always is,
+ * because its bill also counts what moves neither: a card payment created from the bank account
+ * arrives `uncleared`, and the page must then show it as a payment to clear; and a reconciled row
+ * set back to `cleared` is one more row to lock. It is compared with the account's whole history,
+ * because the bill counts rows from long before the check's window. A card's check stored without
+ * its bills could only have its lists matched again, not its bill, so it stands as stored.
  */
 async function currentLists(
   check: ReconcileCheck,
@@ -206,14 +211,16 @@ async function currentLists(
 ): Promise<ReconcileCheck> {
   if (check.source === undefined || !isCheckFresh(check.checkedAt, now)) return check;
   const byBill = check.basis === 'bill';
-  if (byBill && check.source.bills === undefined) return check;
-  const listsRows =
-    check.atSourceNotInYnab.length > 0 ||
-    check.clearedInYnabNotAtSource.length > 0 ||
-    check.pendingAtSource.length > 0 ||
-    check.completedAtSourceUnclearedInYnab.length > 0 ||
-    check.paymentsToClear.length > 0;
-  if (!listsRows && liveClearedMilli === check.ynabClearedAtCheck) return check;
+  if (byBill) {
+    if (check.source.bills === undefined) return check;
+  } else {
+    const listsRows =
+      check.atSourceNotInYnab.length > 0 ||
+      check.clearedInYnabNotAtSource.length > 0 ||
+      check.pendingAtSource.length > 0 ||
+      check.completedAtSourceUnclearedInYnab.length > 0;
+    if (!listsRows && liveClearedMilli === check.ynabClearedAtCheck) return check;
+  }
   try {
     const rows = await deps.getAccountRows(
       check.ynabAccountId,

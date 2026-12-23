@@ -327,7 +327,7 @@ describe('dashboard page — balance checks', () => {
     });
     render(<Home />);
     expect(await screen.findByRole('button', { name: 'Check again' })).toBeEnabled();
-    expect(screen.getByText(/^Balances checked/)).toBeInTheDocument();
+    expect(screen.getByText(/^Balances read by a check or a sync/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Check balances' })).toBeNull();
     expect(nav.push).not.toHaveBeenCalled();
   });

@@ -9,8 +9,13 @@ import { isCheckFresh } from '@sync/reconcile-check';
 export interface BalanceCheckPlan {
   /** The accounts with no current check: never checked, failed, or too old. */
   due: string[];
-  /** How many accounts have a current check. */
+  /** How many accounts have a current balance, read by a check or a sync. */
   reused: number;
+  /**
+   * The accounts a check can be offered for: the due and the reused ones. One whose rows wait for
+   * review is refused by the server, and one YNAB could not be read for needs only a reload.
+   */
+  checkable: string[];
   /** The oldest check among the reused ones: every balance on screen is at least this recent. */
   oldestCheckedAt: string | null;
 }
@@ -19,22 +24,28 @@ export function planBalanceCheck(
   accountIds: readonly string[],
   views: readonly {
     ynabAccountId: string;
+    waitingRows?: boolean;
+    notCompared?: boolean;
     check?: { checkedAt: string } | null;
   }[],
   now: number
 ): BalanceCheckPlan {
-  const checkedAtOf = new Map(views.map((v) => [v.ynabAccountId, v.check?.checkedAt]));
+  const viewOf = new Map(views.map((v) => [v.ynabAccountId, v]));
   const due: string[] = [];
+  const checkable: string[] = [];
   let oldestCheckedAt: string | null = null;
   for (const id of accountIds) {
-    const checkedAt = checkedAtOf.get(id);
+    const view = viewOf.get(id);
+    if (view?.waitingRows === true || view?.notCompared === true) continue;
+    checkable.push(id);
+    const checkedAt = view?.check?.checkedAt;
     if (checkedAt === undefined || !isCheckFresh(checkedAt, now)) {
       due.push(id);
     } else if (oldestCheckedAt === null || Date.parse(checkedAt) < Date.parse(oldestCheckedAt)) {
       oldestCheckedAt = checkedAt;
     }
   }
-  return { due, reused: accountIds.length - due.length, oldestCheckedAt };
+  return { due, reused: checkable.length - due.length, checkable, oldestCheckedAt };
 }
 
 const CLOCK = new Intl.DateTimeFormat('en-GB', {

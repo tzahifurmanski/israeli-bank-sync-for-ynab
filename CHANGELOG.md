@@ -61,6 +61,8 @@ All notable changes to this project are recorded here. The format follows
   without another bank sign-in. A card you reconciled shows its next bill once that one matches,
   or "Off by" if a row of the reconciled bill changes. Reconcile refuses if the bill is not the
   one on screen, or if it would lock more rows than it said.
+- Balance check: an account's page now reads only that account. After "Mark cleared" or "Mark
+  uncleared" it used to read every other account's check again too, with the YNAB requests that takes.
 
 ### Added
 
@@ -86,6 +88,15 @@ All notable changes to this project are recorded here. The format follows
   why each other row failed. `npm run logs -- session` lists the imports of a session. Reconciling,
   the OneZero phone code and saving to 1Password are recorded in the log too, with the cause when
   they fail.
+- A sync now also saves each account's balance, or a card's bill, from the same sign-in. After you
+  import, the dashboard compares it with YNAB and you can reconcile, with no "Check balances" and no
+  second sign-in to the bank. While a sync's rows wait for review, the account says "Import its rows
+  first", unless it is still reconciled, and its page links to the review. A sync that gets no
+  balance keeps the one an earlier sync saved, and the page says that the later rows are not in it.
+  The rows a sync puts in review are the same as before. "Check balances" stays for accounts with no
+  balance from the last day, and "Check again" reads one anew. A card synced for a short period can
+  show "Off by" when the sync did not reach the bill before this one; the account's page says so,
+  and "Check again" compares them all.
 - Balance check: results are kept for a day instead of an hour, so you can check once, leave and
   come back to work through the differences and reconcile. The dashboard says when the balances
   were checked and signs in only for accounts with no current result ("Check balances (2)");

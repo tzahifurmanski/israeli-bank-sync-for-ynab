@@ -36,6 +36,20 @@ describe('reconcileAllPlan', () => {
     expect(reconcileAllPlan([waiting])).toEqual({ candidates: [], leftOut: 0 });
   });
 
+  it('never plans an account whose rows wait for review, nor counts it as left out', () => {
+    for (const savedBy of ['sync', undefined] as const) {
+      const waiting = view({
+        state: 'waitingReview',
+        differenceMilli: null,
+        check: reconcileCheck({
+          providerBalanceMilli: -5_000,
+          ...(savedBy === undefined ? {} : { savedBy }),
+        }),
+      });
+      expect(reconcileAllPlan([waiting])).toEqual({ candidates: [], leftOut: 0 });
+    }
+  });
+
   it('plans a matching bill check by its bill', () => {
     const bill = { billingDate: '2026-12-12', amountMilli: 5_000, upToMilli: -5_000 };
     const plan = reconcileAllPlan([

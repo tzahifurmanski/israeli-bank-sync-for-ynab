@@ -73,7 +73,7 @@ export async function runSync(
     loadAliasStore: () => loadAliasStore(root.configDir),
     loadDecisionLookup: () => loadDecisionLookup(root.dataDir),
     writeSession: (session, sessionsDir) => writeSyncSession(session, sessionsDir),
-    // Only a `kind: 'check'` job calls it, as in the real worker.
+    // As in the real worker: a check job calls it, and a sync whose spec names `checksDir`.
     writeCheck: writeReconcileCheck,
     // As in the real worker: the retry guard reads the job's timing reports (none here unless
     // the spec names a folder, so no history and no retry).

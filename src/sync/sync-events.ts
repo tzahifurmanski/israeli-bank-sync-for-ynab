@@ -791,6 +791,6 @@ export interface JobSpec {
    * and no session.
    */
   kind?: 'sync' | 'check';
-  /** Where a check job writes each account's result (`<root>/data/reconcile/checks`). */
+  /** Where each account's balance check goes, from a check job or a sync (`<root>/data/reconcile/checks`). */
   checksDir?: string;
 }

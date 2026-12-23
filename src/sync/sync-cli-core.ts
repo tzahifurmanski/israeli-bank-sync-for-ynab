@@ -37,7 +37,7 @@ import {
   buildPayeeCategoryMap,
   buildSplitShapeMap,
 } from './matcher.js';
-import { israelDayStartMs, israelDayEndMs } from './calendar.js';
+import { israelDayStartMs, israelDayEndMs, israelYmd, YMD_RE } from './calendar.js';
 import { ISRACARD_FAMILY } from './sync-windows.js';
 import type {
   ProviderTransaction,
@@ -48,6 +48,7 @@ import type {
   ResolvedRowDirective,
 } from './types.js';
 import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
+import { captureForCheck, type CheckCapture } from './sync-check-capture.js';
 import type { SessionOrigin } from './session-writer.js';
 import { runCheckBody } from './run-account-check.js';
 import type { ReconcileCheck } from './reconcile-check.js';
@@ -130,7 +131,7 @@ export interface ScraperPort {
     itemName?: string,
     /** The scraper library's progress events (`LOGGING_IN`, …); the worker times a login by them. */
     onProgress?: (type: string) => void,
-    /** `keepAllRows` is set only by a bill-basis card's balance check (decision 0163). */
+    /** `keepAllRows` is set only for a bill-basis card (decision 0163); see `FetchOptions`. */
     options?: FetchOptions
   ): Promise<ScraperFetchResult>;
 }
@@ -139,7 +140,8 @@ export interface ScraperPort {
 export interface FetchOptions {
   /**
    * Keep every row the bank returns, past the window's start and its end. Only a bill-basis
-   * card's check sets it: a sync's scrape never does, and a sync never reads a check's result.
+   * card sets it: for its check, and for the one window of a sync that ends today, where
+   * `captureForCheck` cuts the rows back to the window before the sync sees them.
    */
   keepAllRows?: boolean;
 }
@@ -151,7 +153,7 @@ export interface YnabAccountRaw {
   transfer_payee_id: string;
   deleted: boolean;
   closed: boolean;
-  /** YNAB's cleared balance in milliunits; a check job compares the provider's balance with it. */
+  /** YNAB's cleared balance in milliunits; a check stores it, a check job's or a sync's. */
   cleared_balance?: number;
   /** When the account was last reconciled in YNAB (ISO instant); null before the first. */
   last_reconciled_at?: string | null;
@@ -507,8 +509,8 @@ function sharedSignIns(): {
   ): Promise<ScraperFetchResult> | undefined;
 } {
   const results = new Map<string, Promise<ScraperFetchResult>>();
-  // The option is part of the key: a check that kept every row is never handed to a sync, and
-  // a sync's filtered rows are never handed to a check (decision 0163).
+  // The option is part of the key: a fetch that kept every row never answers one that did not,
+  // nor the reverse (decision 0163).
   const keyOf = (
     login: string,
     start: Date,
@@ -556,7 +558,7 @@ export async function fetchWindowVia(
     .rows;
 }
 
-/** `fetchWindowVia`, with the picked card's balance beside its rows (a check job reads both). */
+/** `fetchWindowVia`, with the picked card's balance beside its rows (for a balance check). */
 async function fetchWindowDetailVia(
   scraper: ScraperPort,
   input: AccountSyncInput,
@@ -597,11 +599,11 @@ async function fetchWindowDetailVia(
       toDate(end, true),
       input.itemName,
       marks.onProgress,
-      // Passed only when set, so a sync's call is exactly what it was.
+      // Passed only when set, so every other fetch's call is exactly what it was.
       ...(options?.keepAllRows === true ? [options] : [])
     );
     if (result.loginCheck) loginAttrs = loginCheckAttrs(result.loginCheck);
-    const window = span.run(() => scrapedWindow(input, result, `${start}..${end}`, log, options));
+    const window = span.run(() => scrapedWindow(input, result, { start, end }, log, options));
     outcome = 'ok';
     rows = window.rows.length;
     return window;
@@ -644,16 +646,19 @@ export interface ScrapedWindow {
   rows: ProviderTransaction[];
   balance?: number;
   balanceDate?: string;
-  /** The card's bills; set only for a bill-basis provider's check (decision 0163). */
+  /** The card's bills; set only for a bill-basis provider's `keepAllRows` fetch (decision 0163). */
   bills?: ProviderBill[];
   /** Isracard and Amex only, with `bills`: the debits outside the monthly bill. */
   offCycleDebits?: ProviderOffCycleDebit[];
+  /** The sign-in listed no account at all, so no rows and no balance are not the bank's answer. */
+  noAccount?: true;
 }
 
 /**
- * A scrape's result as the account's window; a failure throws, classified. A check that kept
+ * A scrape's result as the account's window; a failure throws, classified. A fetch that kept
  * every row (`keepAllRows`) of a bill-basis card also carries each row's `billingDate`, the
- * bills and (Isracard, Amex) the off-cycle debits; a sync's window never has any of them.
+ * bills and (Isracard, Amex) the off-cycle debits. They are for a balance check alone: a sync's
+ * rows never have them.
  *
  * It logs what the window alone cannot show: the scraper's own words behind a failure, a sign-in
  * that listed no account, and what was left out (DECISIONS #173).
@@ -661,7 +666,7 @@ export interface ScrapedWindow {
 function scrapedWindow(
   input: AccountSyncInput,
   result: ScraperFetchResult,
-  range: string,
+  asked: { start: string; end: string },
   log: WorkerLog,
   options?: FetchOptions
 ): ScrapedWindow {
@@ -691,18 +696,17 @@ function scrapedWindow(
       msg: `[sync] ${input.provider}: the sign-in listed no account, so there are no rows`,
       ...about,
       code: 'BANK_NO_ACCOUNT',
-      attrs: { login, window: range },
+      attrs: { login, window: `${asked.start}..${asked.end}` },
     });
   }
   const picked = pickAccount(result.accounts, input.providerAccountNumber);
   // Never guessed (DECISIONS #33): the mapping in config/accounts.json needs a fix.
   if ('error' in picked) throw makeSyncError('config', picked.error);
   const account = picked.account;
+  const keepAllRows = options?.keepAllRows === true;
   const withBills =
-    options?.keepAllRows === true &&
-    isSyncProvider(input.provider) &&
-    BALANCE_BASIS[input.provider] === 'bill';
-  if (!account) return { rows: [] };
+    keepAllRows && isSyncProvider(input.provider) && BALANCE_BASIS[input.provider] === 'bill';
+  if (!account) return { rows: [], noAccount: true };
   if (account.rowsAfterEnd !== undefined) {
     log('bank.rows_after_window', {
       msg: `[sync] ${input.provider}: left out ${account.rowsAfterEnd} row(s) dated after the window`,
@@ -717,30 +721,53 @@ function scrapedWindow(
       code: 'BANK_ENTRIES_DROPPED',
       attrs: { what, count },
     });
-  // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
-  // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
-  // (unlike the script, which nothing type-checks under this setting) rejects an explicit
-  // `memo: undefined` against `normalizeProviderTransaction`'s equally-optional param type.
-  const rows = account.txns.map((t) =>
-    normalizeProviderTransaction({
-      date: t.date,
-      chargedAmount: t.chargedAmount,
-      description: t.description,
-      type: t.type,
-      status: t.status,
-      ...(withBills ? { processedDate: t.processedDate, billingDateFrom: true } : {}),
-      ...(t.memo !== undefined ? { memo: t.memo } : {}),
-      ...(t.identifier !== undefined ? { identifier: t.identifier } : {}),
-      ...(t.category !== undefined ? { category: t.category } : {}),
-    })
-  );
+  // A plain fetch never reads a row dated outside the window, or one with no readable date: the
+  // library's date filter and the client's end filter drop them first. A fetch that keeps every row
+  // turns both off, so such a row is left out here instead of failing the account. A date whose
+  // Israel day is not `YYYY-MM-DD` (a year below 1000) is unreadable too: a check that stored it
+  // could never be compared.
+  const from = toDate(asked.start, false).getTime();
+  const to = toDate(asked.end, true).getTime();
+  const read: { row: ProviderTransaction; hasBillingDay: boolean }[] = [];
+  const unreadable: unknown[] = [];
+  let undatable = 0;
+  for (const t of account.txns) {
+    const at = Date.parse(t.date);
+    if (keepAllRows && (Number.isNaN(at) || !YMD_RE.test(israelYmd(at)))) {
+      undatable++;
+      continue;
+    }
+    try {
+      // Optional fields are spread in only when defined — `ScrapedTransaction`'s memo/
+      // identifier/category are `?:`, and this module's stricter `exactOptionalPropertyTypes`
+      // (unlike the script, which nothing type-checks under this setting) rejects an explicit
+      // `memo: undefined` against `normalizeProviderTransaction`'s equally-optional param type.
+      const row = normalizeProviderTransaction({
+        date: t.date,
+        chargedAmount: t.chargedAmount,
+        description: t.description,
+        type: t.type,
+        status: t.status,
+        ...(withBills ? { processedDate: t.processedDate, billingDateFrom: true } : {}),
+        ...(t.memo !== undefined ? { memo: t.memo } : {}),
+        ...(t.identifier !== undefined ? { identifier: t.identifier } : {}),
+        ...(t.category !== undefined ? { category: t.category } : {}),
+      });
+      read.push({ row, hasBillingDay: t.processedDate !== undefined });
+    } catch (error) {
+      // Judged by the two filters' own instants, both ends included: a row inside still fails.
+      const outside = at < from || at > to;
+      if (!keepAllRows || !outside) throw error;
+      unreadable.push(error);
+    }
+  }
+  if (undatable > 0) dropped('rows with no readable date', undatable);
+  if (unreadable.length > 0) dropped('rows outside the window', unreadable.length);
+  const rows = read.map(({ row }) => row);
   if (withBills) {
     // A row with no billing day is up to no bill, so the check could not say why it is left over.
-    const undated = rows.filter(
-      (row, i) =>
-        !row.pending &&
-        row.billingDate === undefined &&
-        account.txns[i]?.processedDate !== undefined
+    const undated = read.filter(
+      ({ row, hasBillingDay }) => !row.pending && row.billingDate === undefined && hasBillingDay
     ).length;
     if (undated > 0) dropped('billing days of rows', undated);
   }
@@ -908,8 +935,9 @@ export interface SyncJobDeps {
    */
   timer?: TimingRecorder;
   /**
-   * Stores one account's check result (`writeReconcileCheck` in the real worker). Required by a
-   * `kind: 'check'` job, which fails whole without it; a sync never calls it.
+   * Stores one account's check (`writeReconcileCheck` in the real worker). Required by a
+   * `kind: 'check'` job, which fails whole without it; a sync saves one beside each session when
+   * this and `JobSpec.checksDir` are set.
    */
   writeCheck?(check: ReconcileCheck, checksDir: string): Promise<void>;
 }
@@ -1023,6 +1051,7 @@ async function runJobBody(
   let decisions: DecisionLookup;
   let splitShapes: Map<string, SplitShape>;
   let transferTargets: TargetIndex;
+  let budgetAccounts: YnabAccountRaw[];
   // Names of CLOSED (not deleted) accounts — only to word the fail-loud message below.
   // Each login's last attempt, for the rejected-sign-in retry (DECISIONS #96). Never a setup
   // failure: no history only means no retry. A copy: this job's attempts update it.
@@ -1054,7 +1083,7 @@ async function runJobBody(
     existingPayees = mapPayees(payeeResp.payees);
     payeeAliases = buildAliasLookup(aliasStore);
     decisions = decisionLookup;
-    const budgetAccounts = accountResp.accounts;
+    budgetAccounts = accountResp.accounts;
     transferTargets = indexAccounts(budgetAccounts);
   } catch (err) {
     setup.end({ outcome: 'error' });
@@ -1145,8 +1174,29 @@ async function runJobBody(
     emit,
     job,
     async (acct, ctx) => {
+      // The balance check comes from the sync's own sign-in (`captureForCheck`). With nowhere to
+      // store one, the account is fetched as a sync alone fetches it.
+      const { checksDir } = spec;
+      const saving =
+        checksDir !== undefined && deps.writeCheck !== undefined
+          ? {
+              checksDir,
+              capture: captureForCheck({
+                acct,
+                now,
+                ynabClearedMilli: budgetAccounts.find((a) => a.id === acct.ynabAccountId)
+                  ?.cleared_balance,
+                fetchWindow: (...args) => ctx.fetchWindow(...args),
+                classify: rowClassifier(deps, providerRules, transferTargets),
+                ...(deps.log ? { log: deps.log } : {}),
+              }),
+            }
+          : undefined;
       const accountDeps: AccountSyncDeps = {
-        fetchWindow: async (input, start, end) => (await ctx.fetchWindow(input, start, end)).rows,
+        fetchWindow: async (input, start, end) =>
+          saving
+            ? saving.capture.fetchWindow(input, start, end)
+            : (await ctx.fetchWindow(input, start, end)).rows,
         ...(ctx.betweenWindows ? { betweenWindows: ctx.betweenWindows } : {}),
         getYnabTransactions: async (input, sinceDate) =>
           mapYnabTransactions(
@@ -1177,7 +1227,11 @@ async function runJobBody(
         ...(deps.log ? { log: deps.log } : {}),
         ...(deps.origin ? { origin: deps.origin } : {}),
       };
-      await runAccount(acct, accountDeps, ctx.accountEmit);
+      const { sessionId } = await runAccount(acct, accountDeps, ctx.accountEmit);
+      // Only beside a session: a failed, cancelled or empty-range account keeps its earlier check.
+      if (saving && sessionId !== undefined) {
+        await saveSyncedCheck(deps, acct, saving.capture, saving.checksDir, sessionId);
+      }
     },
     {
       loginOutcomes,
@@ -1200,6 +1254,40 @@ async function runJobBody(
   );
 
   emit({ v: 1, accountId: '', type: 'all-done' });
+}
+
+/**
+ * Store the check a sync captured, with the id of the session it wrote. The account is already done and reported, so a check that
+ * cannot be made, built or written is logged and changes nothing else; the earlier one stays.
+ */
+async function saveSyncedCheck(
+  deps: SyncJobDeps,
+  acct: AccountSyncInput,
+  capture: CheckCapture,
+  checksDir: string,
+  sessionId: string
+): Promise<void> {
+  try {
+    const check = capture.check();
+    if (check) {
+      await deps.writeCheck?.({ ...check, sessionId }, checksDir);
+      return;
+    }
+    (deps.log ?? NO_WORKER_LOG)('worker.check_not_saved', {
+      msg: `[sync] ${acct.provider}/${acct.ynabAccountId}: no balance check could be made`,
+      provider: acct.provider,
+      accountId: acct.ynabAccountId,
+      code: 'CHECK_NOT_SAVED',
+    });
+  } catch (error) {
+    (deps.log ?? NO_WORKER_LOG)('worker.check_not_saved', {
+      msg: `[sync] ${acct.provider}/${acct.ynabAccountId}: its balance check was not saved`,
+      provider: acct.provider,
+      accountId: acct.ynabAccountId,
+      error,
+      code: 'CHECK_NOT_SAVED',
+    });
+  }
 }
 
 /** Log why a job ended before any sign-in, with the error the accounts' message is made from. */
@@ -1393,7 +1481,7 @@ export async function runInLanes(
           return scrapedWindow(
             input,
             await shared,
-            `${start}..${end}`,
+            { start, end },
             deps.log ?? NO_WORKER_LOG,
             options
           );

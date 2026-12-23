@@ -20,6 +20,7 @@ const STATES: ReadonlySet<string> = new Set([
   'noBalance',
   'stale',
   'notChecked',
+  'waitingReview',
   'reconciled',
 ]);
 const BASES: ReadonlySet<string> = new Set(['bankBalance', 'bill', 'creditUsed']);
@@ -42,6 +43,8 @@ const isRows = (v: unknown): boolean =>
   );
 
 const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
+/** A flag the server sends only when it is set. */
+const isFlag = (v: unknown): boolean => v === undefined || typeof v === 'boolean';
 const isNumberOrNull = (v: unknown): boolean => v === null || isCount(v);
 
 /** A card payment the bill waits for: its YNAB id, date, amount and payee. */
@@ -91,7 +94,8 @@ function isCheck(v: unknown): boolean {
     isRecord(window) &&
     typeof window.start === 'string' &&
     typeof window.end === 'string' &&
-    LISTS.every((list) => isRows(v[list]))
+    LISTS.every((list) => isRows(v[list])) &&
+    (v.savedBy === undefined || v.savedBy === 'sync')
   );
 }
 
@@ -113,6 +117,12 @@ function isView(v: unknown): v is ReconcileAccountView {
     isCount(v.laterBillReconciled) &&
     isCount(v.reconcileCount) &&
     isCount(v.paymentsNotCleared) &&
+    isFlag(v.notCompared) &&
+    isFlag(v.listsNotCompared) &&
+    isFlag(v.readFailed) &&
+    isFlag(v.laterSync) &&
+    isFlag(v.shortWindow) &&
+    isFlag(v.waitingRows) &&
     (v.check === null || isCheck(v.check))
   );
 }
@@ -123,10 +133,17 @@ export function parseReconcileViews(body: unknown): ReconcileAccountView[] {
   return (body.accounts as unknown[]).filter(isView);
 }
 
-/** Read `GET /api/reconcile`. Never throws: a network failure is `{ ok: false, status: 0 }`. */
-export async function loadReconcile(): Promise<ReconcileLoad> {
+/**
+ * Read `GET /api/reconcile`, for every account or for `accountId` alone. Never throws: a network
+ * failure is `{ ok: false, status: 0 }`.
+ */
+export async function loadReconcile(accountId?: string): Promise<ReconcileLoad> {
   try {
-    const res = await apiFetch('/api/reconcile');
+    const res = await apiFetch(
+      accountId === undefined
+        ? '/api/reconcile'
+        : `/api/reconcile?accountId=${encodeURIComponent(accountId)}`
+    );
     // silent-ok: an answer that is not JSON has no text; the screen words it from the status.
     const body: unknown = await res.json().catch(() => null);
     if (res.ok) return { ok: true, accounts: parseReconcileViews(body) };

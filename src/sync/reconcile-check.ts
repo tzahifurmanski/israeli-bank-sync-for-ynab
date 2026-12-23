@@ -85,6 +85,16 @@ export interface ReconcileCheck {
    * sent to a page.
    */
   source?: CheckSource;
+  /**
+   * Set when a sync saved the bank's half (`syncedCheck`): the lists and the bill fields are empty
+   * until `rematchCheck` compares it with YNAB. A check job's own check has none.
+   */
+  savedBy?: 'sync';
+  /**
+   * With `savedBy`: the id of the review session that sync wrote, which tells a later sync that
+   * saved no check of its own. Never sent to a page.
+   */
+  sessionId?: string;
 }
 
 export interface CheckSource {
@@ -145,16 +155,74 @@ export function buildReconcileCheck(input: {
     ...billFields,
     ynabClearedAtCheck: input.ynabClearedMilli,
     ...compareRows(input),
-    source: {
-      rows: input.providerRows,
-      directives: input.providerRows.map((tx) => input.directives.get(tx) ?? { kind: 'regular' }),
-      ...(input.balance.basis === 'bill'
-        ? {
-            bills: [...(input.bills ?? [])],
-            offCycleDebits: [...(input.offCycleDebits ?? [])],
-          }
-        : {}),
-    },
+    source: checkSource(
+      input,
+      input.providerRows.map((tx) => input.directives.get(tx))
+    ),
+  };
+}
+
+/** What a check stores of the provider's side; a row with no directive is `regular`. */
+function checkSource(
+  input: {
+    balance: ProviderBalance;
+    providerRows: ProviderTransaction[];
+    bills?: readonly ProviderBill[];
+    offCycleDebits?: readonly ProviderOffCycleDebit[];
+  },
+  directives: readonly (ResolvedRowDirective | undefined)[]
+): CheckSource {
+  return {
+    rows: input.providerRows,
+    directives: input.providerRows.map((_tx, i) => directives[i] ?? { kind: 'regular' }),
+    ...(input.balance.basis === 'bill'
+      ? {
+          bills: [...(input.bills ?? [])],
+          offCycleDebits: [...(input.offCycleDebits ?? [])],
+        }
+      : {}),
+  };
+}
+
+/**
+ * The bank's half of a check, saved by a sync: the balance or the bills and the rows, compared with
+ * nothing yet. `rematchCheck` makes it the check a check job would have stored; until then its
+ * lists and bill fields are empty, which says nothing about the account.
+ */
+export function syncedCheck(input: {
+  ynabAccountId: string;
+  provider: string;
+  now: number;
+  window: { start: string; end: string };
+  balance: ProviderBalance;
+  ynabClearedMilli: number;
+  providerRows: ProviderTransaction[];
+  /** One per row, index-aligned with `providerRows`. */
+  directives: ResolvedRowDirective[];
+  /** A `bill` basis only: the card's bills and its off-cycle debits. */
+  bills?: ProviderBill[];
+  offCycleDebits?: ProviderOffCycleDebit[];
+}): ReconcileCheck {
+  const { balance, window } = input;
+  return {
+    schemaVersion: RECONCILE_CHECK_SCHEMA_VERSION,
+    ynabAccountId: input.ynabAccountId,
+    provider: input.provider,
+    checkedAt: new Date(input.now).toISOString(),
+    window: { start: window.start, end: window.end },
+    basis: balance.basis,
+    // Which bill the rows add up to is not known before they are compared.
+    providerBalanceMilli: balance.basis === 'bill' ? null : balance.expectedClearedMilli,
+    balanceDate: balance.balanceDate,
+    ...NO_BILL,
+    ynabClearedAtCheck: input.ynabClearedMilli,
+    atSourceNotInYnab: [],
+    clearedInYnabNotAtSource: [],
+    pendingAtSource: [],
+    completedAtSourceUnclearedInYnab: [],
+    transfersNotChecked: 0,
+    source: checkSource(input, input.directives),
+    savedBy: 'sync',
   };
 }
 
@@ -169,7 +237,7 @@ type BillFields = Pick<
   | 'paymentsToClear'
 >;
 
-/** What every check but a bill check stores for the bill fields. */
+/** The bill fields of a check that compared no bill: another basis, or not compared yet. */
 const NO_BILL: BillFields = {
   bill: null,
   billCandidates: [],
@@ -353,8 +421,12 @@ export function isCheckFresh(checkedAt: string, now: number): boolean {
   return now - at <= CHECK_FRESH_MS && at - now <= CHECK_CLOCK_SKEW_MS;
 }
 
+/**
+ * `waitingReview`: the account's last sync has rows a person has not imported or ignored, so its
+ * balance cannot match yet and is not compared.
+ */
 export type ReconcileState =
-  'notChecked' | 'stale' | 'noBalance' | 'matches' | 'mismatch' | 'reconciled';
+  'notChecked' | 'stale' | 'waitingReview' | 'noBalance' | 'matches' | 'mismatch' | 'reconciled';
 
 /**
  * What a reconcile commit leaves behind (`data/reconcile/reconciled/<id>.json`, DECISIONS #157):
@@ -393,6 +465,13 @@ export function agreesWithBill(
  * balance still equals the live one, and that is not older than the check, says `reconciled`
  * (the check itself may be stale or absent by then); a newer check or a moved balance falls back
  * to the check's own state. A card checked by its bill has its own rule (`billState`).
+ *
+ * A sync saves a newer check every time, so one that found nothing new must not undo
+ * `reconciled`: a `savedBy: 'sync'` check newer than the record keeps it while the bank's balance,
+ * the record's and the live one are all equal. No row is needed to know that, so it holds for a
+ * stale check too.
+ *
+ * The order is `reconciled`, `notChecked`, `stale`, `waitingReview`, then what the check says.
  */
 export function reconcileState(input: {
   check: ReconcileCheck | null;
@@ -401,22 +480,28 @@ export function reconcileState(input: {
   now: number;
   /** The check was compared with YNAB's rows again just now (`rematchCheck`), not as stored. */
   comparedAgain: boolean;
+  /** The account's waiting review session still has rows, so they are not in YNAB yet. */
+  waitingRows?: boolean;
 }): { state: ReconcileState; differenceMilli: number | null } {
   const { check, record } = input;
   if (check?.basis === 'bill' || (check === null && record?.billingDate !== undefined)) {
-    return billState(check, record, input.now, input.comparedAgain);
+    return billState({ ...input, check, record });
   }
   if (record !== null && input.liveClearedMilli === record.clearedBalanceMilli) {
     const reconciledAt = Date.parse(record.reconciledAt);
     if (!Number.isNaN(reconciledAt)) {
       const checkedAt = check === null ? Number.NEGATIVE_INFINITY : Date.parse(check.checkedAt);
-      if (check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt) {
+      const newer = check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt;
+      const syncAgrees =
+        check?.savedBy === 'sync' && check.providerBalanceMilli === input.liveClearedMilli;
+      if (newer || syncAgrees) {
         return { state: 'reconciled', differenceMilli: 0 };
       }
     }
   }
   if (check === null) return { state: 'notChecked', differenceMilli: null };
   if (!isCheckFresh(check.checkedAt, input.now)) return { state: 'stale', differenceMilli: null };
+  if (input.waitingRows === true) return { state: 'waitingReview', differenceMilli: null };
   if (check.providerBalanceMilli === null) return { state: 'noBalance', differenceMilli: null };
   const differenceMilli = input.liveClearedMilli - check.providerBalanceMilli;
   return { state: differenceMilli === 0 ? 'matches' : 'mismatch', differenceMilli };
@@ -430,26 +515,35 @@ export function reconcileState(input: {
  * (stale, YNAB not read, stored without its bills): its figures are then from before the
  * reconcile. One compared again must agree with the recorded bill (`agreesWithBill`); otherwise it
  * has something new to say, the next bill or a row changed since, and its own state is the answer.
+ *
+ * An older record holds only against a check a sync saved, compared again just now: it agrees with
+ * the recorded bill and leaves no row to lock. One not compared (stale, rows waiting for review)
+ * has nothing to say about the card's rows, so it never does.
  */
-function billState(
-  check: ReconcileCheck | null,
-  record: ReconcileRecord | null,
-  now: number,
-  comparedAgain: boolean
-): { state: ReconcileState; differenceMilli: number | null } {
+function billState(input: {
+  check: ReconcileCheck | null;
+  record: ReconcileRecord | null;
+  now: number;
+  comparedAgain: boolean;
+  waitingRows?: boolean;
+}): { state: ReconcileState; differenceMilli: number | null } {
+  const { check, record, now, comparedAgain } = input;
   if (record?.billingDate !== undefined) {
     const reconciledAt = Date.parse(record.reconciledAt);
     if (!Number.isNaN(reconciledAt)) {
       const checkedAt = check === null ? Number.NEGATIVE_INFINITY : Date.parse(check.checkedAt);
       const newer = check === null || Number.isNaN(checkedAt) || reconciledAt >= checkedAt;
-      const contradicted = comparedAgain && check !== null && !agreesWithBill(check, record);
-      if (newer && !contradicted) {
+      const agrees = comparedAgain && check !== null && agreesWithBill(check, record);
+      const contradicted = comparedAgain && check !== null && !agrees;
+      const syncAgrees = agrees && check.savedBy === 'sync' && check.reconcileIds.length === 0;
+      if ((newer && !contradicted) || syncAgrees) {
         return { state: 'reconciled', differenceMilli: 0 };
       }
     }
   }
   if (check === null) return { state: 'notChecked', differenceMilli: null };
   if (!isCheckFresh(check.checkedAt, now)) return { state: 'stale', differenceMilli: null };
+  if (input.waitingRows === true) return { state: 'waitingReview', differenceMilli: null };
   if (check.bill === null) return { state: 'noBalance', differenceMilli: null };
   // The payments still to clear count: the bill matches once a person clears them.
   const pendingMilli = check.paymentsToClear.reduce((sum, p) => sum + p.amountMilli, 0);
@@ -618,7 +712,9 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     isRowList(c['pendingAtSource']) &&
     isRowList(c['completedAtSourceUnclearedInYnab']) &&
     isNumber(c['transfersNotChecked']) &&
-    isOptional(c['source'], isCheckSource)
+    isOptional(c['source'], isCheckSource) &&
+    isOptional(c['savedBy'], (v) => v === 'sync') &&
+    isOptional(c['sessionId'], isString)
   );
 }
 

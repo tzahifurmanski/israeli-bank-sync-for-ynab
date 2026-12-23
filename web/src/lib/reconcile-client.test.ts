@@ -4,6 +4,7 @@ import {
   differingRows,
   parseReconcileViews,
   postClearedChange,
+  loadReconcile,
   postReconcile,
 } from './reconcile-client';
 
@@ -38,6 +39,37 @@ describe('parseReconcileViews', () => {
   it('drops a view with a mistyped reconciledAt or an unknown state', () => {
     expect(parseReconcileViews({ accounts: [view({ reconciledAt: 5 })] })).toEqual([]);
     expect(parseReconcileViews({ accounts: [view({ state: 'done' })] })).toEqual([]);
+  });
+});
+
+describe('parseReconcileViews, a check a sync saved', () => {
+  const parsed = (over: Record<string, unknown>) => parseReconcileViews({ accounts: [view(over)] });
+
+  it('keeps a view that waits for review', () => {
+    expect(parsed({ state: 'waitingReview', differenceMilli: null })[0]?.state).toBe(
+      'waitingReview'
+    );
+  });
+
+  it('keeps savedBy sync and refuses any other value of it', () => {
+    expect(parsed({ check: reconcileCheck({ savedBy: 'sync' }) })[0]?.check?.savedBy).toBe('sync');
+    for (const savedBy of ['check', '', null, true]) {
+      expect(parsed({ check: { ...reconcileCheck(), savedBy } })).toEqual([]);
+    }
+  });
+
+  it.each([
+    'notCompared',
+    'listsNotCompared',
+    'readFailed',
+    'laterSync',
+    'shortWindow',
+    'waitingRows',
+  ])('keeps %s when it is a boolean or absent, and refuses another type', (field) => {
+    expect(parsed({ [field]: true })[0]).toHaveProperty(field, true);
+    expect(parsed({})).toHaveLength(1);
+    expect(parsed({ [field]: 'yes' })).toEqual([]);
+    expect(parsed({ [field]: null })).toEqual([]);
   });
 });
 
@@ -192,6 +224,23 @@ describe('differingRows: ₪0 rows', () => {
     expect(differingRows(check, new Set())).toBe(0);
     const mixed = reconcileCheck({ atSourceNotInYnab: [row(undefined, 0), row(undefined, -300)] });
     expect(differingRows(mixed, new Set())).toBe(1);
+  });
+});
+
+describe('loadReconcile', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads every account, or the one it is asked for with its id encoded', async () => {
+    const fn = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ accounts: [] }) }));
+    vi.stubGlobal('fetch', fn);
+
+    await loadReconcile();
+    await loadReconcile('a/b&c');
+
+    expect((fn.mock.calls as unknown as [string][]).map(([url]) => url)).toEqual([
+      '/api/reconcile',
+      '/api/reconcile?accountId=a%2Fb%26c',
+    ]);
   });
 });
 

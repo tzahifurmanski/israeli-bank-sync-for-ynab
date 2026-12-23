@@ -171,6 +171,13 @@ export const ERROR_CODES = {
     likelyCause: 'data/sync-timings or a file in it is damaged or belongs to another user.',
     check: 'Look at the files and permissions of data/sync-timings.',
   },
+  CHECK_NOT_SAVED: {
+    meaning: 'A sync saved no balance check for an account.',
+    likelyCause:
+      'data/reconcile cannot be written, YNAB gave no cleared balance, the bank listed no account or gave no balance, or a defect.',
+    check:
+      'Read the message and any error. The earlier check stays; checking the balance again replaces it.',
+  },
   BANK_FETCH_FAILED: {
     meaning: "The bank's site or service did not let the app sign in or download.",
     likelyCause: 'A wrong password, a block, a page that changed, or a bank that is down.',
@@ -261,7 +268,8 @@ export const ERROR_CODES = {
   RECONCILE_LISTS_KEPT: {
     meaning: 'A balance check could not be compared with YNAB as it is now.',
     likelyCause: 'YNAB did not answer, or refused the read.',
-    check: 'Read the error, then reload the page; until then the check is shown as stored.',
+    check:
+      'Read the error, then reload the page; until then the check is shown as stored, or as not compared when a sync saved it.',
   },
   SESSION_NOT_SAVED: {
     meaning: 'A small change to a session file could not be saved.',

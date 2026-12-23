@@ -22,7 +22,7 @@ import {
   postReconcile,
   type BillConfirmation,
 } from '@/lib/reconcile-client';
-import type { ReconcileAccountView } from '@/lib/reconcile-status';
+import type { ReconcileAccountView, ReconcileCheckView as CheckView } from '@/lib/reconcile-status';
 import { toProviderKey } from '@sync/dashboard-view';
 import { formatAmount, formatShekels } from '@sync/money-format';
 import type { BalanceBasis } from '@sync/provider-balance';
@@ -243,8 +243,8 @@ function RowActionControl({
   );
 }
 
-/** When the check ran and what it covered, in Israel time. */
-function checkedLine(check: Pick<ReconcileCheck, 'checkedAt' | 'window'>): string {
+/** When the check ran and what it covered, or when a sync read the balance, in Israel time. */
+function checkedLine(check: Pick<ReconcileCheck, 'checkedAt' | 'window' | 'savedBy'>): string {
   const at = new Date(check.checkedAt);
   const when = Number.isNaN(at.getTime())
     ? check.checkedAt
@@ -252,8 +252,42 @@ function checkedLine(check: Pick<ReconcileCheck, 'checkedAt' | 'window'>): strin
         'en-GB',
         { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }
       )}`;
+  if (check.savedBy === 'sync') return `Read by the sync on ${when}`;
   return `Checked ${when} · rows from ${check.window.start} to ${check.window.end}`;
 }
+
+/** What the page says in place of the comparison, with when the check ran under it. */
+function InPlaceOfComparison({
+  check,
+  children,
+}: {
+  check: CheckView | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
+      <p className="text-sm text-text-secondary">{children}</p>
+      {check !== null && <p className="mt-1 text-xs text-text-muted">{checkedLine(check)}</p>}
+    </div>
+  );
+}
+
+/** Says that the last sync's rows wait for review, with the way there; `ending` closes it. */
+function WaitingNotice({ check, ending }: { check: CheckView | null; ending: string }) {
+  return (
+    <InPlaceOfComparison check={check}>
+      <span>
+        This account&apos;s last sync has rows waiting for review. Import or ignore them and finish
+        the review{ending}
+      </span>{' '}
+      <Link href="/review" className="font-semibold text-primary hover:underline">
+        Review
+      </Link>
+    </InPlaceOfComparison>
+  );
+}
+
+const STALE_LINE = 'This check is over a day old, so YNAB may have changed since.';
 
 /**
  * One account's balance check: the provider's balance against YNAB's cleared balance, then the
@@ -306,10 +340,23 @@ export function ReconcileAccount({
       ...check.completedAtSourceUnclearedInYnab,
     ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId)) ||
       check.paymentsToClear.some((payment) => changed.has(payment.id)));
+  const reconciled = account.state === 'reconciled';
   // Reconciled by its record alone (the check is stale, or YNAB could not be read): its figures
   // are from before the reconcile and would contradict the chip.
-  const figuresOutdated =
-    bill && check !== null && account.state === 'reconciled' && !agreesWithBill(check, account);
+  const figuresOutdated = bill && check !== null && reconciled && !agreesWithBill(check, account);
+  const providerKey = toProviderKey(account.provider);
+  // The server refuses a check while the last sync's rows wait, so none is offered.
+  const waiting = account.waitingRows === true;
+  const startCheck = providerKey !== null && !waiting ? onCheckAgain : undefined;
+  // The rows a sync fetched are in the balance it read, imported since or not. A later sync's are
+  // not, when it saved no balance of its own.
+  const bySync = check?.savedBy === 'sync';
+  const laterSync =
+    account.laterSync === true &&
+    startCheck !== undefined &&
+    (account.state === 'matches' || account.state === 'mismatch');
+  const movedSinceCheck =
+    check !== null && !bySync && account.liveClearedMilli !== check.ynabClearedAtCheck;
 
   const openConfirm = () => {
     if (!check || providerBalance === null) return;
@@ -369,8 +416,7 @@ export function ReconcileAccount({
     }
   };
 
-  const rowActionsOn = account.state !== 'reconciled';
-  const providerKey = toProviderKey(account.provider);
+  const rowActionsOn = !reconciled;
   // A left-out row of ₪0 does not keep the balance from matching, so it earns no note.
   const labelled =
     check?.atSourceNotInYnab.some((r) => r.label !== undefined && r.amountMilli !== 0) ?? false;
@@ -398,10 +444,11 @@ export function ReconcileAccount({
           reconciledAt={account.reconciledAt}
           billingDate={account.billingDate}
           paymentsToClear={check?.paymentsToClear.length ?? 0}
+          notCompared={account.notCompared === true}
         />
-        {onCheckAgain && providerKey && (
-          <Button variant="outline" disabled={busy} onClick={onCheckAgain}>
-            {check === null ? 'Check balance' : 'Check again'}
+        {startCheck && (
+          <Button variant="outline" disabled={busy} onClick={startCheck}>
+            {check === null && account.notCompared !== true ? 'Check balance' : 'Check again'}
           </Button>
         )}
         {canReconcile && (
@@ -454,19 +501,34 @@ export function ReconcileAccount({
         </AlertDialog>
       )}
 
-      {check === null ? (
+      {/* A reconciled account keeps its figures below; there the check's time is said once. */}
+      {waiting && reconciled && <WaitingNotice check={null} ending="." />}
+      {waiting && !reconciled ? (
+        <WaitingNotice
+          check={check}
+          // Only a fresh balance a sync read is compared by itself once the review is done.
+          ending={
+            bySync && account.state === 'waitingReview'
+              ? ', and its balance is compared without another sign-in.'
+              : ' first.'
+          }
+        />
+      ) : check === null && waiting ? null : check === null ? (
         <p className="rounded-2xl border border-border bg-surface p-5 text-sm text-text-secondary shadow-[var(--sh-1)]">
-          This account has not been checked yet. Check it to read its balance; that signs in to the
-          bank once.
+          {account.notCompared === true
+            ? 'YNAB could not be read, so this balance was not compared yet. Reload the page.'
+            : 'This account has not been checked yet. Check it to read its balance; that signs in to the bank once.'}
         </p>
+      ) : bySync && account.state === 'stale' ? (
+        <InPlaceOfComparison check={check}>{STALE_LINE}</InPlaceOfComparison>
       ) : figuresOutdated ? (
-        <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
-          <p className="text-sm text-text-secondary">
-            The figures of this check are from before you reconciled. Check the balance again to see
-            them as they are now.
-          </p>
-          <p className="mt-1 text-xs text-text-muted">{checkedLine(check)}</p>
-        </div>
+        <InPlaceOfComparison check={check}>
+          {waiting
+            ? 'The figures of this check are from before you reconciled.'
+            : account.readFailed === true
+              ? 'The figures of this check are from before you reconciled, and YNAB could not be read to compare it again. Reload the page.'
+              : 'The figures of this check are from before you reconciled. Check the balance again to see them as they are now.'}
+        </InPlaceOfComparison>
       ) : (
         <>
           <div className="rounded-2xl border border-border bg-surface p-5 shadow-[var(--sh-1)]">
@@ -520,21 +582,33 @@ export function ReconcileAccount({
             )}
             <p className="mt-3 text-sm text-text-secondary">{BASIS_LINE[check.basis]}</p>
             <p className="mt-1 text-xs text-text-muted">{checkedLine(check)}</p>
-            {account.liveClearedMilli !== check.ynabClearedAtCheck && (
+            {movedSinceCheck && (
               <p className="mt-1 text-xs text-text-muted">YNAB has changed since this check.</p>
             )}
             {/* A bank balance is the one read at the check: rows imported later are not in it. */}
-            {!bill &&
-              account.state === 'mismatch' &&
-              account.liveClearedMilli !== check.ynabClearedAtCheck && (
-                <p className="mt-1 text-xs text-text-muted">
-                  Rows you imported after it are not in the provider balance above. Check again to
-                  read the balance now.
-                </p>
-              )}
-            {account.state === 'stale' && (
+            {!bill && account.state === 'mismatch' && movedSinceCheck && (
               <p className="mt-1 text-xs text-text-muted">
-                This check is over a day old, so YNAB may have changed since.
+                Rows you imported after it are not in the provider balance above. Check again to
+                read the balance now.
+              </p>
+            )}
+            {laterSync && (
+              <p className="mt-1 text-xs text-text-muted">
+                Rows from a later sync are not in this balance. Check again to compare them.
+              </p>
+            )}
+            {account.state === 'mismatch' && account.shortWindow === true && (
+              <p className="mt-1 text-xs text-text-muted">
+                This compares the rows of your last sync, which may not reach the bill before this
+                one. Check again to compare them all.
+              </p>
+            )}
+            {account.state === 'stale' && (
+              <p className="mt-1 text-xs text-text-muted">{STALE_LINE}</p>
+            )}
+            {account.listsNotCompared === true && (
+              <p className="mt-1 text-xs text-text-muted">
+                The rows of this sync were not compared with YNAB, so none are listed.
               </p>
             )}
           </div>
@@ -567,65 +641,69 @@ export function ReconcileAccount({
               Check the balance again to refresh them.
             </p>
           )}
-          <RowList
-            title="At the bank, not in YNAB"
-            rows={check.atSourceNotInYnab}
-            note={
-              labelled ? (
-                <p className="mt-2 text-sm text-text-secondary">
-                  Rows marked Ignored or Skipped by rule were left out of YNAB on purpose. The
-                  account cannot match while they are left out.
-                </p>
-              ) : undefined
-            }
-          />
-          <RowList
-            title="Cleared in YNAB, not at the bank"
-            rows={check.clearedInYnabNotAtSource}
-            action={rowActionsOn ? MARK_UNCLEARED : undefined}
-            changed={changed}
-            busy={busy}
-            onAct={(id, target) => void changeRow(id, target)}
-          />
-          <RowList
-            title="Pending at the bank, cleared in YNAB"
-            rows={check.pendingAtSource}
-            action={rowActionsOn ? MARK_UNCLEARED : undefined}
-            changed={changed}
-            busy={busy}
-            onAct={(id, target) => void changeRow(id, target)}
-          />
-          {bill && rowActionsOn && check.paymentsToClear.length > 0 && (
-            <RowList
-              title="Card payments to clear"
-              rows={check.paymentsToClear.map((p) => ({
-                ynabId: p.id,
-                date: p.date,
-                amountMilli: p.amountMilli,
-                payee: p.payee,
-              }))}
-              action={MARK_CLEARED}
-              changed={changed}
-              busy={busy}
-              onAct={(id, target) => void changeRow(id, target)}
-            />
-          )}
-          <RowList
-            title="Done at the bank, uncleared in YNAB"
-            rows={check.completedAtSourceUnclearedInYnab}
-            action={rowActionsOn ? MARK_CLEARED : undefined}
-            changed={changed}
-            busy={busy}
-            onAct={(id, target) => void changeRow(id, target)}
-          />
+          {account.listsNotCompared !== true && (
+            <>
+              <RowList
+                title="At the bank, not in YNAB"
+                rows={check.atSourceNotInYnab}
+                note={
+                  labelled ? (
+                    <p className="mt-2 text-sm text-text-secondary">
+                      Rows marked Ignored or Skipped by rule were left out of YNAB on purpose. The
+                      account cannot match while they are left out.
+                    </p>
+                  ) : undefined
+                }
+              />
+              <RowList
+                title="Cleared in YNAB, not at the bank"
+                rows={check.clearedInYnabNotAtSource}
+                action={rowActionsOn ? MARK_UNCLEARED : undefined}
+                changed={changed}
+                busy={busy}
+                onAct={(id, target) => void changeRow(id, target)}
+              />
+              <RowList
+                title="Pending at the bank, cleared in YNAB"
+                rows={check.pendingAtSource}
+                action={rowActionsOn ? MARK_UNCLEARED : undefined}
+                changed={changed}
+                busy={busy}
+                onAct={(id, target) => void changeRow(id, target)}
+              />
+              {bill && rowActionsOn && check.paymentsToClear.length > 0 && (
+                <RowList
+                  title="Card payments to clear"
+                  rows={check.paymentsToClear.map((p) => ({
+                    ynabId: p.id,
+                    date: p.date,
+                    amountMilli: p.amountMilli,
+                    payee: p.payee,
+                  }))}
+                  action={MARK_CLEARED}
+                  changed={changed}
+                  busy={busy}
+                  onAct={(id, target) => void changeRow(id, target)}
+                />
+              )}
+              <RowList
+                title="Done at the bank, uncleared in YNAB"
+                rows={check.completedAtSourceUnclearedInYnab}
+                action={rowActionsOn ? MARK_CLEARED : undefined}
+                changed={changed}
+                busy={busy}
+                onAct={(id, target) => void changeRow(id, target)}
+              />
 
-          {/* A bill check counts the card's payments by its bill rules, so its row comparison's
-              transfer count is not shown: those transfers were checked. */}
-          {!bill && (
-            <p className="text-sm text-text-muted">
-              {check.transfersNotChecked}{' '}
-              {check.transfersNotChecked === 1 ? 'transfer' : 'transfers'} not checked
-            </p>
+              {/* A bill check counts the card's payments by its bill rules, so its row
+                  comparison's transfer count is not shown: those transfers were checked. */}
+              {!bill && (
+                <p className="text-sm text-text-muted">
+                  {check.transfersNotChecked}{' '}
+                  {check.transfersNotChecked === 1 ? 'transfer' : 'transfers'} not checked
+                </p>
+              )}
+            </>
           )}
         </>
       )}

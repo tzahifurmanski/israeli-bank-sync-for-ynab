@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ReconcileAccount } from '@/components/reconcile/reconcile-account';
@@ -17,9 +17,10 @@ type Loaded =
 
 /**
  * /reconcile/<accountId>: one account's balance check. Loaded client-side from
- * `GET /api/reconcile`, the way the dashboard loads its own data; Reconcile and the row actions
- * post to the two reconcile routes and read it again. Check again starts a check of this account. A broken `config/accounts.json`
- * answers 409 with its message, which is shown in place of the account.
+ * `GET /api/reconcile?accountId=…`, this account alone; Reconcile and the row actions post to the
+ * two reconcile routes and read it again, and only the latest read's answer is shown. Check again
+ * starts a check of this account. A broken `config/accounts.json` answers 409 with its message,
+ * which is shown in place of the account.
  */
 export default function ReconcilePage() {
   const { accountId } = useParams<{ accountId: string }>();
@@ -27,10 +28,18 @@ export default function ReconcilePage() {
   const setSyncPlan = useJourneyStore((s) => s.setSyncPlan);
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
 
+  // Reads can be answered out of order: an answer that is not the latest read's is null, so a
+  // slow older one never lands over a newer one.
+  const latestRead = useRef(0);
+  const read = useCallback(async () => {
+    const request = ++latestRead.current;
+    const result = await loadReconcile(accountId);
+    return request === latestRead.current ? result : null;
+  }, [accountId]);
+
   useEffect(() => {
-    let cancelled = false;
-    void loadReconcile().then((result) => {
-      if (cancelled) return;
+    void read().then((result) => {
+      if (result === null) return;
       setLoaded(
         result.ok
           ? { kind: 'ready', accounts: result.accounts }
@@ -40,18 +49,17 @@ export default function ReconcilePage() {
             }
       );
     });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [read]);
 
   // After a change the view is read again in place: the account stays mounted, so the rows it
   // changed during this visit are kept. A failed refetch leaves the screen as it was.
   const refetch = useCallback(() => {
-    void loadReconcile().then((result) => {
-      if (result.ok) setLoaded({ kind: 'ready', accounts: result.accounts });
+    void read().then((result) => {
+      if (result?.ok) {
+        setLoaded({ kind: 'ready', accounts: result.accounts });
+      }
     });
-  }, []);
+  }, [read]);
 
   if (loaded.kind === 'loading') {
     return (

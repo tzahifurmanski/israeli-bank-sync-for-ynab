@@ -371,7 +371,9 @@ describe('Dashboard — balance checks', () => {
     it('with every account checked, offers "Check again" over all of them and says when', () => {
       const onCheck = renderReused([checked('r', 1), checked('f', 3)]);
       expect(
-        screen.getByText('Balances checked today at 12:00. Results are kept for a day.')
+        screen.getByText(
+          'Balances read by a check or a sync today at 12:00. Results are kept for a day.'
+        )
       ).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Check balances|Check all/ })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
@@ -384,14 +386,116 @@ describe('Dashboard — balance checks', () => {
       expect(onCheck).toHaveBeenLastCalledWith(['f']);
       fireEvent.click(screen.getByRole('button', { name: 'Check all again' }));
       expect(onCheck).toHaveBeenLastCalledWith(['r', 'f']);
-      expect(screen.getByText(/^1 of 2 balances checked today at 14:00/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/^1 of 2 balances read by a check or a sync today at 14:00/)
+      ).toBeInTheDocument();
     });
 
     it('with none current, is the plain button over every account', () => {
       const onCheck = renderReused([checked('r', 30)]);
       fireEvent.click(screen.getByRole('button', { name: 'Check balances' }));
       expect(onCheck).toHaveBeenCalledWith(['r', 'f']);
-      expect(screen.queryByText(/balances checked/i)).toBeNull();
+      expect(screen.queryByText(/balances read by/i)).toBeNull();
+    });
+
+    const FINISH_REVIEWS = /Finish the waiting reviews first: their rows are not in YNAB yet\./;
+    const RELOAD = /YNAB could not be read to compare the balances\. Reload the page\./;
+    const waiting = (id: string): ReconcileAllView => ({
+      ...checked(id, 1),
+      state: 'waitingReview',
+      differenceMilli: null,
+      waitingRows: true,
+    });
+    const notCompared = (id: string): ReconcileAllView => ({
+      ...view({ ynabAccountId: id, state: 'notChecked', differenceMilli: null }),
+      check: null,
+      notCompared: true,
+    });
+
+    it('with one waiting for review and nothing due, promises a check of the others only', () => {
+      const onCheck = renderReused([checked('r', 1), waiting('f')]);
+      expect(screen.getByText('Import its rows first')).toBeInTheDocument();
+      expect(
+        screen.getByText(/^1 of 2 balances read by a check or a sync today at 14:00/)
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Check balances|Check all/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Check again (1)' }));
+      expect(onCheck).toHaveBeenCalledWith(['r']);
+    });
+
+    it('with one waiting for review and one due, checks the due one alone', () => {
+      const onCheck = renderReused([checked('r', 30), waiting('f')]);
+      expect(screen.queryByText(/balances read by/i)).toBeNull();
+      expect(screen.queryByRole('button', { name: /Check all|Check again/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Check balances (1)' }));
+      expect(onCheck).toHaveBeenCalledWith(['r']);
+    });
+
+    it('with every account waiting for review, offers no check', () => {
+      renderReused([waiting('r'), waiting('f')]);
+      expect(screen.getByRole('button', { name: 'Check balances' })).toBeDisabled();
+      expect(screen.queryByText(/balances read by/i)).toBeNull();
+      expect(screen.getByText(FINISH_REVIEWS)).toBeInTheDocument();
+      expect(screen.queryByText(RELOAD)).toBeNull();
+      expect(screen.queryByText(/Signs in to each bank once/)).toBeNull();
+    });
+
+    it('says why nothing can be checked when YNAB could not be read, alone or with a review', () => {
+      renderReused([notCompared('r'), notCompared('f')]);
+      expect(screen.getByRole('button', { name: 'Check balances' })).toBeDisabled();
+      expect(screen.getAllByText('Not compared yet')).toHaveLength(2);
+      expect(screen.getByText(RELOAD)).toBeInTheDocument();
+      expect(screen.queryByText(FINISH_REVIEWS)).toBeNull();
+      cleanup();
+      renderReused([waiting('r'), notCompared('f')]);
+      expect(screen.getByText(RELOAD)).toBeInTheDocument();
+      expect(screen.getByText(FINISH_REVIEWS)).toBeInTheDocument();
+    });
+
+    it('gives no such reason while one account can be checked', () => {
+      renderReused([checked('r', 1), waiting('f')]);
+      expect(screen.queryByText(FINISH_REVIEWS)).toBeNull();
+      expect(screen.getByText(/Signs in to each bank once/)).toBeInTheDocument();
+    });
+
+    it('offers no check of a stale account whose rows wait', () => {
+      const onCheck = renderReused([
+        { ...checked('r', 30), state: 'stale', differenceMilli: null, waitingRows: true },
+        checked('f', 25),
+      ]);
+      fireEvent.click(screen.getByRole('button', { name: 'Check balances (1)' }));
+      expect(onCheck).toHaveBeenCalledWith(['f']);
+    });
+
+    it('a balance YNAB could not be read for is neither due nor counted', () => {
+      const onCheck = renderReused([checked('r', 1), notCompared('f')]);
+      expect(screen.getByText(/^1 of 2 balances read by/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Check again (1)' }));
+      expect(onCheck).toHaveBeenCalledWith(['r']);
+    });
+
+    it('with one due, one reused and one waiting, "all" is never said of two', () => {
+      const onCheck = vi.fn();
+      render(
+        <Dashboard
+          accounts={[...MIXED, acct({ id: 'w', name: 'Amex 7105', provider: 'amex' })]}
+          budgetName="My Budget"
+          months={1}
+          onSyncAll={vi.fn()}
+          onReviewAll={vi.fn()}
+          onReview={vi.fn()}
+          onSyncOne={vi.fn()}
+          onMonthsChange={vi.fn()}
+          onCheck={onCheck}
+          reconcile={[checked('r', 1), checked('f', 25), waiting('w')]}
+          reconcileReadAt={NOW}
+        />
+      );
+      expect(screen.queryByRole('button', { name: /Check all again/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Check balances (1)' }));
+      expect(onCheck).toHaveBeenLastCalledWith(['f']);
+      fireEvent.click(screen.getByRole('button', { name: 'Check again (2)' }));
+      expect(onCheck).toHaveBeenLastCalledWith(['r', 'f']);
     });
   });
 

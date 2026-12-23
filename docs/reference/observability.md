@@ -170,8 +170,15 @@ A balance check matches again each time it is shown, so it names no rule.
    dated after the last day asked for, left out on purpose), and a line "dropped N duplicate
    row(s)". With none of them, the bank did not send it: check the session's `fetchDateRange`.
 
+The `rows` figure of a fetch step (the timing report, `worker.step_ended`) is not `totalFetched`: a
+bill-basis card's window (Isracard, Amex, Visa Cal) that ends today keeps every row the bank
+returns, for its balance check, so the figure can count rows outside the dates asked for, which the
+sync never gets.
+
 A bill a balance check does not know may be in a `bank.entries_dropped` record: the bank sent it
-in a form the app could not read.
+in a form the app could not read. A sync writes such a record too, for the check it saves beside its
+session: a bill, an off-cycle debit, or a row left out of the check (no readable date, or dated
+outside the window). The sync's own rows are not affected.
 
 ### A session or a page did not load
 
@@ -445,6 +452,7 @@ takes one of those names must really tell.
 | `worker.setup_failed` | error | The worker could not begin: a rules file or the first reads from YNAB failed. | `stage` |
 | `worker.account_failed` | warn | Why an account failed, as the worker caught it: the stack and the causes. | `errorType` |
 | `worker.history_unreadable` | warn | Results of earlier sign-ins could not be read, so a sign-in may not be repeated. | none |
+| `worker.check_not_saved` | warn | A sync saved no balance check for an account; the sync itself was not changed. | none |
 | `bank.fetch_failed` | warn | A bank's sign-in or download failed, in the scraper's own words. | `scraperError`, `errorType`, `login`, `retryable` |
 | `bank.no_account` | warn | A sign-in worked but the bank returned no account, so no row was read. | `login`, `window` |
 | `bank.rows_after_window` | info | Rows dated after the last day asked for were left out, as they should be. | `count` |
@@ -460,7 +468,7 @@ takes one of those names must really tell.
 | `reconcile.unverified` | warn | YNAB did not confirm every row of a change, so the account is read back. | `change` |
 | `reconcile.completed` | info | Every row of a change is confirmed in YNAB. The app's own record is written next. | `change`, `rows` |
 | `reconcile.file_unusable` | warn | An account's stored balance check or reconcile record is there but cannot be used. | `file`, `problem` |
-| `reconcile.lists_kept` | warn | A balance check could not be compared with YNAB again, so it is shown as stored. | none |
+| `reconcile.lists_kept` | warn | A balance check could not be compared with YNAB again: it is shown as stored, or as not compared when a sync saved it. | none |
 | `store.file_unusable` | error | One of the app's own files could not be read or used, in whole or in part. | `file`, `problem`, `kept` |
 | `store.snapshot_failed` | warn | The daily copy of a store could not be made before a write. The write went ahead. | `file` |
 | `session.file_skipped` | error | A review session is left out of every screen, because its file could not be used. | `problem` |
@@ -528,6 +536,7 @@ takes one of those names must really tell.
 | `WORKER_SETUP_FAILED` | The worker stopped before any sign-in. | A rules file in config/ could not be used, or YNAB refused or did not answer. | Read the error, then the ynab.call_failed records of the same job. |
 | `ACCOUNT_FAILED` | An account's sync or check stopped on an error. | The bank failed, YNAB failed, or a defect: the stack says where. | Read the stack, and the job's bank.fetch_failed record for the same account. |
 | `LOGIN_HISTORY_UNREADABLE` | The results of earlier sign-ins could not be read. | data/sync-timings or a file in it is damaged or belongs to another user. | Look at the files and permissions of data/sync-timings. |
+| `CHECK_NOT_SAVED` | A sync saved no balance check for an account. | data/reconcile cannot be written, YNAB gave no cleared balance, the bank listed no account or gave no balance, or a defect. | Read the message and any error. The earlier check stays; checking the balance again replaces it. |
 | `BANK_FETCH_FAILED` | The bank's site or service did not let the app sign in or download. | A wrong password, a block, a page that changed, or a bank that is down. | Read scraperError and the text; AGENTS.md has what each bank does. |
 | `BANK_NO_ACCOUNT` | The bank accepted the sign-in and listed no account. | The login has no active account or card, or the bank changed its answer. | Sign in to the bank's site with the same login and see what it lists. |
 | `BANK_ENTRIES_DROPPED` | The bank sent something the app could not read, so it was passed over. | A date or a sum in a form the app does not know. | Read what it names. If a bill, or the day of a row, is missing, compare it with the bank and look at the parser. |
@@ -544,7 +553,7 @@ takes one of those names must really tell.
 | `IMPORT_NOT_SAVED` | An import wrote to YNAB, or may have, and its session file could not be saved. | The disk is full, or data/sessions cannot be written. | Never import this session again: sync the account. import.accepted of the trace has the ids. |
 | `RECONCILE_UNVERIFIED` | YNAB did not confirm that every row of a reconcile change landed. | YNAB refused the request, did not answer, or left a row as it was. | With a reconcile.completed after it, the read-back found every row; else route.failed says why. |
 | `RECONCILE_FILE_UNUSABLE` | A file under data/reconcile could not be read, so the account shows none. | Its permissions, a hand edit, or a file that a newer version of the app wrote. | Open the file of that account; checking the balance again replaces a stored check. |
-| `RECONCILE_LISTS_KEPT` | A balance check could not be compared with YNAB as it is now. | YNAB did not answer, or refused the read. | Read the error, then reload the page; until then the check is shown as stored. |
+| `RECONCILE_LISTS_KEPT` | A balance check could not be compared with YNAB as it is now. | YNAB did not answer, or refused the read. | Read the error, then reload the page; until then the check is shown as stored, or as not compared when a sync saved it. |
 | `SESSION_NOT_SAVED` | A small change to a session file could not be saved. | The disk is full, or data/sessions cannot be written. | Check free space and the permissions of data/sessions. |
 | `STORE_CAPTURE_FAILED` | The learned payees or the ledger of decisions did not get what a review decided. | The store file could not be read or written. | Read the error. Closing the session again retries the ledger, never the payees. |
 | `LOG_UNREADABLE` | The server could not read its own earlier log. | data/logs or a file in it belongs to another user, or is a symbolic link. | Look at the owner and permissions of data/logs; the error names the file. |

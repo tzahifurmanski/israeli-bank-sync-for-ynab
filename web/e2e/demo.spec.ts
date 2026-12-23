@@ -13,11 +13,13 @@ import { test, expect, type Page } from '@playwright/test';
  *
  * One walk, in order: Dashboard → Sync all (the shared sign-in, the pause countdown) → Review
  * (ignore one, accept a split, categorise one and let it fill its twin, approve the rest) →
- * Import → a calm dashboard → Sync all again, which finds nothing new → Check balances, which
- * finds one card off by its extra cleared row → Mark uncleared → a second check → Reconcile (the
- * real routes, the real YNAB client and the stand-in's bulk PATCH; DECISIONS #157), then the two
- * cards reconciled by their bill: Amex 7107 directly, Visa Cal 7106 after Mark cleared on its
- * payment (DECISIONS #163). The banner is checked on every page.
+ * Import → a calm dashboard, where the balances the sync saved are compared with no check job
+ * (DECISIONS #178): one card is off by its extra cleared row, and the two bill cards read their
+ * bills → Sync all again, which finds nothing new → Mark uncleared, and the off card matches →
+ * Check again, the one check job → Reconcile (the real routes, the real YNAB client and the
+ * stand-in's bulk PATCH; DECISIONS #157), then the two cards reconciled by their bill: Amex 7107
+ * directly, Visa Cal 7106 after Mark cleared on its payment (DECISIONS #163). The banner is
+ * checked on every page.
  */
 
 const BANNER = 'Demo data — nothing here is real, nothing is sent anywhere';
@@ -35,11 +37,11 @@ const CAL_CARD = 'Visa Cal - 7106 (Alex)';
 const BILL_DAY = '\\d{1,2} [A-Z][a-z]{2,3}';
 
 /**
- * Press the dashboard's check button and wait for the check job to finish: "Check balances" the
- * first time, "Check again" once every account has a current result (DECISIONS #168).
+ * Press the dashboard's "Check again" and wait for the check job to finish. The button reads so
+ * once every account has a current balance, which the sync left behind (DECISIONS #168, #178).
  */
-async function checkBalances(page: Page, button: 'Check balances' | 'Check again'): Promise<void> {
-  await page.getByRole('button', { name: button, exact: true }).click();
+async function checkAgain(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Check again', exact: true }).click();
   await expect(page).toHaveURL(/\/sync\?kind=check$/);
   await expect(page.getByText('Check complete').first()).toBeVisible({ timeout: 120_000 });
   await page.getByRole('button', { name: 'Back to dashboard' }).click();
@@ -59,12 +61,34 @@ const chipOf = (page: Page, text: RegExp) =>
 const chipOfCard = (page: Page, card: string, text: string) =>
   page.getByRole('link', { name: new RegExp(`^${escapeRegExp(card)}: ${text}$`) });
 
+/** What the three cards read from the sync's own balances, once its rows are in YNAB. */
+async function expectSyncedBalances(page: Page): Promise<void> {
+  await expect(chipOf(page, /Off by/)).toBeVisible();
+  await expect(chipOfCard(page, AMEX_CARD, `Matches the ${BILL_DAY} bill`)).toBeVisible();
+  await expect(
+    chipOfCard(page, CAL_CARD, `Matches the ${BILL_DAY} bill once its payment is cleared`)
+  ).toBeVisible();
+}
+
+/** When each account's balance was read, by account id, as the page is told. */
+async function checkTimes(page: Page): Promise<Map<string, string>> {
+  const body = (await page.request.get('/api/reconcile').then((r) => r.json())) as {
+    accounts: Array<{ ynabAccountId: string; check: { checkedAt: string } | null }>;
+  };
+  return new Map(body.accounts.map((a) => [a.ynabAccountId, a.check?.checkedAt ?? '']));
+}
+
 const row = (page: Page, text: string) => page.locator('tr[data-row-id]').filter({ hasText: text });
 
 test('the demo: sync all, review, import, re-sync, then check, un-clear and reconcile', async ({
   page,
 }) => {
   test.setTimeout(240_000);
+  // Every check job the walk starts: none until "Check again".
+  let checkJobs = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/reconcile/check') checkJobs++;
+  });
 
   // ── Dashboard ──
   await page.goto('/');
@@ -138,6 +162,11 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
     accounts: Array<{ state: string; pending: number }>;
   };
   expect(calm.accounts.map((a) => [a.state, a.pending])).toEqual(Array(8).fill(['fresh', 0]));
+  // The sync saved each balance or bill, so the chips compare them with no check.
+  await expectSyncedBalances(page);
+
+  const firstRead = await checkTimes(page);
+  expect(firstRead.size).toBe(8);
 
   // ── Sync again: every row now matches by import id or the ledger ──
   await page.getByRole('button', { name: 'Sync all accounts' }).click();
@@ -161,32 +190,48 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   await page.goto('/sessions');
   await expectBanner(page);
 
-  // ── Check balances: one card is off by its extra cleared row ──
+  // ── The second sync's balances: one card is off by its extra cleared row, still with no check ──
+  // The chips read the same as before it, so the times prove whose balances they are. The last one
+  // can be written just after its account reads as done.
+  await expect
+    .poll(async () => {
+      const now = await checkTimes(page);
+      return [...firstRead].filter(([id, at]) => at !== '' && (now.get(id) ?? '') > at).length;
+    })
+    .toBe(8);
   await page.goto('/');
-  await checkBalances(page, 'Check balances');
+  await expectSyncedBalances(page);
   await chipOf(page, /Off by/).click();
   await expect(page).toHaveURL(/\/reconcile\//);
   await expectBanner(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(OFF_CARD);
   await expect(page.getByText(/Off by/).first()).toBeVisible();
+  await expect(page.getByText(/^Read by the sync on /)).toBeVisible();
   // Off by a row, so there is nothing to reconcile yet.
   await expect(page.getByRole('button', { name: 'Reconcile', exact: true })).toHaveCount(0);
 
-  // ── Mark the listed row uncleared, then check again ──
+  // ── Mark the listed row uncleared: the account matches, with no check ──
   const markUncleared = page.getByRole('button', { name: 'Mark uncleared' });
   await expect(markUncleared).toHaveCount(1);
   await markUncleared.click();
-  // The refetched view matches the check's lists again against YNAB (DECISIONS #161), so the
-  // row drops off the list instead of staying listed as "Marked uncleared".
-  await expect(page.getByText('YNAB has changed since this check.')).toBeVisible();
+  // The refetched view matches the balance's lists again against YNAB (DECISIONS #161), so the
+  // row drops off the list instead of staying listed as "Marked uncleared", and the balance equals
+  // YNAB's.
   await expect(markUncleared).toHaveCount(0);
+  await expect(page.getByText('Matches', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reconcile', exact: true })).toBeVisible();
+  expect(checkJobs).toBe(0);
+
+  // ── Check again: the one check job, whose own result takes the sync's place ──
   await page.goto('/');
-  await checkBalances(page, 'Check again');
+  await checkAgain(page);
+  expect(checkJobs).toBe(1);
   await expect(chipOf(page, /Matches/)).toBeVisible();
 
   // ── Reconcile: the person's click, then the dialog's ──
   await chipOf(page, /Matches/).click();
   await expect(page).toHaveURL(/\/reconcile\//);
+  await expect(page.getByText(/^Checked .* · rows from /)).toBeVisible();
   await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
   const confirm = page.getByRole('alertdialog');
   await expect(confirm.getByRole('heading', { name: `Reconcile ${OFF_CARD}?` })).toBeVisible();

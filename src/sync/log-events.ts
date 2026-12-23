@@ -228,6 +228,12 @@ export const LOG_EVENTS = {
     attrs: {},
     worker: true,
   },
+  'worker.check_not_saved': {
+    level: 'warn',
+    meaning: 'A sync saved no balance check for an account; the sync itself was not changed.',
+    attrs: {},
+    worker: true,
+  },
   'bank.fetch_failed': {
     level: 'warn',
     meaning: "A bank's sign-in or download failed, in the scraper's own words.",
@@ -333,7 +339,8 @@ export const LOG_EVENTS = {
   },
   'reconcile.lists_kept': {
     level: 'warn',
-    meaning: 'A balance check could not be compared with YNAB again, so it is shown as stored.',
+    meaning:
+      'A balance check could not be compared with YNAB again: it is shown as stored, or as not compared when a sync saved it.',
     attrs: {},
   },
   'store.file_unusable': {

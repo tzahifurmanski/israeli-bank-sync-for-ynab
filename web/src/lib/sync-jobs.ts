@@ -1087,10 +1087,11 @@ export async function startSyncJob(
       traceparent: formatTraceparent(entry.trace),
       requestedAt: entry.startedAt,
       timingsDir: path.join(projectRoot, ...TIMINGS_DIR),
-      // A check job says so and says where each account's result goes; a sync's spec has neither.
-      ...(isCheck
-        ? { kind: 'check' as const, checksDir: path.join(projectRoot, ...CHECKS_DIR) }
-        : {}),
+      // Where each account's balance check goes: a check job's result, or what a sync saves
+      // beside its session.
+      checksDir: path.join(projectRoot, ...CHECKS_DIR),
+      // Only a check job says it is one; a sync's spec has no kind.
+      ...(isCheck ? { kind: 'check' as const } : {}),
     };
 
     ensureExitHook();

@@ -3141,7 +3141,7 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     expect(itemAt(spec.accounts, 0).startDate).toBe(syncLookbackStart(SYNC_MONTHS_MAX));
   });
 
-  it('a sync job writes no kind and no checksDir (its spec is unchanged)', async () => {
+  it('a sync job writes no kind, and the checks directory', async () => {
     seed([MAPPING_HAPOALIM]);
     const child = makeFakeChild();
     mocks.spawn.mockReturnValue(child);
@@ -3151,7 +3151,7 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     expect(getJob(jobId)?.kind).toBeUndefined();
     const spec = specOf(child);
     expect(spec).not.toHaveProperty('kind');
-    expect(spec).not.toHaveProperty('checksDir');
+    expect(spec.checksDir).toBe(path.join(getProjectRoot(), 'data', 'reconcile', 'checks'));
     expect(mocks.listSessions).not.toHaveBeenCalled();
   });
 

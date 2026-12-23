@@ -16,6 +16,8 @@
  *
  * What it cannot see: a function that takes the error and drops it, a handler that is a function of
  * another file, a second silent path in a catch that has a reason, and a failure no catch meets.
+ * The names in `ACTS` are taken at their word, whatever they are called on: a function with one of
+ * those names must really tell.
  */
 import ts from 'typescript';
 

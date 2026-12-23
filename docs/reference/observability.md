@@ -406,7 +406,9 @@ A failure that really needs no record says why beside the `catch`:
 The reason says who does know, or why nobody has to. If all that would be seen is a missing row, an
 empty list or an old value, it is not a reason: log it. The guard cannot see three things, so a
 reviewer looks for them: a function that takes the error and drops it, a second quiet path in a
-`catch` that already gives a reason, and a branch that gives up with no error at all.
+`catch` that already gives a reason, and a branch that gives up with no error at all. It also takes
+a call by its name (`logEvent`, `log`, `warn`, `reject` and the others in `ACTS`), so a function that
+takes one of those names must really tell.
 
 ## Events
 

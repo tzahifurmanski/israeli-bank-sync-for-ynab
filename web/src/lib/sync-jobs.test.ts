@@ -2769,6 +2769,46 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
     expect(text).not.toContain('word123');
   });
 
+  it('records output it cannot use by its kind, never by its text', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    child.stdout.emit('data', Buffer.from('Cafe Example 41.90\n'));
+    finishJob(child, ['acct-1']);
+    await flushLogFile();
+
+    const text = await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8');
+    const records = logRecordsOf(text).filter((r) => r.event === 'worker.output_unusable');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      jobId,
+      error: { code: 'WORKER_OUTPUT_UNUSABLE' },
+      attrs: { why: 'malformed' },
+    });
+    expect(text).not.toContain('Cafe Example');
+  });
+
+  it.each([
+    ['could not be started', 'spawn', (child: FakeChild) => child.emit('error', new Error('no'))],
+    [
+      'did not take its job',
+      'stdin',
+      (child: FakeChild) => child.stdin.emit('error', new Error('no')),
+    ],
+  ])('records a worker that %s', async (_what, stage, fail) => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    fail(child);
+    child.emit('close', 1, null);
+    await flushLogFile();
+
+    const text = await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8');
+    const records = logRecordsOf(text).filter((r) => r.event === 'worker.spawn_failed');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      jobId,
+      error: { code: 'WORKER_SPAWN_FAILED', message: 'no' },
+      attrs: { stage },
+    });
+  });
+
   it('records a job that failed as a whole (a config file it cannot use), once', async () => {
     mocks.loadSyncAccounts.mockResolvedValue({
       ok: false,

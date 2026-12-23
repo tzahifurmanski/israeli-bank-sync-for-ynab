@@ -14,12 +14,11 @@
  * value only ever travels on standard input, never on the command line. No message names a value.
  */
 
-import { CredentialBundleParseError, CredentialReadError } from './types.js';
+import { CredentialBundleParseError } from './types.js';
 import { resolveNoteLocation, type NoteLocationOptions } from './op-location.js';
 import { listItems } from './op-list.js';
 import { setOpItemField } from './op-item-field.js';
-import { opFieldRef } from './op-read.js';
-import { defaultExec, execMessageOnly, isRecord, OpTimeoutError, type OpExec } from './op-exec.js';
+import { defaultExec, execMessageOnly, isRecord, type OpExec } from './op-exec.js';
 import { PRODUCT_NAME } from '../sync/product.js';
 
 /** The item's one field. */
@@ -50,11 +49,6 @@ export function tokenItemTitle(item: string): string {
 /** Whether `field` is one the token item holds. */
 export function isTokenItemOneZeroField(field: string): field is TokenItemOneZeroField {
   return (TOKEN_ITEM_ONEZERO_FIELDS as readonly string[]).includes(field);
-}
-
-/** An empty item's content, stamped `now`. */
-export function emptyTokenItem(now: Date = new Date()): TokenItemContent {
-  return { schemaVersion: 1, updatedAt: now.toISOString(), oneZero: {} };
 }
 
 function where(title: string): string {
@@ -113,45 +107,22 @@ export function serializeTokenItem(content: TokenItemContent): string {
   return JSON.stringify({ schemaVersion: 1, updatedAt: content.updatedAt, oneZero });
 }
 
-const MISSING = /isn't an item|not found|no item|isn't a field/i;
-const AMBIGUOUS = /more than one item/i;
-
 /**
- * Read the token item: one `op read op://<vault>/<item>-tokens/tokens`. A missing item (or a
- * missing field) is `null`, "no tokens saved yet": an install from before the item existed reads
- * its OneZero token from the note as it always did. Any other failure is a
- * {@link CredentialReadError}, like the note's.
+ * `content` (null when nothing was saved yet) with `saved` laid over one login's entry, stamped
+ * `now`. Every other login and field stays, because a write replaces the whole item.
  */
-export function readTokenItem(opts: TokenItemOptions = {}): TokenItemContent | null {
-  const { vault, item } = resolveNoteLocation(opts);
-  const title = tokenItemTitle(item);
-  const exec = opts.exec ?? defaultExec;
-  // Validates the vault and the title before any `op` call (throws without echoing a value).
-  const ref = opFieldRef({ vault, item: title, field: TOKEN_ITEM_FIELD });
-
-  let raw: string;
-  try {
-    raw = exec('op', ['read', ref]);
-  } catch (error) {
-    if (error instanceof OpTimeoutError) {
-      throw new CredentialReadError(
-        `${error.message} (The app was reading the "${title}" item in vault "${vault}".)`
-      );
-    }
-    const text = error instanceof Error ? error.message : '';
-    if (AMBIGUOUS.test(text)) {
-      throw new CredentialReadError(
-        `Vault "${vault}" has more than one item titled "${title}". Keep the one modified most ` +
-          `recently, delete the others, then retry.`
-      );
-    }
-    if (MISSING.test(text)) return null;
-    throw new CredentialReadError(
-      `Failed to read ${where(title)} from 1Password. Unlock 1Password (run 'op signin' or ` +
-        `approve the biometric prompt), then retry.${text === '' ? '' : ` op error: ${text}`}`
-    );
-  }
-  return parseTokenItem(raw, title);
+export function withOneZeroToken(
+  content: TokenItemContent | null,
+  itemName: string,
+  saved: OneZeroTokens,
+  now: Date = new Date()
+): TokenItemContent {
+  const oneZero = content?.oneZero ?? {};
+  return {
+    schemaVersion: 1,
+    updatedAt: now.toISOString(),
+    oneZero: { ...oneZero, [itemName]: { ...oneZero[itemName], ...saved } },
+  };
 }
 
 const NOTES_TEXT = `Managed by ${PRODUCT_NAME}: the tokens the app obtains itself (OneZero). Do not hand-edit; delete it and the app saves it again at the next OneZero sign-in.`;

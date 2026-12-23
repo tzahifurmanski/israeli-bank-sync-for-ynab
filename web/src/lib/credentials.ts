@@ -28,9 +28,9 @@
 import { collectSecretValues } from '@credentials/credential-store';
 import { loadConfiguredCredentials } from '@credentials/credential-load';
 import {
-  emptyTokenItem,
   isTokenItemOneZeroField,
   TOKEN_ITEM_ONEZERO_FIELDS,
+  withOneZeroToken,
   writeTokenItem,
   type TokenItemContent,
 } from '@credentials/op-token-item';
@@ -368,10 +368,7 @@ export function updateBankField(
   // only after the next full load or the next sync registers a job's subset.
   if (!isFakeCredentialsMode()) registerSecretValues([value]);
 
-  const now = new Date();
-  const tokens = state.tokens ?? emptyTokenItem(now);
-  tokens.oneZero[itemName] = { ...tokens.oneZero[itemName], [field]: value };
-  tokens.updatedAt = now.toISOString();
+  const tokens = withOneZeroToken(state.tokens ?? null, itemName, { [field]: value });
   state.tokens = tokens;
 
   // TEST-ONLY: never call the real (op-backed) write in fake-credentials mode — report

@@ -1,15 +1,13 @@
 import {
-  emptyTokenItem,
   isTokenItemOneZeroField,
   parseTokenItem,
-  readTokenItem,
   serializeTokenItem,
   tokenItemTitle,
+  withOneZeroToken,
   writeTokenItem,
   type TokenItemContent,
 } from './op-token-item.js';
-import { OpTimeoutError } from './op-exec.js';
-import { CredentialBundleParseError, CredentialReadError } from './types.js';
+import { CredentialBundleParseError } from './types.js';
 import { fakeExec, FAKE_LIST_EXTRA } from './test-support/fake-exec.js';
 import { itemAt } from '../sync/test-support/item-at.js';
 
@@ -102,68 +100,33 @@ describe('parseTokenItem and serializeTokenItem', () => {
   });
 });
 
-describe('readTokenItem', () => {
-  it('reads the item by one op read', () => {
-    const { exec, calls } = fakeExec([serializeTokenItem(content())]);
+describe('withOneZeroToken', () => {
+  const NOW = new Date('2027-01-02T00:00:00.000Z');
 
-    expect(readTokenItem({ ...LOC, exec })).toEqual(content());
-    expect(calls).toEqual([{ cmd: 'op', args: ['read', 'op://V/Creds-tokens/tokens'] }]);
+  it("replaces one login's token and keeps its phone and every other login", () => {
+    const before = content({
+      oneZero: {
+        'OneZero-Alex': { otpLongTermToken: 'OLD', phone: '+15550001111' },
+        'OneZero-Sam': { otpLongTermToken: 'SAM' },
+      },
+    });
+    expect(withOneZeroToken(before, 'OneZero-Alex', { otpLongTermToken: 'NEW' }, NOW)).toEqual({
+      schemaVersion: 1,
+      updatedAt: NOW.toISOString(),
+      oneZero: {
+        'OneZero-Alex': { otpLongTermToken: 'NEW', phone: '+15550001111' },
+        'OneZero-Sam': { otpLongTermToken: 'SAM' },
+      },
+    });
+    expect(before.oneZero['OneZero-Alex']?.otpLongTermToken).toBe('OLD');
   });
 
-  it('defaults the vault and item like the note', () => {
-    const { exec, calls } = fakeExec([serializeTokenItem(content())]);
-    readTokenItem({ exec, vault: 'YNAB-Automation', item: 'YNAB-Sync-Credentials' });
-    expect(itemAt(calls, 0).args).toEqual([
-      'read',
-      'op://YNAB-Automation/YNAB-Sync-Credentials-tokens/tokens',
-    ]);
-  });
-
-  it.each([
-    `[ERROR] "Creds-tokens" isn't an item in the "V" vault.`,
-    `[ERROR] could not read secret: "tokens" isn't a field in this item`,
-  ])('is null when the item or its field is missing: %s', (text) => {
-    const { exec } = fakeExec([new Error(text)]);
-    expect(readTokenItem({ ...LOC, exec })).toBeNull();
-  });
-
-  it('names a duplicate item', () => {
-    const { exec } = fakeExec([new Error('More than one item matches "Creds-tokens".')]);
-    expect(() => readTokenItem({ ...LOC, exec })).toThrow(
-      new CredentialReadError(
-        'Vault "V" has more than one item titled "Creds-tokens". Keep the one modified most ' +
-          'recently, delete the others, then retry.'
-      )
-    );
-  });
-
-  it('says a timeout first, and where', () => {
-    const { exec } = fakeExec([new OpTimeoutError(300)]);
-    let caught: unknown;
-    try {
-      readTokenItem({ ...LOC, exec });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(CredentialReadError);
-    expect(caught instanceof Error ? caught.message : '').toMatch(
-      /^1Password did not answer within 0\.3 seconds.*\(The app was reading the "Creds-tokens" item in vault "V"\.\)$/
-    );
-  });
-
-  it('any other failure is a read error naming the item', () => {
-    const { exec } = fakeExec([new Error('account is locked')]);
-    expect(() => readTokenItem({ ...LOC, exec })).toThrow(CredentialReadError);
-    const again = fakeExec([new Error('account is locked')]);
-    expect(() => readTokenItem({ ...LOC, exec: again.exec })).toThrow(
-      /the "Creds-tokens" item's "tokens" field.*op error: account is locked/
-    );
-  });
-
-  it('refuses an unsafe vault name before any op call', () => {
-    const { exec, calls } = fakeExec([]);
-    expect(() => readTokenItem({ vault: 'V/../x', item: 'Creds', exec })).toThrow();
-    expect(calls).toHaveLength(0);
+  it('starts an item when nothing was saved yet', () => {
+    expect(withOneZeroToken(null, 'OneZero', { otpLongTermToken: 'NEW' }, NOW)).toEqual({
+      schemaVersion: 1,
+      updatedAt: NOW.toISOString(),
+      oneZero: { OneZero: { otpLongTermToken: 'NEW' } },
+    });
   });
 });
 
@@ -230,14 +193,5 @@ describe('writeTokenItem', () => {
       'Vault "V" has 2 items titled "Creds-tokens"; nothing was saved.'
     );
     expect(calls).toHaveLength(1);
-  });
-
-  it('an empty item serializes with no logins', () => {
-    const empty = emptyTokenItem(new Date('2026-12-19T00:00:00.000Z'));
-    expect(JSON.parse(serializeTokenItem(empty))).toEqual({
-      schemaVersion: 1,
-      updatedAt: '2026-12-19T00:00:00.000Z',
-      oneZero: {},
-    });
   });
 });

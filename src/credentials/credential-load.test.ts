@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { inspect } from 'node:util';
-import { loadConfiguredCredentials, readPlannedCredentials } from './credential-load.js';
+import { loadConfiguredCredentials, pickLogin, readPlannedCredentials } from './credential-load.js';
 import { planCredentialSources, type AccountsCredentialConfig } from './credential-plan.js';
 import { OpTimeoutError } from './op-exec.js';
 import { serializeTokenItem } from './op-token-item.js';
@@ -305,5 +305,24 @@ describe('loadConfiguredCredentials', () => {
     expect(error).toBeInstanceOf(CredentialConfigError);
     expect((error as Error).message).toMatch(expected);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('pickLogin', () => {
+  const { bundle } = read(fakeInject(FIELDS).exec);
+
+  it('is the login of that provider, or the one named', () => {
+    expect(pickLogin(bundle, 'oneZero').itemName).toBe('OneZero');
+    expect(pickLogin(bundle, 'oneZero', 'OneZero').fields).toBe(bundle.banks.OneZero?.fields);
+  });
+
+  it('says what is there when no login fits, and never a value', () => {
+    expect(() => pickLogin(bundle, 'hapoalim')).toThrow(
+      'config/accounts.json has no hapoalim account'
+    );
+    expect(() => pickLogin(bundle, 'oneZero', 'OneZero-Sam')).toThrow(
+      'config/accounts.json has no oneZero account with the login "OneZero-Sam" (it has "OneZero")'
+    );
+    expect(() => pickLogin(bundle, 'oneZero', 'Isracard')).toThrow('no oneZero account');
   });
 });

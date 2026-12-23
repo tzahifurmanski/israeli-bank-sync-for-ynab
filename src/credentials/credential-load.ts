@@ -8,6 +8,7 @@
  * op's own words) is names only.
  */
 
+import type { ProviderType } from '../../mcp-servers/israeli-banks/src/types.js';
 import { isConfigFileError, readConfigFile } from '../sync/config-files.js';
 import {
   planCredentialSources,
@@ -257,4 +258,26 @@ export async function loadConfiguredCredentials(
   opts: LoadOptions = {}
 ): Promise<LoadedCredentials> {
   return readPlannedCredentials(await planConfiguredCredentials(configDir, opts), opts);
+}
+
+/**
+ * One loaded login, for the fallback scripts: the one named, else the first account of this
+ * provider. Throws with the logins there are, by name.
+ */
+export function pickLogin(
+  bundle: CredentialBundle,
+  provider: ProviderType,
+  itemName?: string
+): { itemName: string; fields: Record<string, string> } {
+  const logins = Object.entries(bundle.banks).filter(([, entry]) => entry.provider === provider);
+  const found = itemName === undefined ? logins[0] : logins.find(([name]) => name === itemName);
+  if (found === undefined) {
+    const known = logins.map(([name]) => `"${name}"`).join(', ');
+    throw new CredentialConfigError(
+      `config/accounts.json has no ${provider} account` +
+        (itemName === undefined ? '' : ` with the login "${itemName}"`) +
+        (known === '' ? '' : ` (it has ${known})`)
+    );
+  }
+  return { itemName: found[0], fields: found[1].fields };
 }

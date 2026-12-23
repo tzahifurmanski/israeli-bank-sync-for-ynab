@@ -332,7 +332,7 @@ export const LOG_EVENTS = {
   },
   'reconcile.lists_kept': {
     level: 'warn',
-    meaning: "A balance check's lists could not be matched again, so the stored ones are shown.",
+    meaning: 'A balance check could not be compared with YNAB again, so it is shown as stored.',
     attrs: {},
   },
   'store.capture_failed': {

@@ -274,15 +274,17 @@ export function ReconcileAccount({
     account.paymentsNotCleared - (check?.paymentsToClear.length ?? 0)
   );
   const differ = check ? differingRows(check, new Set(changed.keys())) : 0;
-  // The server matches the lists again after a change, so a changed row normally drops off; one
-  // still listed means that could not be done (YNAB unreadable, or a check kept without its rows).
+  // The server compares the check again after a change, so a changed row or payment normally drops
+  // off; one still listed means that could not be done (YNAB unreadable, or a check kept without
+  // its rows or bills).
   const changedStillListed =
     check !== null &&
-    [
+    ([
       ...check.clearedInYnabNotAtSource,
       ...check.pendingAtSource,
       ...check.completedAtSourceUnclearedInYnab,
-    ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId));
+    ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId)) ||
+      check.paymentsToClear.some((payment) => changed.has(payment.id)));
 
   const reconcile = async () => {
     if (!check || providerBalance === null) return;

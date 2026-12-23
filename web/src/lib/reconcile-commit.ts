@@ -82,6 +82,7 @@ const MISMATCH_TEXT =
 const ROWS_SUM_TEXT =
   "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
 const BILL_SUM_TEXT = 'The rows up to this bill no longer add up to it. Reload the page.';
+const OTHER_BILL_TEXT = 'The bill on screen is not the one compared now. Reload the page.';
 const ROW_CHANGED_TEXT = 'This row was already changed or is no longer listed. Reload the page.';
 
 /** The fixed text of every refusal; none carries a value. */
@@ -318,7 +319,7 @@ export async function commitReconcile(
       balanceMilli = confirmedBalance(current, body.expectedClearedBalance);
       billingDate = current.bill?.billingDate;
       if (billingDate === undefined || billingDate !== body.expectedBillingDate) {
-        throw refuse('expectedMismatch');
+        throw refuse('expectedMismatch', OTHER_BILL_TEXT);
       }
       const rows = current.reconcileIds.length + current.paymentsToClear.length;
       if (rows > (body.expectedRows ?? 0)) throw refuse('billRowsChanged');

@@ -148,6 +148,7 @@ const CHANGED = 'This account was checked again. Reload the page.';
 const STALE = 'The check is over a day old. Check the balance again.';
 const NO_BALANCE = 'The provider gave no balance, so this account cannot be reconciled.';
 const EXPECTED = 'The balance on screen is not the checked one. Reload the page.';
+const OTHER_BILL = 'The bill on screen is not the one compared now. Reload the page.';
 const MISMATCH =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
 const ROWS_SUM =
@@ -1363,7 +1364,7 @@ describe('a card check that kept its bills is compared again', () => {
         deps
       ),
       'expectedMismatch',
-      EXPECTED
+      OTHER_BILL
     );
   });
 
@@ -1395,7 +1396,11 @@ describe('a card check that kept its bills is compared again', () => {
     seedPayment('cleared');
     deps = { ...deps, now: () => NOW + 60_000 };
 
-    await expectRefused(commitReconcile(ACCOUNT, confirmed(2), deps), 'expectedMismatch', EXPECTED);
+    await expectRefused(
+      commitReconcile(ACCOUNT, confirmed(2), deps),
+      'expectedMismatch',
+      OTHER_BILL
+    );
     expect(clearedOf('later', 'pay')).toEqual(['cleared', 'cleared']);
     expect(await recordOf()).toEqual(record);
     // The page that shows January commits those two rows.

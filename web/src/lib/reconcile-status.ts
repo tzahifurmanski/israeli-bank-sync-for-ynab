@@ -229,7 +229,7 @@ async function currentLists(
     return rematchCheck(check, rows, await ledger());
   } catch (error) {
     logEvent('reconcile.lists_kept', {
-      msg: '[reconcile] rows not matched again; the stored lists are shown',
+      msg: '[reconcile] check not compared again; it is shown as stored',
       code: 'RECONCILE_LISTS_KEPT',
       error,
       accountId: check.ynabAccountId,

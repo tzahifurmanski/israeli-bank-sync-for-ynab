@@ -263,9 +263,9 @@ export const ERROR_CODES = {
     check: 'Open the file of that account; checking the balance again replaces a stored check.',
   },
   RECONCILE_LISTS_KEPT: {
-    meaning: "The rows of a balance check could not be compared with YNAB's rows of now.",
+    meaning: 'A balance check could not be compared with YNAB as it is now.',
     likelyCause: 'YNAB did not answer, or refused the read.',
-    check: 'Read the error, then reload the page; the lists shown are those of the check.',
+    check: 'Read the error, then reload the page; until then the check is shown as stored.',
   },
   SESSION_NOT_SAVED: {
     meaning: 'A small change to a session file could not be saved.',

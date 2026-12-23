@@ -808,7 +808,48 @@ describe('Reconcile actions', () => {
       amountMilli: 50_000,
       payee: 'Transfer : Bank',
     };
+    let posted = false;
     const fn = stubRoutes(() => [
+      view({
+        provider: 'isracard',
+        state: 'matches',
+        differenceMilli: 0,
+        billingDate: BILL.billingDate,
+        bill: BILL,
+        billCandidates: [{ ...BILL, pendingPaymentsMilli: posted ? 0 : 50_000 }],
+        check: reconcileCheck({
+          basis: 'bill',
+          providerBalanceMilli: null,
+          bill: BILL,
+          paymentsToClear: posted ? [] : [payment],
+          checkedAt: '2026-05-31T12:00:00.000Z',
+        }),
+      }),
+    ]);
+    render(<ReconcilePage />);
+    const button = await screen.findByRole('button', { name: 'Mark cleared' });
+    posted = true;
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Card payments to clear' })).toBeNull()
+    );
+    expect(itemAt(posts(fn), 0)[0]).toBe('/api/reconcile/acct-1/cleared');
+    await waitFor(() =>
+      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
+    );
+    expect(screen.queryByText(/still listed/)).toBeNull();
+    expect(screen.queryByText(/Check the balance again/)).toBeNull();
+  });
+
+  it('says the same of a card whose cleared payment is still listed', async () => {
+    const BILL = { billingDate: '2026-12-12', amountMilli: 1_200_000, upToMilli: -1_250_000 };
+    const payment = {
+      id: 'pay1',
+      date: '2026-12-01',
+      amountMilli: 50_000,
+      payee: 'Transfer : Bank',
+    };
+    stubRoutes(() => [
       view({
         provider: 'isracard',
         state: 'matches',
@@ -821,19 +862,12 @@ describe('Reconcile actions', () => {
           providerBalanceMilli: null,
           bill: BILL,
           paymentsToClear: [payment],
-          checkedAt: '2026-05-31T12:00:00.000Z',
         }),
       }),
     ]);
     render(<ReconcilePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Mark cleared' }));
-    expect(await screen.findByText('Marked cleared')).toBeInTheDocument();
-    expect(itemAt(posts(fn), 0)[0]).toBe('/api/reconcile/acct-1/cleared');
-    await waitFor(() =>
-      expect(fn.mock.calls.filter(([, i]) => i?.method !== 'POST').length).toBeGreaterThan(1)
-    );
-    expect(screen.queryByText(/still listed/)).toBeNull();
-    expect(screen.queryByText(/Check the balance again/)).toBeNull();
+    expect(await screen.findByText(STILL_LISTED)).toBeInTheDocument();
   });
 
   it('drops a changed row the refetch no longer lists, with no still-listed note', async () => {

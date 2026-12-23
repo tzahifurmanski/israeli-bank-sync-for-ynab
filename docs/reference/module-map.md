@@ -111,6 +111,7 @@ Test fixtures shared by every suite live in `src/sync/test-support/`.
 
 | Module | What it does | I/O |
 |---|---|---|
+| `credential-plan.ts` | Which 1Password fields the app reads at start: `config/accounts.json`'s accounts and `logins` in, one `op://` reference per field out; a mistake in `logins` is refused (DECISIONS #174) | none |
 | `credential-store.ts` | Parses and validates a `CredentialBundle`, loads it with one `op read` (a timeout gets its own message; a missing or ambiguous note one listing of the vault, to name the copy an interrupted save left or the two notes, DECISIONS #130), collects its secret values | `op` |
 | `migrate-cli.ts` | Argument parsing and orchestration for the one-time migration, with every side effect injected; refuses while an interrupted save's copy is the only note, or a legacy `<item>-new` is beside it | injected |
 | `migrate-core.ts` | Pure planning, assembly and round-trip check for the migration | none |

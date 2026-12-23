@@ -1,0 +1,166 @@
+/**
+ * Which 1Password fields the app reads at start (DECISIONS #174). Pure: `config/accounts.json`'s
+ * mappings and `logins` in, `op://` references out. No `op`, no file, no environment.
+ *
+ * A mistake in `logins` is refused here rather than passed over: the default it would fall back
+ * to can be an old copy of the login, and reading that would look like success.
+ */
+
+import {
+  CREDENTIAL_FIELDS,
+  resolveCredentialItemName,
+  type ProviderType,
+} from '../../mcp-servers/israeli-banks/src/types.js';
+import {
+  loginFieldRef,
+  type LoginSource,
+} from '../../mcp-servers/israeli-banks/src/login-source.js';
+import { parseOpRef } from './op-location.js';
+import { opFieldRef } from './op-read.js';
+import { TOKEN_ITEM_FIELD, tokenItemTitle } from './op-token-item.js';
+import { CredentialConfigError } from './types.js';
+
+/** The part of `config/accounts.json` that says which logins there are and where. */
+export interface AccountsCredentialConfig {
+  mappings: ReadonlyArray<{ provider: string; itemName?: string | undefined }>;
+  logins?: Readonly<Record<string, LoginSource>> | undefined;
+}
+
+/** One login: its name (the key of the bundle) and one reference per field of its provider. */
+export interface PlannedLogin {
+  itemName: string;
+  provider: ProviderType;
+  refs: Record<string, string>;
+}
+
+export interface CredentialPlan {
+  logins: PlannedLogin[];
+  ynabTokenRef: string;
+  /** The app's own token item (DECISIONS #162); null when no account is OneZero. */
+  tokenItemRef: string | null;
+}
+
+/** The app's vault, the token item's prefix, and `YNAB_TOKEN_REF` when it is set. */
+export interface CredentialPlanLocation {
+  vault: string;
+  item: string;
+  ynabTokenRef?: string | undefined;
+}
+
+/** The YNAB token's item and field when `YNAB_TOKEN_REF` does not say otherwise. */
+const YNAB_TOKEN_ITEM = 'ynab_api_token';
+const YNAB_TOKEN_FIELD = 'password';
+
+const SOURCE_KEYS = ['vault', 'item', 'fields'];
+
+/** The field the app obtains and keeps itself, so no login item is ever asked for it. */
+const APP_KEPT_FIELD = 'otpLongTermToken';
+
+function isProviderType(value: string): value is ProviderType {
+  return value in CREDENTIAL_FIELDS;
+}
+
+function fail(detail: string): CredentialConfigError {
+  return new CredentialConfigError(`config/accounts.json: ${detail}`);
+}
+
+/** Build a reference, naming what it is for when a name in it is not one op takes. */
+function refFor(what: string, build: () => string): string {
+  try {
+    return build();
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    throw new CredentialConfigError(`${what}: ${text} For any other name, use the 1Password ID.`);
+  }
+}
+
+/** The configured logins, each once, in the order the accounts first name them. */
+function configuredLogins(config: AccountsCredentialConfig): Map<string, ProviderType> {
+  const logins = new Map<string, ProviderType>();
+  for (const { provider, itemName: custom } of config.mappings) {
+    if (!isProviderType(provider)) throw fail(`unknown provider "${provider}"`);
+    const itemName = resolveCredentialItemName(provider, custom);
+    const other = logins.get(itemName);
+    if (other !== undefined && other !== provider) {
+      throw fail(
+        `the login "${itemName}" is used by two providers, ${other} and ${provider}. Give each ` +
+          `its own "itemName".`
+      );
+    }
+    logins.set(itemName, provider);
+  }
+  return logins;
+}
+
+/** The fields read from a login's own item. */
+function itemFields(provider: ProviderType): string[] {
+  return CREDENTIAL_FIELDS[provider].filter((field) => field !== APP_KEPT_FIELD);
+}
+
+function checkSource(itemName: string, provider: ProviderType, source: LoginSource): void {
+  const at = `"logins" entry "${itemName}"`;
+  const unknownKey = Object.keys(source).find((key) => !SOURCE_KEYS.includes(key));
+  if (unknownKey !== undefined) {
+    throw fail(`${at} has an unknown key "${unknownKey}" (it takes ${SOURCE_KEYS.join(', ')})`);
+  }
+  const allowed = itemFields(provider);
+  for (const field of Object.keys(source.fields ?? {})) {
+    if (field === APP_KEPT_FIELD) {
+      throw fail(`${at} names "${field}": remove it, the app keeps that token itself`);
+    }
+    if (!allowed.includes(field)) {
+      throw fail(
+        `${at} names a field "${field}" that ${provider} does not have (it has ${allowed.join(', ')})`
+      );
+    }
+  }
+}
+
+export function planCredentialSources(
+  config: AccountsCredentialConfig,
+  loc: CredentialPlanLocation
+): CredentialPlan {
+  const configured = configuredLogins(config);
+  const sources = config.logins ?? {};
+
+  for (const [itemName, source] of Object.entries(sources)) {
+    const provider = configured.get(itemName);
+    if (provider === undefined) {
+      const known = [...configured.keys()].map((name) => `"${name}"`).join(', ');
+      throw fail(
+        `the "logins" entry "${itemName}" matches no account. Its name must be an account's ` +
+          `"itemName"${known === '' ? '' : ` (the accounts use ${known})`}`
+      );
+    }
+    checkSource(itemName, provider, source);
+  }
+
+  const logins = [...configured].map(([itemName, provider]): PlannedLogin => {
+    const refs: Record<string, string> = {};
+    for (const field of itemFields(provider)) {
+      refs[field] = refFor(`config/accounts.json: the login "${itemName}"`, () =>
+        loginFieldRef(itemName, field, sources[itemName], loc.vault)
+      );
+    }
+    return { itemName, provider, refs };
+  });
+
+  const custom = loc.ynabTokenRef;
+  return {
+    logins,
+    ynabTokenRef: refFor(
+      custom === undefined ? 'The vault of the YNAB token (YNAB_SYNC_OP_VAULT)' : 'YNAB_TOKEN_REF',
+      () =>
+        opFieldRef(
+          custom === undefined
+            ? { vault: loc.vault, item: YNAB_TOKEN_ITEM, field: YNAB_TOKEN_FIELD }
+            : parseOpRef(custom)
+        )
+    ),
+    tokenItemRef: logins.some((login) => login.provider === 'oneZero')
+      ? refFor('The OneZero token item (YNAB_SYNC_OP_VAULT and YNAB_SYNC_OP_ITEM)', () =>
+          opFieldRef({ vault: loc.vault, item: tokenItemTitle(loc.item), field: TOKEN_ITEM_FIELD })
+        )
+      : null,
+  };
+}

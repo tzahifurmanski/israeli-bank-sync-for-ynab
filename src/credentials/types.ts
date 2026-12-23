@@ -70,3 +70,15 @@ export class CredentialReadError extends Error {
     this.name = 'CredentialReadError';
   }
 }
+
+/**
+ * Thrown when `config/accounts.json` cannot say where the logins are (DECISIONS #174): the file is
+ * unusable, or its `logins` map names a login, a key or a field that does not exist. Nothing was
+ * asked of 1Password. The message names the file, the login and the fix, never a credential.
+ */
+export class CredentialConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CredentialConfigError';
+  }
+}

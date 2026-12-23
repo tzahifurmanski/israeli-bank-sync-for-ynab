@@ -293,7 +293,7 @@ export function ReconcileAccount({
       account.ynabAccountId,
       providerBalance,
       check.checkedAt,
-      bill ? billRows : undefined
+      billDate === null ? undefined : { expectedRows: billRows, expectedBillingDate: billDate }
     );
     setBusy(false);
     if (result.ok) {

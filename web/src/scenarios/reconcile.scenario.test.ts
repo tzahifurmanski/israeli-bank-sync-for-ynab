@@ -380,7 +380,7 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
       loadDecisions: () => loadDecisionLookup(path.join(demoRoot, 'data')),
       now: () => Date.now(),
     };
-    /** What the account's page POSTs: the balance and the rows its view shows now. */
+    /** What the account's page POSTs: the balance, the rows and the bill its view shows now. */
     const commit = async (accountId: string) => {
       const { check, reconcileCount } = itemAt(
         (await billViews()).filter((v) => v.ynabAccountId === accountId),
@@ -392,6 +392,7 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
           expectedClearedBalance: check?.providerBalanceMilli ?? 0,
           checkedAt: check?.checkedAt ?? '',
           expectedRows: reconcileCount + (check?.paymentsToClear.length ?? 0),
+          expectedBillingDate: check?.bill?.billingDate ?? '',
         },
         deps
       );

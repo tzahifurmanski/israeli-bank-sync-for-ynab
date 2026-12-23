@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { billDayLabel, type ReconcileChipData } from '@/components/reconcile/reconcile-chip';
 import { RECONCILE_LOCK_SENTENCE, countOf } from '@/components/reconcile/reconcile-account';
-import { differingRows, postReconcile } from '@/lib/reconcile-client';
+import { differingRows, postReconcile, type BillConfirmation } from '@/lib/reconcile-client';
 import { formatAmount } from '@sync/money-format';
 import type { ReconcileCheckView } from '@/lib/reconcile-status';
 
@@ -34,8 +34,9 @@ interface Candidate {
   checkedAt: string;
   /** A bill account: the day of its bill (`12 Dec`), listed in the dialog instead of an amount. */
   bill?: string;
-  /** A bill account: how many rows its view says would lock (it has no payment to clear). */
-  rows?: number;
+  /** A bill account: that bill and how many rows its view says would lock (it has no payment to
+   *  clear), as its request names them. */
+  confirmed?: BillConfirmation;
 }
 
 /**
@@ -55,7 +56,8 @@ export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
     if (v.state !== 'matches' || check === null || balance === null) continue;
     // A bill that waits for a payment to be cleared is never reconciled by this button.
     if (check.paymentsToClear.length > 0) continue;
-    const bill = check.basis === 'bill' ? billDayLabel(check.bill?.billingDate ?? '') : null;
+    const billingDate = check.bill?.billingDate ?? '';
+    const bill = check.basis === 'bill' ? billDayLabel(billingDate) : null;
     if (check.basis === 'bill' && bill === null) continue;
     if (differingRows(check, new Set()) > 0) {
       leftOut += 1;
@@ -66,7 +68,15 @@ export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
       name: v.ynabAccountName ?? v.ynabAccountId,
       balanceMilli: balance,
       checkedAt: check.checkedAt,
-      ...(bill !== null ? { bill, rows: v.reconcileCount ?? 0 } : {}),
+      ...(bill !== null
+        ? {
+            bill,
+            confirmed: {
+              expectedRows: v.reconcileCount ?? 0,
+              expectedBillingDate: billingDate,
+            },
+          }
+        : {}),
     });
   }
   return { candidates, leftOut };
@@ -93,7 +103,7 @@ export function ReconcileAll({
     setFailures([]);
     const failed: string[] = [];
     for (const c of candidates) {
-      const result = await postReconcile(c.id, c.balanceMilli, c.checkedAt, c.rows);
+      const result = await postReconcile(c.id, c.balanceMilli, c.checkedAt, c.confirmed);
       if (!result.ok) failed.push(`${c.name}: ${result.error}`);
     }
     setFailures(failed);

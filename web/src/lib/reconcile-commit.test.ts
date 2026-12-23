@@ -154,9 +154,8 @@ const ROWS_SUM =
   "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
 const BILL_CHANGED = 'The rows this bill covers changed in YNAB. Reload the page.';
 const PAYMENT_FIRST = "Mark the card's payment cleared first, on this page.";
-const BILL_SUM = 'The rows up to this bill no longer add up to it. Check the balance again.';
-const ROW_CHANGED =
-  'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
+const BILL_SUM = 'The rows up to this bill no longer add up to it. Reload the page.';
+const ROW_CHANGED = 'This row was already changed or is no longer listed. Reload the page.';
 const REFUSED_TEXT = 'YNAB refused the change. Open YNAB to see why; rows already changed stay so.';
 const UNCONFIRMED_TEXT =
   'YNAB did not confirm every row. Run it again: rows already changed stay so.';
@@ -1044,10 +1043,12 @@ describe('commitReconcile: a card check stored without its bills', () => {
     expectedClearedBalance: number;
     checkedAt: string;
     expectedRows: number;
+    expectedBillingDate: string;
   } => ({
     expectedClearedBalance: -5_500,
     checkedAt: CHECKED_AT,
     expectedRows: 3,
+    expectedBillingDate: BILLING_DATE,
   });
 
   it('reconciles the bill rows and the payment, leaves the later bill cleared, records the bill', async () => {
@@ -1224,6 +1225,8 @@ describe('a card check that kept its bills is compared again', () => {
     later: { date: '2026-12-12', shekel: -25, billingDate: UP },
   } as const;
 
+  type Purchase = { date: string; shekel: number; billingDate: string };
+
   const seedPurchase = (
     key: keyof typeof PURCHASES,
     cleared: 'cleared' | 'uncleared' | 'reconciled' = 'cleared',
@@ -1256,7 +1259,8 @@ describe('a card check that kept its bills is compared again', () => {
     bills: ProviderBill[] = [
       providerBill({ billingDate: LAST, shekel: 140 }),
       providerBill({ billingDate: UP, shekel: 25 }),
-    ]
+    ],
+    purchases: Record<string, Purchase> = PURCHASES
   ): Promise<ReconcileCheck> {
     const { transactions } = await fake.getTransactions('b', { accountId: ACCOUNT });
     const check = buildReconcileCheck({
@@ -1266,7 +1270,7 @@ describe('a card check that kept its bills is compared again', () => {
       window: { start: '2026-11-01', end: '2026-12-19' },
       balance: { basis: 'bill', expectedClearedMilli: null, balanceDate: null },
       ynabClearedMilli: await clearedBalance(),
-      providerRows: Object.entries(PURCHASES).map(([key, p]) =>
+      providerRows: Object.entries(purchases).map(([key, p]) =>
         providerTx({
           identifier: `${key}-7103`,
           date: p.date,
@@ -1285,10 +1289,16 @@ describe('a card check that kept its bills is compared again', () => {
     return check;
   }
 
-  const confirmed = (expectedRows: number, expectedClearedBalance = -140_000) => ({
+  /** What a page showing the bill of `expectedBillingDate` sends. */
+  const confirmed = (
+    expectedRows: number,
+    expectedClearedBalance = -140_000,
+    expectedBillingDate = LAST
+  ) => ({
     expectedClearedBalance,
     checkedAt: CHECKED_AT,
     expectedRows,
+    expectedBillingDate,
   });
   const clearedOf = (...keys: string[]) => keys.map((key) => fake.byId(`y-${key}`)?.cleared);
 
@@ -1331,10 +1341,65 @@ describe('a card check that kept its bills is compared again', () => {
     await storeCardCheck();
 
     await expectRefused(
-      commitReconcile(ACCOUNT, { expectedClearedBalance: -140_000, checkedAt: CHECKED_AT }, deps),
+      commitReconcile(
+        ACCOUNT,
+        { expectedClearedBalance: -140_000, checkedAt: CHECKED_AT, expectedBillingDate: LAST },
+        deps
+      ),
       'billRowsChanged',
       BILL_CHANGED
     );
+  });
+
+  it('refuses a bill commit that names no bill date', async () => {
+    seedPurchase('a');
+    seedPurchase('b');
+    await storeCardCheck();
+
+    await expectRefused(
+      commitReconcile(
+        ACCOUNT,
+        { expectedClearedBalance: -140_000, checkedAt: CHECKED_AT, expectedRows: 2 },
+        deps
+      ),
+      'expectedMismatch',
+      EXPECTED
+    );
+  });
+
+  it('an old page never locks the next bill, though the two bills are equal', async () => {
+    // January's bill is ₪140 too, for one purchase.
+    const january = { ...PURCHASES.later, shekel: -140 };
+    seedPurchase('a');
+    seedPurchase('b');
+    fake.seed({
+      id: 'y-later',
+      account_id: ACCOUNT,
+      date: january.date,
+      amount: -140_000,
+      payee_name: 'Card 7103 later',
+      cleared: 'cleared',
+    });
+    await storeCardCheck(
+      [
+        providerBill({ billingDate: LAST, shekel: 140 }),
+        providerBill({ billingDate: UP, shekel: 140 }),
+      ],
+      { ...PURCHASES, later: january }
+    );
+    expect((await commitReconcile(ACCOUNT, confirmed(2), deps)).reconciled).toBe(2);
+    const record = await recordOf();
+    expect(record?.billingDate).toBe(LAST);
+    updateCalls = [];
+    // December is paid: January's purchase and that payment, two rows again, now match.
+    seedPayment('cleared');
+    deps = { ...deps, now: () => NOW + 60_000 };
+
+    await expectRefused(commitReconcile(ACCOUNT, confirmed(2), deps), 'expectedMismatch', EXPECTED);
+    expect(clearedOf('later', 'pay')).toEqual(['cleared', 'cleared']);
+    expect(await recordOf()).toEqual(record);
+    // The page that shows January commits those two rows.
+    expect((await commitReconcile(ACCOUNT, confirmed(2, -140_000, UP), deps)).reconciled).toBe(2);
   });
 
   it('a retry after a partial run locks the rest', async () => {
@@ -1361,12 +1426,14 @@ describe('a card check that kept its bills is compared again', () => {
   it('a second click on the same page answers 200 and sends nothing', async () => {
     seedPurchase('a');
     seedPurchase('b');
+    seedPurchase('later');
     await storeCardCheck();
     await commitReconcile(ACCOUNT, confirmed(2), deps);
     updateCalls = [];
 
     expect((await commitReconcile(ACCOUNT, confirmed(2), deps)).reconciled).toBe(0);
     expect(updateCalls).toEqual([]);
+    expect(await recordOf()).toMatchObject({ billingDate: LAST });
   });
 
   it('expectedMismatch when another bill is now the match', async () => {
@@ -1379,7 +1446,7 @@ describe('a card check that kept its bills is compared again', () => {
 
     await expectRefused(commitReconcile(ACCOUNT, confirmed(2), deps), 'expectedMismatch', EXPECTED);
     // The page that shows the January bill, and its four rows, commits it.
-    const result = await commitReconcile(ACCOUNT, confirmed(4, -25_000), deps);
+    const result = await commitReconcile(ACCOUNT, confirmed(4, -25_000, UP), deps);
     expect(result).toMatchObject({ reconciled: 4, clearedBalance: -25_000 });
     expect(await recordOf()).toMatchObject({ billingDate: UP, clearedBalanceMilli: -25_000 });
   });
@@ -1420,12 +1487,12 @@ describe('a card check that kept its bills is compared again', () => {
     seedPayment('uncleared');
     // The payment counts as a row to lock, so a page that did not show it is refused for that.
     await expectRefused(
-      commitReconcile(ACCOUNT, confirmed(3, -25_000), deps),
+      commitReconcile(ACCOUNT, confirmed(3, -25_000, UP), deps),
       'billRowsChanged',
       BILL_CHANGED
     );
     await expectRefused(
-      commitReconcile(ACCOUNT, confirmed(4, -25_000), deps),
+      commitReconcile(ACCOUNT, confirmed(4, -25_000, UP), deps),
       'paymentNotCleared',
       PAYMENT_FIRST
     );
@@ -1438,7 +1505,7 @@ describe('a card check that kept its bills is compared again', () => {
         deps
       )
     ).toEqual({ changed: 1 });
-    expect((await commitReconcile(ACCOUNT, confirmed(4, -25_000), deps)).reconciled).toBe(4);
+    expect((await commitReconcile(ACCOUNT, confirmed(4, -25_000, UP), deps)).reconciled).toBe(4);
     expect(clearedOf('a', 'b', 'later', 'pay')).toEqual(Array(4).fill('reconciled'));
   });
 
@@ -1511,6 +1578,35 @@ describe('changeCleared compares the check again', () => {
     expect(await change('cleared')).toEqual({ changed: 1 });
     expect(fake.byId('y-cafe')?.cleared).toBe('cleared');
     expect(reads).toHaveBeenCalledTimes(1);
+  });
+
+  it('matches the rows of a card check stored without its bills again, keeping its payments', async () => {
+    fake.seed({
+      id: 'y-pay',
+      account_id: ACCOUNT,
+      date: '2026-12-05',
+      amount: 5_000,
+      payee_name: 'Transfer : Checking',
+      cleared: 'uncleared',
+    });
+    await storeCafeCheck({
+      provider: 'isracard',
+      basis: 'bill',
+      bill: { billingDate: '2026-12-12', amountMilli: 12_500, upToMilli: -17_500 },
+      paymentsToClear: [
+        { id: 'y-pay', date: '2026-12-05', amountMilli: 5_000, payee: 'Transfer : Checking' },
+      ],
+    });
+    // Imported after the check, so only the lists matched now name it.
+    seedCafe('uncleared');
+
+    expect(
+      await changeCleared(
+        ACCOUNT,
+        { transactionIds: ['y-cafe', 'y-pay'], cleared: 'cleared', checkedAt: CHECKED_AT },
+        deps
+      )
+    ).toEqual({ changed: 2 });
   });
 
   it('refuses a row no longer listed', async () => {

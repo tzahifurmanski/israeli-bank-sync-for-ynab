@@ -531,7 +531,7 @@ describe('a bill account (decision 0163)', () => {
     ).toBeInTheDocument();
   });
 
-  it('POSTs the row count its dialog names', async () => {
+  it('POSTs the row count and the bill its dialog names', async () => {
     const payment = { id: 'p1', date: '2026-12-01', amountMilli: 50_000, payee: 'Transfer : Bank' };
     const fn = vi.fn(async (_url: string, _init?: RequestInit) => ({
       ok: true,
@@ -553,6 +553,7 @@ describe('a bill account (decision 0163)', () => {
       expectedClearedBalance: -1_200_000,
       checkedAt: '2026-05-31T12:00:00.000Z',
       expectedRows: 3,
+      expectedBillingDate: '2026-12-12',
     });
   });
 

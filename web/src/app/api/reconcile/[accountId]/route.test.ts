@@ -46,6 +46,8 @@ describe('POST /api/reconcile/[accountId]', () => {
     ['a row count beyond the safe integers', { ...GOOD, expectedRows: 2 ** 60 }],
     ['a text row count', { ...GOOD, expectedRows: '3' }],
     ['a null row count', { ...GOOD, expectedRows: null }],
+    ['a numeric bill date', { ...GOOD, expectedBillingDate: 20261212 }],
+    ['a null bill date', { ...GOOD, expectedBillingDate: null }],
   ])('400s %s', async (_name, body) => {
     const res = await POST(req(body), params());
 
@@ -82,6 +84,16 @@ describe('POST /api/reconcile/[accountId]', () => {
 
     expect(res.status).toBe(200);
     expect(mocks.commitReconcile).toHaveBeenCalledWith('acct-1', { ...GOOD, expectedRows });
+  });
+
+  it('passes the bill date on', async () => {
+    mocks.commitReconcile.mockResolvedValue({ reconciled: 3 });
+    const body = { ...GOOD, expectedRows: 3, expectedBillingDate: '2026-12-12' };
+
+    const res = await POST(req(body), params());
+
+    expect(res.status).toBe(200);
+    expect(mocks.commitReconcile).toHaveBeenCalledWith('acct-1', body);
   });
 
   it('shows an ApiError as its status, text and body', async () => {

@@ -81,9 +81,8 @@ const MISMATCH_TEXT =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
 const ROWS_SUM_TEXT =
   "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
-const BILL_SUM_TEXT = 'The rows up to this bill no longer add up to it. Check the balance again.';
-const ROW_CHANGED_TEXT =
-  'This row was already changed or is no longer listed. Check the balance again to refresh the list.';
+const BILL_SUM_TEXT = 'The rows up to this bill no longer add up to it. Reload the page.';
+const ROW_CHANGED_TEXT = 'This row was already changed or is no longer listed. Reload the page.';
 
 /** The fixed text of every refusal; none carries a value. */
 const REFUSAL_TEXT: Record<Refusal, string> = {
@@ -171,8 +170,9 @@ async function requireFreshCheck(
 
 /**
  * A fresh check compared again with `live`, the account's whole history the caller has just read
- * and goes on to judge. A check stored without its rows (or a card's without its bills) keeps
- * what it stored.
+ * and goes on to judge. A card's check stored with its rows but without its bills has only its row
+ * lists matched again: its bill fields and its balance stay as stored. One stored without its rows
+ * stays as it was.
  */
 const compareAgain = async (
   d: ReconcileServiceDeps,
@@ -278,17 +278,24 @@ async function sendVerified(
  * and its balance is refused before YNAB is read.
  *
  * A card's check is compared again with YNAB's rows as read here, and everything after that uses
- * the result: the balance the page must have shown, the rows to lock, the bill gate and the
- * record's bill. `expectedRows` is how many rows the page said would lock (the bill's rows and its
- * payments to clear); more than that is refused, and a card's request that names none confirms
- * none. Fewer is accepted, so a second click, or a retry after a run that stopped part-way, works.
+ * the result: the balance and the bill the page must have shown, the rows to lock, the bill gate
+ * and the record's bill. `expectedBillingDate` is the bill the page named: two bills in a row can
+ * be equal, so the balance alone would let an old page lock the next bill's rows. `expectedRows`
+ * is how many rows the page said would lock (the bill's rows and its payments to clear); more than
+ * that is refused. A card's request that names no bill, or no count, confirms none. Fewer rows
+ * are accepted, so a second click, or a retry after a run that stopped part-way, works.
  *
  * Every refusal is a 409 with a `reason`, checked in the documented order and before any YNAB
  * write. On success it writes the reconcile record, even when no row needed changing.
  */
 export async function commitReconcile(
   ynabAccountId: string,
-  body: { expectedClearedBalance: number; checkedAt: string; expectedRows?: number },
+  body: {
+    expectedClearedBalance: number;
+    checkedAt: string;
+    expectedRows?: number;
+    expectedBillingDate?: string;
+  },
   deps: Partial<ReconcileServiceDeps> = {}
 ): Promise<{ reconciled: number; reconciledAt: string; clearedBalance: number }> {
   const d = resolveDeps(deps);
@@ -309,6 +316,10 @@ export async function commitReconcile(
       const live = (await readAccountHistory(d, ynabAccountId)).transactions;
       const current = await compareAgain(d, check, live);
       balanceMilli = confirmedBalance(current, body.expectedClearedBalance);
+      billingDate = current.bill?.billingDate;
+      if (billingDate === undefined || billingDate !== body.expectedBillingDate) {
+        throw refuse('expectedMismatch');
+      }
       const rows = current.reconcileIds.length + current.paymentsToClear.length;
       if (rows > (body.expectedRows ?? 0)) throw refuse('billRowsChanged');
       const plan = planBillReconcile({ transactions: live.map(toTxn), check: current });
@@ -317,7 +328,6 @@ export async function commitReconcile(
         throw refuse(plan.reason, plan.reason === 'sumMismatch' ? BILL_SUM_TEXT : undefined);
       }
       ids = plan.ids;
-      billingDate = current.bill?.billingDate;
     } else {
       balanceMilli = confirmedBalance(check, body.expectedClearedBalance);
       const account = (await d.client.getAccounts(d.budgetId)).accounts.find(

@@ -584,7 +584,7 @@ describe('Dashboard: Reconcile all matching', () => {
     });
   });
 
-  it('POSTs a card with the rows it would lock, and a bank account without a count', async () => {
+  it('POSTs a card with its bill and the rows it would lock, and a bank account with neither', async () => {
     const BILL = { billingDate: '2026-12-12', amountMilli: 6_000, upToMilli: -6_000 };
     const fn = stubPosts(() => ({ status: 200, body: { reconciled: 2 } }));
     const { onReconciled } = renderAll([
@@ -607,7 +607,12 @@ describe('Dashboard: Reconcile all matching', () => {
     const calls = fn.mock.calls as unknown as [string, RequestInit][];
     expect(calls.map(([, init]) => JSON.parse(init.body as string) as unknown)).toEqual([
       { expectedClearedBalance: -5_000, checkedAt: 'T-a' },
-      { expectedClearedBalance: -6_000, checkedAt: 'T-b', expectedRows: 2 },
+      {
+        expectedClearedBalance: -6_000,
+        checkedAt: 'T-b',
+        expectedRows: 2,
+        expectedBillingDate: '2026-12-12',
+      },
     ]);
   });
 

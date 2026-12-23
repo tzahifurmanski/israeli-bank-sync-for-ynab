@@ -653,7 +653,8 @@ paths:
         stored balance check against YNAB's cleared balance read now: `notChecked`, `stale` (the
         check is more than a day old), `noBalance` (the provider gave no balance), `matches`,
         `mismatch` or `reconciled` (the app reconciled the account after its latest check and
-        YNAB's cleared balance has not moved since), with the difference in milliunits, the time
+        YNAB's cleared balance has not moved since; a card's check, once compared again, must
+        agree with the recorded bill instead), with the difference in milliunits, the time
         of the app's own reconcile (`reconciledAt`) and the stored check for the account's page,
         without what it keeps for comparing again (`source`). A fresh check is compared again with
         the account's YNAB rows read now, so a row imported after the check is no longer listed: a bank
@@ -767,8 +768,8 @@ paths:
         A bill check (`basis: bill`) commits through the bill gate instead. After the same refusals
         up to `stale`, it reads the account's whole history once, compares the check again with
         those rows and uses the result for everything after. It refuses, in order: `noBalance`;
-        `expectedMismatch` (the balance is not `expectedClearedBalance`, or the bill's date is not
-        `expectedBillingDate`); `billRowsChanged` (more rows to lock, the bill's and its payments,
+        `expectedMismatch` (the bill's date is not `expectedBillingDate`, then the balance is not
+        `expectedClearedBalance`); `billRowsChanged` (more rows to lock, the bill's and its payments,
         than `expectedRows`); then the bill gate's `billRowsChanged` (a stored row changed, which
         only a check stored without its bills can meet), `paymentNotCleared` (the bill's payment is
         still uncleared) and `sumMismatch`. It compares no cleared balance. It marks the bill's
@@ -2510,9 +2511,14 @@ components:
       description: >-
         `notChecked`: no stored check. `stale`: the check is more than a day old. `noBalance`:
         the provider gave no balance. `matches` or `mismatch`: YNAB's cleared balance now against
-        the provider's. `reconciled`: the app's own reconcile record is newer than the latest check
-        and YNAB's cleared balance still equals the one it reconciled (it wins over `stale` and a
-        missing check).
+        the provider's, or for a card its bill against YNAB's rows up to it. `reconciled`: the
+        app's own reconcile record is newer than the latest check and YNAB's cleared balance still
+        equals the one it reconciled (it wins over `stale` and a missing check). A card never
+        compares the cleared balance: when its check was compared again, it is `reconciled` only
+        while that check is of the recorded bill, adds up to it exactly and has no payment to
+        clear, and otherwise it has the check's own state; when it was not (stale, YNAB not read,
+        stored without its bills), the record alone makes it `reconciled`, and the check's figures
+        can be from before the reconcile.
       enum: [notChecked, stale, noBalance, matches, mismatch, reconciled]
 
     ReconcileCheckRow:

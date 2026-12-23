@@ -380,8 +380,14 @@ cleared in YNAB (decision 0163; the payments this bill waits for are listed to c
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
 the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear; the
 request sends n and the bill's date, and a refusal from the server is shown as it comes,
-DECISIONS #176), and a listed row
-with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
+DECISIONS #176). The dialog shows and sends a snapshot taken at the click that opened it: a
+refetch neither changes, closes nor reopens it, and the server refuses what moved. After a 409 or
+a 502 the view is read again and the error stays on screen. A card is Reconciled to its recorded
+bill only while its check, once compared again, agrees with that bill; otherwise the page shows
+the check's own state. When the check was not compared again (over a day old, or YNAB could not be
+read) and disagrees with the recorded bill, one sentence asking for a new check stands in place of
+the figures, the bills compared and the row lists (`agreesWithBill`, DECISIONS #176). On an
+account that is not reconciled, a listed row with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
 payments to clear", its payments still `uncleared` in YNAB, each with Mark cleared; they are
 listed when the chosen bill does not match too, and the bill matches once they count (decision
 0164). The view compares a fresh check with YNAB as it is now: a card's always, its bill
@@ -390,8 +396,8 @@ included, and a bank or Max account's when its lists name rows or the cleared ba
 changed during a visit are also kept in component state, and a note shows only while a changed
 row or payment is still listed (the check could not be compared again). The dashboard's "Reconcile all
 matching" posts each matching account with no differing row and no payment to clear in turn, a
-bill card listed as "{account}: the {d MMM} bill" and sent with its row count and bill date
-(DECISIONS #157, #176). A broken accounts file is a 409 whose message the dashboard shows.
+bill card listed as "{account}: the {d MMM} bill, {n} rows" and sent with that row count and bill
+date, all from a snapshot of the plan taken when its dialog opened (DECISIONS #157, #176). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce

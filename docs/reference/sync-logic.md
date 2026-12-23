@@ -825,7 +825,12 @@ YNAB.
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
   `CHECK_FRESH_MS` (24 hours, DECISIONS #168), `notChecked` with no file, and `reconciled` while the app's
   reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
-  and, for a bank or Max account, still equals the live balance (DECISIONS #157).
+  and, for a bank or Max account, still equals the live balance (DECISIONS #157). A card whose
+  check was compared again (`comparedAgain`) is `reconciled` only while that check also agrees
+  with the recorded bill (`agreesWithBill`: the same `billingDate`, `upToMilli` plus
+  `amountMilli` equal to 0, no `paymentsToClear`); otherwise the check's own state is returned, so
+  the next bill or a deleted row shows. One not compared again (stale, YNAB not read, stored
+  without its bills) stays `reconciled` by its record (DECISIONS #176).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
   Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
@@ -868,8 +873,8 @@ YNAB.
 - **Bill commit** (DECISIONS #164, #176). A bill check runs the same refusals up to `stale`,
   reads the whole history once and compares the check again with that read (`rematchCheck`).
   Everything after that uses the result. It refuses `noBalance`, then `expectedMismatch` (the
-  balance is not the request's, or the bill's date is not `expectedBillingDate`; two bills in a
-  row can be equal), then `billRowsChanged` when there are more rows to lock (the bill's rows
+  bill's date is not `expectedBillingDate`, because two bills in a row can be equal, then the
+  balance is not the request's; each has its own text), then `billRowsChanged` when there are more rows to lock (the bill's rows
   and the payments to clear) than `expectedRows`. Fewer are accepted, so a second click, or a
   retry after a partial run, answers 200. A request without a bill date is refused, and so is one
   without a count when there are rows to lock. Then the bill gate (`planBillReconcile`), with no

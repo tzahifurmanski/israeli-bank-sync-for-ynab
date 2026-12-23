@@ -661,7 +661,9 @@ failed, stops the run and the account is read back; only a read-back that finds 
 reconciled turns it into a success, and otherwise the answer is a 502 with the counts. A success
 writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconcile` say
 `reconciled` while it is newer than the check and, for a bank or Max account, YNAB's balance has
-not moved (a card checked by its bill does not compare the balance).
+not moved. A card checked by its bill does not compare the balance: once its check is compared
+again, it is `reconciled` only while that check still agrees with the recorded bill, and
+otherwise shows the check's own state. [176][d176]
 `POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
 `cleared`, for at most 200 ids that the check lists once it is compared again with YNAB. The app
 never changes a `reconciled` row

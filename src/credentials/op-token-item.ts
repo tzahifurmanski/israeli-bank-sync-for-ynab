@@ -62,8 +62,8 @@ function where(title: string): string {
 export function parseTokenItem(raw: string, title: string): TokenItemContent {
   const fail = (detail: string): CredentialBundleParseError =>
     new CredentialBundleParseError(
-      `${where(title)} ${detail}. Delete the "${title}" item in 1Password: the app then asks for one ` +
-        `OneZero sign-in, and saves the item again.`
+      `${where(title)} ${detail}. Delete the "${title}" item in 1Password, and the app then asks for one ` +
+        `OneZero sign-in and saves the item again.`
     );
   let parsed: unknown;
   try {

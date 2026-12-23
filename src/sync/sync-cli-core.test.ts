@@ -530,7 +530,7 @@ describe('fetchWindowVia', () => {
     expect(err).toMatchObject({ syncErrorType: 'auth' });
     const { message } = err as Error;
     expect(message.startsWith('Sign-in failed — check the saved password.')).toBe(true);
-    expect(message).toContain('"Max" entry'); // resolved default item name — no itemName on input
+    expect(message).toContain('"Max" login in 1Password'); // resolved default item name — no itemName on input
     expect(message.endsWith(`(${raw})`)).toBe(true);
   });
 

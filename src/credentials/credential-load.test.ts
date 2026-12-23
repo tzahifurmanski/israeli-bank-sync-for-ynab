@@ -5,6 +5,7 @@ import path from 'node:path';
 import { inspect } from 'node:util';
 import { loadConfiguredCredentials, pickLogin, readPlannedCredentials } from './credential-load.js';
 import { planCredentialSources, type AccountsCredentialConfig } from './credential-plan.js';
+import { redact } from '../sync/redact.js';
 import { OpTimeoutError } from './op-exec.js';
 import { serializeTokenItem } from './op-token-item.js';
 import { fakeInject, missingItemText, opError } from './test-support/fake-inject.js';
@@ -65,7 +66,12 @@ function errorOf(run: () => unknown): Error {
   // The raw exec error carries op's output: never attached, never quoted.
   expect(caught).not.toHaveProperty('cause');
   expect(inspect(caught)).not.toMatch(/exec-std(out|err)-marker|pw-\d|token-1|ynab-1/);
-  return caught as Error;
+  const error = caught as Error;
+  // The screen and the log show it through redact(), whose rule for `password: x` would hide a
+  // word of a sentence such as "1Password: the login …".
+  const [sentence = ''] = error.message.split(' op error: ');
+  expect(redact(sentence)).toBe(sentence);
+  return error;
 }
 
 describe('readPlannedCredentials', () => {

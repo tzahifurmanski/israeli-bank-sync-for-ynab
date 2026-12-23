@@ -117,7 +117,7 @@ function readFailure(error: unknown, fields: readonly PlannedField[]): Credentia
         ? `${first.owner} has no field "${field}"`
         : `${first.owner} needs its "${first.field}", and its item has no field "${field}"`;
     return new CredentialReadError(
-      `1Password: ${what}. Correct the field's name under "fields" in config/accounts.json ` +
+      `In 1Password, ${what}. Correct the field's name under "fields" in config/accounts.json ` +
         `("logins"), or in the item.${detail}`
     );
   }
@@ -190,7 +190,7 @@ export function readPlannedCredentials(
     if (value === '') {
       const what = field === undefined ? owner : `${owner}: its "${field}"`;
       throw new CredentialReadError(
-        `1Password: ${what} is empty. Fill the "${refParts(ref).field}" field of its item, then ` +
+        `In 1Password, ${what} is empty. Fill the "${refParts(ref).field}" field of its item, then ` +
           `retry.`
       );
     }

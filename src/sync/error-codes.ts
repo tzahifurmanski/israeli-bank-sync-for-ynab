@@ -25,7 +25,8 @@ export const ERROR_CODES = {
   },
   CREDENTIALS_LOAD_FAILED: {
     meaning: 'The app has no 1Password credentials.',
-    likelyCause: '1Password was locked, the prompt was not answered, or the note is missing.',
+    likelyCause:
+      '1Password was locked, the prompt was not answered, or a login is not where config/accounts.json says.',
     check: 'Run npm run doctor, then retry from the credentials screen.',
   },
   CREDENTIALS_SAVE_FAILED: {

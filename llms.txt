@@ -18,7 +18,7 @@ Every link below is relative to this file, the root of the repository.
 
 For the YNAB budget itself, use YNAB's own MCP server (https://api.ynab.com/mcp), connected read-only for any agent that also reads review rows; this project has no YNAB server of its own.
 
-- [israeli-bank-sync-banks](mcp-servers/israeli-banks/README.md): fetches transactions from one bank or card company. Every call is a real sign-in. Reads one 1Password item per provider; never writes to a bank or to YNAB
+- [israeli-bank-sync-banks](mcp-servers/israeli-banks/README.md): fetches transactions from one bank or card company. Every call is a real sign-in. Reads the login from the user's own 1Password item; never writes to a bank or to YNAB
 - [israeli-bank-sync-review](mcp-servers/review/README.md): reads the rows waiting for review in the running app and proposes a payee, a category and a memo on pending rows, and reads each account's balance-check state (no rows). It cannot approve, skip, import, close or sync, and holds no credentials: it talks only to the app on this machine
 
 ## API and security

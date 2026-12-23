@@ -1,10 +1,7 @@
 /**
- * Shared 1Password vault/item/ref resolution for the credentials note.
- *
- * `credential-store.ts` (read) and `op-note.ts` (write) both need the same
- * "explicit opts > env vars > hardcoded defaults" resolution for the vault
- * name, item name, and the `op://` ref for the note's `credentials` field —
- * this is the single place that logic lives so the three copies can't drift.
+ * The app's vault, and the item name its token item is named after (DECISIONS #162, #175):
+ * explicit options, then the environment, then the defaults, in one place. The same name was the
+ * retired single note's title, which `op-note.ts` and the migration still use.
  */
 
 import { assertSafeOpField, type OpFieldRef } from './op-read.js';

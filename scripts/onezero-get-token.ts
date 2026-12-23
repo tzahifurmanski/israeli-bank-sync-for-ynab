@@ -1,23 +1,24 @@
 /**
- * One-time bootstrap script to obtain a OneZero otpLongTermToken.
+ * Get a OneZero token outside the app: the fallback for its "Refresh token" button.
  *
  * This script:
- * 1. Reads email + password from 1Password (item: OneZero in YNAB-Automation vault)
- * 2. Requests an OTP via the chosen channel (default CALL_OTP — SMS is often
+ * 1. Reads the logins as the app does at start: `config/accounts.json` says where each one is in
+ *    1Password (DECISIONS #175), and one `op` call reads them
+ * 2. Requests an OTP via the chosen channel (default CALL_OTP: SMS is often
  *    Twilio-blocked and EMAIL_OTP tokens don't work for getIdToken)
  * 3. Prompts you to enter the OTP code
  * 4. Exchanges the single-use OTP token for OneZero's long-lived idToken
- *    (`/getIdToken`, DECISIONS #94) — reused by every later login, no more calls
- * 5. Saves that token into the 1Password item's `otpLongTermToken` field (value
- *    never printed, never on argv — see `setOpItemField`). If the exchange fails,
+ *    (`/getIdToken`, DECISIONS #94), reused by every later login, no more calls
+ * 5. Saves that token to the app's own token item (`<item>-tokens`, DECISIONS #162), never to
+ *    your OneZero login; the value is never printed and never on argv. If the exchange fails,
  *    the OTP token is saved instead, good for one login, as before #94.
  *
- * Usage: npx tsx scripts/onezero-get-token.ts +972XXXXXXXXX [CALL_OTP|SMS_OTP|EMAIL_OTP]
+ * Usage: npx tsx scripts/onezero-get-token.ts +972XXXXXXXXX [CALL_OTP|SMS_OTP|EMAIL_OTP] [itemName]
  *
  * Thin CLI wrapper: the identity-API calls live in `src/sync/onezero-otp.ts`
  * (shared with the web app's OTP-refresh routes). Note the module's errors
- * carry only the URL path + status — never the response body (value-free by
- * construction), unlike the old inline postJson.
+ * carry only the URL path + status, never the response body (value-free by
+ * construction).
  */
 import path from 'node:path';
 import { createInterface } from 'readline';
@@ -27,18 +28,17 @@ import {
   verifyOneZeroOtp,
   type OneZeroOtpChannel,
 } from '../src/sync/onezero-otp.js';
-import { readOpField } from '../src/credentials/op-read.js';
-import { setOpItemField } from '../src/credentials/op-item-field.js';
-import { describeError } from '../src/sync/redact.js';
+import { loadConfiguredCredentials, pickLogin } from '../src/credentials/credential-load.js';
+import { collectSecretValues } from '../src/credentials/credential-store.js';
+import { withOneZeroToken, writeTokenItem } from '../src/credentials/op-token-item.js';
+import { describeError, registerSecretValues } from '../src/sync/redact.js';
 import {
   loadOneZeroClientCertForApp,
   pinOneZeroClientPemPath,
 } from '../src/sync/onezero-client-pem.js';
 
-const VAULT = process.env.ISRAELI_BANKS_VAULT ?? 'YNAB-Automation';
-const ITEM_NAME = 'OneZero';
-
-const readFromOp = (field: string): string => readOpField({ vault: VAULT, item: ITEM_NAME, field });
+const USAGE =
+  'Usage: npx tsx scripts/onezero-get-token.ts +972XXXXXXXXX [CALL_OTP|SMS_OTP|EMAIL_OTP] [itemName]';
 
 function prompt(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -53,9 +53,7 @@ function prompt(question: string): Promise<string> {
 async function main(): Promise<void> {
   const phoneNumber = process.argv[2];
   if (!phoneNumber?.startsWith('+')) {
-    console.error(
-      'Usage: npx tsx scripts/onezero-get-token.ts +972XXXXXXXXX [CALL_OTP|SMS_OTP|EMAIL_OTP]'
-    );
+    console.error(USAGE);
     console.error('Phone number must start with + and include country code');
     process.exit(1);
   }
@@ -67,24 +65,23 @@ async function main(): Promise<void> {
 
   // The OneZero app's client certificate file (DECISIONS #119), before 1Password and the call:
   // a missing or broken file stops here with a message naming the path.
-  pinOneZeroClientPemPath(path.resolve(import.meta.dirname, '..'));
+  const root = path.resolve(import.meta.dirname, '..');
+  pinOneZeroClientPemPath(root);
   loadOneZeroClientCertForApp();
 
   console.log('Reading credentials from 1Password...');
-  let email: string;
-  try {
-    email = readFromOp('email');
-  } catch {
-    email = readFromOp('username');
-  }
-  console.log(`  Email: ${email}`);
+  const { bundle, tokens } = await loadConfiguredCredentials(path.join(root, 'config'));
+  registerSecretValues(collectSecretValues(bundle));
+  const { itemName, fields } = pickLogin(bundle, 'oneZero', process.argv[4]);
+  const { email = '', password = '' } = fields; // the loader refuses an empty one
+  console.log(`  Login: ${itemName}`);
 
   // Steps 1+2: device token + OTP request (one call into the shared module).
   // Default CALL_OTP — the reliable one: SMS is often Twilio-blocked and
   // EMAIL_OTP tokens don't work for getIdToken. EMAIL_OTP uses the email as
   // factorValue; the other channels use the phone.
   const factorValue = channel === 'EMAIL_OTP' ? email : phoneNumber;
-  console.log(`\nRequesting OTP via ${channel} to ${factorValue}...`);
+  console.log(`\nRequesting OTP via ${channel}...`);
   const { otpContext } = await requestOneZeroOtp({
     factorValue,
     channel: channel as OneZeroOtpChannel,
@@ -101,15 +98,12 @@ async function main(): Promise<void> {
   // Step 4: Verify OTP and get long-term token
   console.log('\nVerifying OTP code...');
   const { otpToken } = await verifyOneZeroOtp({ otpContext, otpCode });
+  registerSecretValues([otpToken]);
 
   // Step 5: the long-lived idToken (errors are value-free: path + status only)
   let token = otpToken;
   try {
-    ({ idToken: token } = await getOneZeroIdToken({
-      otpToken,
-      email,
-      password: readFromOp('password'),
-    }));
+    ({ idToken: token } = await getOneZeroIdToken({ otpToken, email, password }));
     console.log('  Got the long-lived idToken — later logins need no code.');
   } catch (err) {
     console.error(
@@ -118,18 +112,17 @@ async function main(): Promise<void> {
     );
   }
 
-  console.log('\nSaving otpLongTermToken to 1Password (the value is never printed)...');
-  setOpItemField({ vault: VAULT, item: ITEM_NAME, field: 'otpLongTermToken', value: token });
+  registerSecretValues([token]);
+
+  console.log('\nSaving the token to 1Password (the value is never printed)...');
+  writeTokenItem(withOneZeroToken(tokens, itemName, { otpLongTermToken: token }));
   console.log(
-    `\n=== SUCCESS === Saved otpLongTermToken to item "${ITEM_NAME}" in vault "${VAULT}".`
+    `\n=== SUCCESS === Saved the OneZero token of "${itemName}" to the app's token item.`
   );
-  console.log(
-    'Standalone-app users: re-run `npx tsx scripts/migrate-credentials-to-note.ts --force` ' +
-      'to refresh the consolidated note.'
-  );
+  console.log('Restart the app: it reads 1Password only when it starts.');
 }
 
 main().catch((err) => {
-  console.error('Error:', err instanceof Error ? err.message : err);
+  console.error('Error:', describeError(err));
   process.exit(1);
 });

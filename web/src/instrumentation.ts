@@ -2,7 +2,7 @@
  * Next.js instrumentation hook — runs once, before any request handler, in the
  * same Node process that will serve requests. It hands over to `bootServer()`
  * (`web/src/lib/server-boot.ts`): the log file is configured, the app's ONE
- * `op read` for the 1Password credentials note happens (so the biometric prompt
+ * read of every login from 1Password happens (so the biometric prompt
  * surfaces in the terminal running the server, and every route afterward can
  * assume the bundle is either loaded or in a known error state — see
  * `web/src/lib/credentials.ts` + `credentials-gate.tsx`), and the session

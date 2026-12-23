@@ -429,7 +429,7 @@ describe('describeScraperError', () => {
     const { type, message } = describeScraperError('max', 'timeout', MAX_STALL, 'Max');
     expect(type).toBe('auth');
     expect(message).toMatch(/^Sign-in failed — check the saved password\./);
-    expect(message).toContain('the "Max" entry in the 1Password credentials note');
+    expect(message).toContain('the "Max" login in 1Password');
     expect(message).not.toContain('SMS');
     expect(message.endsWith(`(${MAX_STALL})`)).toBe(true);
   });
@@ -451,8 +451,8 @@ describe('describeScraperError', () => {
     ).toEqual({
       type: 'auth',
       message:
-        'Sign-in failed — wrong username or password. Fix the "Max" entry in the 1Password ' +
-        'credentials note and sync again.',
+        'Sign-in failed — wrong username or password. Fix the "Max" login in 1Password, ' +
+        'restart the app, then sync again.',
     });
   });
 

@@ -35,7 +35,7 @@ export interface BootDeps {
  *      to its terminal only; it never stops the boot. Then the run's own records
  *      (`./server-run.ts`, DECISIONS #170): what started and with which configuration, whether
  *      the run before it ended cleanly, and listeners for how this one ends.
- *   2. The ONE `op read` of the credentials note (`loadCredentials`, which never throws).
+ *   2. The ONE read of every login from 1Password (`loadCredentials`, which never throws).
  *   3. Start the session retention prune in the background: the boot does not wait for it and
  *      a failure is only logged.
  *

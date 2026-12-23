@@ -13,7 +13,7 @@
  * and starting a sync that will log in takes (spends) it. A single-use token loaded from
  * 1Password at boot is presumed spent — we cannot know whether it already logged in — so the
  * first OneZero sync after a restart asks for a code. In-memory only, on purpose: recording
- * "spent" in the 1Password note would cost a note rewrite on every sync.
+ * "spent" in 1Password would cost a write to the token item on every sync.
  *
  * globalThis-backed for the same reason as `sync-jobs.ts`'s registry: `next dev` loads a
  * separate module instance per route bundle, and the verify route and the sync route must

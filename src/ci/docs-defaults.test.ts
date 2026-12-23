@@ -1,6 +1,11 @@
 import { describe, it, expect } from '@jest/globals';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  planCredentialSources,
+  type AccountsCredentialConfig,
+} from '../credentials/credential-plan.js';
+import { checkConfigDocument } from '../sync/config-files.js';
 
 /**
  * Documented defaults guard (DECISIONS #114).
@@ -20,6 +25,8 @@ import path from 'node:path';
  *      removed the second copy, `.claude/settings.example.json`).
  *   4. The review server's README names its app URL default and variable, and every example
  *      sets that URL to the code default (DECISIONS #131).
+ *
+ *   5. The `logins` example in both documents fits the schema and the planner (DECISIONS #175).
  *
  * Pure fs, repo root = `process.cwd()`. Run via `npm run test:sync -- src/ci/docs-defaults.test.ts`.
  */
@@ -42,10 +49,7 @@ const MCP_VAULT = fromSource(
   'mcp-servers/israeli-banks/src/index.ts',
   /process\.env\.ISRAELI_BANKS_VAULT \?\? '([^']+)'/
 );
-const SCRIPT_VAULT = fromSource(
-  'scripts/fetch-hapoalim.ts',
-  /process\.env\.ISRAELI_BANKS_VAULT \?\? '([^']+)'/
-);
+const BANKS_LOGINS = 'mcp-servers/israeli-banks/src/accounts-logins.ts';
 const TOKEN_REF = fromSource('src/ynab/ynab-client.ts', /accessTokenRef \?\? '(op:\/\/[^']+)'/);
 const APP_URL = fromSource(
   'mcp-servers/review/src/app-url.ts',
@@ -67,8 +71,15 @@ describe('documented defaults match the code', () => {
   it('reads sane values from the source', () => {
     expect(WEB_VAULT).not.toBe(MCP_VAULT); // the split the docs must explain
     expect(APP_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/); // loopback, as the validator demands
-    expect(TOKEN_REF.startsWith(`op://${SCRIPT_VAULT}/`)).toBe(true);
+    expect(TOKEN_REF.startsWith(`op://${WEB_VAULT}/`)).toBe(true);
+    expect(read('scripts/fetch-hapoalim.ts')).not.toContain('ISRAELI_BANKS_VAULT');
+    expect(read('scripts/onezero-get-token.ts')).not.toContain('ISRAELI_BANKS_VAULT');
     expect(Object.values(ITEM_DEFAULTS)).toHaveLength(6);
+  });
+
+  it('the bank server looks for the saved OneZero token where the app writes it', () => {
+    expect(fromSource(BANKS_LOGINS, /YNAB_SYNC_OP_VAULT \?\? '([^']+)'/)).toBe(WEB_VAULT);
+    expect(fromSource(BANKS_LOGINS, /YNAB_SYNC_OP_ITEM \?\? '([^']+)'/)).toBe(WEB_ITEM);
   });
 
   it.each(['README.md', 'docs/reference/setup-and-integrations.md'])(
@@ -151,4 +162,20 @@ describe('documented defaults match the code', () => {
       expect(read('.gitignore').split('\n')).toContain('.mcp.json');
     });
   });
+
+  it.each(['README.md', 'docs/reference/setup-and-integrations.md'])(
+    '%s: the "logins" example fits the schema and the example file\'s accounts',
+    async (doc) => {
+      const block = /```json\n("logins": \{[\s\S]*?)\n```/.exec(read(doc))?.[1];
+      if (block === undefined) throw new Error(`${doc} has no "logins" example`);
+      const { logins } = JSON.parse(`{${block}}`) as Pick<AccountsCredentialConfig, 'logins'>;
+      const example = JSON.parse(read('config/accounts.example.json')) as AccountsCredentialConfig;
+      const config = { ...example, logins };
+
+      expect(await checkConfigDocument('accounts', config)).toEqual({ errors: [], warnings: [] });
+      expect(() =>
+        planCredentialSources(config, { vault: WEB_VAULT, item: WEB_ITEM })
+      ).not.toThrow();
+    }
+  );
 });

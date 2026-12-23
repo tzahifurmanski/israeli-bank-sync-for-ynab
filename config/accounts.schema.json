@@ -18,6 +18,13 @@
       },
       "minItems": 1
     },
+    "logins": {
+      "type": "object",
+      "description": "Where each login is in 1Password, when it is not an item named after the account's itemName in the app's vault with this project's field names. The key is that itemName (or the provider's default item name).",
+      "additionalProperties": {
+        "$ref": "#/definitions/LoginSource"
+      }
+    },
     "budgetName": {
       "type": "string",
       "description": "YNAB budget name shown in the dashboard header (optional; the API falls back to a default if omitted)",
@@ -65,6 +72,31 @@
           "type": "string",
           "description": "Account kind for dashboard bank/card grouping. Optional — derived from provider if omitted (bank for hapoalim/oneZero, else card).",
           "enum": ["bank", "card"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoginSource": {
+      "type": "object",
+      "description": "One login's place in 1Password. Leave out any part that is the default.",
+      "properties": {
+        "vault": {
+          "type": "string",
+          "description": "The vault's name or ID; each login may be in a different vault. Default: the app's vault (YNAB_SYNC_OP_VAULT, else YNAB-Automation). Use the ID for a name with other characters, such as &.",
+          "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N} ._()-]{0,127}$"
+        },
+        "item": {
+          "type": "string",
+          "description": "The item's name or ID. Default: the key of this entry. Use the ID for a name with other characters, or when two items share the name.",
+          "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N} ._()-]{0,127}$"
+        },
+        "fields": {
+          "type": "object",
+          "description": "This project's field name to the item's field name or ID, for the ones that differ, e.g. { \"id\": \"username\" }.",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_]{1,64}$"
+          }
         }
       },
       "additionalProperties": false

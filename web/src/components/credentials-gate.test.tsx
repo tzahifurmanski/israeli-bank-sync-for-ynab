@@ -203,7 +203,7 @@ describe('CredentialsGate', () => {
     );
 
     expect(
-      await screen.findByText('1Password is locked or the credentials note is missing')
+      await screen.findByText('1Password is locked, or a login could not be read')
     ).toBeInTheDocument();
     expect(screen.getByText('op is locked')).toBeInTheDocument();
     expect(screen.getByText('data/logs/events.jsonl')).toBeInTheDocument(); // DECISIONS #125
@@ -217,7 +217,7 @@ describe('CredentialsGate', () => {
     expect(calls).toContain('POST /api/credentials/reload');
   });
 
-  it('shows the "parse" headline for a malformed-note error', async () => {
+  it('shows the "parse" headline for a damaged token item', async () => {
     const { setStatus } = stubFetch();
     setStatus({ status: 'error', errorKind: 'parse', errorMessage: 'banks is not an object' });
 
@@ -228,10 +228,26 @@ describe('CredentialsGate', () => {
     );
 
     expect(
-      await screen.findByText('The credentials note is malformed — re-run the migration script')
+      await screen.findByText('The saved OneZero token could not be read')
     ).toBeInTheDocument();
     // The status named no log file (logging off or failing): no hint at one.
     expect(screen.queryByText(/Details are in/)).toBeNull();
+  });
+
+  it('shows the "config" headline, and a button that does not blame 1Password', async () => {
+    const { calls, setStatus } = stubFetch();
+    setStatus({ status: 'error', errorKind: 'config', errorMessage: 'config/accounts.json: x' });
+
+    render(
+      <CredentialsGate>
+        <div>App Content</div>
+      </CredentialsGate>
+    );
+
+    expect(await screen.findByText('config/accounts.json needs a fix')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Unlock 1Password/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(calls).toContain('POST /api/credentials/reload'));
   });
 
   it('shows a non-blocking dirty banner (children still render) with a working "Retry save" button', async () => {

@@ -62,7 +62,7 @@ servers:
 security: []
 tags:
   - name: Credentials
-    description: The one 1Password note the server reads at boot. Status only, never a value.
+    description: The logins the server reads from 1Password at boot. Status only, never a value.
   - name: Notice
     description: >-
       YNAB's third-party notice, which YNAB's terms ask a program using its API to show once and
@@ -96,10 +96,10 @@ paths:
       tags: [Credentials]
       summary: Credential status and item names, never a value
       description: >-
-        The state of the credentials note the server read at boot (`unloaded`, `loading`,
-        `ready` or `error`), whether a change made in the app is still unsaved, once ready the
-        names of the bank items in the note, and, while the server writes one, the log file's
-        path. Never the note or any field value. The credential gate polls it while the status
+        The state of the logins the server read from 1Password at boot (`unloaded`, `loading`,
+        `ready` or `error`), whether a OneZero token is still unsaved, once ready the names of
+        the logins, and, while the server writes one, the log file's path. Never a field value.
+        The credential gate polls it while the status
         is `unloaded` or `loading`. It also carries `build`, the build this server runs, which
         `npm run app` compares with its checkout to say that an app already running is out of
         date. Changes nothing.
@@ -117,9 +117,9 @@ paths:
     post:
       operationId: reloadCredentials
       tags: [Credentials]
-      summary: Read the credentials note again
+      summary: Read the logins from 1Password again
       description: >-
-        Runs the one `op read` of the credentials note again. 1Password may ask the person at
+        Reads `config/accounts.json` and the logins it names again. 1Password may ask the person at
         this machine to unlock it, and the request waits for that; a second call while a read
         is running waits for the same read. Takes no body. A failed read is not an HTTP error:
         it is `status: error` with `errorKind` and a redacted `errorMessage`. When a change
@@ -143,7 +143,7 @@ paths:
       description: >-
         Writes the in-memory OneZero token and phone to their own 1Password item
         (`<item>-tokens`) after an earlier write failed (`dirty: true` in the status). It never
-        writes the credentials note. With nothing pending it does nothing and answers
+        writes to a login. With nothing pending it does nothing and answers
         `persisted: true`. Takes no body. A failed write is not an HTTP error: it is
         `persisted: false` with a redacted `error`.
       responses:
@@ -1009,8 +1009,8 @@ paths:
         channel is fixed, not chosen by the client). Answers with a `flowId` for the verify
         step; the code context stays on the server.
 
-        - The phone number comes from the credentials note. `phone` in the body is read only
-          when the note has none, must be E.164, and is saved only after a successful verify.
+        - The phone number is the one an earlier sign-in saved. `phone` in the body is read only
+          when there is none, must be E.164, and is saved only after a successful verify.
         - At most one attempt every 30 seconds (429 otherwise): every attempt places a real
           phone call. A new request replaces any code still pending.
         - Completing a refresh signs the OneZero phone app out: OneZero keeps one phone sign-in
@@ -1030,8 +1030,8 @@ paths:
                 $ref: '#/components/schemas/OtpRequestResult'
         '400':
           description: >-
-            No usable `config/accounts.json`, no OneZero account in it, or no item for that
-            account in the credentials note; no stored phone and none in the body
+            No usable `config/accounts.json`, no OneZero account in it, or a login for that
+            account that was not read at start; no stored phone and none in the body
             (`errorKind: missingPhone`); a phone that is not E.164; or, when the body is read,
             malformed JSON or a body that is not an object.
           content:
@@ -1068,9 +1068,9 @@ paths:
       description: |
         Checks the code against the pending request, then saves a new OneZero token (and a
         phone typed into the dialog) to their own 1Password item, `<item>-tokens`, never to the
-        credentials note. The token is never in the response.
+        OneZero login. The token is never in the response.
 
-        - When the note holds the OneZero email and password, the single-use token the code
+        - When the server holds the OneZero email and password, the single-use token the code
           buys is exchanged for OneZero's long-lived `idToken`, and `reusable` is `true`: later
           syncs need no phone call. Otherwise the single-use token is saved, good for one sync,
           and `reusable` is `false`.
@@ -1166,7 +1166,7 @@ paths:
       summary: The budget's open accounts, for the transfer picker
       description: >-
         The budget's accounts that are neither closed nor deleted, read from the YNAB API with
-        the token from the credentials note. A row becomes a transfer to one of them when its
+        the token read from 1Password at boot. A row becomes a transfer to one of them when its
         `transferPayeeId` is set to that account's `transferPayeeId`. Changes nothing.
       responses:
         '200':
@@ -1435,8 +1435,8 @@ components:
       type: object
       description: >-
         The public projection of the credential state, and the only thing the credential
-        routes return (the status route adds `build`). It has no other fields: no note, no
-        field value.
+        routes return (the status route adds `build`). It has no other fields, and never a
+        login's value.
       required: [status]
       properties:
         status:
@@ -1447,16 +1447,16 @@ components:
           description: Why the last read failed, redacted.
         errorKind:
           type: string
-          enum: [read, parse, unknown]
+          enum: [read, parse, config, unknown]
         dirty:
           type: boolean
-          description: A change made in the app is in memory but not yet in the 1Password note.
+          description: A OneZero token or phone is in memory but not yet saved in 1Password.
         pendingPersistError:
           type: string
           description: Why the last retried write failed, redacted, while `dirty`.
         bankItemNames:
           type: array
-          description: Once `ready`, the names of the bank items in the note. Names only.
+          description: Once `ready`, the names of the logins (each account's `itemName`). Names only.
           items:
             type: string
         logFile:
@@ -3008,7 +3008,7 @@ components:
 
     OtpRequest:
       type: object
-      description: Read only when the credentials note holds no OneZero phone number.
+      description: Read only when no OneZero phone number is saved.
       properties:
         phone:
           type: string
@@ -3048,7 +3048,7 @@ components:
           const: true
         persisted:
           type: boolean
-          description: Whether the write to the 1Password note succeeded too.
+          description: Whether the save to 1Password succeeded too.
         reusable:
           type: boolean
           description: '`true` for the long-lived `idToken`, `false` for a token good for one sync.'

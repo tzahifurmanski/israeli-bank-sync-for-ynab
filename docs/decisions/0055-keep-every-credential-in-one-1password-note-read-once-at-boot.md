@@ -1,11 +1,11 @@
 # 55. Keep every credential in one 1Password note, read once at boot
 
-- **Status:** Amended by [#130](0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md)
+- **Status:** Amended by [#130](0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md), [#174](0174-read-each-login-from-its-own-1password-item-in-one-call.md)
 - **Date:** 2026-07-24
 - **Area:** Credentials and security
 - **Amends:** [#2](0002-store-all-credentials-in-1password-and-read-them-with-the-cli.md), [#17](0017-run-real-bank-sync-in-a-spawned-worker-and-poll-job.md)
 - **Recorded:** Retrospectively, on 2026-10-05. The decision was made in pull request 32 and not written down at the time. This record is assembled from the sources listed at the end.
-- **Since then:** Saving the note now sets the old one aside, creates the new one under its name and only then deletes the old one, so a failed save never leaves the note missing; every `op` call is bounded at 120 s ([#130](0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md)).
+- **Since then:** Saving the note now sets the old one aside, creates the new one under its name and only then deletes the old one, so a failed save never leaves the note missing; every `op` call is bounded at 120 s ([#130](0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md)). The app no longer reads a note: it reads each login from its own item, still in one call and one approval at start ([#174](0174-read-each-login-from-its-own-1password-item-in-one-call.md)).
 
 **Context.** Before the standalone app, each provider had its own 1Password item and every fetch ran its own `op read`. Those reads were scattered across the scripts, the MCP servers and the web app. Using the web app meant starting a dev server and unlocking `op` by hand first. The sync worker made it worse: it is a detached process with no terminal, so it cannot show a 1Password prompt at all ([#17](0017-run-real-bank-sync-in-a-spawned-worker-and-poll-job.md)). The owner's definition of done for the standalone app, as kept in the project's working notes, was that it "authenticates to 1Password ONCE … and never touches `op` again until shutdown".
 

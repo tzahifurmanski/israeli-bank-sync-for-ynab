@@ -4,25 +4,19 @@
  * names are validated with the same charset the MCP server uses (`op-name.ts`).
  * `exec` is injectable so tests never spawn `op`.
  */
-import { assertSafeOpName } from '../../mcp-servers/israeli-banks/src/op-name.js';
+import {
+  assertSafeOpField,
+  assertSafeOpName,
+} from '../../mcp-servers/israeli-banks/src/op-name.js';
 import { defaultExec, execMessageOnly, type OpExec } from './op-exec.js';
 
 export type { OpExec } from './op-exec.js';
+export { assertSafeOpField } from '../../mcp-servers/israeli-banks/src/op-name.js';
 
 export interface OpFieldRef {
   vault: string;
   item: string;
   field: string;
-}
-
-/** Field ids are plain identifiers (`email`, `otpLongTermToken`, `card6Digits`). */
-const FIELD_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
-
-/** Throws (without echoing the value) when `field` is not a safe 1Password field name. */
-export function assertSafeOpField(field: string): void {
-  if (!FIELD_PATTERN.test(field)) {
-    throw new Error('Invalid 1Password field name: letters, digits and "_" only (1–64 chars).');
-  }
 }
 
 /** Validate all three names and build the `op://` ref (throws without echoing a bad value). */

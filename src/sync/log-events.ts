@@ -230,7 +230,7 @@ export const LOG_EVENTS = {
   },
   'worker.check_not_saved': {
     level: 'warn',
-    meaning: "A sync could not save an account's balance check; the sync itself was not changed.",
+    meaning: 'A sync saved no balance check for an account; the sync itself was not changed.',
     attrs: {},
     worker: true,
   },

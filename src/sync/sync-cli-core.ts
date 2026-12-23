@@ -131,7 +131,7 @@ export interface ScraperPort {
     itemName?: string,
     /** The scraper library's progress events (`LOGGING_IN`, …); the worker times a login by them. */
     onProgress?: (type: string) => void,
-    /** `keepAllRows` is set only by a bill-basis card's balance check (decision 0163). */
+    /** `keepAllRows` is set only for a bill-basis card (decision 0163); see `FetchOptions`. */
     options?: FetchOptions
   ): Promise<ScraperFetchResult>;
 }
@@ -558,7 +558,7 @@ export async function fetchWindowVia(
     .rows;
 }
 
-/** `fetchWindowVia`, with the picked card's balance beside its rows (a check job reads both). */
+/** `fetchWindowVia`, with the picked card's balance beside its rows (for a balance check). */
 async function fetchWindowDetailVia(
   scraper: ScraperPort,
   input: AccountSyncInput,
@@ -599,7 +599,7 @@ async function fetchWindowDetailVia(
       toDate(end, true),
       input.itemName,
       marks.onProgress,
-      // Passed only when set, so a sync's call is exactly what it was.
+      // Passed only when set, so every other fetch's call is exactly what it was.
       ...(options?.keepAllRows === true ? [options] : [])
     );
     if (result.loginCheck) loginAttrs = loginCheckAttrs(result.loginCheck);
@@ -650,6 +650,8 @@ export interface ScrapedWindow {
   bills?: ProviderBill[];
   /** Isracard and Amex only, with `bills`: the debits outside the monthly bill. */
   offCycleDebits?: ProviderOffCycleDebit[];
+  /** The sign-in listed no account at all, so no rows and no balance are not the bank's answer. */
+  noAccount?: true;
 }
 
 /**
@@ -704,7 +706,7 @@ function scrapedWindow(
   const keepAllRows = options?.keepAllRows === true;
   const withBills =
     keepAllRows && isSyncProvider(input.provider) && BALANCE_BASIS[input.provider] === 'bill';
-  if (!account) return { rows: [] };
+  if (!account) return { rows: [], noAccount: true };
   if (account.rowsAfterEnd !== undefined) {
     log('bank.rows_after_window', {
       msg: `[sync] ${input.provider}: left out ${account.rowsAfterEnd} row(s) dated after the window`,
@@ -1256,7 +1258,7 @@ async function runJobBody(
 
 /**
  * Store the check a sync captured. The account is already done and reported, so a check that
- * cannot be built or written is logged and changes nothing else; the earlier one stays.
+ * cannot be made, built or written is logged and changes nothing else; the earlier one stays.
  */
 async function saveSyncedCheck(
   deps: SyncJobDeps,
@@ -1266,7 +1268,16 @@ async function saveSyncedCheck(
 ): Promise<void> {
   try {
     const check = capture.check();
-    if (check) await deps.writeCheck?.(check, checksDir);
+    if (check) {
+      await deps.writeCheck?.(check, checksDir);
+      return;
+    }
+    (deps.log ?? NO_WORKER_LOG)('worker.check_not_saved', {
+      msg: `[sync] ${acct.provider}/${acct.ynabAccountId}: no balance check could be made`,
+      provider: acct.provider,
+      accountId: acct.ynabAccountId,
+      code: 'CHECK_NOT_SAVED',
+    });
   } catch (error) {
     (deps.log ?? NO_WORKER_LOG)('worker.check_not_saved', {
       msg: `[sync] ${acct.provider}/${acct.ynabAccountId}: its balance check was not saved`,

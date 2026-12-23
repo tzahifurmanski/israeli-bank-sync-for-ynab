@@ -36,7 +36,7 @@ export function normalizeProviderTransaction(raw: {
   status?: string;
   /** The scraper's `processedDate` (ISO instant): the row's billing day, read when asked. */
   processedDate?: string;
-  /** Set `billingDate` from `processedDate`; only a bill-basis card's balance check asks. */
+  /** Set `billingDate` from `processedDate`; only a bill-basis card's `keepAllRows` fetch asks. */
   billingDateFrom?: boolean;
 }): ProviderTransaction {
   // Fix corrupted Hebrew gershayim: bank scrapers often return בע?מ instead of בע"מ

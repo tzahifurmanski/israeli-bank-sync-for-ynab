@@ -2434,7 +2434,8 @@ describe('runSyncJob: the check a sync saves', () => {
     results: ScraperFetchResult[],
     over: Partial<SyncJobDeps> = {},
     /** Null for a job that names no folder. */
-    checksDir: string | null = CHECKS_DIR
+    checksDir: string | null = CHECKS_DIR,
+    staggerMs = 0
   ): Promise<Synced> {
     const events: SyncEvent[] = [];
     const checks: ReconcileCheck[] = [];
@@ -2445,7 +2446,7 @@ describe('runSyncJob: the check a sync saves', () => {
     const bank = scriptedScraper(results);
     let accountReads = 0;
     await runSyncJob(
-      makeJobSpec({ accounts, ...(checksDir !== null ? { checksDir } : {}) }),
+      makeJobSpec({ accounts, staggerMs, ...(checksDir !== null ? { checksDir } : {}) }),
       makeJobDeps({
         scraperFor: () => ({
           fetchTransactions: (...args) => {
@@ -2568,6 +2569,55 @@ describe('runSyncJob: the check a sync saves', () => {
     ]);
   });
 
+  const notSaved = (logged: WorkerLogged[]): WorkerLogged[] =>
+    logged.filter((l) => l.event === 'worker.check_not_saved');
+
+  it('an account with no cleared balance says that no check could be made', async () => {
+    const accounts = [account('A1', '7101')];
+    const ynab = makeYnabPort({
+      getAccounts: () =>
+        Promise.resolve({
+          accounts: [
+            { id: 'A1', name: 'A1', transfer_payee_id: 'tp', deleted: false, closed: false },
+          ],
+        }),
+    });
+    const without = await sync(accounts, [login('7101')], { ynab }, null);
+    const r = await sync(accounts, [login('7101')], { ynab });
+
+    expect(comparable(r.events)).toEqual(comparable(without.events));
+    expect(r.writes).toEqual(['session A1']);
+    expect(r.logged.filter((l) => l.event !== 'worker.check_not_saved')).toEqual(without.logged);
+    expect(notSaved(r.logged)).toMatchObject([
+      { fields: { accountId: 'A1', provider: 'max', code: 'CHECK_NOT_SAVED' } },
+    ]);
+    expect(notSaved(r.logged)[0]?.fields.msg).toContain('no balance check could be made');
+  });
+
+  describe.each([
+    ['a Max account', { provider: 'max' }],
+    ['a card', { provider: 'isracard', itemName: 'Isracard-A' }],
+  ] as const)('the bank answer for %s', (_name, over) => {
+    const acct = account('A1', '', over);
+
+    it('with no account listed keeps the earlier check, and says so', async () => {
+      const r = await sync([acct], [login()]);
+
+      expect(r.writes).toEqual(['session A1']);
+      expect(notSaved(r.logged)).toHaveLength(1);
+    });
+
+    it('with an account that has a balance and no rows is a check', async () => {
+      const r = await sync(
+        [acct],
+        [{ success: true, accounts: [{ accountNumber: '7101', balance: 1, txns: [] }] }]
+      );
+
+      expect(r.writes).toEqual(['session A1', 'check A1']);
+      expect(notSaved(r.logged)).toEqual([]);
+    });
+  });
+
   describe('keeps the earlier check', () => {
     it.each([
       [
@@ -2595,6 +2645,44 @@ describe('runSyncJob: the check a sync saves', () => {
       expect(writeCheck).not.toHaveBeenCalled();
       expect(r.logged.some((l) => l.event === 'worker.check_not_saved')).toBe(false);
     });
+  });
+
+  it('of an account cancelled at the pause between two windows', async () => {
+    let cancelled = false;
+    const r = await sync(
+      // Five months at three a request: two windows.
+      [account('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 })],
+      [login('7101')],
+      {
+        isCancelled: () => cancelled,
+        sleep: () => {
+          cancelled = true;
+          return Promise.resolve();
+        },
+      },
+      CHECKS_DIR,
+      45_000
+    );
+
+    expect(r.options).toHaveLength(1);
+    expect(r.writes).toEqual([]);
+    expect(notSaved(r.logged)).toEqual([]);
+  });
+
+  it('of an account refused before any sign-in for a rule target', async () => {
+    const r = await sync([account('A1', '7101')], [], {
+      loadProviderRules: () =>
+        Promise.resolve({
+          providers: {
+            max: { transferRules: [{ descriptionPattern: '^X$', targetAccount: 'No Such' }] },
+          },
+        }),
+    });
+
+    expect(r.events.find((e) => e.type === 'account-error')?.errorType).toBe('config');
+    expect(r.options).toEqual([]);
+    expect(r.writes).toEqual([]);
+    expect(notSaved(r.logged)).toEqual([]);
   });
 
   it.each([

@@ -23,8 +23,8 @@ export interface CheckCapture {
   fetchWindow(input: AccountSyncInput, start: string, end: string): Promise<ProviderTransaction[]>;
   /**
    * The check of what was fetched, not yet compared with YNAB. Null when no window ended today
-   * (the balance is only ever today's), the cleared balance is not a number, or the app does not
-   * sync the provider.
+   * (the balance is only ever today's), that window's sign-in listed no account, the cleared
+   * balance is not a number, or the app does not sync the provider.
    */
   check(): ReconcileCheck | null;
 }
@@ -70,6 +70,8 @@ export function captureForCheck(input: {
     check: (): ReconcileCheck | null => {
       const last = windows.at(-1);
       if (last?.end !== today || !isSyncProvider(acct.provider)) return null;
+      // An empty answer must not replace a good check.
+      if (last.fetched.noAccount) return null;
       if (ynabClearedMilli === undefined || !Number.isFinite(ynabClearedMilli)) return null;
       // A card's earlier windows were cut to their dates, so only its last one is whole.
       const first = byBill ? last : (windows[0] ?? last);

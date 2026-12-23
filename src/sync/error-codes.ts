@@ -172,9 +172,11 @@ export const ERROR_CODES = {
     check: 'Look at the files and permissions of data/sync-timings.',
   },
   CHECK_NOT_SAVED: {
-    meaning: "A sync could not save an account's balance check.",
-    likelyCause: 'The disk is full, or data/reconcile cannot be written; else a defect.',
-    check: 'Read the error. The earlier check stays; checking the balance again replaces it.',
+    meaning: 'A sync saved no balance check for an account.',
+    likelyCause:
+      'data/reconcile cannot be written, YNAB gave no cleared balance, the bank listed no account, or a defect.',
+    check:
+      'Read the message and any error. The earlier check stays; checking the balance again replaces it.',
   },
   BANK_FETCH_FAILED: {
     meaning: "The bank's site or service did not let the app sign in or download.",

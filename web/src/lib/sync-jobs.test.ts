@@ -761,7 +761,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
       expect(account.phase).toBe('error');
       expect(account.error?.type).toBe('unknown');
       expect(account.error?.message).toContain('code 1');
-      expect(account.error?.message).toContain('the crash output is in data/logs/events.jsonl');
+      expect(account.error?.message).toContain('what it logged is in data/logs/events.jsonl');
     }
   });
 
@@ -784,7 +784,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
     expect(done?.error).toBeUndefined();
     expect(dead?.phase).toBe('error');
     expect(dead?.error?.message).toContain('code 0');
-    expect(dead?.error?.message).toContain('the crash output is in data/logs/events.jsonl');
+    expect(dead?.error?.message).toContain('what it logged is in data/logs/events.jsonl');
   });
 
   it('a worker job-error (a rules file it cannot use) ends the job as a config error; its clean exit changes nothing (DECISIONS #122)', async () => {
@@ -2767,6 +2767,46 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
     expect(text).toContain(`worker job=${jobId} stderr: login failed for [x] on retry`);
     expect(text).not.toContain('pass');
     expect(text).not.toContain('word123');
+  });
+
+  it('records output it cannot use by its kind, never by its text', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    child.stdout.emit('data', Buffer.from('Cafe Example 41.90\n'));
+    finishJob(child, ['acct-1']);
+    await flushLogFile();
+
+    const text = await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8');
+    const records = logRecordsOf(text).filter((r) => r.event === 'worker.output_unusable');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      jobId,
+      error: { code: 'WORKER_OUTPUT_UNUSABLE' },
+      attrs: { why: 'malformed' },
+    });
+    expect(text).not.toContain('Cafe Example');
+  });
+
+  it.each([
+    ['could not be started', 'spawn', (child: FakeChild) => child.emit('error', new Error('no'))],
+    [
+      'did not take its job',
+      'stdin',
+      (child: FakeChild) => child.stdin.emit('error', new Error('no')),
+    ],
+  ])('records a worker that %s', async (_what, stage, fail) => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    fail(child);
+    child.emit('close', 1, null);
+    await flushLogFile();
+
+    const text = await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8');
+    const records = logRecordsOf(text).filter((r) => r.event === 'worker.spawn_failed');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      jobId,
+      error: { code: 'WORKER_SPAWN_FAILED', message: 'no' },
+      attrs: { stage },
+    });
   });
 
   it('records a job that failed as a whole (a config file it cannot use), once', async () => {

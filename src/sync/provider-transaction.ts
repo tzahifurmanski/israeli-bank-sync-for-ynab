@@ -63,7 +63,7 @@ export function normalizeProviderTransaction(raw: {
     try {
       result.billingDate = parseProviderDate(raw.processedDate);
     } catch {
-      // no billingDate: the row is simply never up to any bill
+      // silent-ok: the caller counts the rows left without one (`bank.entries_dropped`).
     }
   }
   return result;

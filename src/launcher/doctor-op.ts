@@ -246,7 +246,7 @@ export function onePasswordCheck(deps: OnePasswordDeps): DoctorCheck {
     try {
       items = await needed();
     } catch {
-      return undefined; // the check itself says what is wrong, and runs no op
+      return undefined; // silent-ok: the check itself says what is wrong, and runs no op
     }
     const calls = [...new Set(items.map((n) => n.vault))].map(
       (vault) => `op item list --vault "${vault}"`

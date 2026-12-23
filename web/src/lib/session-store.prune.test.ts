@@ -10,7 +10,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from '
 import { readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { session } from '@sync/test-support';
+import { recordsLoggedBy, session } from '@sync/test-support';
 import { writeJsonAtomic } from '@sync/write-json-atomic';
 import type { SyncSession, SyncSessionStatus } from '@sync/types';
 import { ApiError } from './api-errors';
@@ -106,6 +106,38 @@ describe('pruneFinishedSessions — what it removes', () => {
     );
     expect(logged).toContain('removed 1 finished session(s)');
     expect(logged).not.toContain('old'); // an id can end in a card's last digits
+  });
+
+  it('logs the start, what it passed over and the end, each as its own event', async () => {
+    await put('old', 'imported', { finishedAt: daysAgo(100) });
+    for (const id of ['k1', 'k2', 'k3']) await put(id, 'closed', { finishedAt: daysAgo(100) });
+    await put('newest', 'pending_review');
+    await writeFile(file('a copy'), await readFile(file('k1'), 'utf-8'), 'utf-8');
+
+    const records = await recordsLoggedBy(() => pruneFinishedSessions(NOW));
+
+    expect(records.map((r) => [r.event, r.level, r.error?.code, r.attrs])).toEqual([
+      ['session.retention_passed_over', 'warn', 'SESSION_NAME_MISMATCH', { count: 1 }],
+      ['session.retention_started', 'info', undefined, { count: 1, days: 90 }],
+      ['session.retention_completed', 'info', undefined, { count: 1 }],
+    ]);
+  });
+
+  it('logs a setting it cannot use, and a run that failed', async () => {
+    vi.stubEnv('YNAB_SYNC_SESSION_RETENTION_DAYS', 'soon');
+    const ignored = await recordsLoggedBy(() => pruneFinishedSessions(NOW));
+    expect(ignored.map((r) => [r.event, r.attrs?.name])).toEqual([
+      ['config.value_ignored', 'YNAB_SYNC_SESSION_RETENTION_DAYS'],
+    ]);
+    vi.stubEnv('YNAB_SYNC_SESSION_RETENTION_DAYS', '90');
+    current.rootThrows = true;
+    const failed = await recordsLoggedBy(async () => {
+      scheduleSessionPrune('boot');
+      await whenSessionPruneSettled();
+    });
+    expect(failed.map((r) => [r.event, r.error?.code])).toEqual([
+      ['session.retention_failed', 'SESSION_RETENTION_FAILED'],
+    ]);
   });
 
   it('says what it is about to remove BEFORE removing it', async () => {

@@ -41,7 +41,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `import-id.ts` | YNAB import ids: the one written (`generateImportId`: provider, Israel day, identifier tail, milliunits), the assembly rule the restatement tier reuses (`buildImportId`), the amount an id encodes (`importIdAmount`), and every string that may already name a bank row, legacy forms included (`importIdCandidates`) | none | yes |
 | `job-state.ts` | Reducer that folds worker events into a `JobState`, the job-level error (`job-error`) included | none | no |
 | `log-events.ts` | The event catalogue: every event the log may hold, its level and the attributes it may carry; an undeclared attribute is dropped (DECISIONS #170) | none | no |
-| `log-file.ts` | The one writer of `data/logs/events.jsonl`: `logEvent` (and the older `logServer`, `logWorkerOutput` for a line of a worker's stderr, `workerRecordLine` for how the worker prints a record there) prints text and appends one JSON record, redacted at the queue and the write, repeats counted, lost records reported, rotated 10 × 5 MB, owner-only, no symbolic links, never throwing, the queue written at exit; `logEventAtExit` and `logServerAtExit` for an exit listener; only a process that configured it (the server) writes, and `activeLogFile` says whether it does (DECISIONS #125, #170) | files, in a configured process | no |
+| `log-file.ts` | The one writer of `data/logs/events.jsonl`: `logEvent` (and `logWorkerOutput` for a line of a worker's stderr, `workerRecordLine` for how the worker prints a record there) prints text and appends one JSON record, redacted at the queue and the write, repeats counted, lost records reported, rotated 10 × 5 MB, owner-only, no symbolic links, never throwing, the queue written at exit; `logEventAtExit` for an exit listener; `logAsWorker` makes `logEvent` print a worker's records instead; only a process that configured it (the server) writes, and `activeLogFile` says whether it does (DECISIONS #125, #170) | files, in a configured process | no |
 | `log-path.ts` | Where the log file is, relative to the project root, for the server and the screens | none | yes |
 | `log-reader.ts` | Reads the log back across its rotated files, counting lines that are not records, and finds how the last server run ended (`lastServerRun`) | files | no |
 | `log-record.ts` | One record: what a caught value becomes (`describeThrown`), what is redacted, cut and dropped (`sealRecord`), which strings are machine ids, a line read back (`parseLogRecord`) and a record as text (`formatRecord`) | none | no |
@@ -175,7 +175,7 @@ only by the demo launcher, the worker in demo mode, and tests.
 
 `src/ynab/test-support/fake-response.ts` builds real `Response` objects for the client's tests.
 
-`src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`) and the pure half of the accepted-advisory check (`audit-accepted.ts`).
+`src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`), the pure half of the accepted-advisory check (`audit-accepted.ts`) and the reader of quiet failures (`silent-failures.ts`).
 
 ## Entry points
 

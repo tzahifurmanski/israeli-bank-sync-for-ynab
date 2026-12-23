@@ -35,6 +35,7 @@ const isPidInUse = (pid: number | null): boolean => {
     process.kill(pid, 0);
     return true;
   } catch (error) {
+    // silent-ok: the refusal is the answer: the process exists or it does not.
     return (error as NodeJS.ErrnoException).code === 'EPERM'; // it exists, and is not ours
   }
 };

@@ -402,7 +402,7 @@ export function reportNetGuardAtExit(
     const report = guard.report();
     sink(describeNetGuardReport(processName, report), report.refused.length);
   } catch {
-    // stderr (or the log) already gone: nothing to report to
+    // silent-ok: stderr (or the log) already gone: nothing to report to
   }
 }
 

@@ -35,7 +35,7 @@ describe('the error-code catalogue', () => {
   });
 
   it('knows its own codes only', () => {
-    expect(isErrorCode('UNCODED')).toBe(true);
+    expect(isErrorCode('UNCAUGHT_ERROR')).toBe(true);
     for (const other of ['NOPE', 'toString', 7, undefined]) expect(isErrorCode(other)).toBe(false);
   });
 });

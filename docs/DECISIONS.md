@@ -135,11 +135,12 @@ describes.
 | [151](decisions/0151-a-rebuilt-note-keeps-the-onezero-idtoken-the-app-saved.md) | A rebuilt note keeps the OneZero idToken the app saved | 2026-12-15 | Active |
 | [156](decisions/0156-agents-use-ynabs-own-mcp-server-for-the-budget.md) | Agents use YNAB's own MCP server for the budget | 2026-12-19 | Active |
 | [162](decisions/0162-keep-onezero-s-token-in-its-own-1password-item.md) | Keep OneZero's token in its own 1Password item | 2026-12-19 | Amended by [#175](decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md) |
-| [170](decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md) | Log JSON records with event names, error codes and traces | 2026-12-22 | Amended by [#172](decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md), [#173](decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md), [#174](decisions/0174-record-what-each-import-and-reconcile-wrote-to-ynab.md) |
+| [170](decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md) | Log JSON records with event names, error codes and traces | 2026-12-22 | Amended by [#172](decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md), [#173](decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md), [#174](decisions/0174-record-what-each-import-and-reconcile-wrote-to-ynab.md), [#176](decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md) |
 | [172](decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md) | Take error reports from the app's pages, without their message | 2026-12-22 | Active |
-| [173](decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md) | Log the sync worker's steps, failures, YNAB calls and matching rules | 2026-12-22 | Active |
+| [173](decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md) | Log the sync worker's steps, failures, YNAB calls and matching rules | 2026-12-22 | Amended by [#176](decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md) |
 | [174](decisions/0174-record-what-each-import-and-reconcile-wrote-to-ynab.md) | Record what each import and reconcile wrote to YNAB | 2026-12-23 | Active |
 | [175](decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md) | Read each login from its own 1Password item, in one call | 2026-12-23 | Active |
+| [176](decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md) | Act on every caught failure or say why it is quiet | 2026-12-23 | Active |
 
 ### Web app and review
 

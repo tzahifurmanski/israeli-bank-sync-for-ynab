@@ -40,6 +40,7 @@ export function providerBalance(
     try {
       date = parseProviderDate(balanceDate);
     } catch {
+      // silent-ok: the balance is compared without its date.
       date = null;
     }
   }

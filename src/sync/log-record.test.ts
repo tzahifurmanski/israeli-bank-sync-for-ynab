@@ -17,13 +17,13 @@ import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736';
 const JOB = '3f2b0c1e-0000-4000-8000-000000007101';
 
-const ERROR = { code: 'UNCODED', message: 'x' };
+const ERROR = { code: 'UNCAUGHT_ERROR', message: 'x' };
 
 const record = (over: Partial<LogRecord> = {}): LogRecord => ({
   v: 1,
   ts: '2026-12-22T10:00:00.000Z',
   level: 'info',
-  event: 'log.message',
+  event: 'server.stopped',
   msg: 'hello',
   service: 'server',
   bootId: '00f067aa0ba902b7',
@@ -155,7 +155,7 @@ describe('a file that is not valid JSON', () => {
   ])('keeps the message without %s', (_name, text) => {
     const error = parseError(text);
     for (const sealed of [
-      sealRecord(record({ error: describeThrown(error, 'UNCODED') })),
+      sealRecord(record({ error: describeThrown(error, 'UNCAUGHT_ERROR') })),
       sealRecord(record({ msg: `could not read the file: ${error.message}` })),
     ]) {
       expect(JSON.stringify(sealed)).not.toMatch(/Plan|Mark/);
@@ -164,7 +164,7 @@ describe('a file that is not valid JSON', () => {
   });
 
   it('says what was wrong with it all the same', () => {
-    const { message } = describeThrown(parseError('{"payee": Planted Market}'), 'UNCODED');
+    const { message } = describeThrown(parseError('{"payee": Planted Market}'), 'UNCAUGHT_ERROR');
     expect(sealRecord(record({ msg: message })).msg).toBe(
       "Unexpected token 'P', [quoted text left out] is not valid JSON"
     );
@@ -180,10 +180,10 @@ describe("YNAB's own words in a refusal", () => {
     const sealed = sealRecord(
       record({
         msg: `[sync] account failed [auth]: ${refusal().message}`,
-        error: describeThrown(thrown, 'UNCODED'),
+        error: describeThrown(thrown, 'UNCAUGHT_ERROR'),
       })
     );
-    const direct = sealRecord(record({ error: describeThrown(refusal(), 'UNCODED') }));
+    const direct = sealRecord(record({ error: describeThrown(refusal(), 'UNCAUGHT_ERROR') }));
     const text = JSON.stringify([sealed, direct]);
     expect(text).not.toMatch(/Corner Shop|123450|valid row/);
     expect(sealed.msg).toContain('[auth]: YNAB API error (400)');
@@ -197,7 +197,9 @@ describe("YNAB's own words in a refusal", () => {
 describe("a request the scraper library quotes in its error (the library's own wording)", () => {
   const sealedText = (message: string): string => {
     const error = new Error(message);
-    const sealed = sealRecord(record({ msg: message, error: describeThrown(error, 'UNCODED') }));
+    const sealed = sealRecord(
+      record({ msg: message, error: describeThrown(error, 'UNCAUGHT_ERROR') })
+    );
     expect(sealed.error?.stack).toMatch(/\n\s+at /); // the real frames stay
     return JSON.stringify(sealed);
   };
@@ -241,7 +243,10 @@ describe("the home folder's path", () => {
     error.stack = `Error: ${error.message}\n    at read (file://${home}/app/src/x.ts:1:2)`;
 
     const sealed = sealRecord(
-      record({ msg: `timings → ${home}/app/x.json`, error: describeThrown(error, 'UNCODED') })
+      record({
+        msg: `timings → ${home}/app/x.json`,
+        error: describeThrown(error, 'UNCAUGHT_ERROR'),
+      })
     );
 
     expect(sealed.msg).toBe('timings → ~/app/x.json');
@@ -272,7 +277,7 @@ describe('describeThrown', () => {
     const refused = Object.assign(new Error('fetch failed', { cause: error }), {
       code: 'ECONNREFUSED',
     });
-    const described = describeThrown(refused, 'UNCODED');
+    const described = describeThrown(refused, 'UNCAUGHT_ERROR');
     expect(described).toMatchObject({
       name: 'Error',
       message: 'fetch failed',
@@ -288,7 +293,7 @@ describe('describeThrown', () => {
     ['undefined', undefined, 'undefined'],
     ['an object, by its type only', { payee: 'Supermarket' }, '[object Object]'],
   ])('%s', (_name, thrown, message) => {
-    expect(describeThrown(thrown, 'UNCODED')).toEqual({ code: 'UNCODED', message });
+    expect(describeThrown(thrown, 'UNCAUGHT_ERROR')).toEqual({ code: 'UNCAUGHT_ERROR', message });
   });
 });
 
@@ -349,7 +354,7 @@ describe('formatRecord', () => {
     const r = record({ traceId: TRACE, sessionId: 's_7103', accountId: JOB });
     expect(formatRecord(r)).not.toContain('trace=');
     expect(formatRecord(r, { ids: true })).toContain(
-      ` server trace=4bf92f35 session=s_7103 account=${JOB} info: hello`
+      ` server trace=4bf92f35 session=s_7103 account=${JOB} info server.stopped: hello`
     );
   });
 

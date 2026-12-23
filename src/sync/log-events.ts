@@ -22,8 +22,8 @@ export type LogLevel = 'error' | 'warn' | 'info';
 export type AttrKind = 'text' | 'id' | 'ids' | 'number' | 'boolean';
 
 export interface EventInfo {
-  /** The level it is always written at, or `caller` when the call names it. */
-  readonly level: LogLevel | 'caller';
+  /** The level it is always written at. */
+  readonly level: LogLevel;
   readonly meaning: string;
   readonly attrs: Readonly<Record<string, AttrKind>>;
   /**
@@ -57,11 +57,6 @@ const STEP_ATTRS = {
 } as const;
 
 export const LOG_EVENTS = {
-  'log.message': {
-    level: 'caller',
-    meaning: 'A line from the old helper, logServer: its text is all there is.',
-    attrs: {},
-  },
   'log.repeated': {
     level: 'warn',
     meaning: 'The same record came again and again; the repeats were counted, not written.',
@@ -75,6 +70,11 @@ export const LOG_EVENTS = {
   'log.unreadable': {
     level: 'warn',
     meaning: 'The log of earlier runs could not be read when the server started.',
+    attrs: {},
+  },
+  'log.no_file': {
+    level: 'error',
+    meaning: 'The server found no place for its log, so its terminal is the only one.',
     attrs: {},
   },
   'worker.stderr': {
@@ -224,7 +224,7 @@ export const LOG_EVENTS = {
   },
   'worker.history_unreadable': {
     level: 'warn',
-    meaning: 'The results of earlier sign-ins could not be read, so no sign-in is repeated.',
+    meaning: 'Results of earlier sign-ins could not be read, so a sign-in may not be repeated.',
     attrs: {},
     worker: true,
   },
@@ -250,7 +250,8 @@ export const LOG_EVENTS = {
   },
   'bank.entries_dropped': {
     level: 'warn',
-    meaning: 'Entries the bank sent could not be read and were left out.',
+    meaning:
+      'Something the bank sent could not be read: an entry, or a part of one, was passed over.',
     attrs: { what: 'text', count: 'number' },
     worker: true,
   },
@@ -335,6 +336,42 @@ export const LOG_EVENTS = {
     meaning: "A balance check's lists could not be matched again, so the stored ones are shown.",
     attrs: {},
   },
+  'store.file_unusable': {
+    level: 'error',
+    meaning: "One of the app's own files could not be read or used, in whole or in part.",
+    attrs: { file: 'text', problem: 'text', kept: 'text' },
+    worker: true,
+  },
+  'store.snapshot_failed': {
+    level: 'warn',
+    meaning: 'The daily copy of a store could not be made before a write. The write went ahead.',
+    attrs: { file: 'text' },
+  },
+  'session.file_skipped': {
+    level: 'error',
+    meaning: 'A review session is left out of every screen, because its file could not be used.',
+    attrs: { problem: 'text' },
+  },
+  'session.retention_started': {
+    level: 'info',
+    meaning: 'Old finished sessions are about to be removed, as the retention setting asks.',
+    attrs: { count: 'number', days: 'number' },
+  },
+  'session.retention_completed': {
+    level: 'info',
+    meaning: 'Old finished sessions were removed.',
+    attrs: { count: 'number' },
+  },
+  'session.retention_passed_over': {
+    level: 'warn',
+    meaning: 'Retention left session files alone, because their name is not the id inside them.',
+    attrs: { count: 'number' },
+  },
+  'session.retention_failed': {
+    level: 'error',
+    meaning: 'An old finished session, or all of them, could not be removed.',
+    attrs: {},
+  },
   'store.capture_failed': {
     level: 'error',
     meaning: 'What a finished review teaches the app was not saved to its store.',
@@ -392,6 +429,37 @@ export const LOG_EVENTS = {
     level: 'error',
     meaning: 'An error nothing caught reached the process. Next keeps the server running.',
     attrs: { origin: 'text' },
+  },
+  'server.start_refused': {
+    level: 'error',
+    meaning:
+      'A demo server ended at once, because its folder or addresses are not those of a demo.',
+    attrs: {},
+  },
+  'demo.started': {
+    level: 'info',
+    meaning: 'The server runs in demo mode, on invented data.',
+    attrs: {},
+  },
+  'demo.network_report': {
+    level: 'info',
+    meaning: 'A demo server ended and had asked for no address off this machine.',
+    attrs: {},
+  },
+  'demo.network_refused': {
+    level: 'error',
+    meaning: 'A demo server asked for an address off this machine, and the guard refused it.',
+    attrs: { count: 'number' },
+  },
+  'config.value_ignored': {
+    level: 'warn',
+    meaning: 'A setting has a value the app cannot use, so another one is used.',
+    attrs: { name: 'text' },
+  },
+  'config.file_open': {
+    level: 'warn',
+    meaning: 'A private file can be read by other users of this computer.',
+    attrs: { file: 'text' },
   },
   'config.unusable': {
     level: 'error',

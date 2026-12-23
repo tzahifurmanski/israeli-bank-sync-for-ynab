@@ -310,16 +310,35 @@ function replaceLoaded(
   };
 }
 
-/** GET one session and put it on screen; a failure keeps the screen as it is. */
-async function reloadLoaded(set: StoreApi<SessionState>['setState'], id: string): Promise<void> {
+/** GET one session and put it on screen. False when that failed: the screen stays as it is. */
+async function reloadLoaded(set: StoreApi<SessionState>['setState'], id: string): Promise<boolean> {
   try {
     const res = await apiFetch(`/api/sessions/${id}`);
-    if (!res.ok) return;
+    if (!res.ok) return false;
     const fresh = (await res.json()) as SyncSession;
     set((state) => replaceLoaded(state, fresh));
+    return true;
   } catch {
-    // Keep what is on screen; the next focus or action tries again.
+    // silent-ok: the caller says it when the screen is known to be old; a focus tries again.
+    return false;
   }
+}
+
+/**
+ * Show what the server holds of a session a row of which changed meanwhile. When that fails, say
+ * that the screen is old after what the strip already says (`said`), which must stay readable.
+ */
+async function reloadStale(
+  set: StoreApi<SessionState>['setState'],
+  id: string,
+  said: string
+): Promise<void> {
+  if (await reloadLoaded(set, id)) return;
+  notify(
+    set,
+    `${said} This screen still shows the old values: reload the page.`,
+    FAILURE_NOTICE_MS
+  );
 }
 
 /** One bulk PATCH: the session it targets, its body, and the rows it optimistically flipped. */
@@ -420,6 +439,7 @@ async function serverErrorText(res: Response): Promise<string | null> {
     }
     return error;
   } catch {
+    // silent-ok: the caller words the failure from the status.
     return null;
   }
 }
@@ -439,6 +459,8 @@ async function patchBulk(sessionId: string, body: BulkBody): Promise<void> {
 // A failure gets twice the summary's time on screen; still not permanent, so it cannot outlive
 // the review or leak into the next one (the store is global — nothing else resets it).
 const FAILURE_NOTICE_MS = 8000;
+const NO_TRANSFER_ACCOUNTS = "Couldn't load your accounts, so no transfer can be picked";
+const REOPEN_TO_RETRY = 'Open the list again to retry.';
 
 /**
  * Fire the PATCH for every call — the caller has already applied the optimistic state — and for
@@ -469,16 +491,13 @@ async function runBulk(set: StoreApi<SessionState>['setState'], calls: BulkCall[
       failed.flatMap((f) => f.call.touches)
     )
   );
-  notify(
-    set,
-    `Couldn't save changes (${first.message}) — those rows were reverted.`,
-    FAILURE_NOTICE_MS
-  );
+  const said = `Couldn't save changes (${first.message}) — those rows were reverted.`;
+  notify(set, said, FAILURE_NOTICE_MS);
   // An agent proposed on a row since this screen loaded it: show what it wrote (DECISIONS #131).
   const stale = new Set(
     failed.filter((f) => f.message === STALE_ROW_MESSAGE).map((f) => f.call.sessionId)
   );
-  await Promise.all([...stale].map((id) => reloadLoaded(set, id)));
+  await Promise.all([...stale].map((id) => reloadStale(set, id, said)));
 }
 
 /**
@@ -591,6 +610,7 @@ function afterEarlierRun<T>(key: string, run: () => Promise<T>): Promise<T> {
   const result = (propagationRuns.get(key) ?? Promise.resolve()).then(run);
   const done = result.then(
     () => undefined,
+    // silent-ok: the caller gets the failure from `result`; this only marks the end.
     () => undefined
   );
   propagationRuns.set(key, done);
@@ -707,17 +727,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   fetchTransferAccounts: async () => {
     // Global (not per-session) → fetch once for the transfer picker. Non-critical: on
-    // failure (e.g. op locked, no budget) the picker simply offers no transfer targets.
+    // failure (e.g. op locked, no budget) the picker offers no transfer targets, and a notice
+    // says why it is short. Opening it again tries again.
     // Never surface a global `error` here — the single-session screen renders that as a
     // fatal "Failed to load session", which would wrongly mask a working review.
     if (get().transferAccounts.length > 0) return;
     try {
       const res = await apiFetch('/api/ynab/accounts');
-      if (!res.ok) return;
+      if (!res.ok) {
+        const text = failureText(res, null, NO_TRANSFER_ACCOUNTS);
+        notify(set, `${text}. ${REOPEN_TO_RETRY}`, FAILURE_NOTICE_MS);
+        return;
+      }
       const transferAccounts = (await res.json()) as AccountOption[];
       if (Array.isArray(transferAccounts)) set({ transferAccounts });
     } catch {
-      // Degrade gracefully — transfers just won't be offered.
+      // silent-ok: the notice says it.
+      notify(set, `${NO_TRANSFER_ACCOUNTS}. ${REOPEN_TO_RETRY}`, FAILURE_NOTICE_MS);
     }
   },
 
@@ -801,9 +827,10 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // doesn't read `error` at all, so the failure would otherwise be silent there).
       const message = err instanceof Error ? err.message : String(err);
       set({ activeSession: prevActive, activeSessions: prevSessions });
-      notify(set, `Couldn't save changes (${message}) — the row was reverted.`, FAILURE_NOTICE_MS);
+      const said = `Couldn't save changes (${message}) — the row was reverted.`;
+      notify(set, said, FAILURE_NOTICE_MS);
       // The row changed since this screen loaded it: show what the agent wrote (DECISIONS #131).
-      if (message === STALE_ROW_MESSAGE) await reloadLoaded(set, sessionId);
+      if (message === STALE_ROW_MESSAGE) await reloadStale(set, sessionId, said);
       return false;
     }
     return true;
@@ -898,6 +925,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           failed.push({ sessionId: id, accountName: accountName(id), message });
           continue;
         }
+        // silent-ok: the review is closed; an answer that is not JSON only has no notices.
         const body = (await res.json().catch(() => ({}))) as Partial<CloseRouteResponse>;
         storeNotices.push(...(body.storeNotices ?? []));
       } catch (err) {
@@ -914,6 +942,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         method: 'POST',
       });
       if (!res.ok) {
+        // silent-ok: an answer that is not JSON has no text; failureText words it from the status.
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(failureText(res, body.error, 'Failed to restore the ignored row'));
       }

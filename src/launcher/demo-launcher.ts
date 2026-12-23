@@ -233,7 +233,7 @@ export async function runDemoLauncher(deps: DemoLauncherDeps): Promise<void> {
       for (const child of descendantPids(rows, serverPid)) tracked.add(child);
       return true;
     } catch {
-      // The next tick tries again. Said once: without `ps` the launcher cannot wait for a
+      // silent-ok: the next tick tries again. Said once: without `ps` the launcher cannot wait for a
       // stopping worker before it removes the root.
       if (!psWarned)
         deps.err('[demo] could not list processes (ps); stopping may leave files behind.');

@@ -514,7 +514,7 @@ async function runPhase2(ynab: YnabClient, args: CliArgs): Promise<void> {
       const evt = JSON.parse(line) as SyncEvent;
       if (evt.type === 'session' && evt.sessionId) capturedSessionId = evt.sessionId;
     } catch {
-      // makeEmitter's own output is always valid JSON; ignore defensively.
+      // silent-ok: makeEmitter's own output is always valid JSON; ignore defensively.
     }
   });
 

@@ -127,6 +127,7 @@ export function parseReconcileViews(body: unknown): ReconcileAccountView[] {
 export async function loadReconcile(): Promise<ReconcileLoad> {
   try {
     const res = await apiFetch('/api/reconcile');
+    // silent-ok: an answer that is not JSON has no text; the screen words it from the status.
     const body: unknown = await res.json().catch(() => null);
     if (res.ok) return { ok: true, accounts: parseReconcileViews(body) };
     const message =
@@ -150,6 +151,7 @@ async function post(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  // silent-ok: an answer that is not JSON has no text; failureText words it from the status.
   const answer: unknown = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, body: answer, error: errorText(res, answer) };
 }

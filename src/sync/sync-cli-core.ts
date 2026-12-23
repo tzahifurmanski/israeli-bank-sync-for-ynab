@@ -734,6 +734,16 @@ function scrapedWindow(
       ...(t.category !== undefined ? { category: t.category } : {}),
     })
   );
+  if (withBills) {
+    // A row with no billing day is up to no bill, so the check could not say why it is left over.
+    const undated = rows.filter(
+      (row, i) =>
+        !row.pending &&
+        row.billingDate === undefined &&
+        account.txns[i]?.processedDate !== undefined
+    ).length;
+    if (undated > 0) dropped('billing days of rows', undated);
+  }
   return {
     rows,
     ...(account.balance !== undefined ? { balance: account.balance } : {}),
@@ -819,6 +829,7 @@ async function fetchWindowWithRetry(
   } catch (err) {
     const failure = signInFailureOf(err);
     if (!shouldRetrySignIn({ provider: input.provider, failure, lastOutcome })) throw err;
+    // silent-ok: `bank.fetch_failed` has this failure already, and the retry is said here.
     const what =
       failure === 'dashboardNotLoaded'
         ? `the bank's dashboard never loaded after the "${login}" sign-in`

@@ -55,6 +55,7 @@ function parseDay(raw: unknown): string | null {
   try {
     return parseProviderDate(raw);
   } catch {
+    // silent-ok: the caller counts what could not be read (`bank.entries_dropped`).
     return null;
   }
 }

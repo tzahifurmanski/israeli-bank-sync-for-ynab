@@ -36,6 +36,7 @@ export async function probeStatus(port: number, timeoutMs: number): Promise<Prob
     const res = await fetch(`${appUrl(port)}/api/credentials/status`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
+    // silent-ok: an answer that is not JSON is not from this app, which the caller says.
     const body: unknown = await res.json().catch(() => undefined);
     return { reachable: true, body };
   } catch (error) {

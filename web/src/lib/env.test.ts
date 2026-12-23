@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { logCapture } from '@/lib/test-support/log-capture';
 import { envInt } from './env';
 
 afterEach(() => {
@@ -8,6 +9,24 @@ afterEach(() => {
 });
 
 describe('envInt', () => {
+  it('logs a value it cannot use, by the name of the setting', async () => {
+    const log = logCapture();
+    await log.start();
+    try {
+      vi.stubEnv('SYNC_STAGGER_MS', 'abc');
+      envInt('SYNC_STAGGER_MS', 45000);
+      expect(await log.records()).toMatchObject([
+        {
+          event: 'config.value_ignored',
+          error: { code: 'CONFIG_VALUE_IGNORED' },
+          attrs: { name: 'SYNC_STAGGER_MS' },
+        },
+      ]);
+    } finally {
+      await log.stop();
+    }
+  });
+
   it.each([
     ['unset', undefined, 45000],
     ['empty', '', 45000],

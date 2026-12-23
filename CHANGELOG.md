@@ -25,6 +25,15 @@ All notable changes to this project are recorded here. The format follows
 
 - "Cancel sync" says "Sync cancelled" only once the app has confirmed it. When the sync was already
   over, or the app did not answer, the message says that instead.
+- When a sync cannot read the app's own files (the list of ignored rows, the learned payees, the
+  results of earlier sign-ins), `npm run logs -- failures` now lists it. It used to be a line among
+  the ordinary ones, or no line at all. A card row whose billing day cannot be read is counted in
+  the log too, because a balance check cannot place it on a bill.
+- Review: when your accounts cannot be loaded for the transfer picker, or a row that changed
+  meanwhile cannot be shown as it is now, the screen says so. The picker just had no accounts, and
+  the row kept its old values.
+- If the record that you accepted YNAB's notice cannot be read, the log now says why the notice is
+  shown again.
 - If the app cannot read its folder of review sessions, it now says so. It used to show no
   sessions, as if every review were finished, and would have let you reconcile an account whose
   review was still waiting.

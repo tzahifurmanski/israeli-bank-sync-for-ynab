@@ -153,8 +153,8 @@ import {
   logEventAtExit,
   logWorkerOutput,
   type EventFields,
-  type LoggableEvent,
 } from '@sync/log-file';
+import type { LogEventName } from '@sync/log-events';
 import {
   childOf,
   currentTrace,
@@ -290,7 +290,7 @@ export class SyncAlreadyRunningError extends Error {
 }
 
 /** Log something about a job: in the job's own trace, with its id. */
-function logJob<E extends LoggableEvent>(
+function logJob<E extends LogEventName>(
   entry: JobEntry,
   event: E,
   fields: EventFields<E>,
@@ -837,7 +837,7 @@ function workerExitJobState(
   const cause = code !== null ? `code ${code}` : `signal ${signal ?? 'unknown'}`;
   return workerFailureJobState(
     state,
-    `sync worker exited unexpectedly (${cause}) before reporting results — the crash output is in ${LOG_FILE_RELATIVE_PATH}`
+    `sync worker exited unexpectedly (${cause}) before reporting results — what it logged is in ${LOG_FILE_RELATIVE_PATH}`
   );
 }
 
@@ -1209,6 +1209,7 @@ export async function startSyncJob(
       try {
         parsed = JSON.parse(line);
       } catch {
+        // silent-ok: `diagnostic` logs it, the first few times in a job.
         // Never its text: a library that prints on stdout could print a row.
         diagnostic(
           'malformed',
@@ -1238,6 +1239,7 @@ export async function startSyncJob(
         // Stamped on receipt: a `waiting` line's pause ends `waitMs` from now (DECISIONS #105).
         commit(entry, applyEvent(entry.state, parsed as SyncEvent, { receivedAt: Date.now() }));
       } catch (error) {
+        // silent-ok: `diagnostic` logs it, the first few times in a job.
         diagnostic('reducer', '[sync-cli event error]', () => describeError(error));
         return false;
       }
@@ -1452,6 +1454,7 @@ function signalGroup(
   try {
     process.kill(-pid, signal);
   } catch {
+    // silent-ok: the record below says that the signal was not delivered.
     delivered = false; // group already gone
   }
   const msg = `[sync-cli] ${signal} to the ${target}'s processes${delivered ? '' : ': already gone'}`;

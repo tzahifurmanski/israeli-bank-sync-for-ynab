@@ -52,6 +52,7 @@ function realpathOr(path: string): string {
   try {
     return realpathSync(path);
   } catch {
+    // silent-ok: the path is only shown, and it is right without its links resolved.
     return path;
   }
 }
@@ -116,6 +117,7 @@ export async function checkChrome(launch: () => Promise<void>): Promise<CheckRes
   try {
     await launch();
   } catch (error) {
+    // silent-ok: every path is a line of the report with the problem and its fix.
     if (error instanceof PuppeteerNotInstalledError) {
       return {
         status: 'problem',

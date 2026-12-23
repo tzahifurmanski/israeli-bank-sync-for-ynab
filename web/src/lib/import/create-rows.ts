@@ -292,6 +292,7 @@ async function readBackUnanswered(
         liveIds.set(tx.import_id, [...(liveIds.get(tx.import_id) ?? []), tx.id]);
       }
     } catch (error) {
+      // silent-ok: there is always a row to report it on: the read is made only for them.
       for (const t of toConfirm) {
         unconfirmable.add(t.rowId);
         errors.push({

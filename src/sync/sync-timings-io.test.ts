@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,7 +21,7 @@ import {
   type TimingSpan,
   type TimingSummary,
 } from './sync-timings.js';
-import { jobSpec, accountInput } from './test-support/index.js';
+import { jobSpec, accountInput, recordsLoggedBy } from './test-support/index.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -337,19 +338,38 @@ describe('loadLoginOutcomes', () => {
     expect(await loadLoginOutcomes(dir)).toEqual(new Map([['Visa-A', 'ok']]));
   });
 
-  it('skips a run file it cannot read or parse, and never throws', async () => {
+  it('skips a run file it cannot read or parse, says so, and never throws', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     await saveTimingReport(dir, runWith(1, 'Visa-A', 'ok'));
     await writeFile(path.join(dir, '2026-11-14T21-00-00_deadbeef.json'), '{not json');
     await writeJson('2026-11-14T22-00-00_cafebabe.json', { v: 2 });
 
     expect(await loadLoginOutcomes(dir)).toEqual(new Map([['Visa-A', 'ok']]));
+    expect(warn.mock.calls.map(([text]) => String(text))).toEqual([
+      expect.stringContaining('2026-11-14T21-00-00_deadbeef.json'),
+    ]);
+    warn.mockRestore();
   });
 
-  it('answers no history for a missing folder, no folder, or a folder it cannot list', async () => {
+  it('logs a file it cannot use under its own event and code', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await writeFile(path.join(dir, '2026-11-14T21-00-00_deadbeef.json'), '{not json');
+    const records = await recordsLoggedBy(() => loadLoginOutcomes(dir));
+    warn.mockRestore();
+    expect(records.map((r) => [r.event, r.level, r.error?.code])).toEqual([
+      ['worker.history_unreadable', 'warn', 'LOGIN_HISTORY_UNREADABLE'],
+    ]);
+  });
+
+  it('answers no history without a word for a missing folder, and says it for one it cannot list', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     expect(await loadLoginOutcomes(path.join(dir, 'missing'))).toEqual(new Map());
     expect(await loadLoginOutcomes(undefined)).toEqual(new Map());
+    expect(warn).not.toHaveBeenCalled();
     const file = path.join(dir, 'a-file');
     await writeFile(file, 'x');
     expect(await loadLoginOutcomes(file)).toEqual(new Map());
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

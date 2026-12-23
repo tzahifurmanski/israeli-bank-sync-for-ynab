@@ -197,6 +197,7 @@ export function readPlannedCredentials(
     if (tokenItemRef === null || named.length !== 1 || named[0]?.ref !== tokenItemRef) {
       throw readFailure(error, fields);
     }
+    // silent-ok: no token was ever saved: the dashboard then asks for OneZero's one sign-in.
     tokenItemRef = null;
     const rest = fields.filter(({ ref }) => ref !== plan.tokenItemRef);
     try {

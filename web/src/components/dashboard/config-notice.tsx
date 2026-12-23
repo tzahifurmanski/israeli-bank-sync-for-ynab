@@ -51,7 +51,7 @@ function readDismissed(): string | null {
   try {
     return window.localStorage.getItem(DISMISS_KEY);
   } catch {
-    return null; // storage blocked: the notice simply shows
+    return null; // silent-ok: storage is blocked, so the notice simply shows
   }
 }
 
@@ -59,7 +59,7 @@ function writeDismissed(signature: string): void {
   try {
     window.localStorage.setItem(DISMISS_KEY, signature);
   } catch {
-    /* storage blocked: dismissed for this view only */
+    /* silent-ok: storage is blocked, so dismissed for this view only */
   }
 }
 

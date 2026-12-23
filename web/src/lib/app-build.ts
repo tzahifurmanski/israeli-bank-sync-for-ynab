@@ -17,6 +17,7 @@ export function serverBuildStamp(): BuildStamp | null {
   try {
     return parseBuildStamp(JSON.parse(__YNAB_SYNC_BUILD_STAMP__));
   } catch {
+    // silent-ok: a build with no stamp is shown as unknown.
     return null;
   }
 }

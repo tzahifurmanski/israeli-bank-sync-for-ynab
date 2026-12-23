@@ -19,7 +19,8 @@ repository and approves every merge.
 - [Commands](#commands)
 - [Rules for every change](#rules-for-every-change)
 - [Money: matching, review and import](#money-matching-review-and-import)
-- [Credentials, secrets and logs](#credentials-secrets-and-logs)
+- [Credentials and secrets](#credentials-and-secrets)
+- [Observability](#observability)
 - [Privacy and private references](#privacy-and-private-references)
 - [Banks and their limits](#banks-and-their-limits)
 - [The scraper library and its patch](#the-scraper-library-and-its-patch)
@@ -179,7 +180,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Only a 4xx proves a create wrote nothing (`isYnabRefusal`); any other failure marks the batch `createOutcomeUnknown`, and only a live transaction with that import id, read back under the session lock, confirms it (DECISIONS #128).
 - Splits: create with `category_id: null` and subtransactions that sum exactly; a category change on an existing split is silently ignored (DECISIONS #25). Never correct these facts from memory.
 
-## Credentials, secrets and logs
+## Credentials and secrets
 
 - Each login is read from its own 1Password item: `config/accounts.json`'s `logins`, keyed by `itemName`, gives its `vault`, `item` and `fields`, each optional, and `planCredentialSources` is the one rule that turns them into references (DECISIONS #175).
 - `bootServer()` reads them all in one `op inject` (`op-inject.ts`, the template on stdin) and registers every value with `redact()`; no route returns a value. Never add an `op` call per login or field to the app's start (DECISIONS #175).
@@ -192,8 +193,20 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - `YNAB_SYNC_FAKE_CREDENTIALS=1` (Playwright only) never calls `op`.
 - `YNAB_SYNC_TEST_YNAB_BASE_URL` is test-only and loopback-only; the worker sends the YNAB token there, so never widen `src/sync/ynab-base-url.ts` (DECISIONS #73).
 - The worker gets `workerEnv`, an allow-list: a variable it newly reads joins the list in the same change, and `NODE_OPTIONS`, `DEBUG*` and secret-looking names stay off (Puppeteer's debug output carries typed passwords; `src/ci/worker-env.test.ts`).
-- `src/sync/log-file.ts` is the one log writer. New server code logs through `logEvent`, with an event from `log-events.ts` and, for a failure, a code from `error-codes.ts`; `logServer` is the older helper (DECISIONS #170). Nothing uses `console` or a direct `process.stdout`/`process.stderr` write (`server-log-coverage.test.ts`).
-- The worker logs through the `log` it is handed (`SyncJobDeps.log`), with an event marked `worker: true`: a record goes out on stderr as one `workerRecordLine`, never on stdout, and the server checks it before writing it (DECISIONS #173).
+- A change to the security model (bind, `Host` and origin guards, credentials, redaction, what the MCP servers can do) updates `SECURITY.md` in the same change.
+
+## Observability
+
+What failed must be findable afterwards from the files alone, by an engineer or by an AI session
+they start. [observability.md](docs/reference/observability.md) has the record, the events, the
+codes and how to investigate.
+
+- No failure is quiet by accident: a `catch`, a `.catch(…)` or a second argument of `.then(…)` acts on every path (throws, logs, answers an error, shows it, or hands the caught error on), or a `// silent-ok: <reason>` comment says who does know, or why nobody has to (`src/ci/silent-failure.test.ts`, DECISIONS #176).
+- Never write `silent-ok` to pass the guard: first ask what a person would see when it happens. If that is a missing row, an empty list or an old value with no word said, log it.
+- A new way to fail ships with its code, its record and a test that reads the record, in one change. A fallback, a retry and a part left out are each logged.
+- Levels: `error` when a person has to act, `warn` when it was degraded, retried or fell back and the work went on, `info` for a change of state or a write of money. The catalogue fixes an event's level.
+- `src/sync/log-file.ts` is the one log writer. Code logs through `logEvent`, with an event from `log-events.ts` and, for a failure, a code from `error-codes.ts` (DECISIONS #170). Nothing uses `console` or a direct `process.stdout`/`process.stderr` write (`server-log-coverage.test.ts`).
+- The worker's own code logs through the `log` it is handed (`SyncJobDeps.log`), and a module it shares with the server through `logEvent`, which `logAsWorker` sends the same way. The event is marked `worker: true`: a record goes out on stderr as one `workerRecordLine`, never on stdout, and the server checks it before writing it (DECISIONS #173).
 - The YNAB client reports a call as method, path template, status and time: never an id, a query, a body or YNAB's error text, which `redactForLog` also takes out of every record (`ynab-client.test.ts`, `log-record.test.ts`, DECISIONS #173).
 - A text the scraper library or YNAB can put a row or an account number in is taken out in `redactForLog` (`src/sync/log-record.ts`), with a test in the library's own wording; check its error texts again on a scraper bump (DECISIONS #173).
 - An import's writes are recorded through `web/src/lib/import/attempt.ts`: a new way for a row to fail has a code, the log gets the code and the row's id, and the row's text stays in the session file (DECISIONS #174).
@@ -203,7 +216,6 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Log lines are redacted; never log a request body, a row, a payee or an amount (DECISIONS #125), and never declare one as an event's attribute (`log-events.test.ts`).
 - An event or a code added to a catalogue is added to the tables of `docs/reference/observability.md`; a code never changes its meaning (`src/ci/observability-docs.test.ts`, DECISIONS #170).
 - To explain a failure, start with `npm run logs -- failures` and the recipes in `docs/reference/observability.md`. The app records and never diagnoses itself, sends nothing anywhere, and no route serves the log (DECISIONS #170).
-- A change to the security model (bind, `Host` and origin guards, credentials, redaction, what the MCP servers can do) updates `SECURITY.md` in the same change.
 
 ## Privacy and private references
 

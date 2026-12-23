@@ -19,7 +19,7 @@ import {
 import { guardBundle } from './credential-store.js';
 import { OpTimeoutError, defaultExec, type OpExec } from './op-exec.js';
 import { injectRefs } from './op-inject.js';
-import { resolveNoteLocation, type NoteLocationOptions } from './op-location.js';
+import { resolveAppLocation, type AppLocationOptions } from './op-location.js';
 import { parseTokenItem, type TokenItemContent } from './op-token-item.js';
 import {
   CredentialConfigError,
@@ -34,7 +34,7 @@ export interface LoadedCredentials {
   tokens: TokenItemContent | null;
 }
 
-export interface LoadOptions extends NoteLocationOptions {
+export interface LoadOptions extends AppLocationOptions {
   /** Injectable `op` runner (tests supply a fake). Defaults to the bounded `defaultExec`. */
   exec?: OpExec;
   now?: () => Date;
@@ -253,7 +253,7 @@ export function readPlannedCredentials(
  */
 export async function planConfiguredCredentials(
   configDir: string,
-  opts: NoteLocationOptions = {}
+  opts: AppLocationOptions = {}
 ): Promise<CredentialPlan> {
   let config: AccountsCredentialConfig = { mappings: [] };
   try {
@@ -264,7 +264,7 @@ export async function planConfiguredCredentials(
     if (isConfigFileError(error)) throw new CredentialConfigError(error.message);
     throw error;
   }
-  const { vault, item } = resolveNoteLocation(opts);
+  const { vault, item } = resolveAppLocation(opts);
   const custom = process.env.YNAB_TOKEN_REF;
   return planCredentialSources(config, {
     vault,

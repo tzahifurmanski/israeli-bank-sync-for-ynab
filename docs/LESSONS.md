@@ -31,11 +31,10 @@ Each is a rule, then the mechanism of the incident that taught it. Several rules
   (no file, an unusable file, an unreadable file), and the shipped fix removed the exported write
   so the unsafe pairing cannot be typed (DECISIONS #69).
 - **A failed call to an outside tool is not proof that nothing changed.** The first crash-safe
-  write of the credentials note undid every failed step at once and reported "nothing was
-  changed". But the 1Password CLI can exit non-zero after its change has landed, and undoing a
-  create that landed leaves two notes with one title, which the next start cannot read. Every
-  failed step is now followed by a listing, and the write acts on what the vault holds
-  (DECISIONS #130).
+  write of the credentials note the app once kept undid every failed step at once and reported
+  "nothing was changed". But the 1Password CLI can exit non-zero after its change has landed, and undoing a
+  create that landed leaves two notes with one title, which the next start could not read. The
+  fix listed the vault after every failed step and acted on what it held (DECISIONS #130).
 
 ## Test design
 

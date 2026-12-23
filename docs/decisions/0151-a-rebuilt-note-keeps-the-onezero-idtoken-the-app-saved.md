@@ -4,6 +4,7 @@
 - **Date:** 2026-12-15
 - **Area:** Credentials and security
 - **Amends:** [#89](0089-keep-the-app-captured-onezero-phone-when-the-note-is-rebuilt.md)
+- **Since then:** Nothing rebuilds a note any more: the app reads each login from its own item, and the script this record changed was removed ([#175](0175-read-each-login-from-its-own-1password-item-in-one-call.md)).
 
 **Context.** On 2026-12-15 the owner rebuilt the credentials note with
 `npm run setup:credentials -- --force`, to pick up the latest per-item entries. Afterwards the

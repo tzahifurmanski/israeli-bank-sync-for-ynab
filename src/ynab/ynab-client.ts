@@ -35,9 +35,8 @@ const YNAB_API_BASE = 'https://api.ynab.com/v1';
 export const OP_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,127}$/u;
 // Exported (in addition to `OP_NAME_PATTERN` above) so a test can pin it to the identical
 // literal maintained independently in `src/credentials/op-location.ts`'s `OP_REF_PATTERN` —
-// see `ynab-client.op.test.ts`. Not a shared import: that module reaches `node:child_process`
-// (via `op-exec.ts`), and this module's tests mock `child_process` before import, so pulling
-// it in here would fight that mock setup instead of the two staying independently pinned.
+// see `ynab-client.op.test.ts`. Not a shared import, for the same reason as above: this module
+// stays self-contained.
 export const OP_REF = /^op:\/\/([^/]+)\/([^/]+)\/([^/]+)$/;
 
 /**

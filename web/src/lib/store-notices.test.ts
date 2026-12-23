@@ -43,24 +43,36 @@ describe('captureWithNotices', () => {
   it('resolves with what the capture returned, and adds nothing when there is nothing to say', async () => {
     const notices: StoreNotice[] = [];
 
-    expect(await captureWithNotices('ledger', notices, '[t] failed', async () => 3)).toBe(3);
+    expect(
+      await captureWithNotices(
+        'ledger',
+        notices,
+        { msg: '[t] failed', sessionId: 's1' },
+        async () => 3
+      )
+    ).toBe(3);
     expect(notices).toEqual([]);
   });
 
   it('turns each copy the write kept aside into a notice with its path from the project root', async () => {
     const notices: StoreNotice[] = [];
 
-    await captureWithNotices('aliases', notices, '[t] failed', async (onKept) => {
-      onKept({
-        kind: 'set-aside',
-        path: '/srv/israeli-bank-sync-for-ynab/config/backups/payee-aliases.set-aside-x.json',
-      });
-      onKept({
-        kind: 'before-drop',
-        path: '/srv/israeli-bank-sync-for-ynab/config/backups/payee-aliases.before-drop-y.json',
-      });
-      return 1;
-    });
+    await captureWithNotices(
+      'aliases',
+      notices,
+      { msg: '[t] failed', sessionId: 's1' },
+      async (onKept) => {
+        onKept({
+          kind: 'set-aside',
+          path: '/srv/israeli-bank-sync-for-ynab/config/backups/payee-aliases.set-aside-x.json',
+        });
+        onKept({
+          kind: 'before-drop',
+          path: '/srv/israeli-bank-sync-for-ynab/config/backups/payee-aliases.before-drop-y.json',
+        });
+        return 1;
+      }
+    );
 
     expect(notices).toEqual([
       {
@@ -86,10 +98,22 @@ describe('captureWithNotices', () => {
       );
     };
 
-    expect(await captureWithNotices('ledger', notices, '[t] decisions failed', fail)).toBe(
-      undefined
-    );
-    expect(await captureWithNotices('ledger', notices, '[t] ignores failed', fail)).toBe(undefined);
+    expect(
+      await captureWithNotices(
+        'ledger',
+        notices,
+        { msg: '[t] decisions failed', sessionId: 's1' },
+        fail
+      )
+    ).toBe(undefined);
+    expect(
+      await captureWithNotices(
+        'ledger',
+        notices,
+        { msg: '[t] ignores failed', sessionId: 's1' },
+        fail
+      )
+    ).toBe(undefined);
 
     expect(notices).toEqual([{ store: 'ledger', kind: 'capture-failed' }]);
     const logged = error.mock.calls.map((call) => String(call[0])).join('\n');
@@ -103,13 +127,18 @@ describe('captureWithNotices', () => {
     quiet();
     const notices: StoreNotice[] = [];
 
-    await captureWithNotices('ledger', notices, '[t] failed', async (onKept) => {
-      onKept({
-        kind: 'set-aside',
-        path: '/srv/israeli-bank-sync-for-ynab/data/backups/sync-decisions.s.json',
-      });
-      throw new Error('ENOSPC');
-    });
+    await captureWithNotices(
+      'ledger',
+      notices,
+      { msg: '[t] failed', sessionId: 's1' },
+      async (onKept) => {
+        onKept({
+          kind: 'set-aside',
+          path: '/srv/israeli-bank-sync-for-ynab/data/backups/sync-decisions.s.json',
+        });
+        throw new Error('ENOSPC');
+      }
+    );
 
     expect(notices).toEqual([
       { store: 'ledger', kind: 'set-aside', keptPath: 'data/backups/sync-decisions.s.json' },
@@ -121,13 +150,18 @@ describe('captureWithNotices', () => {
     const notices: StoreNotice[] = [];
     current.root = '';
 
-    await captureWithNotices('ledger', notices, '[t] failed', async (onKept) => {
-      onKept({
-        kind: 'before-drop',
-        path: '/srv/israeli-bank-sync-for-ynab/data/backups/sync-decisions.b.json',
-      });
-      return 1;
-    });
+    await captureWithNotices(
+      'ledger',
+      notices,
+      { msg: '[t] failed', sessionId: 's1' },
+      async (onKept) => {
+        onKept({
+          kind: 'before-drop',
+          path: '/srv/israeli-bank-sync-for-ynab/data/backups/sync-decisions.b.json',
+        });
+        return 1;
+      }
+    );
 
     expect(notices[0]?.keptPath).toBe('sync-decisions.b.json');
   });

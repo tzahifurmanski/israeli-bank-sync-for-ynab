@@ -3,7 +3,7 @@ import { configureLogFile, logEvent, logServer } from '@sync/log-file';
 import { LOG_DIR_RELATIVE } from '@sync/log-path';
 import { newTrace, runWithTrace } from '@sync/trace-context';
 import { getProjectRoot } from './project-root';
-import { getCredentialStatus, loadCredentials } from './credentials';
+import { loadCredentials } from './credentials';
 import { scheduleSessionPrune } from './session-store';
 import { bootDemoMode } from './demo-boot';
 import {
@@ -65,19 +65,8 @@ export async function bootServer({
     reportPreviousRun(previous);
     if (demoLine) logServer('info', demoLine);
 
-    const result = await loadCredentials(); // never throws; failure leaves status 'error' and the server boots
-    if (result.status === 'ready') {
-      const count = getCredentialStatus().bankItemNames?.length ?? 0;
-      logEvent('credentials.loaded', {
-        msg: `[credentials] loaded OK (${count} bank item(s))`,
-        attrs: { bankItems: count },
-      });
-    } else {
-      logEvent('credentials.load_failed', {
-        msg: `[credentials] failed to load: ${result.errorMessage ?? 'unknown error'}`,
-        code: 'CREDENTIALS_LOAD_FAILED',
-      });
-    }
+    // Never throws, and logs its own outcome; a failure leaves status 'error' and the server boots.
+    await loadCredentials();
 
     scheduleSessionPrune('boot');
   });

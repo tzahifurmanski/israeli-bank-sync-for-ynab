@@ -580,6 +580,13 @@ export function upgradeReconcileCheck(value: unknown): ReconcileCheck | null {
   return isReconcileCheck(upgraded) ? upgraded : null;
 }
 
+/** A version 1 check of a basis this version cannot judge: no check by rule, not a damaged file. */
+export function isOutdatedCheck(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return v['schemaVersion'] === 1 && !V1_UPGRADABLE_BASES.has(String(v['basis']));
+}
+
 /**
  * A version 2 file written before `paymentsToClear` and each candidate's `pendingPaymentsMilli`
  * were kept: no payment to clear, and none pending. The version does not change.

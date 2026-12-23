@@ -61,16 +61,28 @@ function clientCertSetupMessage(error: OneZeroClientCertError): string {
   );
 }
 
-/** Render a failure from one of the two identity-API calls (or the certificate step before them). */
+/**
+ * Render a failure from one of the two identity-API calls (or the certificate step before them).
+ * The caught error stays as the cause, for the log alone: it names the path and the status.
+ */
 export function otpFailureResponse(error: unknown, step: OtpStep, fallback: string): NextResponse {
   if (isOneZeroClientCertError(error)) {
-    return errorResponse(new ApiError(500, clientCertSetupMessage(error)), fallback);
+    return errorResponse(
+      new ApiError(500, clientCertSetupMessage(error), {}, { cause: error }),
+      fallback
+    );
   }
   if (error instanceof OneZeroOtpError) {
     if (step === 'request' && looksBlocked(error)) {
-      return errorResponse(new ApiError(502, BLOCKED_REQUEST_MESSAGE), fallback);
+      return errorResponse(
+        new ApiError(502, BLOCKED_REQUEST_MESSAGE, {}, { cause: error }),
+        fallback
+      );
     }
-    return errorResponse(new ApiError(502, OTP_FAILURE_MESSAGES[step][error.kind]), fallback);
+    return errorResponse(
+      new ApiError(502, OTP_FAILURE_MESSAGES[step][error.kind], {}, { cause: error }),
+      fallback
+    );
   }
   return errorResponse(error, fallback);
 }

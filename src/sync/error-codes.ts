@@ -24,9 +24,21 @@ export const ERROR_CODES = {
     check: 'Read the message and the stack; give the call site a code when you fix it.',
   },
   CREDENTIALS_LOAD_FAILED: {
-    meaning: 'The server started without its 1Password credentials.',
+    meaning: 'The app has no 1Password credentials.',
     likelyCause: '1Password was locked, the prompt was not answered, or the note is missing.',
     check: 'Run npm run doctor, then retry from the credentials screen.',
+  },
+  CREDENTIALS_SAVE_FAILED: {
+    meaning: 'The OneZero token or phone could not be saved to 1Password.',
+    likelyCause: '1Password was locked, the prompt was not answered, or two items share the title.',
+    check: 'Read the error, unlock 1Password and press Retry save before the app is stopped.',
+  },
+  ONEZERO_EXCHANGE_FAILED: {
+    meaning: 'OneZero took the phone code but gave no long-lived token.',
+    likelyCause:
+      'OneZero did not answer, or refused the login: its email or password may be wrong.',
+    check:
+      'Read the path and status in the error; the next sync works, the one after needs a code.',
   },
   REQUEST_UNHANDLED: {
     meaning: 'A page or a route failed outside its own error handling.',
@@ -187,6 +199,82 @@ export const ERROR_CODES = {
     meaning: "YNAB's limit of requests an hour was reached.",
     likelyCause: 'Many syncs or checks in one hour, or another app with the same token.',
     check: 'Count the ynab.call records of the last hour; wait for the hour to pass.',
+  },
+  IMPORT_ROW_REFUSED: {
+    meaning: "The app's own check stopped a row before it was sent to YNAB.",
+    likelyCause:
+      'No category, a category its amount may not have, or a payee that names a transfer.',
+    check: "Read the error of the row in the session's importAttempts, then fix the row in review.",
+  },
+  IMPORT_ROW_UNBUILDABLE: {
+    meaning: 'The app could not build the request for a row that passed its checks.',
+    likelyCause: 'A defect: the approval rule let through a row the request cannot describe.',
+    check:
+      "Read the error of the row in the session's importAttempts, then src/sync/ynab-payloads.ts.",
+  },
+  IMPORT_ROW_HELD: {
+    meaning: 'A row was held back because an earlier, unanswered import may have created it.',
+    likelyCause: 'YNAB did not answer that import, and the row has no import id to compare by.',
+    check: 'Sync the account again: the new sync offers the row only if YNAB does not have it.',
+  },
+  IMPORT_ROW_UNCONFIRMED: {
+    meaning: 'YNAB knows a row, and the app could not read back whether it is still there.',
+    likelyCause: 'YNAB failed on the read after an earlier import it did not answer.',
+    check: 'Import again once YNAB answers; the row is still approved.',
+  },
+  IMPORT_CREATE_REFUSED: {
+    meaning: 'YNAB refused the new rows, so none of them was created.',
+    likelyCause:
+      'A category or a payee was deleted in YNAB since the sync, or the token was refused.',
+    check: "Read the error in the session's importAttempts and the status of ynab.call_failed.",
+  },
+  IMPORT_CREATE_UNANSWERED: {
+    meaning: 'YNAB gave no clear answer to the new rows, so it may have created them.',
+    likelyCause: 'A timeout, a lost connection, or an error at YNAB.',
+    check:
+      'Import again: a row with an import id is never created twice, the others are held back.',
+  },
+  IMPORT_UPDATE_FAILED: {
+    meaning: 'An update of a pending row failed, or could not be confirmed.',
+    likelyCause: 'The transaction was deleted in YNAB, or YNAB failed or did not answer.',
+    check: 'Look at the row in YNAB. import.accepted lists the updates YNAB took.',
+  },
+  IMPORT_SPLIT_NOT_APPLIED: {
+    meaning: 'YNAB accepted an update but did not split the transaction.',
+    likelyCause: 'The transaction is an occurrence of a scheduled one, which YNAB does not split.',
+    check: 'Split it in YNAB directly.',
+  },
+  IMPORT_NOT_SAVED: {
+    meaning: 'An import wrote to YNAB, or may have, and its session file could not be saved.',
+    likelyCause: 'The disk is full, or data/sessions cannot be written.',
+    check:
+      'Never import this session again: sync the account. import.accepted of the trace has the ids.',
+  },
+  RECONCILE_UNVERIFIED: {
+    meaning: 'YNAB did not confirm that every row of a reconcile change landed.',
+    likelyCause: 'YNAB refused the request, did not answer, or left a row as it was.',
+    check:
+      'With a reconcile.completed after it, the read-back found every row; else route.failed says why.',
+  },
+  RECONCILE_FILE_UNUSABLE: {
+    meaning: 'A file under data/reconcile could not be read, so the account shows none.',
+    likelyCause: 'Its permissions, a hand edit, or a file that a newer version of the app wrote.',
+    check: 'Open the file of that account; checking the balance again replaces a stored check.',
+  },
+  RECONCILE_LISTS_KEPT: {
+    meaning: "The rows of a balance check could not be compared with YNAB's rows of now.",
+    likelyCause: 'YNAB did not answer, or refused the read.',
+    check: 'Read the error, then reload the page; the lists shown are those of the check.',
+  },
+  SESSION_NOT_SAVED: {
+    meaning: 'A small change to a session file could not be saved.',
+    likelyCause: 'The disk is full, or data/sessions cannot be written.',
+    check: 'Check free space and the permissions of data/sessions.',
+  },
+  STORE_CAPTURE_FAILED: {
+    meaning: 'The learned payees or the ledger of decisions did not get what a review decided.',
+    likelyCause: 'The store file could not be read or written.',
+    check: 'Read the error. Closing the session again retries the ledger, never the payees.',
   },
   LOG_UNREADABLE: {
     meaning: 'The server could not read its own earlier log.',

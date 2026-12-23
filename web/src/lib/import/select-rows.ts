@@ -3,9 +3,10 @@
  * the error for each one that may not, then the split of what is left by the request body it
  * needs. Pure: no I/O, and the rows are not changed.
  *
- * The import route runs the gate twice, on the new rows before the batch create and on the
- * pending rows after it, in that order, so the errors keep the order they always had.
+ * The import route runs the gate twice, on the new rows and on the pending rows, before it writes
+ * anything, and lists the errors of each beside those of its own stage.
  */
+import type { ErrorCode } from '@sync/error-codes';
 import { isTransferRow, rowIsApprovable } from '@sync/row-approval';
 import { isTransferPayeeName } from '@sync/payee-names';
 import {
@@ -20,8 +21,14 @@ import type {
   SyncSessionPendingUpdate,
 } from '@sync/types';
 
-/** One per-row error of the import's answer. */
-export type RowError = ImportRouteResponse['errors'][number];
+/** One row's error: as the answer gives it, and what only the records keep (`./attempt.ts`). */
+export type RowError = ImportRouteResponse['errors'][number] & {
+  code: ErrorCode;
+  /** The rows the error stands for, when it is one for a whole batch (`batch-create`). */
+  rowIds?: string[];
+  /** The caught value. Never set when its message can name a row. */
+  cause?: unknown;
+};
 
 type ReviewRow = SyncSessionCandidate | SyncSessionPendingUpdate;
 
@@ -130,7 +137,7 @@ export function approvedForImport<T extends ReviewRow>(
     kept = kept.filter((t) => {
       const error = check(t, categories);
       if (error === null) return true;
-      errors.push({ rowId: t.rowId, error });
+      errors.push({ rowId: t.rowId, error, code: 'IMPORT_ROW_REFUSED' });
       return false;
     });
   }

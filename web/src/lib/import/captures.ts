@@ -22,26 +22,27 @@ import type { ImportOutcome } from './fold-results';
  * later close never retries them).
  */
 export async function captureImportOutcome(
-  outcome: Pick<ImportOutcome, 'aliasPairs' | 'drafts' | 'ignoreDrafts'>,
+  outcome: Pick<ImportOutcome, 'session' | 'aliasPairs' | 'drafts' | 'ignoreDrafts'>,
   now: number
 ): Promise<{ notices: StoreNotice[]; ledgerCaptured: boolean }> {
   const notices: StoreNotice[] = [];
+  const { id: sessionId } = outcome.session;
   await captureWithNotices(
     'aliases',
     notices,
-    '[import] payee-alias capture failed (non-fatal)',
+    { msg: '[import] payee-alias capture failed (non-fatal)', sessionId },
     (onKept) => captureAliases(outcome.aliasPairs, now, onKept)
   );
   const decisions = await captureWithNotices(
     'ledger',
     notices,
-    '[import] sync-decision capture failed (non-fatal)',
+    { msg: '[import] sync-decision capture failed (non-fatal)', sessionId },
     (onKept) => captureDecisions(outcome.drafts, now, onKept)
   );
   const ignores = await captureWithNotices(
     'ledger',
     notices,
-    '[import] ignored-row capture failed (non-fatal)',
+    { msg: '[import] ignored-row capture failed (non-fatal)', sessionId },
     (onKept) => captureIgnores(outcome.ignoreDrafts, now, onKept)
   );
   return { notices, ledgerCaptured: decisions !== undefined && ignores !== undefined };

@@ -1,3 +1,4 @@
+import { logCapture } from '@/lib/test-support/log-capture';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CredentialsNotLoadedError } from '@credentials/types';
@@ -418,4 +419,28 @@ describe('POST /api/onezero/otp/request', () => {
     expect(mocks.loadSyncAccounts).not.toHaveBeenCalled();
     expect(mocks.requestOneZeroOtp).not.toHaveBeenCalled();
   });
+});
+
+it('POST /api/onezero/otp/request logs what OneZero answered (DECISIONS #174)', async () => {
+  const log = logCapture();
+  await log.start();
+  try {
+    mocks.requestOneZeroOtp.mockRejectedValue(
+      new OneZeroOtpError('POST /otp/prepare failed: 403', {
+        path: '/otp/prepare',
+        kind: 'http',
+        status: 403,
+      })
+    );
+    await POST(req({}));
+    expect(await log.records()).toMatchObject([
+      {
+        event: 'route.failed',
+        attrs: { status: 502 },
+        error: { causes: [{ message: 'POST /otp/prepare failed: 403' }] },
+      },
+    ]);
+  } finally {
+    await log.stop();
+  }
 });

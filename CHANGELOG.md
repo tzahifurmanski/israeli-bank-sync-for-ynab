@@ -16,6 +16,9 @@ All notable changes to this project are recorded here. The format follows
 
 - "Cancel sync" says "Sync cancelled" only once the app has confirmed it. When the sync was already
   over, or the app did not answer, the message says that instead.
+- If the app cannot read its folder of review sessions, it now says so. It used to show no
+  sessions, as if every review were finished, and would have let you reconcile an account whose
+  review was still waiting.
 - The log and the sync screen no longer repeat the piece of a file that Node quotes when the file is not valid JSON. Of
   a damaged session file, that piece could be a payee.
 - Isracard and Amex: when the bank stops the sign-in at its first step, before the password is
@@ -50,6 +53,10 @@ All notable changes to this project are recorded here. The format follows
   and each request to YNAB with its status and time. Cases that used to pass without a word are
   recorded too, such as a sign-in that lists no account. A review session records which matching
   rule tied each bank row to its YNAB transaction, and `npm run logs -- session` counts them.
+- Every import now leaves a record of what it did: the transactions YNAB created and updated, and
+  why each other row failed. `npm run logs -- session` lists the imports of a session. Reconciling,
+  the OneZero phone code and saving to 1Password are recorded in the log too, with the cause when
+  they fail.
 - Balance check: results are kept for a day instead of an hour, so you can check once, leave and
   come back to work through the differences and reconcile. The dashboard says when the balances
   were checked and signs in only for accounts with no current result ("Check balances (2)");

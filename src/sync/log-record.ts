@@ -38,7 +38,11 @@ export interface LoggedError extends LoggedCause {
   causes?: LoggedCause[];
 }
 
+/** As written. A list of ids is one text by then (`AttrKind`, `./log-events.ts`). */
 export type LogAttrs = Record<string, string | number | boolean>;
+
+/** As logged, before `sealRecord`. */
+export type UnsealedAttrs = Record<string, string | number | boolean | readonly string[]>;
 
 export interface LogRecord {
   v: typeof LOG_RECORD_VERSION;
@@ -238,6 +242,15 @@ function sealAttr(
       return typeof value === 'boolean' ? value : undefined;
     case 'id':
       return typeof value === 'string' ? sealId(value, text) : undefined;
+    case 'ids': {
+      // A list as it is logged, the text made of it when the record is sealed again.
+      const ids: unknown[] | undefined = Array.isArray(value)
+        ? value
+        : typeof value === 'string'
+          ? value.split(' ')
+          : undefined;
+      return ids?.map((id) => sealId(String(id), text)).join(' ');
+    }
     case 'text':
       return typeof value === 'string' ? text(value) : undefined;
     case undefined:
@@ -255,7 +268,9 @@ function sealCause(cause: LoggedCause, text: (value: string) => string): LoggedC
 }
 
 /** `record` made safe to write (see the module comment). */
-export function sealRecord(record: LogRecord): LogRecord {
+export function sealRecord(
+  record: Omit<LogRecord, 'attrs'> & { attrs?: UnsealedAttrs }
+): LogRecord {
   return seal(record, textSealer(LOG_ENTRY_MAX_CHARS));
 }
 
@@ -275,7 +290,10 @@ export function resealRecord(record: LogRecord): LogRecord {
   });
 }
 
-function seal(record: LogRecord, text: (value: string) => string): LogRecord {
+function seal(
+  record: Omit<LogRecord, 'attrs'> & { attrs?: UnsealedAttrs },
+  text: (value: string) => string
+): LogRecord {
   const out: LogRecord = {
     v: LOG_RECORD_VERSION,
     ts: record.ts,

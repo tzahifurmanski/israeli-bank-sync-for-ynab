@@ -16,9 +16,10 @@ export type LogLevel = 'error' | 'warn' | 'info';
 /**
  * What an attribute holds. `text` is redacted like a message. `id` is a machine id (a UUID or
  * lower-case hex, see `isMachineId` in `./log-record.ts`), kept whole so records can be joined on
- * it, unless all of it is a known secret; a value of any other shape is treated as `text`.
+ * it, unless all of it is a known secret; a value of any other shape is treated as `text`. `ids` is
+ * a list of them, written as one text with a space between them.
  */
-export type AttrKind = 'text' | 'id' | 'number' | 'boolean';
+export type AttrKind = 'text' | 'id' | 'ids' | 'number' | 'boolean';
 
 export interface EventInfo {
   /** The level it is always written at, or `caller` when the call names it. */
@@ -268,6 +269,77 @@ export const LOG_EVENTS = {
     fileOnly: true,
     worker: true,
   },
+  'import.started': {
+    level: 'info',
+    meaning:
+      'An import is about to write to YNAB. With no import.completed after it, it did not end.',
+    attrs: { creates: 'number', updates: 'number' },
+  },
+  'import.accepted': {
+    level: 'info',
+    meaning:
+      'YNAB took these rows of an import (its ids), or was found to hold them (change: confirmed).',
+    attrs: { change: 'text', ids: 'ids' },
+    fileOnly: true,
+  },
+  'import.rows_failed': {
+    level: 'warn',
+    meaning:
+      'Rows were not imported, all for the same reason. Written before the session is saved.',
+    attrs: { rows: 'number', rowIds: 'text' },
+  },
+  'import.completed': {
+    level: 'info',
+    meaning: 'An import ended and its session file is saved.',
+    attrs: {
+      status: 'text',
+      created: 'number',
+      updated: 'number',
+      duplicates: 'number',
+      failed: 'number',
+    },
+  },
+  'import.not_saved': {
+    level: 'error',
+    meaning: 'YNAB has, or may have, rows of an import that its session file does not show.',
+    attrs: { created: 'number', updated: 'number', unanswered: 'boolean' },
+  },
+  'import.capture_unrecorded': {
+    level: 'warn',
+    meaning: 'A session could not note whether its ledger entries were saved.',
+    attrs: {},
+  },
+  'reconcile.started': {
+    level: 'info',
+    meaning:
+      "Rows of an account are about to be marked in YNAB. A commit's ids are left out: it can be thousands.",
+    attrs: { change: 'text', rows: 'number', ids: 'ids' },
+  },
+  'reconcile.unverified': {
+    level: 'warn',
+    meaning: 'YNAB did not confirm every row of a change, so the account is read back.',
+    attrs: { change: 'text' },
+  },
+  'reconcile.completed': {
+    level: 'info',
+    meaning: "Every row of a change is confirmed in YNAB. The app's own record is written next.",
+    attrs: { change: 'text', rows: 'number' },
+  },
+  'reconcile.file_unusable': {
+    level: 'warn',
+    meaning: "An account's stored balance check or reconcile record is there but cannot be used.",
+    attrs: { file: 'text', problem: 'text' },
+  },
+  'reconcile.lists_kept': {
+    level: 'warn',
+    meaning: "A balance check's lists could not be matched again, so the stored ones are shown.",
+    attrs: {},
+  },
+  'store.capture_failed': {
+    level: 'error',
+    meaning: 'What a finished review teaches the app was not saved to its store.',
+    attrs: { store: 'text' },
+  },
   'ynab.call': {
     level: 'info',
     meaning: 'YNAB answered a request. The path has its ids left out.',
@@ -328,12 +400,32 @@ export const LOG_EVENTS = {
   },
   'credentials.loaded': {
     level: 'info',
-    meaning: 'The credentials note was read at start.',
+    meaning: 'The credentials note was read, at start or from the credentials screen.',
     attrs: { bankItems: 'number' },
   },
   'credentials.load_failed': {
     level: 'error',
-    meaning: 'The credentials note could not be read at start.',
+    meaning: 'The credentials note could not be read, at start or from the credentials screen.',
+    attrs: { kind: 'text' },
+  },
+  'credentials.saved': {
+    level: 'info',
+    meaning: "A OneZero login's token or phone was saved to 1Password.",
+    attrs: {},
+  },
+  'credentials.save_failed': {
+    level: 'error',
+    meaning: "A OneZero login's token or phone is in memory only: 1Password did not take it.",
+    attrs: {},
+  },
+  'onezero.token_saved': {
+    level: 'info',
+    meaning: 'A phone code was accepted and its token is in use.',
+    attrs: { reusable: 'boolean', persisted: 'boolean' },
+  },
+  'onezero.exchange_failed': {
+    level: 'warn',
+    meaning: 'The long-lived token could not be had, so a token good for one sync is used.',
     attrs: {},
   },
   'request.failed': {
@@ -392,7 +484,9 @@ type AttrValue<K extends AttrKind> = K extends 'number'
   ? number
   : K extends 'boolean'
     ? boolean
-    : string;
+    : K extends 'ids'
+      ? readonly string[]
+      : string;
 
 /** The attributes event `E` may carry; each is optional, and `undefined` is left out. */
 export type AttrsOf<E extends LogEventName> = {

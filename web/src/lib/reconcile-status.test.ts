@@ -17,6 +17,7 @@ vi.mock('./project-root', () => ({ getProjectRoot: () => mocks.root.dir }));
 vi.mock('./ynab', () => ({ getYnabClient: () => ({}) }));
 
 import { buildReconcileView } from './reconcile-status';
+import { logCapture } from './test-support/log-capture';
 
 const NOW = Date.parse('2026-12-19T12:00:00.000Z');
 const mapping: SyncAccountMapping = {
@@ -170,6 +171,23 @@ describe('buildReconcileView matches the check rows again against YNAB now', () 
     expect(itemAt(await views, 0).check?.clearedInYnabNotAtSource.map((r) => r.ynabId)).toEqual([
       'y-extra',
     ]);
+  });
+
+  it('logs why the lists could not be matched again', async () => {
+    const log = logCapture();
+    await log.start();
+    try {
+      await rematchView(listed(), () => Promise.reject(new Error('timeout'))).views;
+      expect(await log.records()).toMatchObject([
+        {
+          event: 'reconcile.lists_kept',
+          accountId: 'acct-1',
+          error: { code: 'RECONCILE_LISTS_KEPT', message: 'timeout' },
+        },
+      ]);
+    } finally {
+      await log.stop();
+    }
   });
 
   it('keeps the stored lists when YNAB cannot be read', async () => {

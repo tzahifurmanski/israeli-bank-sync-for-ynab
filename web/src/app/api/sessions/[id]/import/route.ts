@@ -14,9 +14,10 @@ import { buildCreates, createNewRows } from '@/lib/import/create-rows';
 import { updatePendingRows } from '@/lib/import/update-rows';
 import { foldImportResults, type ImportOutcome } from '@/lib/import/fold-results';
 import { captureImportOutcome } from '@/lib/import/captures';
+import { logImportCompleted, logImportOutcome, logImportStarted } from '@/lib/import/attempt';
 import { startImportProgress, unsavedImportError, ynabMayHoldWrites } from '@/lib/import/progress';
 import { isSessionDone } from '@sync/types';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 
 /**
  * `POST /api/sessions/[id]/import`: write a session's approved rows to YNAB.
@@ -53,24 +54,30 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           }
           const ynabClient = getYnabClient();
 
-          // New rows: the approval gate, the bodies, one batch create and its read-back.
+          // The approval gate, on both lists, before anything is written.
           const newRows = approvedForImport(session.newTransactions, session.categories);
+          const pendingRows = approvedForImport(session.pendingUpdates, session.categories);
+
+          // New rows: the bodies, one batch create and its read-back.
           const built = buildCreates(partitionNewRows(newRows.rows), session);
+          logImportStarted(session, {
+            creates: built.payloads.length,
+            updates: pendingRows.rows.length,
+          });
           const created = await createNewRows(ynabClient, session, built, progress);
 
-          // Pending rows: the same gate, then one update each (a split conversion is read back).
-          const pendingRows = approvedForImport(session.pendingUpdates, session.categories);
+          // Pending rows: one update each (a split conversion is read back).
           const pending = partitionPendingRows(pendingRows.rows);
           const updateErrors = await updatePendingRows(
             ynabClient,
+            session,
             pendingRows.rows,
             pending,
-            session.categories,
             progress
           );
 
           // The rows, the status and the answer. Errors keep the order the stages met them.
-          return foldImportResults(
+          const folded = foldImportResults(
             session,
             {
               newRows: newRows.rows,
@@ -88,12 +95,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             },
             progress
           );
+          logImportOutcome(folded);
+          return folded;
         });
       } catch (error) {
         // After a write YNAB accepted (or may have), the generic 500 would read as "safe to retry".
         if (ynabMayHoldWrites(progress)) throw unsavedImportError(id, progress, error);
         throw error;
       }
+
+      logImportCompleted(outcome);
 
       // The session file is written: record the aliases and the ledger entries (DECISIONS #134).
       const { notices, ledgerCaptured } = await captureImportOutcome(outcome, Date.now());
@@ -109,11 +120,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           else session.ledgerCaptured = ledgerCaptured;
         });
       } catch (error) {
-        logServer(
-          'error',
-          `[import] session ${id}: could not record whether the ledger capture went through (non-fatal)`,
-          { error }
-        );
+        logEvent('import.capture_unrecorded', {
+          msg: `[import] session ${id}: could not record whether the ledger capture went through (non-fatal)`,
+          code: 'SESSION_NOT_SAVED',
+          error,
+          sessionId: id,
+        });
       }
 
       // Housekeeping in the background: never delays or fails this response (DECISIONS #125).

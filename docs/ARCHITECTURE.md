@@ -546,7 +546,7 @@ sequenceDiagram
 
 The route file is this sequence and nothing more. Each step is a stage module under
 `web/src/lib/import/`: the approval gate and partitions, the batch create with its read-back,
-the pending updates, the fold into rows and answer, and the captures. The route takes the YNAB
+the pending updates, the fold into rows and answer, the record of the attempt, and the captures. The route takes the YNAB
 client inside the lock and hands it to the two stages that call YNAB; no stage can reach YNAB,
 the session or the stores any other way. [135][d135]
 

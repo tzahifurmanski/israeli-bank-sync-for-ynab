@@ -31,7 +31,7 @@ import { HISTORY_LOOKBACK_DAYS } from '@sync/match-criteria';
 import type { DecisionLookup } from '@sync/sync-decisions';
 import { loadDecisionLookup } from '@sync/sync-decisions-io';
 import { mapYnabTransactions } from '@sync/ynab-map';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 import type { YnabTransaction } from '@sync/types';
 import { ApiError } from './api-errors';
 import { loadSyncAccounts, type SyncAccountsResult } from './accounts-config';
@@ -210,8 +210,13 @@ async function currentLists(
       addDaysYmd(check.window.start, -HISTORY_LOOKBACK_DAYS)
     );
     return rematchCheck(check, rows, await ledger());
-  } catch {
-    logServer('warn', '[reconcile] rows not matched again; the stored lists are shown');
+  } catch (error) {
+    logEvent('reconcile.lists_kept', {
+      msg: '[reconcile] rows not matched again; the stored lists are shown',
+      code: 'RECONCILE_LISTS_KEPT',
+      error,
+      accountId: check.ynabAccountId,
+    });
     return check;
   }
 }

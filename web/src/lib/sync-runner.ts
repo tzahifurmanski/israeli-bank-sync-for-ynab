@@ -428,7 +428,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
             }
           }
         } catch {
-          /* counted below like any other failed poll (a timeout included) */
+          /* silent-ok: counted below like any other failed poll (a timeout included) */
         }
         if (cancelled) return;
         pollFailures = ok ? 0 : pollFailures + 1;
@@ -464,6 +464,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
                   signal,
                 }
               );
+              // silent-ok: an answer that is not JSON has no text; the status words it.
               const parsed = (await response.json().catch(() => null)) as {
                 jobId?: unknown;
                 error?: unknown;
@@ -473,6 +474,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
             }
           ));
         } catch {
+          // silent-ok: `fail` shows it on the screen.
           settleEarlyCancel?.('failed'); // the server may have started it all the same
           fail(`${startLabel} could not start: the server did not respond`);
           return;
@@ -529,6 +531,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
             }
           );
         } catch {
+          // silent-ok: the screen says that the cancel failed.
           return 'failed';
         }
       };

@@ -55,8 +55,9 @@ same ref the scripts' YNAB client reads, src/ynab/ynab-client.ts).
 function readConfigFile(): string | null {
   try {
     return readFileSync(resolve(CONFIG_DIR, 'accounts.json'), 'utf-8');
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error; // it is there: "not found" would send the person looking for the wrong thing
   }
 }
 
@@ -69,6 +70,7 @@ function readField(vault: string, itemName: string, field: string): string | nul
   try {
     return readOpField({ vault, item: itemName, field });
   } catch {
+    // silent-ok: the caller lists the fields it could not read.
     return null;
   }
 }
@@ -79,6 +81,7 @@ function opUnlocked(): boolean {
     execMessageOnly(defaultExec, ['whoami']);
     return true;
   } catch {
+    // silent-ok: the caller says that 1Password is locked, and stops.
     return false;
   }
 }

@@ -1,6 +1,6 @@
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { writeJsonAtomic } from './write-json-atomic.js';
-import { logServer } from './log-file.js';
+import { logEvent } from './log-file.js';
 import { PRODUCT_NAME } from './product.js';
 import path from 'node:path';
 import {
@@ -999,6 +999,7 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
 
   for (const file of await sessionFileNames(dir)) {
     const filePath = path.join(dir, file);
+    const sessionId = file.slice(0, -'.json'.length);
     let parsed: unknown;
     let st: { stamp: string; mtimeMs: number } | null;
     try {
@@ -1009,24 +1010,37 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
     } catch (error) {
       // Removed between the listing and the read (the retention rule): not a problem.
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      logServer('error', `[sessions] skipping unreadable session file ${file}`, { error });
+      logEvent('session.file_skipped', {
+        msg: `[sessions] skipping unreadable session file ${file}`,
+        error,
+        code: 'SESSION_FILE_SKIPPED',
+        sessionId,
+        attrs: { problem: 'unreadable' },
+      });
       continue;
     }
     const problem = sessionSchemaProblem(parsed);
     if (problem) {
-      logServer(
-        'error',
-        `[sessions] skipping session file ${file}: ${problem.reason}. The file was left as it is.`
-      );
+      logEvent('session.file_skipped', {
+        msg: `[sessions] skipping session file ${file}: ${problem.reason}. The file was left as it is.`,
+        code: 'SESSION_FILE_SKIPPED',
+        sessionId,
+        attrs: { problem: 'schemaVersion' },
+      });
       continue;
     }
     if (!isSummaryShaped(parsed)) {
-      logServer('error', `[sessions] skipping malformed session file ${file}`);
+      logEvent('session.file_skipped', {
+        msg: `[sessions] skipping malformed session file ${file}`,
+        code: 'SESSION_FILE_SKIPPED',
+        sessionId,
+        attrs: { problem: 'malformed' },
+      });
       continue;
     }
     const session = parsed;
     entries.push({
-      fileId: file.slice(0, -'.json'.length),
+      fileId: sessionId,
       summary: {
         id: session.id,
         createdAt: session.createdAt,

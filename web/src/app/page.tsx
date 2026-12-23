@@ -94,6 +94,7 @@ export default function Home() {
         const json = (await res.json()) as DashboardData;
         if (!cancelled) setData(json);
       } catch (err) {
+        // silent-ok: nobody is on the page any more when it is cancelled.
         if (!cancelled) setError((err as Error).message);
       } finally {
         if (!cancelled) setLoading(false);

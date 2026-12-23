@@ -212,6 +212,7 @@ export function ImportDialog({
           // Benign re-entry: this account was already imported — skip, don't fail.
           agg.alreadyImported++;
         } else {
+          // silent-ok: an answer that is not JSON has no text; failureText words it from the status.
           const data = (await res.json().catch(() => ({}))) as ImportErrorBody;
           if (wroteUnsaved(data)) setUnsavedWrite(true);
           if (setMode) {

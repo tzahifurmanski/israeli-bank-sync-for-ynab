@@ -91,7 +91,7 @@ export interface RawMapping {
  * bind hand-rolled recording fakes.
  */
 export interface MigrationDeps {
-  /** Read `config/accounts.json`'s raw text. `null` = file missing (or unreadable). */
+  /** Read `config/accounts.json`'s raw text. `null` = file missing; any other failure throws. */
   readConfigFile(): string | null;
   /** `op read "op://<vault>/<itemName>/<field>"`, trimmed. `null` = failed or missing. */
   readField(vault: string, itemName: string, field: string): string | null;
@@ -158,7 +158,7 @@ function readPreviousBanks(
   try {
     banks = previousBankEntries(deps.readNoteRaw(loc));
   } catch {
-    // Reported below with the unparseable case.
+    // silent-ok: reported below with the unparseable case.
   }
   if (!banks) {
     deps.warn(

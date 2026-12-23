@@ -18,11 +18,6 @@ export interface ErrorCodeInfo {
 }
 
 export const ERROR_CODES = {
-  UNCODED: {
-    meaning: 'A failure logged through the old helper, which has no code yet.',
-    likelyCause: 'The call site still uses logServer and has not moved to logEvent.',
-    check: 'Read the message and the stack; give the call site a code when you fix it.',
-  },
   CREDENTIALS_LOAD_FAILED: {
     meaning: 'The app has no 1Password credentials.',
     likelyCause:
@@ -187,9 +182,10 @@ export const ERROR_CODES = {
     check: "Sign in to the bank's site with the same login and see what it lists.",
   },
   BANK_ENTRIES_DROPPED: {
-    meaning: 'The bank sent entries the app could not use, so they were left out.',
+    meaning: 'The bank sent something the app could not read, so it was passed over.',
     likelyCause: 'A date or a sum in a form the app does not know.',
-    check: 'If a bill or a row is missing, compare with the bank and look at the parser.',
+    check:
+      'Read what it names. If a bill, or the day of a row, is missing, compare it with the bank and look at the parser.',
   },
   YNAB_CALL_FAILED: {
     meaning: 'A request to YNAB did not succeed.',
@@ -286,6 +282,57 @@ export const ERROR_CODES = {
     meaning: 'Records are missing from the log at this point.',
     likelyCause: 'The disk was full, data/logs could not be written, or a flood filled the queue.',
     check: 'Check free space and the permissions of data/logs; the count is on the record.',
+  },
+  LOG_NO_FILE: {
+    meaning: 'The server could not find the project folder, so it writes no log file.',
+    likelyCause: 'It was started from outside the project.',
+    check: 'Start the app with npm run app from the project folder.',
+  },
+  STORE_FILE_UNUSABLE: {
+    meaning: "One of the app's own files under data/ or config/ cannot be read, or not all of it.",
+    likelyCause: 'It was edited by hand, a newer version wrote it, or it cannot be read.',
+    check:
+      'Read the message: it names the file, what is wrong and, if one was kept, where the copy is.',
+  },
+  STORE_SNAPSHOT_FAILED: {
+    meaning: 'A store was written without its daily copy.',
+    likelyCause: 'The disk is full, or the backups folder beside the store cannot be written.',
+    check: 'Check free space and the permissions of the backups folder.',
+  },
+  SESSION_FILE_SKIPPED: {
+    meaning: 'A file in data/sessions cannot be read as a session, so no screen shows it.',
+    likelyCause: 'It was edited by hand, a newer version wrote it, or it cannot be read.',
+    check: 'Read the message: it names the file. Its rows wait there until it can be read.',
+  },
+  SESSION_NAME_MISMATCH: {
+    meaning: 'A session file does not have the name its id asks for, so retention keeps it.',
+    likelyCause: 'The file was copied or renamed by hand.',
+    check: 'Compare the names in data/sessions with the id inside each file.',
+  },
+  SESSION_RETENTION_FAILED: {
+    meaning: 'Finished sessions that are past the retention setting are still there.',
+    likelyCause: 'data/sessions cannot be read or written.',
+    check: 'Check the permissions of data/sessions; the next import or start tries again.',
+  },
+  CONFIG_VALUE_IGNORED: {
+    meaning: 'A setting in the environment has a value the app cannot use.',
+    likelyCause: 'A typing error in .env, or a value outside the allowed range.',
+    check: 'Read the message: it names the setting and what is used instead.',
+  },
+  CONFIG_FILE_OPEN: {
+    meaning: 'A file that holds a private key can be read by other users of this computer.',
+    likelyCause: 'It was copied without tightening its permissions.',
+    check: 'Run the chmod command the message gives.',
+  },
+  DEMO_START_REFUSED: {
+    meaning: 'A server in demo mode did not start, to keep the demo away from real data.',
+    likelyCause: 'Demo mode was switched on by hand and not by npm run demo.',
+    check: 'Start the demo with npm run demo, and remove YNAB_SYNC_DEMO from the environment.',
+  },
+  DEMO_NETWORK_REFUSED: {
+    meaning: 'Something in the demo tried to reach the network, which the demo never does.',
+    likelyCause: 'A demo path runs code that is meant for a real sync.',
+    check: 'Read the message: it names the addresses. No connection was made.',
   },
 } as const satisfies Record<string, ErrorCodeInfo>;
 

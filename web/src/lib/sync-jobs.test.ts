@@ -761,7 +761,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
       expect(account.phase).toBe('error');
       expect(account.error?.type).toBe('unknown');
       expect(account.error?.message).toContain('code 1');
-      expect(account.error?.message).toContain('the crash output is in data/logs/events.jsonl');
+      expect(account.error?.message).toContain('what it logged is in data/logs/events.jsonl');
     }
   });
 
@@ -784,7 +784,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
     expect(done?.error).toBeUndefined();
     expect(dead?.phase).toBe('error');
     expect(dead?.error?.message).toContain('code 0');
-    expect(dead?.error?.message).toContain('the crash output is in data/logs/events.jsonl');
+    expect(dead?.error?.message).toContain('what it logged is in data/logs/events.jsonl');
   });
 
   it('a worker job-error (a rules file it cannot use) ends the job as a config error; its clean exit changes nothing (DECISIONS #122)', async () => {

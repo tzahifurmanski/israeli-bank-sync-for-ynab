@@ -49,6 +49,7 @@ function bodyValues(body: string): Set<string> | undefined {
     }
     return undefined;
   } catch {
+    // silent-ok: a body that is not JSON may be a form, which is read here.
     return FORM_ENCODED.test(body) ? new Set(new URLSearchParams(body).values()) : undefined;
   }
 }
@@ -101,13 +102,13 @@ async function judgeBody(
   try {
     body = request.postData();
   } catch {
-    // Not in the event: fetch it below.
+    // silent-ok: not in the event: fetch it below.
   }
   if (body === undefined) {
     try {
       body = await request.fetchPostData();
     } catch {
-      // Unreadable, whether it threw or rejected: the match stays unknown.
+      // silent-ok: Unreadable, whether it threw or rejected: the match stays unknown.
     }
   }
   return submittedMatchesSaved(body, saved);
@@ -131,7 +132,7 @@ export function createLoginWatch(url: string, saved: readonly string[]): LoginWa
         if (matchesSaved !== undefined) current.matchesSaved = matchesSaved;
       });
     } catch {
-      // Never let a watch break the scrape, and keep no message: it could quote the body.
+      // silent-ok: never let a watch break the scrape, and keep no message: it could quote the body.
     }
   };
 
@@ -140,7 +141,7 @@ export function createLoginWatch(url: string, saved: readonly string[]): LoginWa
       const own = checks.get(response.request());
       if (own) own.status = response.status();
     } catch {
-      // As above.
+      // silent-ok: as for the request above.
     }
   };
 

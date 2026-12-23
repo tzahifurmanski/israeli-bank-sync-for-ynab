@@ -19,7 +19,7 @@ import {
   retentionCandidates,
   SESSION_RETENTION_ENV,
 } from '@sync/session-retention';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 import { PRODUCT_NAME } from '@sync/product';
 import type { SyncSession, RowUpdate } from '@sync/types';
 import { getProjectRoot } from './project-root';
@@ -260,7 +260,13 @@ function sameSignature(a: SessionDirectorySignature, b: SessionDirectorySignatur
 export async function pruneFinishedSessions(now: number = Date.now()): Promise<string[]> {
   return sharedWriteLock('session-prune')(async () => {
     const setting = parseRetentionDays(process.env[SESSION_RETENTION_ENV]);
-    if (setting.warning) logServer('warn', `[sessions] ${setting.warning}`);
+    if (setting.warning) {
+      logEvent('config.value_ignored', {
+        msg: `[sessions] ${setting.warning}`,
+        code: 'CONFIG_VALUE_IGNORED',
+        attrs: { name: SESSION_RETENTION_ENV },
+      });
+    }
     const days = setting.days;
     if (days === null) return [];
 
@@ -268,19 +274,22 @@ export async function pruneFinishedSessions(now: number = Date.now()): Promise<s
     let snapshot = await readSessionDirectory(dir);
     const plan = planRemovals(snapshot, now, days);
     if (plan.strays > 0) {
-      logServer(
-        'warn',
-        `[sessions] retention passes over ${plan.strays} session file(s) whose name does not ` +
-          'match the id inside them; they are left as they are'
-      );
+      logEvent('session.retention_passed_over', {
+        msg:
+          `[sessions] retention passes over ${plan.strays} session file(s) whose name does not ` +
+          'match the id inside them; they are left as they are',
+        code: 'SESSION_NAME_MISMATCH',
+        attrs: { count: plan.strays },
+      });
     }
     if (plan.ids.length === 0) return [];
-    logServer(
-      'info',
-      `[sessions] retention is on (${SESSION_RETENTION_ENV}=${days}): removing ${plan.ids.length} ` +
+    logEvent('session.retention_started', {
+      msg:
+        `[sessions] retention is on (${SESSION_RETENTION_ENV}=${days}): removing ${plan.ids.length} ` +
         `finished session(s) that finished between ${plan.finishedDays[0]} and ` +
-        `${plan.finishedDays[plan.finishedDays.length - 1]}`
-    );
+        `${plan.finishedDays[plan.finishedDays.length - 1]}`,
+      attrs: { count: plan.ids.length, days },
+    });
 
     const removed: string[] = [];
     for (const id of plan.ids) {
@@ -300,11 +309,18 @@ export async function pruneFinishedSessions(now: number = Date.now()): Promise<s
         });
         if (gone) removed.push(id);
       } catch (error) {
-        logServer('error', '[sessions] could not remove a finished session', { error });
+        logEvent('session.retention_failed', {
+          msg: '[sessions] could not remove a finished session',
+          error,
+          code: 'SESSION_RETENTION_FAILED',
+        });
       }
     }
     if (removed.length > 0) {
-      logServer('info', `[sessions] removed ${removed.length} finished session(s)`);
+      logEvent('session.retention_completed', {
+        msg: `[sessions] removed ${removed.length} finished session(s)`,
+        attrs: { count: removed.length },
+      });
     }
     return removed;
   });
@@ -345,11 +361,11 @@ export function scheduleSessionPrune(reason: 'boot' | 'import' | 'close'): void 
           try {
             await pruneFinishedSessions();
           } catch (error) {
-            logServer(
-              'error',
-              `[sessions] removing old finished sessions failed (after ${reason})`,
-              { error }
-            );
+            logEvent('session.retention_failed', {
+              msg: `[sessions] removing old finished sessions failed (after ${reason})`,
+              error,
+              code: 'SESSION_RETENTION_FAILED',
+            });
           }
         } while (schedule.again);
       } finally {
@@ -357,7 +373,7 @@ export function scheduleSessionPrune(reason: 'boot' | 'import' | 'close'): void 
       }
     })();
   } catch {
-    // Never into the caller: a prune is housekeeping.
+    // silent-ok: the run logs its own failures; one here must not reach the caller.
   }
 }
 

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { logCapture } from '@/lib/test-support/log-capture';
 import { YNAB_THIRD_PARTY_ACKNOWLEDGEMENT } from '@sync/product';
 
 const current = vi.hoisted(() => ({ root: '' }));
@@ -45,6 +46,34 @@ describe("YNAB's third-party notice, acknowledged once (DECISIONS #158)", () => 
 
   it('is not acknowledged with no file', () => {
     expect(isYnabAcknowledged()).toBe(false);
+  });
+
+  it('says when the record is there but cannot be read, and is quiet when it is not there', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(isYnabAcknowledged()).toBe(false);
+    expect(error).not.toHaveBeenCalled();
+    writeRecord('{nope');
+    expect(isYnabAcknowledged()).toBe(false);
+    expect(String(error.mock.calls[0]?.[0])).toContain('ynab-acknowledgement.json');
+    error.mockRestore();
+  });
+
+  it('logs that record under its own code', async () => {
+    const log = logCapture();
+    await log.start();
+    try {
+      writeRecord('{nope');
+      isYnabAcknowledged();
+      expect(await log.records()).toMatchObject([
+        {
+          event: 'store.file_unusable',
+          error: { code: 'STORE_FILE_UNUSABLE' },
+          attrs: { file: 'data/ynab-acknowledgement.json', problem: 'unreadable' },
+        },
+      ]);
+    } finally {
+      await log.stop();
+    }
   });
 
   it('records under data/ and then reads as acknowledged', async () => {

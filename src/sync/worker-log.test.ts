@@ -127,7 +127,7 @@ describe('what a bank gave back with a part missing', () => {
     expect(of(run.logged, 'bank.entries_dropped')).toEqual([]);
   });
 
-  it('counts the bills and the off-cycle debits it could not read', async () => {
+  it('counts the bills, the off-cycle debits and the billing days it could not read', async () => {
     const { log, logged } = workerLogRecorder();
     const acct = accountInput({ provider: 'isracard', itemName: 'Isracard-A' });
     const bill = { billingDate: '2026-05-31T21:00:00.000Z', shekel: '10', dollar: 0, euro: 0 };
@@ -142,7 +142,12 @@ describe('what a bank gave back with a part missing', () => {
               accounts: [
                 {
                   accountNumber: '7101',
-                  txns: [],
+                  txns: [
+                    scrapedTxn(),
+                    scrapedTxn({ processedDate: 'one day' }),
+                    // A charge still pending has no bill yet, so its day is not missing.
+                    scrapedTxn({ processedDate: 'one day', status: 'pending' }),
+                  ],
                   bills: [bill, { ...bill, billingDate: 'soon' }],
                   offCycleDebits: [{ date: 'later', shekel: 5 }],
                 },
@@ -158,6 +163,7 @@ describe('what a bank gave back with a part missing', () => {
       { loginOutcomes: new Map() }
     );
     expect(of(logged, 'bank.entries_dropped').map((l) => l.fields.attrs)).toEqual([
+      { what: 'billing days of rows', count: 1 },
       { what: 'bills', count: 1 },
       { what: 'off-cycle debits', count: 1 },
     ]);

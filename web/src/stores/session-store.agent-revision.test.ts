@@ -130,6 +130,26 @@ describe('a single approval carries the agent revision the screen rendered', () 
     });
     expect(store().notification).toContain(STALE_ROW_MESSAGE);
   });
+
+  it.each([
+    ['is refused', { ok: false, status: 500 }],
+    ['is not JSON', { ok: true, status: 200, json: () => Promise.reject(new Error('html')) }],
+  ])('says that the row on screen is an old one when that reload %s', async (_what, answer) => {
+    const local = sess({ id: 's1', newTransactions: [categorized({ rowId: 'new-1' })] });
+    useSessionStore.setState({ activeSession: local });
+    stubServer([local], stale);
+    const patched = global.fetch;
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PATCH' ? patched(url, init) : (answer as unknown as Response)
+    );
+
+    await store().updateTransaction('s1', 'new-1', { reviewStatus: 'approved' });
+
+    expect(store().notification).toMatch(
+      /the row was reverted\..*still shows the old values.*reload the page/i
+    );
+    expect(store().activeSession).toEqual(local);
+  });
 });
 
 describe('a bulk approval carries the agent revisions the screen rendered', () => {
@@ -189,6 +209,33 @@ describe('a bulk approval carries the agent revisions the screen rendered', () =
       memo: 'agent memo',
       reviewStatus: 'pending',
     });
+  });
+});
+
+describe('a bulk approval refused as stale whose reload fails', () => {
+  it('says both that the rows were reverted and that the screen is old', async () => {
+    const local = sess({
+      id: 's1',
+      ynabAccountId: 'acct-A',
+      categories: policyCategories(),
+      newTransactions: [categorized({ rowId: 'new-1' })],
+    });
+    useSessionStore.setState({
+      activeSessions: [local],
+      reviewScope: ['acct-A'],
+      selectedRows: new Set(['s1::new-1']),
+    });
+    stubServer([], stale);
+    const patched = global.fetch;
+    global.fetch = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? patched(url, init)
+        : ({ ok: false, status: 500 } as unknown as Response)
+    );
+
+    await store().bulkApproveSelectedReview();
+
+    expect(store().notification).toMatch(/those rows were reverted\..*still shows the old values/);
   });
 });
 

@@ -76,6 +76,7 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
     try {
       setState(await fetchAcknowledgement());
     } catch {
+      // silent-ok: the screen says that the app could not be reached.
       setState({ kind: 'failed' });
     }
   }, []);
@@ -104,6 +105,7 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
           await check();
         }
       } catch {
+        // silent-ok: the screen says that the app could not be reached.
         setState({ kind: 'failed' });
       } finally {
         setSending(false);

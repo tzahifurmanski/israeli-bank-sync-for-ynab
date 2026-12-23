@@ -445,6 +445,7 @@ export function previousBankEntries(raw: string): CredentialBundle['banks'] | nu
   try {
     parsed = JSON.parse(raw);
   } catch {
+    // silent-ok: the caller warns that the note could not be read.
     return null;
   }
   if (!isRecord(parsed) || !isRecord(parsed.banks)) return null;

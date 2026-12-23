@@ -59,7 +59,7 @@ export function noteExists(opts: OpNoteOptions = {}): NoteExistsResult {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/isn't an item|not found/i.test(message)) {
-      return { exists: false };
+      return { exists: false }; // silent-ok: that the note is not there is the answer
     }
     // This command's stdout is `--format json` item output (concealed values) — see opFailure.
     throw opFailure(error);
@@ -227,6 +227,7 @@ function relist(exec: OpExec, vault: string, item: string): ListedItem[] | undef
   try {
     return listNoteCopies(exec, vault, item);
   } catch {
+    // silent-ok: the caller throws the failure before this one, and says the list is missing.
     return undefined;
   }
 }
@@ -299,6 +300,7 @@ export function writeNote(bundle: CredentialBundle, opts: OpNoteOptions = {}): v
       try {
         exec('op', ['item', 'delete', stale.id, '--vault', vault]);
       } catch (error) {
+        // silent-ok: on the one quiet path the copy is gone, which is what was asked.
         const now = relist(exec, vault, item);
         if (now === undefined || now.some((i) => i.id === stale.id)) {
           const prefix = now === undefined ? 'Could not' : 'Nothing was changed: could not';
@@ -325,6 +327,7 @@ export function writeNote(bundle: CredentialBundle, opts: OpNoteOptions = {}): v
   try {
     exec('op', createArgs, template);
   } catch (error) {
+    // silent-ok: on the one quiet path the note is there, so the create worked.
     if (!createLanded(error, exec, vault, item, live, leftovers)) {
       if (live) renameBack(error, exec, vault, item, live.id);
       const kept = leftovers.length > 0 ? ` ${describeItems(leftovers)} is untouched.` : '';

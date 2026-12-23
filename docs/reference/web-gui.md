@@ -921,7 +921,7 @@ call.
 - `loadSession` is read-only. The sync worker writes brand-new session files directly through
   `writeSyncSession`.
 - `listSyncSessions` (`src/sync/session-writer.ts`) skips an unreadable, malformed or
-  newer-schema session file with one `logServer` error line instead of failing the dashboard,
+  newer-schema session file with one `session.file_skipped` record instead of failing the dashboard,
   `/sessions` and `/review`.
 
 **On-disk JSON goes through `writeJsonAtomic`** (`src/sync/write-json-atomic.ts`): it writes a
@@ -941,7 +941,7 @@ gives counts, never ids.
 ## Logs
 
 Only the server configures the log file (`server-boot.ts`); the worker never opens it. Inside an
-`'exit'` listener the server logs through `logEventAtExit` or `logServerAtExit`, because a queued
+`'exit'` listener the server logs through `logEventAtExit`, because a queued
 write never lands there. Every text is redacted at the queue and at the write, before any cut, and
 its control characters are escaped (DECISIONS #125). The record, the events and the codes are in
 [observability.md](observability.md) (DECISIONS #170).

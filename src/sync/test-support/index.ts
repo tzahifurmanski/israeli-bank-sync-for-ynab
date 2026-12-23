@@ -35,3 +35,4 @@ export {
 export { oneZeroJwt } from './onezero-tokens.js';
 export { itemAt } from './item-at.js';
 export { logRecord, logRecordsOf, readableLog, workerRecordOf } from './log-text.js';
+export { recordsLoggedBy } from './log-records.js';

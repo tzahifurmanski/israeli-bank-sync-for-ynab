@@ -208,12 +208,14 @@ record, the events, the error codes and how to investigate a failure.
 
 - Server code logs through `logEvent`: an event of the catalogue (`log-events.ts`), which fixes
   its level and the attributes it may carry, and for a failure a code (`error-codes.ts`) that says
-  what to check. `logServer` is the older helper, a text with no event name or code. Both print
-  text to the terminal and append the record.
+  what to check. It prints text to the terminal and appends the record.
+- A failure that is caught acts on every path or says beside the `catch` why it is quiet
+  (`silent-ok:`). `src/ci/silent-failure.test.ts` reads every one. [176][d176]
 - The worker never opens the file: only the server configures one, at boot. The worker prints each
   of its records on stderr as one marked line (`workerRecordLine`), and the server, which reads that
   stream anyway, checks it and writes it under the job's ids (`logWorkerOutput`). Any other line is
-  kept as text. [173][d173]
+  kept as text. In the worker `logEvent` prints such a line too (`logAsWorker`), so a module both
+  share logs the same way in each. [173][d173], [176][d176]
 - A sync or a check is a step of the request that started it: the job carries a `traceparent`, and
   each timed step of the worker (`step-log.ts`) and each YNAB call (`ynab-call-log.ts`) is logged
   inside it. The session file names the job and the trace that wrote it, and the rule behind each
@@ -1147,3 +1149,4 @@ account.
 [d172]: decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md
 [d173]: decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md
 [d175]: decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md
+[d176]: decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md

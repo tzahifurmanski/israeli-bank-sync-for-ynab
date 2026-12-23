@@ -69,6 +69,7 @@ export async function assertDemoServer(baseUrl: string): Promise<void> {
       const res = await fetch(`${baseUrl}/api/credentials/status`);
       body = (await res.json()) as CredentialStatus;
     } catch {
+      // silent-ok: tried again until the deadline, which throws.
       body = null;
     }
     if (body?.status === 'ready' && body.demo === true) return;
@@ -124,6 +125,7 @@ export async function loadSharp(): Promise<Sharp | null> {
   try {
     return ((await import(name)) as { default: Sharp }).default;
   } catch {
+    // silent-ok: the caller says what it leaves out without this optional package.
     return null;
   }
 }

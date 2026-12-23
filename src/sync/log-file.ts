@@ -3,14 +3,13 @@
  *
  * Every line is one JSON record (`./log-record.ts`) of an event in the catalogue
  * (`./log-events.ts`). It is printed to the terminal as text and appended here, so a failure can
- * still be explained after the terminal is gone. Three ways in:
+ * still be explained after the terminal is gone. Two ways in:
  *   - `logEvent(event, fields)`: the way to log. The catalogue gives the level and the attributes.
- *   - `logServer(level, message, …)`: the older helper, kept until its last call site has moved.
- *     It writes a `log.message` record with the text and nothing to search on.
+ *     In a worker process (`logAsWorker`) it hands the event to the server instead.
  *   - `logWorkerOutput(jobId, line)`: a line of the worker's stderr the server read. A line the
  *     worker made with `workerRecordLine` becomes the record it holds (DECISIONS #173); any other
  *     is `logWorkerLine`, a `worker.stderr` record with the text.
- * `logEventAtExit` and `logServerAtExit` are for a process `'exit'` listener only.
+ * `logEventAtExit` is for a process `'exit'` listener only.
  * A record takes its trace and span from the running code (`./trace-context.ts`).
  *
  * WHAT MAY BE LOGGED. Diagnostics only: what went wrong, where, with which file, job, account id
@@ -147,6 +146,8 @@ interface LogFileState {
   prepared: boolean;
   /** The last write failed: the next failure is not reported again. */
   failing: boolean;
+  /** Set in a sync worker (`logAsWorker`): where its events go. */
+  worker: ((line: string) => void) | null;
 }
 
 const STATE_KEY = '__ynabSyncLogFile';
@@ -168,6 +169,7 @@ function logState(): LogFileState {
     draining: null,
     prepared: false,
     failing: false,
+    worker: null,
   };
   return g[STATE_KEY];
 }
@@ -335,7 +337,6 @@ function makeRecord(
   fields: RecordFields = {}
 ): LogRecord {
   const { jobId, sessionId, accountId, provider, durationMs, attrs } = fields;
-  const hasError = 'error' in fields || fields.code !== undefined;
   const trace = fields.trace === null ? undefined : currentTrace();
   return sealRecord({
     v: LOG_RECORD_VERSION,
@@ -347,8 +348,8 @@ function makeRecord(
     bootId: logState().bootId,
     ...(trace ? present({ ...trace }) : {}),
     ...present({ jobId, sessionId, accountId, provider, durationMs }),
-    ...(hasError
-      ? { error: describeThrown('error' in fields ? fields.error : msg, fields.code ?? 'UNCODED') }
+    ...(fields.code !== undefined
+      ? { error: describeThrown('error' in fields ? fields.error : msg, fields.code) }
       : {}),
     ...(attrs ? { attrs: present(attrs) as UnsealedAttrs } : {}),
   });
@@ -378,42 +379,23 @@ interface EventContext<E extends LogEventName> {
   durationMs?: number | undefined;
 }
 
-/** The events whose level the catalogue fixes: the ones a caller may log. */
-export type LoggableEvent = {
-  [E in LogEventName]: (typeof LOG_EVENTS)[E]['level'] extends LogLevel ? E : never;
-}[LogEventName];
-
 /**
  * Log one event of the catalogue: printed as text (unless the catalogue says `fileOnly`) and
  * appended as a record, both redacted. The catalogue fixes its level and the attributes it may
  * carry. Never throws.
  */
-export function logEvent<E extends LoggableEvent>(event: E, fields: EventFields<E>): void {
+export function logEvent<E extends LogEventName>(event: E, fields: EventFields<E>): void {
   try {
+    const { worker } = logState();
+    if (worker && eventInfo(event)?.worker) {
+      worker(lineForServer(event, fields));
+      return;
+    }
     const record = makeRecord('server', event, LOG_EVENTS[event].level, fields.msg, fields);
     printRecord(record, 'error' in fields);
     enqueue(record);
   } catch {
-    // A diagnostic must never break the code that wanted to report something.
-  }
-}
-
-/**
- * The older helper: print a server diagnostic (`console.error`, or `console.warn` for a warning)
- * and append it as a `log.message` record. `error` is the caught value, if any; `jobId` tags a
- * line about a sync job. New code uses `logEvent`. Never throws.
- */
-export function logServer(
-  level: LogLevel,
-  message: string,
-  options: { error?: unknown; jobId?: string } = {}
-): void {
-  try {
-    const record = makeRecord('server', 'log.message', level, message, options);
-    printRecord(record, 'error' in options);
-    enqueue(record);
-  } catch {
-    // As above.
+    // silent-ok: A diagnostic must never break the code that wanted to report something.
   }
 }
 
@@ -422,7 +404,7 @@ function recordAtExit(record: LogRecord): void {
   try {
     writeSync(2, `${record.msg}\n`);
   } catch {
-    // stderr already gone: the file below is the only record
+    // silent-ok: stderr already gone: the file below is the only record
   }
   const s = logState();
   if (s.dir === null) return;
@@ -431,26 +413,16 @@ function recordAtExit(record: LogRecord): void {
 }
 
 /**
- * `logServer` for a process `'exit'` listener, where nothing asynchronous finishes: a queued
+ * `logEvent` for a process `'exit'` listener, where nothing asynchronous finishes: a queued
  * record would be taken by a drain whose write never completes, and a pipe drops a pending print.
  * So the line is printed with a synchronous write to stderr and appended synchronously, with
- * whatever else is still queued, by the exit path's own writer. Redacted and escaped like
- * `logServer`. Call it ONLY from an exit listener (demo mode's network-guard report). Never throws.
+ * whatever else is still queued, by the exit path's own writer. Never throws.
  */
-export function logServerAtExit(level: LogLevel, message: string): void {
-  try {
-    recordAtExit(makeRecord('server', 'log.message', level, message));
-  } catch {
-    // As above.
-  }
-}
-
-/** `logEvent` for a process `'exit'` listener (see `logServerAtExit`). Never throws. */
-export function logEventAtExit<E extends LoggableEvent>(event: E, fields: EventFields<E>): void {
+export function logEventAtExit<E extends LogEventName>(event: E, fields: EventFields<E>): void {
   try {
     recordAtExit(makeRecord('server', event, LOG_EVENTS[event].level, fields.msg, fields));
   } catch {
-    // As above.
+    // silent-ok: as for `logEvent`.
   }
 }
 
@@ -465,12 +437,32 @@ export function logWorkerLine(jobId: string, line: string): void {
       makeRecord('worker', 'worker.stderr', LOG_EVENTS['worker.stderr'].level, line, { jobId })
     );
   } catch {
-    // As above.
+    // silent-ok: as for `logEvent`.
   }
 }
 
 /** What opens a line of the worker's stderr that holds a record. */
 const WORKER_RECORD_PREFIX = '@log ';
+
+/** The event as one line of stderr: its record, or its text when no record can be built of it. */
+function lineForServer<E extends LogEventName>(event: E, fields: EventFields<E>): string {
+  try {
+    const record = makeRecord('worker', event, LOG_EVENTS[event].level, fields.msg, fields);
+    return `${WORKER_RECORD_PREFIX}${JSON.stringify(record)}`;
+  } catch {
+    // silent-ok: the crash handlers get here too: the text is better than a second crash.
+    return escapeControls(redactForLog(fields.msg)).replace(/\n/g, ' ');
+  }
+}
+
+/**
+ * This process is a sync worker: `logEvent` gives `write` each event a worker may write, as one
+ * line for its stderr, so a module the server and the worker share logs the same way in both.
+ * `null` ends it (tests).
+ */
+export function logAsWorker(write: ((line: string) => void) | null): void {
+  logState().worker = write;
+}
 
 /** How the worker's code logs: `logEvent` for the events a worker may write. */
 export type WorkerLog = <E extends WorkerEventName>(event: E, fields: EventFields<E>) => void;
@@ -487,13 +479,7 @@ export function workerRecordLine<E extends WorkerEventName>(
   event: E,
   fields: EventFields<E>
 ): string {
-  try {
-    const record = makeRecord('worker', event, LOG_EVENTS[event].level, fields.msg, fields);
-    return `${WORKER_RECORD_PREFIX}${JSON.stringify(record)}`;
-  } catch {
-    // The crash handlers call this: a text is better than a second crash.
-    return escapeControls(redactForLog(fields.msg)).replace(/\n/g, ' ');
-  }
+  return lineForServer(event, fields);
 }
 
 const SPAN_ID = /^[0-9a-f]{16}$/;
@@ -547,7 +533,7 @@ export function logWorkerOutput(jobId: string, line: string): void {
     printRecord(record, true);
     enqueue(record);
   } catch {
-    // As above.
+    // silent-ok: as for `logEvent`.
   }
 }
 
@@ -584,7 +570,7 @@ async function drain(s: LogFileState): Promise<void> {
         s.failing = false;
         s.unwritten = null;
       } catch {
-        // The directory may have been deleted or replaced while the server runs: prepare it
+        // silent-ok: the directory may have been deleted or replaced while the server runs: prepare it
         // afresh and write what is left once more.
         s.prepared = false;
         try {
@@ -592,6 +578,7 @@ async function drain(s: LogFileState): Promise<void> {
           s.failing = false;
           s.unwritten = null;
         } catch (error) {
+          // silent-ok: printed once below; the count of lost records becomes a record.
           s.prepared = false;
           const written = progress.written + retry.written;
           // The note about an earlier gap is not a record of its own: it is counted again.
@@ -762,6 +749,6 @@ function writeQueuedSync(): void {
       closeSync(fd);
     }
   } catch {
-    // The process is exiting; there is no one left to tell.
+    // silent-ok: the process is exiting; there is no one left to tell.
   }
 }

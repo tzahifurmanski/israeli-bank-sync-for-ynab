@@ -160,7 +160,7 @@ export function doctorChecks(deps: DoctorDeps, options: { skipOp: boolean }): Do
           const loaded = await accounts();
           mapsOneZero = loaded.status === 'ok' && accountsSummary(loaded.doc).mapsOneZero;
         } catch {
-          mapsOneZero = null; // the accounts line names why
+          mapsOneZero = null; // silent-ok: the accounts line names why
         }
         return checkOneZeroCert({
           mapsOneZero,

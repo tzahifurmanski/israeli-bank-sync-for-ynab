@@ -7,6 +7,7 @@
  */
 import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { logEvent } from './log-file.js';
 import { writeJsonAtomic } from './write-json-atomic.js';
 import { describeError } from './redact.js';
 import type { JobSpec } from './sync-events.js';
@@ -106,12 +107,21 @@ export async function loadLoginOutcomes(
   return lastLoginOutcomes(reports);
 }
 
+/** The retry guard goes without a part of the history (DECISIONS #96). */
+const logUnreadable = (what: string, error: unknown): void =>
+  logEvent('worker.history_unreadable', {
+    msg: `[timings] could not read ${what}, so its sign-ins are not counted`,
+    error,
+    code: 'LOGIN_HISTORY_UNREADABLE',
+  });
+
 /** Every readable report among the run files in `dir`; none for a folder it cannot list. */
 async function readReports(dir: string): Promise<SyncTimingReport[]> {
   let files: string[];
   try {
     files = await listRunFiles(dir);
-  } catch {
+  } catch (error) {
+    logUnreadable(dir, error);
     return [];
   }
   const reports: SyncTimingReport[] = [];
@@ -119,8 +129,8 @@ async function readReports(dir: string): Promise<SyncTimingReport[]> {
     try {
       const value = JSON.parse(await readFile(path.join(dir, name), 'utf8')) as unknown;
       if (isReport(value)) reports.push(value);
-    } catch {
-      // An unreadable run file is no history; the others still count.
+    } catch (error) {
+      logUnreadable(name, error); // no history of that run; the others still count
     }
   }
   return reports;

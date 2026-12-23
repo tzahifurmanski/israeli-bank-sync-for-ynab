@@ -79,6 +79,7 @@ async function post(
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
   });
+  // silent-ok: the text in its place is printed.
   const json = await res.json().catch(() => '<non-JSON body>');
   return { json, shape: describeOneZeroResponse(res.status, json) };
 }

@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   atExit: vi.fn(),
 }));
 
-vi.mock('@sync/log-file', () => ({ logServerAtExit: mocks.atExit }));
+vi.mock('@sync/log-file', () => ({ logEventAtExit: mocks.atExit }));
 
 vi.mock('@sync/demo-net-guard', () => ({ installDemoNetGuardInProcess: mocks.install }));
 vi.mock('./project-root', () => ({ getProjectRoot: mocks.root }));
@@ -55,7 +55,7 @@ describe('bootDemoMode', () => {
     expect(line).toContain('/tmp/ynab-sync-demo-x');
   });
 
-  it("sends the server's guard report through the log writer's exit path, at its level", async () => {
+  it("sends the server's guard report through the log writer's exit path, as an event of its own", async () => {
     vi.stubEnv('YNAB_SYNC_DEMO', '1');
     vi.stubEnv('YNAB_SYNC_DEMO_YNAB_URL', 'http://127.0.0.1:4100');
     await bootDemoMode();
@@ -64,8 +64,15 @@ describe('bootDemoMode', () => {
     options?.report('[demo-net-guard] server: 0 refused', 0);
     options?.report('[demo-net-guard] server: 1 refused: x', 1);
     expect(mocks.atExit.mock.calls).toEqual([
-      ['info', '[demo-net-guard] server: 0 refused'],
-      ['error', '[demo-net-guard] server: 1 refused: x'],
+      ['demo.network_report', { msg: '[demo-net-guard] server: 0 refused' }],
+      [
+        'demo.network_refused',
+        {
+          msg: '[demo-net-guard] server: 1 refused: x',
+          code: 'DEMO_NETWORK_REFUSED',
+          attrs: { count: 1 },
+        },
+      ],
     ]);
   });
 

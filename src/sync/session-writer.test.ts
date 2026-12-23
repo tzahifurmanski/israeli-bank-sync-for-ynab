@@ -22,7 +22,14 @@ import type { CreateSyncSessionParams } from './session-writer.js';
 import type { CategoryRules } from './category-rules.js';
 import { buildSplitSuggestion } from './splits.js';
 import { PRODUCT_NAME } from './product.js';
-import { providerTx, ynabTx, session, pendingRow, candidateRow } from './test-support/index.js';
+import {
+  providerTx,
+  ynabTx,
+  session,
+  pendingRow,
+  candidateRow,
+  recordsLoggedBy,
+} from './test-support/index.js';
 import type {
   MatchResult,
   PayeeCategoryMapping,
@@ -498,6 +505,27 @@ describe('listSyncSessions', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('logs each file it leaves out, by the session it holds', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await writeFile(path.join(tmpDir, 'torn.json'), '{"id":"x",', 'utf-8');
+    await writeFile(path.join(tmpDir, 'empty.json'), '{}', 'utf-8');
+    const newer = { ...session({ id: 'newer' }), schemaVersion: 9 };
+    await writeFile(path.join(tmpDir, 'newer.json'), JSON.stringify(newer), 'utf-8');
+
+    const records = await recordsLoggedBy(() => listSyncSessions(tmpDir));
+    jest.restoreAllMocks();
+
+    expect(
+      records
+        .map((r) => [r.event, r.sessionId, r.attrs?.problem, r.error?.code])
+        .sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+    ).toEqual([
+      ['session.file_skipped', 'empty', 'malformed', 'SESSION_FILE_SKIPPED'],
+      ['session.file_skipped', 'newer', 'schemaVersion', 'SESSION_FILE_SKIPPED'],
+      ['session.file_skipped', 'torn', 'unreadable', 'SESSION_FILE_SKIPPED'],
+    ]);
   });
 
   it('skips a file whose stats object is missing the counts every consumer reads (dashboard/plan/card views)', async () => {

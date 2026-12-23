@@ -147,6 +147,7 @@ function tryListCopies(exec: OpExec, vault: string, item: string): ListedItem[] 
   try {
     return listNoteCopies(exec, vault, item);
   } catch {
+    // silent-ok: the error being worded is the first failure; this list only adds to it.
     return undefined;
   }
 }

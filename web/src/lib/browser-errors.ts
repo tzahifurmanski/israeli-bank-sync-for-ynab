@@ -34,7 +34,7 @@ export function reportBrowserError(kind: ClientErrorKind, thrown: unknown): Prom
     keepalive: true, // the page may be on its way out
   }).then(
     (response) => (response.ok ? referenceOf(response) : null),
-    () => null // the app is not running; the browser's console still has the error
+    () => null // silent-ok: the app is not running; the browser's console still has the error
   );
   sent.set(body, reference);
   return reference;

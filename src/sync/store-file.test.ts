@@ -10,6 +10,7 @@ import {
   type KeptCopy,
   type Usable,
 } from './store-file.js';
+import { recordsLoggedBy } from './test-support/index.js';
 import { listBackups, putUnreadable } from './test-support/store-files.js';
 
 interface Doc {
@@ -443,9 +444,50 @@ describe('updateStoreFile: one snapshot a day', () => {
   });
 });
 
+describe('what the log keeps about a store', () => {
+  it.each([
+    ['cannot be used', '{"no":"rows"}', 'unusable'],
+    ['holds a part it passes over', '{"rows":["a",1]}', 'entries'],
+  ])('names a store that %s when it is read', async (_what, text, problem) => {
+    quiet();
+    await writeFile(file, text, 'utf-8');
+    const records = await recordsLoggedBy(look);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      event: 'store.file_unusable',
+      error: { code: 'STORE_FILE_UNUSABLE' },
+      attrs: { file: 'ledger.json', problem },
+    });
+  });
+
+  it.each([
+    ['set aside', '{"no":"rows"}', 'set-aside'],
+    ['copied first', '{"rows":["a",1]}', 'before-drop'],
+  ])('says that the original was %s when it is written', async (_what, text, kept) => {
+    quiet();
+    await writeFile(file, text, 'utf-8');
+    const records = await recordsLoggedBy(() => write({ rows: ['b'] }));
+    expect(records.map((r) => [r.event, r.attrs?.kept])).toEqual([['store.file_unusable', kept]]);
+  });
+
+  it('has a warning, with its cause, for a daily copy that failed', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await writeFile(file, '{"rows":[]}', 'utf-8');
+    await writeFile(path.join(dir, BACKUP_DIR), 'in the way', 'utf-8');
+    const records = await recordsLoggedBy(() => write({ rows: ['a'] }));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      event: 'store.snapshot_failed',
+      level: 'warn',
+      error: { code: 'STORE_SNAPSHOT_FAILED' },
+      attrs: { file: 'ledger.json' },
+    });
+  });
+});
+
 describe('updateStoreFile: a snapshot that cannot be taken', () => {
-  it('does not stop the write of a usable store, and is logged', async () => {
-    const error = quiet();
+  it('does not stop the write of a usable store, and is logged as a warning', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     await writeFile(file, '{"rows":[]}', 'utf-8');
     // A FILE where the backup directory should be: the snapshot cannot be written.
     await writeFile(path.join(dir, BACKUP_DIR), 'in the way', 'utf-8');
@@ -453,8 +495,8 @@ describe('updateStoreFile: a snapshot that cannot be taken', () => {
     await write({ rows: ['a'] }, noon('2026-03-14'));
 
     expect(await onDisk()).toEqual({ rows: ['a'] });
-    expect(error).toHaveBeenCalledTimes(1);
-    expect(logged(error)).toContain('could not snapshot ledger.json');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(logged(warn)).toContain('could not snapshot ledger.json');
   });
 
   // A real permission error. Root writes through the mode bits, so this cannot run as root
@@ -462,7 +504,7 @@ describe('updateStoreFile: a snapshot that cannot be taken', () => {
   (process.getuid?.() === 0 ? it.skip : it)(
     'leaves no temp file when it fails part-way, and the write still goes ahead',
     async () => {
-      const error = quiet();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       await writeFile(file, '{"rows":[]}', 'utf-8');
       const backupDir = path.join(dir, BACKUP_DIR);
       await mkdir(backupDir);
@@ -476,7 +518,7 @@ describe('updateStoreFile: a snapshot that cannot be taken', () => {
 
       expect(await onDisk()).toEqual({ rows: ['a'] });
       expect(await backups()).toEqual([]);
-      expect(error).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledTimes(1);
     }
   );
 });

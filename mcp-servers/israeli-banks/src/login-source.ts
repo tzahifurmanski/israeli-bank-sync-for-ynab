@@ -46,6 +46,7 @@ export function savedOneZeroToken(raw: string, itemName: string): string | undef
   try {
     content = JSON.parse(raw);
   } catch {
+    // silent-ok: the caller says that no token is saved, and how to save one.
     return undefined;
   }
   const logins = isRecord(content) ? content.oneZero : undefined;

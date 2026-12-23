@@ -22,6 +22,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDemoMode } from '@sync/demo-mode';
 import { YNAB_THIRD_PARTY_ACKNOWLEDGEMENT } from '@sync/product';
+import { logEvent } from '@sync/log-file';
 import { writeJsonAtomic } from '@sync/write-json-atomic';
 import { ApiError } from './api-errors';
 import { getProjectRoot } from './project-root';
@@ -64,7 +65,14 @@ export function isYnabAcknowledged(root: string = getProjectRoot()): boolean {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(recordPath(root), 'utf8'));
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    logEvent('store.file_unusable', {
+      msg: `[ynab] could not read ${ACKNOWLEDGEMENT_RELATIVE_PATH}, so the notice is shown again`,
+      error,
+      code: 'STORE_FILE_UNUSABLE',
+      attrs: { file: ACKNOWLEDGEMENT_RELATIVE_PATH, problem: 'unreadable' },
+    });
     return false;
   }
   return (

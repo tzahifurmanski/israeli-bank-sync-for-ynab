@@ -191,6 +191,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await log.stop();
   await fs.rm(root, { recursive: true, force: true });
 });
@@ -228,6 +229,29 @@ describe('commitReconcile: refusals (each sends nothing to YNAB)', () => {
       'waitingSession',
       WAITING
     );
+  });
+
+  it('sessionUnreadable: a session file that cannot be read may hold the waiting review', async () => {
+    await storeCheck();
+    vi.stubEnv('YNAB_SYNC_PROJECT_ROOT', root);
+    const sessions = path.join(root, 'data', 'sessions');
+    await fs.mkdir(sessions, { recursive: true });
+    await fs.mkdir(path.join(root, 'config'), { recursive: true });
+    await fs.writeFile(path.join(root, 'package.json'), '{}');
+    await fs.writeFile(path.join(root, 'config', 'accounts.example.json'), '{}');
+    await fs.writeFile(path.join(sessions, 'torn.json'), '{"id":"x",');
+    const { hasWaitingRows: _standIn, ...real } = deps;
+
+    const error = await refusal(commitReconcile(ACCOUNT, await commitBody(), real));
+
+    expect([error.status, error.body]).toEqual([409, { reason: 'sessionUnreadable' }]);
+    expect(error.message).toContain('data/sessions/torn.json');
+    expect(updateCalls).toEqual([]);
+
+    await fs.rm(path.join(sessions, 'torn.json'));
+    await expect(commitReconcile(ACCOUNT, await commitBody(), real)).resolves.toMatchObject({
+      reconciled: 3,
+    });
   });
 
   it('noCheck: nothing was checked', async () => {

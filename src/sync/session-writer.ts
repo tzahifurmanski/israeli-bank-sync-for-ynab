@@ -947,6 +947,11 @@ export type SessionDirectorySignature = Map<string, string>;
 export interface SessionDirectory {
   entries: SessionFileEntry[];
   signature: SessionDirectorySignature;
+  /**
+   * The files that are there but could not be used as a session (each one logged). A listing
+   * leaves them out; a caller that must know that NO session waits has to refuse on them.
+   */
+  skipped: string[];
 }
 
 async function statStamp(filePath: string): Promise<{ stamp: string; mtimeMs: number } | null> {
@@ -996,6 +1001,7 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
   const dir = getSessionsDir(sessionsDir);
   const signature: SessionDirectorySignature = new Map();
   const entries: SessionFileEntry[] = [];
+  const skipped: string[] = [];
 
   for (const file of await sessionFileNames(dir)) {
     const filePath = path.join(dir, file);
@@ -1010,6 +1016,7 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
     } catch (error) {
       // Removed between the listing and the read (the retention rule): not a problem.
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      skipped.push(file);
       logEvent('session.file_skipped', {
         msg: `[sessions] skipping unreadable session file ${file}`,
         error,
@@ -1021,6 +1028,7 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
     }
     const problem = sessionSchemaProblem(parsed);
     if (problem) {
+      skipped.push(file);
       logEvent('session.file_skipped', {
         msg: `[sessions] skipping session file ${file}: ${problem.reason}. The file was left as it is.`,
         code: 'SESSION_FILE_SKIPPED',
@@ -1030,6 +1038,7 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
       continue;
     }
     if (!isSummaryShaped(parsed)) {
+      skipped.push(file);
       logEvent('session.file_skipped', {
         msg: `[sessions] skipping malformed session file ${file}`,
         code: 'SESSION_FILE_SKIPPED',
@@ -1055,5 +1064,5 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
       mtimeMs: st.mtimeMs,
     });
   }
-  return { entries, signature };
+  return { entries, signature, skipped };
 }

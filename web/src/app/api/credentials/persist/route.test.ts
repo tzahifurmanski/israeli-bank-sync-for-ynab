@@ -4,14 +4,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mocks = vi.hoisted(() => ({
   loadConfiguredCredentials: vi.fn(),
   writeTokenItem: vi.fn(),
-  writeNote: vi.fn(),
 }));
 vi.mock('@credentials/credential-load', () => ({
   loadConfiguredCredentials: mocks.loadConfiguredCredentials,
-}));
-vi.mock('@credentials/op-note', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@credentials/op-note')>()),
-  writeNote: mocks.writeNote,
 }));
 // The app's one write is the token item (DECISIONS #162); the note mock only proves it is unused.
 vi.mock('@credentials/op-token-item', async (importOriginal) => ({
@@ -52,7 +47,6 @@ beforeEach(() => {
   __resetCredentialStateForTests();
   mocks.loadConfiguredCredentials.mockReset();
   mocks.writeTokenItem.mockReset();
-  mocks.writeNote.mockReset();
 });
 
 describe('POST /api/credentials/persist', () => {
@@ -76,7 +70,6 @@ describe('POST /api/credentials/persist', () => {
     expect(body).toEqual({ persisted: true });
     expect(JSON.stringify(body)).not.toContain('SENTINEL');
     expect(mocks.writeTokenItem).toHaveBeenCalledTimes(2);
-    expect(mocks.writeNote).not.toHaveBeenCalled();
   });
 
   it('reports failure (message only, never the field value) when the retry still fails', async () => {

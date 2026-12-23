@@ -9,14 +9,12 @@ import { execMessageOnly, isRecord, type OpExec } from './op-exec.js';
 export interface ListedItem {
   id: string;
   title: string;
-  /** `updated_at` as `op item list` shows it, when it is a string. */
-  updatedAt?: string;
 }
 
 /**
  * Every item of `vault`, from ONE `op item list`. Each entry of a listing carries the item's
- * metadata, and `additional_information` can hold a login's username: only `id`, `title` and
- * `updated_at` are kept, the rest is parsed and dropped, never shown. A real empty vault prints
+ * metadata, and `additional_information` can hold a login's username: only `id` and `title`
+ * are kept, the rest is parsed and dropped, never shown. A real empty vault prints
  * `[]` (measured with op 2.x), so no output at all is an error.
  */
 export function listVault(exec: OpExec, vault: string): ListedItem[] {
@@ -40,12 +38,7 @@ export function listVault(exec: OpExec, vault: string): ListedItem[] {
       continue;
     }
     if (entry.id.length > 0) {
-      const updatedAt = typeof entry.updated_at === 'string' ? entry.updated_at : undefined;
-      items.push({
-        id: entry.id,
-        title: entry.title,
-        ...(updatedAt !== undefined && { updatedAt }),
-      });
+      items.push({ id: entry.id, title: entry.title });
     }
   }
   return items;

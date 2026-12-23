@@ -50,10 +50,6 @@ describe('the npm run doctor command line', () => {
     expect(scripts().doctor).toBe('tsx scripts/doctor.ts');
   });
 
-  it('npm run setup:credentials is the credential setup script, under a name that says so', () => {
-    expect(scripts()['setup:credentials']).toBe('tsx scripts/migrate-credentials-to-note.ts');
-  });
-
   it('--help prints the usage and exits 0, before any check', () => {
     const run = runDoctorCommand(['--help']);
     expect(run.stderr).toBe('');

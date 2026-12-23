@@ -15,7 +15,7 @@
  */
 
 import { CredentialBundleParseError } from './types.js';
-import { resolveNoteLocation, type NoteLocationOptions } from './op-location.js';
+import { resolveAppLocation, type AppLocationOptions } from './op-location.js';
 import { listItems } from './op-list.js';
 import { setOpItemField } from './op-item-field.js';
 import { defaultExec, execMessageOnly, isRecord, type OpExec } from './op-exec.js';
@@ -37,7 +37,7 @@ export interface TokenItemContent {
   oneZero: Record<string, OneZeroTokens>;
 }
 
-export interface TokenItemOptions extends NoteLocationOptions {
+export interface TokenItemOptions extends AppLocationOptions {
   exec?: OpExec;
 }
 
@@ -134,7 +134,7 @@ const NOTES_TEXT = `Managed by ${PRODUCT_NAME}: the tokens the app obtains itsel
  * nothing. Never touches a login.
  */
 export function writeTokenItem(content: TokenItemContent, opts: TokenItemOptions = {}): void {
-  const { vault, item } = resolveNoteLocation(opts);
+  const { vault, item } = resolveAppLocation(opts);
   const title = tokenItemTitle(item);
   const exec = opts.exec ?? defaultExec;
   const value = serializeTokenItem(content);
@@ -165,7 +165,9 @@ export function writeTokenItem(content: TokenItemContent, opts: TokenItemOptions
       },
     ],
   };
-  // `--template /dev/stdin`, not `-`: see `writeNote` in op-note.ts for why.
+  // `--template /dev/stdin`, not the documented `-`: Node gives the child a socket as its input,
+  // which op does not take for a pipe. With `-` it ignored the template and made an empty item
+  // (observed against op 2.x). Category and title live only in the template: op refuses a flag too.
   execMessageOnly(
     exec,
     ['item', 'create', '--vault', vault, '--template', '/dev/stdin'],

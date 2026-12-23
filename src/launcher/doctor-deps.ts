@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { defaultExec, type OpExec } from '../credentials/op-exec.js';
 import { planConfiguredCredentials } from '../credentials/credential-load.js';
 import type { CredentialPlan } from '../credentials/credential-plan.js';
-import { resolveNoteLocation } from '../credentials/op-location.js';
+import { resolveAppLocation } from '../credentials/op-location.js';
 import {
   CONFIG_FILE_KINDS,
   configFileName,
@@ -94,7 +94,7 @@ export function nodeDoctorDeps(rootDir: string, options: { port?: number } = {})
     probe: () => probeStatus(port, ALREADY_RUNNING_PROBE_MS),
     exec: defaultExec,
     credentialPlan: () => planConfiguredCredentials(join(rootDir, 'config')),
-    appVault: () => resolveNoteLocation().vault,
+    appVault: () => resolveAppLocation().vault,
     launchChrome: () => launchPinnedChrome(rootDir),
     readConfig: (kind) => readConfigFile(join(rootDir, 'config'), kind),
     // Pinned from this root, as every process that talks to OneZero pins it (DECISIONS #119).

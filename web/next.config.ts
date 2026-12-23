@@ -128,7 +128,7 @@ const nextConfig: NextConfig = {
       process.env.NEXT_PUBLIC_REAL_SYNC ?? (process.env.NODE_ENV === 'production' ? '1' : '0'),
   },
   // 'child_process' covers sync-jobs.ts's bare specifier; 'node:child_process' covers
-  // src/credentials/{credential-store,op-note}.ts's node:-prefixed specifier — Next.js
+  // src/credentials/op-exec.ts's node:-prefixed specifier — Next.js
   // matches these as distinct literal specifiers, so both are needed.
   serverExternalPackages: ['child_process', 'node:child_process'],
   webpack: (config, { nextRuntime, dev, isServer, webpack }) => {
@@ -243,7 +243,7 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/category-policy.ts'
       ),
-      // product holds the display name; session-writer and op-note import it relatively.
+      // product holds the display name; session-writer and op-token-item import it relatively.
       [path.resolve(__dirname, '../src/sync/product.js')]: path.resolve(
         __dirname,
         '../src/sync/product.ts'
@@ -410,7 +410,7 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/ynab/types.ts'
       ),
-      // src/credentials/ (the 1Password credential bundle store) + its israeli-banks
+      // src/credentials/ (reading the logins from 1Password) + its israeli-banks
       // provider-type dependency — same .js -> .ts remap as the src/sync/ block above.
       [path.resolve(__dirname, '../src/credentials/types.js')]: path.resolve(
         __dirname,
@@ -420,10 +420,6 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/credentials/credential-store.ts'
       ),
-      [path.resolve(__dirname, '../src/credentials/op-note.js')]: path.resolve(
-        __dirname,
-        '../src/credentials/op-note.ts'
-      ),
       [path.resolve(__dirname, '../src/credentials/op-exec.js')]: path.resolve(
         __dirname,
         '../src/credentials/op-exec.ts'
@@ -431,13 +427,6 @@ const nextConfig: NextConfig = {
       [path.resolve(__dirname, '../src/credentials/op-location.js')]: path.resolve(
         __dirname,
         '../src/credentials/op-location.ts'
-      ),
-      // op-location.ts value-imports assertSafeOpField (op-read.ts) and assertSafeOpName
-      // (israeli-banks op-name.ts) for parseOpRef's eager YNAB_TOKEN_REF validation — both
-      // now reach the server bundle via credential-store.ts, same as the aliases above.
-      [path.resolve(__dirname, '../src/credentials/op-read.js')]: path.resolve(
-        __dirname,
-        '../src/credentials/op-read.ts'
       ),
       // The one read of every login at start (DECISIONS #175).
       [path.resolve(__dirname, '../src/credentials/credential-load.js')]: path.resolve(
@@ -490,8 +479,8 @@ const nextConfig: NextConfig = {
     // `instrumentation.ts`'s `register()` bails out (`NEXT_RUNTIME !== 'nodejs'`) before
     // dynamically importing `./lib/server-boot` — but webpack's static `import()` analysis
     // still tries to resolve+bundle that target for the edge compiler regardless of the
-    // runtime guard, and the real module pulls in `node:child_process` (the credentials store,
-    // via `@credentials/credential-store` / `@credentials/op-note`) and `node:fs` (the log
+    // runtime guard, and the real module pulls in `node:child_process` (the `op` runner,
+    // via `@credentials/credential-load`) and `node:fs` (the log
     // file and the session store), which the edge runtime cannot bundle at all (hard
     // `UnhandledSchemeError`, not just a lint warning). Swap in a throw-only stub just for the
     // edge compiler pass so its module graph resolves; the nodejs compiler (and thus the real

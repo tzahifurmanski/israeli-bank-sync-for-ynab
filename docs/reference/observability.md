@@ -138,8 +138,9 @@ build than the code you read is a common reason for a puzzle.
 ### 1Password or the OneZero phone code failed
 
 1. `credentials.load_failed` has 1Password's own error, and `kind`: `read` (locked, not answered or
-   not found), `parse` (the note was read and its content is wrong) or `unknown` (anything else, such
-   as a vault or item name the app refuses).
+   not found), `parse` (the token item was read and its content is wrong), `config` (a mistake in
+   `config/accounts.json`) or `unknown` (anything else, such as a vault or item name the app
+   refuses).
 2. `credentials.save_failed` means the token works until the app stops: it is in memory only.
 3. A phone code that failed is a `route.failed` or `route.refused` record of
    `POST /api/onezero/otp/request` or `/verify`; its error or cause has OneZero's path and status.

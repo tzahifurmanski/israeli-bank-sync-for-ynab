@@ -34,8 +34,7 @@
     "app": "node --import tsx scripts/app.ts",
     "demo": "node --import tsx scripts/demo.ts",
     "doctor": "tsx scripts/doctor.ts",
-    "logs": "tsx scripts/logs.ts",
-    "setup:credentials": "tsx scripts/migrate-credentials-to-note.ts"
+    "logs": "tsx scripts/logs.ts"
   },
   "dependencies": {
     "ajv": "8.20.0",

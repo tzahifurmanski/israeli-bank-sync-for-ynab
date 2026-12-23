@@ -157,7 +157,7 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
 - **Node.js 22 or later** (`engines` in `package.json`). CI tests only Node 26, the version in
   `.nvmrc`.
 - **1Password and its CLI (`op`), for every real sync.** 1Password is the app's only credential
-  store: your bank logins and YNAB token live in one 1Password note, so a real sync needs a
+  store: it reads your bank logins and YNAB token from there when it starts, so a real sync needs a
   1Password account, the desktop app and the CLI, signed in. Turn on the desktop app's CLI
   integration for a biometric prompt. `npm run demo` needs none of this: no 1Password, no bank
   and no YNAB account.
@@ -172,32 +172,31 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
 ### Set up
 
 1. **Install and build:** `npm install`, then `npm run build`.
-2. **Map your accounts:** `cp config/accounts.example.json config/accounts.json`, then fill in
+2. **Map your accounts:** `cp config/accounts.example.json config/accounts.json`, remove the
+   example accounts you do not have and the example `logins` (step 3 is about those), then fill in
    each YNAB account id ([where to find it](#find-your-ynab-account-ids)) and name, its
    `provider`, and, when one login returns several cards, `providerAccountNumber` (the worker
    never guesses a card). Provider rules and category rules are optional:
    `config/provider-rules.example.json` and `config/category-rules.example.json` are templates
    to copy to the same name without `.example`. Every live file is gitignored.
-3. **Store the credentials (first time):** the app reads one 1Password secure note at start, and
-   `npm run setup:credentials` builds it from 1Password items you create first. In one vault
-   (`YNAB-Automation` unless you set `YNAB_SYNC_OP_VAULT`), create one item per bank or card
-   login with the fields in the table below, and one item named `ynab_api_token` with your YNAB
-   token in its `password` field. Then run `npm run setup:credentials`. For each account in
-   `config/accounts.json` it reads that login's item, writes the note `YNAB-Sync-Credentials`
-   (or the name in `YNAB_SYNC_OP_ITEM`) into the same vault, and reads it back to check it. It
-   prints item and field names, never a value. When an account is added or a password changes
-   outside the app, run `npm run setup:credentials -- --force` to rebuild the note (it keeps
-   what only the note holds, such as the OneZero phone number). Keep the per-provider items:
-   the script and the MCP servers read them.
+3. **Point the app at your logins.** It reads them straight from your 1Password items, all in one
+   call when it starts, and never changes them. Create an item named `ynab_api_token` with your
+   YNAB token in its `password` field, in the app's vault: `YNAB-Automation`, or the one you name
+   in `YNAB_SYNC_OP_VAULT`. For the banks, either:
+   - **keep the logins you already have:** say where each one is under `logins` in
+     `config/accounts.json`. Each login can be in its own vault, and nothing is copied
+     ([how](#where-each-login-is)); or
+   - **create one item per login** in the app's vault, with the names and fields in the table
+     below. Then there is nothing to configure.
 4. **OneZero only:** put the OneZero Android app's client certificate and key, as one PEM file,
    at `config/onezero-client.pem`. This repository does not ship them
    ([how](docs/reference/setup-and-integrations.md#onezero-client-certificate)).
 5. **Check:** `npm run doctor` prints one line per thing a real sync needs (Node, the install
    and its patch, Chrome, each file in `config/`, the OneZero certificate when you map a OneZero
-   account, port 3141, the web build, and 1Password with the note), each ok, warning or problem
-   with what to do, and exits 1 when something is a problem. It changes nothing and never signs
-   in to a bank or to YNAB. Its 1Password check lists the vault's item titles, never an item's
-   content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
+   account, port 3141, the web build, and each login in its 1Password vault), each ok, warning or
+   problem with what to do, and exits 1 when something is a problem. It changes nothing and never
+   signs in to a bank or to YNAB. Its 1Password check lists the titles in each vault you use, never
+   an item's content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
 6. **Run:** `npm run app`. It builds the web app when the build is stale, starts it on
    http://localhost:3141, and opens your browser. 1Password asks once, at start. The first
    time, the app shows the notice YNAB's terms ask every program using its API to show (it is
@@ -209,9 +208,11 @@ unapproved, for a last look there.
 <details>
 <summary>Credential items, default names and environment variables</summary>
 
-A mapping in `config/accounts.json` names its 1Password item with `itemName`. Without one, the
-code uses the default below. Several accounts on one provider need one item each, with
-`itemName` set on each mapping (for example `Isracard-Alex` and `Isracard-Sam`).
+A mapping in `config/accounts.json` names its login with `itemName`. Without one, the code uses
+the default below. Two logins at one provider need a name each, set as `itemName` on their
+mappings (for example `Isracard-Alex` and `Isracard-Sam`); accounts that share a login share the
+name. Unless [`logins`](#where-each-login-is) says otherwise, that name is also the title of the
+1Password item, and the fields have the names below.
 
 | Bank | `provider` key | Default item name | Required fields |
 |---|---|---|---|
@@ -219,23 +220,57 @@ code uses the default below. Several accounts on one provider need one item each
 | Visa Cal | `visaCal` | `CAL` | `username`, `password` |
 | Max | `max` | `Max` | `username`, `password` |
 | Isracard | `isracard` | `Isracard` | `id`, `card6Digits`, `password` |
-| OneZero | `oneZero` | `OneZero` | `email`, `password`, `otpLongTermToken` |
+| OneZero | `oneZero` | `OneZero` | `email`, `password` (the app gets and keeps the sign-in token itself) |
 | Amex | `amex` | `Amex` | `id`, `card6Digits`, `password` |
 | YNAB | (none) | `ynab_api_token` | `password` (the API token) |
 
 | Setting | Applies to | Code default |
 |---|---|---|
-| `YNAB_SYNC_OP_VAULT` | the app and the migration script | `YNAB-Automation` |
-| `YNAB_SYNC_OP_ITEM` | the app and the migration script | `YNAB-Sync-Credentials` |
-| `ISRAELI_BANKS_VAULT` | the `israeli-banks` MCP server | `Finance` |
-| `ISRAELI_BANKS_VAULT` | `scripts/fetch-hapoalim.ts`, `scripts/onezero-get-token.ts` | `YNAB-Automation` |
-| `YNAB_TOKEN_REF` | the migration script | unset: item `ynab_api_token`, field `password`, in the note's vault. The scripts that call YNAB read `op://YNAB-Automation/ynab_api_token/password` |
+| `YNAB_SYNC_OP_VAULT` | the app and the fallback scripts: the vault of the YNAB token, of the saved OneZero token, and of each login with no `vault` of its own | `YNAB-Automation` |
+| `YNAB_SYNC_OP_ITEM` | the app and the fallback scripts: the saved OneZero token is in the item of this name plus `-tokens` | `YNAB-Sync-Credentials` |
+| `YNAB_TOKEN_REF` | the app: where the YNAB token is, as `op://<vault>/<item>/<field>` | unset: item `ynab_api_token`, field `password`, in the app's vault. The scripts that call YNAB read `op://YNAB-Automation/ynab_api_token/password` |
+| `ISRAELI_BANKS_VAULT` | the `israeli-banks` MCP server: the vault of each login with no `vault` of its own | `Finance` |
 | `YNAB_SYNC_APP_URL` | the `review` MCP server | `http://127.0.0.1:3141` (loopback only) |
 | `YNAB_SYNC_SESSION_RETENTION_DAYS` | the app | unset (keep every session) |
 
 Every other setting is in [setup-and-integrations.md](docs/reference/setup-and-integrations.md).
 
 </details>
+
+### Where each login is
+
+Add `logins` to `config/accounts.json`, beside `mappings`, for each login that is not an item with
+the default name and fields in the app's vault. The key is the account's `itemName` (or its
+default name):
+
+```json
+"logins": {
+  "Isracard-Sam": {
+    "vault": "Sam",
+    "item": "Isracard website",
+    "fields": { "id": "username", "card6Digits": "cardnum" }
+  },
+  "CAL": { "vault": "Family" }
+}
+```
+
+- **`vault`**: the vault this login is in. Each login can have its own; without it, the app's vault.
+- **`item`**: the item's title; without it, the key.
+- **`fields`**: this project's field name, then the name in your item, for the ones that differ. An
+  item that 1Password saved from a website usually calls them `username` and `password`. A detail
+  your item does not have yet, such as an Isracard card's six digits, is a field you add to it.
+
+A vault or item can be given by its ID instead of its name. Use the ID when the name holds a
+character `op` does not take in a reference (`&`, for example) or when two items have the same
+title. This prints both IDs and no secret:
+
+```bash
+op item get "Isracard website" --vault "Sam" --format json | jq '{vault: .vault.id, item: .id}'
+```
+
+A mistake here stops the start with a message naming the login; the app never falls back to
+another item. The app reads 1Password only when it starts, so restart it after you change a
+password, an item or `logins`.
 
 ### Find your YNAB account ids
 
@@ -244,12 +279,11 @@ hex in UUID shape). Two ways to find it:
 
 - **In YNAB's web app:** open the account. The address is
   `https://app.ynab.com/<budget id>/accounts/<account id>`, and its last part is the account id.
-- **From this app, once the credentials note is in place:** `npm run setup:credentials` reads
-  only each mapping's `provider` and `itemName`, so the ids can be filled in after it. Start
-  `npm run app`, acknowledge YNAB's notice if it asks, and open
-  http://localhost:3141/api/ynab/accounts in the browser it opened: it
-  lists each open account of the budget (`YNAB_BUDGET_ID`, else your last-used budget) with its
-  `id` and `name`. The `transferPayeeId` beside them is not needed here.
+- **From this app, once it starts:** the start uses only each mapping's `provider` and
+  `itemName`, and `logins`, so the example's ids can stay until then. Start `npm run app`,
+  acknowledge YNAB's notice if it asks, and open http://localhost:3141/api/ynab/accounts in the
+  browser it opened: it lists each open account of the budget (`YNAB_BUDGET_ID`, else your
+  last-used budget) with its `id` and `name`. The `transferPayeeId` beside them is not needed here.
 
 `ynabAccountName` is a label for you: the app does not match it against YNAB.
 
@@ -319,7 +353,7 @@ npm packages or listed in an MCP registry.
 
 | Server (the name it reports) | What it does | What it needs |
 |---|---|---|
-| `israeli-banks` (`israeli-bank-sync-banks`) | Fetches one bank's or card company's transactions. Every call is a real sign-in | `op` signed in; one 1Password item per provider, in `ISRAELI_BANKS_VAULT` |
+| `israeli-banks` (`israeli-bank-sync-banks`) | Fetches one bank's or card company's transactions. Every call is a real sign-in | `op` signed in; your logins in 1Password, found through `logins` in `config/accounts.json`, else in `ISRAELI_BANKS_VAULT` |
 | `review` (`israeli-bank-sync-review`) | Proposes a payee, a category and a memo on rows waiting for review, and reads each account's balance-check state. Cannot approve, import, close, sync or start a check | The running app on this machine (`YNAB_SYNC_APP_URL`); no credentials |
 
 For the budget itself, use YNAB's own MCP server, `https://api.ynab.com/mcp`, which YNAB runs
@@ -435,8 +469,9 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 
 - The server listens on `127.0.0.1` only, checks every request's `Host` header, and refuses
   requests from other sites (a link that only opens a page is let through).
-- Credentials live in one 1Password note that the app reads once at start and keeps in memory.
-  The app never writes that note: the OneZero token it gets for itself goes to a separate item.
+- Your logins stay in your own 1Password items. The app reads the fields it needs once, at start,
+  and keeps them in memory. It never writes to a login: the OneZero token it gets for itself goes
+  to a separate item.
   No route returns one, the sync worker gets them on standard input, and logs are redacted.
 - Nothing the app sends reaches YNAB until you approve it on the review screen. If you connect
   YNAB's own MCP server to an agent with read and write access, its tools skip that screen:
@@ -457,6 +492,8 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 |---|---|
 | You are not sure what is missing, before a first sync or after a change | Run `npm run doctor`. It checks what a real sync needs on this machine, one line each, ok, warning or problem with what to do, and changes nothing. `npm run doctor -- --no-op` skips the one check that can bring up a 1Password prompt. |
 | A blocking credentials screen at start | The 1Password prompt was missed or 1Password is locked. Unlock it and click **Unlock 1Password & Retry**; no restart needed. |
+| The start screen names a login: no item, more than one item, or no such field | Correct that login under [`logins`](#where-each-login-is) in `config/accounts.json`, or its item in 1Password, then click the button. An item moved to another vault gets a new ID. |
+| A sign-in fails after you changed the password at the bank | Update the login in 1Password, then restart the app: it reads 1Password only when it starts. |
 | "config/accounts.json cannot be used", a sync showing **Configuration error**, or a file listed as **Invalid** | A file in `config/` is not valid JSON, breaks its schema, or names no or the wrong `providerAccountNumber`. The message names the file, the line or path, and what to change, and never shows your values. A rules file listed as **Not present** only means no rules. |
 | OneZero fails with "OneZero client certificate is not set up: …" | The certificate file is missing or unusable; the message names the problem and the path it expected. Nothing was sent to OneZero. See [OneZero client certificate](docs/reference/setup-and-integrations.md#onezero-client-certificate). |
 | OneZero fails with a **Refresh token** button | OneZero no longer accepts the saved token. Click it: a phone call reads you a code, and the new token is saved to its own 1Password item, `YNAB-Sync-Credentials-tokens`. It signs the OneZero phone app out. |
@@ -464,7 +501,7 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 | The app was restarted during a sync | A running sync's progress lives in memory. Sync again: matching makes it safe. |
 | A sync failed and you want to know why | Run `npm run logs -- failures`: the last warnings and errors, what each code means and what to check. `npm run logs -- job <id>` then shows one sync from start to end. The records are in `data/logs/events.jsonl`; [how to investigate](docs/reference/observability.md#how-to-investigate) has the steps, for you or an AI session you start. |
 
-The `YNAB_SYNC_` environment variables and the `YNAB-Sync-Credentials` note keep the project's earlier name on purpose, so that an existing setup keeps working.
+The `YNAB_SYNC_` environment variables and the `YNAB-Sync-Credentials-tokens` item keep the project's earlier name on purpose, so that an existing setup keeps working.
 
 ## Contributing
 

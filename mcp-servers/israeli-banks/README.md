@@ -8,9 +8,11 @@ It offers every provider the library knows (seventeen), because it calls the lib
 
 - Node 22 or newer, and this repository installed (`npm install`, which applies the scraper patch), plus the Chrome that Puppeteer pins (see the main [README](../../README.md)).
 - The [1Password CLI](https://developer.1password.com/docs/cli/) (`op`), signed in.
-- One 1Password item per provider, in the vault named by `ISRAELI_BANKS_VAULT`. The server runs `op read op://<vault>/<item>/<field>` for each field the provider needs, on every fetch, and stores nothing. It does not read the standalone app's consolidated note.
-  - The item is the provider's default name (`Hapoalim`, `CAL` for Visa Cal, `Max`, `Isracard`, `OneZero`, and so on) unless the call passes `itemName`.
-  - The fields per provider come from `israeli_banks_list_providers`. Examples: `userCode` and `password` (Hapoalim); `username` and `password` (Max, Visa Cal); `id`, `card6Digits` and `password` (Isracard, Amex); `email`, `password` and `otpLongTermToken` (OneZero).
+- Your bank logins in 1Password. The server runs `op read op://<vault>/<item>/<field>` for each field the provider needs, on every fetch, and stores nothing.
+  - `logins` in this repository's `config/accounts.json` says which vault, item and field names each login has, the same map the app uses ([where each login is](../../README.md#where-each-login-is)). It is read again on every fetch. One that cannot be used fails the fetch, because reading another item instead could use an old password.
+  - A login with no entry is the item of its own name in the vault `ISRAELI_BANKS_VAULT`: the provider's default name (`Hapoalim`, `CAL` for Visa Cal, `Max`, `Isracard`, `OneZero`, and so on) unless the call passes `itemName`.
+  - The fields per provider come from `israeli_banks_list_providers`. Examples: `userCode` and `password` (Hapoalim); `username` and `password` (Max, Visa Cal); `id`, `card6Digits` and `password` (Isracard, Amex); `email` and `password` (OneZero).
+  - OneZero also needs a sign-in token, `otpLongTermToken`. The server uses the one the app saved: sync OneZero in the app once and click "Refresh token". A OneZero login with no `logins` entry may hold the token in its own `otpLongTermToken` field instead.
 - OneZero only: the client certificate file described in [docs/reference/setup-and-integrations.md](../../docs/reference/setup-and-integrations.md#onezero-client-certificate).
 
 ## Build and register
@@ -25,7 +27,8 @@ Register it by copying the `israeli-banks` entry of [`.mcp.json.example`](../../
 
 | Variable                       | Default   | Meaning                                                                                  |
 | ------------------------------ | --------- | ---------------------------------------------------------------------------------------- |
-| `ISRAELI_BANKS_VAULT`          | `Finance` | 1Password vault that holds the per-provider items. This project's example sets `YNAB-Automation`. |
+| `ISRAELI_BANKS_VAULT`          | `Finance` | 1Password vault of a login that has no `vault` under `logins`. This project's example sets `YNAB-Automation`. |
+| `YNAB_SYNC_OP_VAULT`, `YNAB_SYNC_OP_ITEM` | `YNAB-Automation`, `YNAB-Sync-Credentials` | Where the app keeps its OneZero token (`<item>-tokens`). Set them only if you set them for the app. |
 | `ISRAELI_BANKS_SHOW_BROWSER`   | `false`   | `true` shows the browser window for every provider (needed to type an SMS code, for example Hapoalim's first login). |
 | `YNAB_SYNC_ONEZERO_CLIENT_PEM` | `<repo>/config/onezero-client.pem` | Path of OneZero's client certificate file. Read only by a OneZero fetch. |
 
@@ -40,7 +43,7 @@ There is no switch that turns the fetch off: register the server only for an age
 
 `israeli_banks_fetch_transactions` is marked not read-only because each call is a real sign-in, and a sign-in acts on the account: it can send an SMS code, lock the account after a rejected sign-in, or get this machine's address blocked (see Safety). A client that asks before a tool with effects, or lets only read-only tools run unattended, treats it accordingly. It is not destructive, because it changes no transaction or setting at the bank, and open-world, because it signs in to a live bank site. The reasons are in [decision 148](../../docs/decisions/0148-the-ynab-mcp-server-is-read-only-by-default-writes-are-opt-in.md).
 
-Arguments of the fetch tool: `provider` and `startDate` are required; `endDate` and `itemName` are optional. Dates are strict `YYYY-MM-DD` Israel calendar dates, and `endDate` is inclusive (the end of that day). `itemName` selects another 1Password item for a second login at the same provider; it is validated against a safe-name pattern.
+Arguments of the fetch tool: `provider` and `startDate` are required; `endDate` and `itemName` are optional. Dates are strict `YYYY-MM-DD` Israel calendar dates, and `endDate` is inclusive (the end of that day). `itemName` selects another login at the same provider, by its key under `logins` or its item's name; it is validated against a safe-name pattern.
 
 ## Example calls
 

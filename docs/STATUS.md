@@ -95,13 +95,13 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ### Credentials, security and the MCP servers
 
-- One 1Password secure note holds every credential. The app reads it once at start (one
-  1Password prompt) and keeps it in memory. No route returns a credential, and the app's
-  messages have secret values removed. A OneZero token refresh writes the new token back.
-  1Password is the only credential store.
+- Each login is read from its own 1Password item, in whatever vault `config/accounts.json` says.
+  The app reads them all once at start (one 1Password prompt) and keeps them in memory. No route
+  returns a credential, and the app's messages have secret values removed. A OneZero token refresh
+  saves the new token to an item of the app's own. 1Password is the only credential store.
 - `npm run doctor` says, before a first real sync, what one still needs on the machine (Node,
   the install and its patch, a Chrome that starts, the config files, the OneZero certificate,
-  port 3141, the web build, and the 1Password CLI with the note in its vault), one line each
+  port 3141, the web build, and the 1Password CLI with each login in its vault), one line each
   with what to do. It never reads a credential or contacts a bank or YNAB.
 - Diagnostics, from the server and from each sync, are kept in `data/logs/events.jsonl`, so a
   failed sync can be explained after its terminal is closed. `npm run logs` reads them back, by
@@ -205,11 +205,12 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   does), what YNAB wrote when it refused a request, or the message of an error in the browser.
 - The israeli-banks MCP server reads each credential on every fetch.
 - Every 1Password call is bounded at 120 seconds, per call, and the server waits for it. Saving
-  the credentials note makes several calls, so a save that times out at several steps can hold
+  the OneZero token makes up to three calls, so a save that times out at several steps can hold
   the server for several minutes.
-- There is no lock between the app and the migration script. Running the migration while the
-  app saves a token can leave two credentials notes with the same title; the next save and the
-  next start say which one to keep.
+- The app reads 1Password only when it starts. A password changed there, or an account added to
+  `config/accounts.json`, needs a restart.
+- `npm run doctor` checks that each login's item exists, not the names of its fields. A wrong field
+  name shows when the app starts.
 - The review MCP server needs the app running and as new as itself: rebuild and restart the app
   after pulling a change to it. It refuses an older app before writing anything.
 

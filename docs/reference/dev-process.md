@@ -45,7 +45,7 @@ npm run app
 npm run app -- --build
 
 # What a real sync still needs on this machine, one line per check, exit 1 on a problem
-# (DECISIONS #149). It runs one `op item list` (1Password may ask); --no-op skips it.
+# (DECISIONS #149). It lists the vaults your logins are in (1Password may ask); --no-op skips it.
 npm run doctor
 npm run doctor -- --no-op
 
@@ -53,11 +53,6 @@ npm run doctor -- --no-op
 # Read only. How to investigate: observability.md.
 npm run logs -- failures
 npm run logs -- job <id>
-
-# Build the single secure note from the per-item 1Password credentials and the YNAB token
-# (see setup-and-integrations.md, "Credentials"). --force keeps every field only the old note holds.
-npm run setup:credentials
-npm run setup:credentials -- --force
 
 # Regenerate the israeli-bank-scrapers patch after a library upgrade
 npx patch-package israeli-bank-scrapers

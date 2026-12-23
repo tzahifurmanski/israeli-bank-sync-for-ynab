@@ -243,10 +243,11 @@ export async function loadConfiguredCredentials(
     throw error;
   }
   const { vault, item } = resolveNoteLocation(opts);
+  const custom = process.env.YNAB_TOKEN_REF;
   const plan = planCredentialSources(config, {
     vault,
     item,
-    ynabTokenRef: process.env.YNAB_TOKEN_REF || undefined,
+    ynabTokenRef: custom === '' ? undefined : custom,
   });
   return readPlannedCredentials(plan, opts);
 }

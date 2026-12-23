@@ -715,7 +715,7 @@ export function describeScraperError(
   // Already the readable setup message (see ONEZERO_CLIENT_CERT_NOT_SET_UP): shown as it is.
   if (ONEZERO_CLIENT_CERT_NOT_SET_UP.test(message)) return { type, message };
   if (isChromeNotInstalled(message)) return { type, message: CHROME_NOT_INSTALLED_MESSAGE };
-  const entry = `the "${itemName}" entry in the 1Password credentials note`;
+  const entry = `the "${itemName}" login in 1Password`;
   if (type === 'auth' && LOGIN_STALLED.test(message)) {
     const causes = INTERACTIVE_PROVIDERS.has(provider)
       ? `the usual causes are a wrong or expired password in ${entry}, ` +
@@ -732,7 +732,7 @@ export function describeScraperError(
   if (type === 'auth' && errorType === 'invalidPassword') {
     return {
       type,
-      message: `Sign-in failed — wrong username or password. Fix ${entry} and sync again.`,
+      message: `Sign-in failed — wrong username or password. Fix ${entry}, restart the app, then sync again.`,
     };
   }
   if (type === 'auth' && errorType === 'changePassword') {
@@ -740,7 +740,7 @@ export function describeScraperError(
       type,
       message:
         "Sign-in failed — the bank requires a password change. Change it on the bank's " +
-        `website, update ${entry}, then sync again.`,
+        `website, update ${entry}, restart the app, then sync again.`,
     };
   }
   if (type === 'tokenExpired' && errorType === 'twoFactorRetrieverMissing') {

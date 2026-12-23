@@ -8,9 +8,9 @@ export const dynamic = 'force-dynamic';
 
 /**
  * POST /api/credentials/reload
- * Re-runs the ONE `op read` for the credentials note — potentially
+ * Re-runs the ONE read of every login from 1Password — potentially
  * re-prompting the 1Password biometric unlock. This is what the gate's
- * "Unlock 1Password & Retry" button calls. `loadCredentials` never throws;
+ * "Unlock 1Password & Retry" (or "Try again") button calls. `loadCredentials` never throws;
  * the response is always the new public status projection.
  */
 export async function POST(request: Request) {

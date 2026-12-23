@@ -2,14 +2,12 @@ import { routeRequest } from '@/lib/test-support/route-request';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  loadCredentialBundle: vi.fn(),
-  readTokenItem: vi.fn(),
+  loadConfiguredCredentials: vi.fn(),
   writeTokenItem: vi.fn(),
   writeNote: vi.fn(),
 }));
-vi.mock('@credentials/credential-store', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@credentials/credential-store')>()),
-  loadCredentialBundle: mocks.loadCredentialBundle,
+vi.mock('@credentials/credential-load', () => ({
+  loadConfiguredCredentials: mocks.loadConfiguredCredentials,
 }));
 vi.mock('@credentials/op-note', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/op-note')>()),
@@ -18,7 +16,6 @@ vi.mock('@credentials/op-note', async (importOriginal) => ({
 // The app's one write is the token item (DECISIONS #162); the note mock only proves it is unused.
 vi.mock('@credentials/op-token-item', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/op-token-item')>()),
-  readTokenItem: mocks.readTokenItem,
   writeTokenItem: mocks.writeTokenItem,
 }));
 
@@ -34,14 +31,17 @@ function req() {
 }
 
 function loadBundleWithSentinel() {
-  mocks.loadCredentialBundle.mockReturnValue({
-    schemaVersion: 1,
-    updatedAt: '2026-01-01T00:00:00.000Z',
-    ynab: { accessToken: 'a' },
-    banks: {
-      'OneZero-Alex': {
-        provider: 'oneZero',
-        fields: { email: 'e', password: 'p', otpLongTermToken: 'OLD_SENTINEL_TOKEN' },
+  mocks.loadConfiguredCredentials.mockResolvedValue({
+    tokens: null,
+    bundle: {
+      schemaVersion: 1,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      ynab: { accessToken: 'a' },
+      banks: {
+        'OneZero-Alex': {
+          provider: 'oneZero',
+          fields: { email: 'e', password: 'p', otpLongTermToken: 'OLD_SENTINEL_TOKEN' },
+        },
       },
     },
   });
@@ -50,8 +50,7 @@ function loadBundleWithSentinel() {
 
 beforeEach(() => {
   __resetCredentialStateForTests();
-  mocks.loadCredentialBundle.mockReset();
-  mocks.readTokenItem.mockReset().mockReturnValue(null);
+  mocks.loadConfiguredCredentials.mockReset();
   mocks.writeTokenItem.mockReset();
   mocks.writeNote.mockReset();
 });

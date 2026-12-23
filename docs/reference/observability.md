@@ -380,8 +380,8 @@ does not use it.
 | `server.previous_run_unclean` | warn | The run before this one never wrote server.stopped: it crashed, was killed, or still runs. | `previousBootId`, `lastSeen`, `pid`, `pidInUse` |
 | `server.uncaught` | error | An error nothing caught reached the process. Next keeps the server running. | `origin` |
 | `config.unusable` | error | A configuration file could not be used when the server started. | `file` |
-| `credentials.loaded` | info | The credentials note was read at start. | `bankItems` |
-| `credentials.load_failed` | error | The credentials note could not be read at start. | none |
+| `credentials.loaded` | info | The logins were read from 1Password at start. | `bankItems` |
+| `credentials.load_failed` | error | The logins could not be read from 1Password at start. | none |
 | `request.failed` | error | A page or a route failed outside its own error handling. | `method`, `route`, `routeType`, `renderSource`, `digest` |
 | `browser.error` | error | An error nothing caught in the app's page. Its message is never sent. | `kind`, `name`, `page`, `frames` |
 | `request.rejected` | warn | A request was turned away before its route did anything: it named another host or came from another site. | `reason`, `method`, `by` |
@@ -394,7 +394,7 @@ does not use it.
 | Code | Meaning | Usual cause | Check |
 |---|---|---|---|
 | `UNCODED` | A failure logged through the old helper, which has no code yet. | The call site still uses logServer and has not moved to logEvent. | Read the message and the stack; give the call site a code when you fix it. |
-| `CREDENTIALS_LOAD_FAILED` | The server started without its 1Password credentials. | 1Password was locked, the prompt was not answered, or the note is missing. | Run npm run doctor, then retry from the credentials screen. |
+| `CREDENTIALS_LOAD_FAILED` | The server started without its 1Password credentials. | 1Password was locked, the prompt was not answered, or a login is not where config/accounts.json says. | Run npm run doctor, then retry from the credentials screen. |
 | `REQUEST_UNHANDLED` | A page or a route failed outside its own error handling. | A defect: a handler threw past its catch, or a page could not render. | Match the record's digest with the reference on the error screen, then read the stack. |
 | `REQUEST_INVALID` | A route refused a request it could not use. | A page of an older build is still open, or another program called the route. | Reload the page. The error text says which part of the request was wrong. |
 | `REQUEST_FORBIDDEN` | A request was not addressed to this machine, or was not the app's own. | The app was opened by another name than localhost, or a page of another site or port called it. | Open the app at http://localhost with its port. The record's reason says which check refused. |

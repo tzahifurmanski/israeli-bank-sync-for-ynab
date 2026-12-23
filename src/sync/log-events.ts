@@ -328,12 +328,12 @@ export const LOG_EVENTS = {
   },
   'credentials.loaded': {
     level: 'info',
-    meaning: 'The credentials note was read at start.',
+    meaning: 'The logins were read from 1Password at start.',
     attrs: { bankItems: 'number' },
   },
   'credentials.load_failed': {
     level: 'error',
-    meaning: 'The credentials note could not be read at start.',
+    meaning: 'The logins could not be read from 1Password at start.',
     attrs: {},
   },
   'request.failed': {

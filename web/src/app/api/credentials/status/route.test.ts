@@ -6,12 +6,11 @@ import { BUILD_STAMP_GLOBAL } from '@sync/build-stamp';
 // Mock the I/O boundary — the real `lib/credentials.ts` state machine runs on top of it, so
 // this exercises the route end to end (just not against real 1Password).
 const mocks = vi.hoisted(() => ({
-  loadCredentialBundle: vi.fn(),
+  loadConfiguredCredentials: vi.fn(),
   writeNote: vi.fn(),
 }));
-vi.mock('@credentials/credential-store', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@credentials/credential-store')>()),
-  loadCredentialBundle: mocks.loadCredentialBundle,
+vi.mock('@credentials/credential-load', () => ({
+  loadConfiguredCredentials: mocks.loadConfiguredCredentials,
 }));
 vi.mock('@credentials/op-note', () => ({ writeNote: mocks.writeNote }));
 
@@ -20,7 +19,7 @@ import { GET } from './route';
 
 beforeEach(() => {
   __resetCredentialStateForTests();
-  mocks.loadCredentialBundle.mockReset();
+  mocks.loadConfiguredCredentials.mockReset();
   mocks.writeNote.mockReset();
 });
 
@@ -32,14 +31,17 @@ describe('GET /api/credentials/status', () => {
   });
 
   it('returns the ready projection (bank item names only) — never a secret value', async () => {
-    mocks.loadCredentialBundle.mockReturnValue({
-      schemaVersion: 1,
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      ynab: { accessToken: 'SENTINEL_TOKEN_VALUE' },
-      banks: {
-        BankHapoalim: {
-          provider: 'hapoalim',
-          fields: { userCode: 'SENTINEL_USER', password: 'SENTINEL_PW' },
+    mocks.loadConfiguredCredentials.mockResolvedValue({
+      tokens: null,
+      bundle: {
+        schemaVersion: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        ynab: { accessToken: 'SENTINEL_TOKEN_VALUE' },
+        banks: {
+          BankHapoalim: {
+            provider: 'hapoalim',
+            fields: { userCode: 'SENTINEL_USER', password: 'SENTINEL_PW' },
+          },
         },
       },
     });
@@ -80,9 +82,9 @@ describe('GET /api/credentials/status', () => {
   });
 
   it('surfaces an error status with its errorKind, without leaking anything but the message', async () => {
-    mocks.loadCredentialBundle.mockImplementation(() => {
-      throw new CredentialReadError('1Password is locked');
-    });
+    mocks.loadConfiguredCredentials.mockRejectedValue(
+      new CredentialReadError('1Password is locked')
+    );
     await loadCredentials();
 
     const res = GET(routeRequest('/api/credentials/status'));

@@ -1447,7 +1447,7 @@ components:
           description: Why the last read failed, redacted.
         errorKind:
           type: string
-          enum: [read, parse, unknown]
+          enum: [read, parse, config, unknown]
         dirty:
           type: boolean
           description: A change made in the app is in memory but not yet in the 1Password note.

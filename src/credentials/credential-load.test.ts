@@ -99,6 +99,25 @@ describe('readPlannedCredentials', () => {
     expect(tokens?.oneZero.OneZero?.otpLongTermToken).toBe('token-1');
   });
 
+  it('a saved token goes to its own OneZero login only', () => {
+    const saved = serializeTokenItem({
+      schemaVersion: 1,
+      updatedAt: NOW.toISOString(),
+      oneZero: {
+        Isracard: { otpLongTermToken: 'not-for-a-card' },
+        'OneZero-Gone': { otpLongTermToken: 'orphan' },
+      },
+    });
+    const { bundle, tokens } = read(
+      fakeInject({ ...FIELDS, 'op://App/Creds-tokens/tokens': saved }).exec
+    );
+    expect(bundle.banks.Isracard?.fields).not.toHaveProperty('otpLongTermToken');
+    expect(bundle.banks.OneZero?.fields).not.toHaveProperty('otpLongTermToken');
+    expect(bundle.banks).not.toHaveProperty('OneZero-Gone');
+    // Kept, so the next save does not drop it.
+    expect(tokens?.oneZero['OneZero-Gone']?.otpLongTermToken).toBe('orphan');
+  });
+
   it('the bundle never prints its values', () => {
     const { bundle } = read(fakeInject(FIELDS).exec);
     expect(JSON.stringify(bundle)).toBe('"[REDACTED CredentialBundle]"');

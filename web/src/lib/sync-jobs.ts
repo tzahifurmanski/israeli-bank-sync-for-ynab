@@ -14,7 +14,7 @@
  *
  * CREDENTIALS (standalone PR1): the child never touches `op` — this module reads
  * the already-loaded in-memory credential bundle (`./credentials.ts`, populated by
- * the one `op read` at server boot) and threads exactly what the job's accounts
+ * the one 1Password read at server boot) and threads exactly what the job's accounts
  * need to the child via the JobSpec's `credentials` field on stdin. If the bundle
  * isn't ready (or a needed item is missing from it), `startSyncJob` fails fast —
  * no spawn — via `buildJobCredentials`/the catch block below.
@@ -567,7 +567,7 @@ export interface CredentialLookupSource {
 /**
  * Build the credential payload for one job: the YNAB token plus the bank
  * credential entries for exactly the items THIS job's accounts need — never
- * the whole 1Password-note bundle. Keyed by the resolved 1Password item name
+ * the whole bundle. Keyed by the resolved 1Password item name
  * (`resolveCredentialItemName`), so multiple accounts sharing one item (e.g.
  * two Isracard cards under one login) collapse to a single entry.
  *
@@ -576,8 +576,8 @@ export interface CredentialLookupSource {
  *    isn't a known `ProviderType`, so `resolveCredentialItemName` falls through
  *    to `undefined` despite its `string` return type) is a config bug on ONE
  *    account; it throws immediately, naming the provider + account, rather
- *    than folding into the collect-all pass below (a different fix — edit
- *    accounts.json — than a bundle gap, so keeping the message focused).
+ *    than folding into the collect-all pass below (a different fix than a
+ *    login that is not loaded, so keeping the message focused).
  *  - A resolved item missing from `bankMap` is collected across ALL mappings
  *    and thrown as ONE error naming every missing item — better to report the
  *    whole gap up front than fail the job start once per item across retries.
@@ -608,7 +608,7 @@ export function buildJobCredentials(
   if (missingItems.length > 0) {
     const names = missingItems.map((name) => `"${name}"`).join(', ');
     throw new Error(
-      `No credentials found in the loaded bundle for 1Password item(s): ${names} — re-run the migration script, or fix the itemName in config/accounts.json`
+      `The 1Password login(s) ${names} are not loaded: restart the app so it reads config/accounts.json again`
     );
   }
   return { ynabAccessToken: ynabToken, banks };
@@ -621,6 +621,10 @@ export function buildJobCredentials(
  */
 export const ONEZERO_NEEDS_CODE_MESSAGE =
   'The saved OneZero token was single-use and is spent — click "Refresh token" for one phone call, then "Sync again". The app then keeps a long-lived token, so later syncs need no call.';
+
+/** Shown on a OneZero account with no saved token: a new setup, or its token item was deleted. */
+export const ONEZERO_NO_TOKEN_MESSAGE =
+  'The app has no saved OneZero token yet. Click "Refresh token" for one phone call, then "Sync again". The app then keeps a long-lived token, so later syncs need no call.';
 
 /** A OneZero account's credential item and its stored token in the loaded bundle (absent when it has none). */
 function oneZeroItemToken(
@@ -1041,11 +1045,17 @@ export async function startSyncJob(
     const { runnable, needsCode, takenItems } = takeOneZeroTokens(signable, bankMap);
     heldTokens = takenItems;
     if (needsCode.length > 0) {
-      const codeErrors = buildSetupFailureEvents(
-        needsCode.map((a) => a.ynabAccountId),
-        ONEZERO_NEEDS_CODE_MESSAGE,
-        'tokenExpired'
-      ).filter((e) => e.type !== 'all-done'); // the reducer reaches 'done' once all are terminal
+      const codeErrors = needsCode
+        .flatMap((a) =>
+          buildSetupFailureEvents(
+            [a.ynabAccountId],
+            oneZeroItemToken(a, bankMap).token === undefined
+              ? ONEZERO_NO_TOKEN_MESSAGE
+              : ONEZERO_NEEDS_CODE_MESSAGE,
+            'tokenExpired'
+          )
+        )
+        .filter((e) => e.type !== 'all-done'); // the reducer reaches 'done' once all are terminal
       commit(
         entry,
         codeErrors.reduce((acc, event) => applyEvent(acc, event), entry.state)

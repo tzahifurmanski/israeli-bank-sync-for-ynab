@@ -3,27 +3,28 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CredentialBundle } from '@credentials/types';
+import type { LoadedCredentials } from '@credentials/credential-load';
+import type { TokenItemContent } from '@credentials/op-token-item';
 import {
   CredentialReadError,
   CredentialBundleParseError,
+  CredentialConfigError,
   CredentialsNotLoadedError,
 } from '@credentials/types';
 
-// Mock the I/O boundaries `lib/credentials.ts` talks to — `loadCredentialBundle` (the note's
-// `op read`), `readTokenItem` and `writeTokenItem` (the token item, DECISIONS #162) — so these
+// Mock the I/O boundaries `lib/credentials.ts` talks to — `loadConfiguredCredentials` (the one
+// `op inject`, DECISIONS #174) and `writeTokenItem` (the token item, DECISIONS #162) — so these
 // tests exercise the REAL in-memory state machine (globalThis-backed) without touching
 // 1Password. `writeNote` is mocked too, only so a test can prove the app never calls it.
 const mocks = vi.hoisted(() => ({
-  loadCredentialBundle: vi.fn(),
-  readTokenItem: vi.fn(),
+  loadConfiguredCredentials: vi.fn(),
   writeTokenItem: vi.fn(),
   writeNote: vi.fn(),
   requireYnabAcknowledged: vi.fn(),
 }));
 
-vi.mock('@credentials/credential-store', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@credentials/credential-store')>()),
-  loadCredentialBundle: mocks.loadCredentialBundle,
+vi.mock('@credentials/credential-load', () => ({
+  loadConfiguredCredentials: mocks.loadConfiguredCredentials,
 }));
 vi.mock('@credentials/op-note', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/op-note')>()),
@@ -31,7 +32,6 @@ vi.mock('@credentials/op-note', async (importOriginal) => ({
 }));
 vi.mock('@credentials/op-token-item', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@credentials/op-token-item')>()),
-  readTokenItem: mocks.readTokenItem,
   writeTokenItem: mocks.writeTokenItem,
 }));
 // YNAB's third-party notice (DECISIONS #158) reads a file under the project root; its own test
@@ -42,6 +42,7 @@ vi.mock('./ynab-acknowledgement', () => ({
 
 import { redact, clearRegisteredSecretValues } from '@sync/redact';
 import { ApiError } from './api-errors';
+import { getConfigDir } from './accounts-config';
 import {
   loadCredentials,
   getCredentialStatus,
@@ -67,6 +68,14 @@ function makeBundle(overrides: Partial<CredentialBundle> = {}): CredentialBundle
   };
 }
 
+/** What the loader answers: the bundle, and the token item's content when there is one. */
+function loaded(
+  bundle: CredentialBundle,
+  tokens: TokenItemContent | null = null
+): LoadedCredentials {
+  return { bundle, tokens };
+}
+
 /** The default bundle plus a OneZero login, the only kind whose fields the app saves. */
 function withOneZero(overrides: Partial<CredentialBundle> = {}): CredentialBundle {
   const bundle = makeBundle(overrides);
@@ -75,7 +84,7 @@ function withOneZero(overrides: Partial<CredentialBundle> = {}): CredentialBundl
     fields: {
       email: 'SENTINEL_EMAIL',
       password: 'SENTINEL_ONEZERO_PASSWORD',
-      otpLongTermToken: 'SENTINEL_NOTE_TOKEN',
+      otpLongTermToken: 'SENTINEL_LOADED_TOKEN',
     },
   };
   return bundle;
@@ -83,8 +92,7 @@ function withOneZero(overrides: Partial<CredentialBundle> = {}): CredentialBundl
 
 beforeEach(() => {
   __resetCredentialStateForTests();
-  mocks.loadCredentialBundle.mockReset();
-  mocks.readTokenItem.mockReset().mockReturnValue(null);
+  mocks.loadConfiguredCredentials.mockReset();
   mocks.writeTokenItem.mockReset();
   mocks.writeNote.mockReset();
   mocks.requireYnabAcknowledged.mockReset();
@@ -97,9 +105,7 @@ afterEach(() => {
 describe('getCredentialStatus — the log file (DECISIONS #125)', () => {
   it('names the log file while the server writes one, so the gate can point at it', async () => {
     const { configureLogFile } = await import('@sync/log-file');
-    mocks.loadCredentialBundle.mockImplementation(() => {
-      throw new Error('locked');
-    });
+    mocks.loadConfiguredCredentials.mockRejectedValue(new Error('locked'));
     await loadCredentials();
     configureLogFile({ dir: '/nonexistent-dir-for-this-test' }); // nothing is written here
     try {
@@ -113,7 +119,7 @@ describe('getCredentialStatus — the log file (DECISIONS #125)', () => {
 
 describe('loadCredentials', () => {
   it('success -> ready, and accessors work', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
 
     const result = await loadCredentials();
 
@@ -127,9 +133,9 @@ describe('loadCredentials', () => {
   });
 
   it('CredentialReadError -> status error, errorKind read', async () => {
-    mocks.loadCredentialBundle.mockImplementation(() => {
-      throw new CredentialReadError('1Password is locked');
-    });
+    mocks.loadConfiguredCredentials.mockRejectedValue(
+      new CredentialReadError('1Password is locked')
+    );
 
     const result = await loadCredentials();
 
@@ -143,9 +149,9 @@ describe('loadCredentials', () => {
   });
 
   it('CredentialBundleParseError -> status error, errorKind parse', async () => {
-    mocks.loadCredentialBundle.mockImplementation(() => {
-      throw new CredentialBundleParseError('"banks" is not a JSON object');
-    });
+    mocks.loadConfiguredCredentials.mockRejectedValue(
+      new CredentialBundleParseError('"banks" is not a JSON object')
+    );
 
     await loadCredentials();
 
@@ -156,10 +162,32 @@ describe('loadCredentials', () => {
     });
   });
 
-  it('an unexpected error -> status error, errorKind unknown', async () => {
-    mocks.loadCredentialBundle.mockImplementation(() => {
-      throw new Error('something else broke');
+  it('CredentialConfigError -> status error, errorKind config', async () => {
+    mocks.loadConfiguredCredentials.mockRejectedValue(
+      new CredentialConfigError(
+        'config/accounts.json: the "logins" entry "Maxx" matches no account'
+      )
+    );
+
+    await loadCredentials();
+
+    expect(getCredentialStatus()).toMatchObject({
+      status: 'error',
+      errorKind: 'config',
+      errorMessage: 'config/accounts.json: the "logins" entry "Maxx" matches no account',
     });
+  });
+
+  it("reads the project's own config directory", async () => {
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
+
+    await loadCredentials();
+
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledWith(getConfigDir());
+  });
+
+  it('an unexpected error -> status error, errorKind unknown', async () => {
+    mocks.loadConfiguredCredentials.mockRejectedValue(new Error('something else broke'));
 
     await loadCredentials();
 
@@ -167,13 +195,11 @@ describe('loadCredentials', () => {
   });
 
   it('is safe to call repeatedly: reload after an error succeeds', async () => {
-    mocks.loadCredentialBundle.mockImplementationOnce(() => {
-      throw new CredentialReadError('locked');
-    });
+    mocks.loadConfiguredCredentials.mockRejectedValueOnce(new CredentialReadError('locked'));
     const first = await loadCredentials();
     expect(first.status).toBe('error');
 
-    mocks.loadCredentialBundle.mockImplementationOnce(() => makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValueOnce(loaded(makeBundle()));
     const second = await loadCredentials();
 
     expect(second.status).toBe('ready');
@@ -187,9 +213,9 @@ describe('loadCredentials', () => {
   it.skipIf(process.platform === 'win32')(
     'an op that never answers: errorKind read with the timeout text, and Retry loads afresh',
     async () => {
-      const { loadCredentialBundle } = await vi.importActual<
-        typeof import('@credentials/credential-store')
-      >('@credentials/credential-store');
+      const { loadConfiguredCredentials } = await vi.importActual<
+        typeof import('@credentials/credential-load')
+      >('@credentials/credential-load');
       const { __opExecWithTimeoutForTests } =
         await vi.importActual<typeof import('@credentials/op-exec')>('@credentials/op-exec');
       const dir = mkdtempSync(path.join(tmpdir(), 'ibs-gate-op-'));
@@ -203,8 +229,8 @@ describe('loadCredentials', () => {
         // Run once first: macOS checks a new executable on its first run, slower than the bound.
         __opExecWithTimeoutForTests(10_000)(hang, ['warm']);
         const bounded = __opExecWithTimeoutForTests(300);
-        mocks.loadCredentialBundle.mockImplementationOnce(() =>
-          loadCredentialBundle({
+        mocks.loadConfiguredCredentials.mockImplementationOnce(() =>
+          loadConfiguredCredentials(dir, {
             vault: 'V',
             item: 'I',
             exec: (_cmd, args, input) => bounded(hang, args, input),
@@ -220,11 +246,11 @@ describe('loadCredentials', () => {
         expect(getCredentialStatus().errorMessage).toBe(
           '1Password did not answer within 0.3 seconds, so the app stopped waiting. If ' +
             '1Password asked you to approve access, approve it (or unlock the 1Password app), ' +
-            'then retry. (The app was reading the "I" note in vault "V".)'
+            'then retry.'
         );
 
         // Retry (the gate's button posts /api/credentials/reload → loadCredentials again).
-        mocks.loadCredentialBundle.mockImplementationOnce(() => makeBundle());
+        mocks.loadConfiguredCredentials.mockResolvedValueOnce(loaded(makeBundle()));
         expect((await loadCredentials()).status).toBe('ready');
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -234,7 +260,7 @@ describe('loadCredentials', () => {
 
   describe('dirty guard', () => {
     it('aborts the reload when a pending edit is dirty and the persist retry also fails, keeping state intact', async () => {
-      mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+      mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
       await loadCredentials();
       mocks.writeTokenItem.mockImplementation(() => {
         throw new Error('op write failed');
@@ -242,7 +268,7 @@ describe('loadCredentials', () => {
       updateBankField('OneZero-Alex', 'otpLongTermToken', 'NEW_SENTINEL_TOKEN');
       expect(getCredentialStatus().dirty).toBe(true);
 
-      mocks.loadCredentialBundle.mockClear();
+      mocks.loadConfiguredCredentials.mockClear();
       mocks.writeTokenItem.mockImplementation(() => {
         throw new Error('still locked');
       });
@@ -251,7 +277,7 @@ describe('loadCredentials', () => {
 
       // Reload never even ran — persistPendingChanges's retry failed first, so the whole
       // reload is aborted rather than discarding the unpersisted edit.
-      expect(mocks.loadCredentialBundle).not.toHaveBeenCalled();
+      expect(mocks.loadConfiguredCredentials).not.toHaveBeenCalled();
       expect(result.status).toBe('ready');
       expect(result.errorMessage).toBe(
         'unsaved credential changes could not be written to 1Password — retry save before reloading'
@@ -263,7 +289,7 @@ describe('loadCredentials', () => {
     });
 
     it('lets the reload proceed when a pending edit is dirty but the persist retry succeeds', async () => {
-      mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+      mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
       await loadCredentials();
       mocks.writeTokenItem.mockImplementationOnce(() => {
         throw new Error('op write failed');
@@ -273,19 +299,21 @@ describe('loadCredentials', () => {
 
       // The retry inside loadCredentials succeeds this time, so the reload actually runs.
       mocks.writeTokenItem.mockImplementation(() => undefined);
-      mocks.loadCredentialBundle.mockReturnValue(
-        withOneZero({ updatedAt: '2026-03-03T00:00:00.000Z' })
+      mocks.loadConfiguredCredentials.mockResolvedValue(
+        loaded(withOneZero({ updatedAt: '2026-03-03T00:00:00.000Z' }))
       );
 
       const result = await loadCredentials();
 
       expect(result).toEqual({ status: 'ready' });
-      expect(mocks.loadCredentialBundle).toHaveBeenCalled();
+      expect(mocks.loadConfiguredCredentials).toHaveBeenCalled();
       expect(getCredentialStatus().dirty).toBeFalsy();
       expect(getCredentialStatus().pendingPersistError).toBeUndefined();
       // The reload replaced the bundle wholesale — the edited token is gone, replaced by the
-      // freshly loaded value (here the note's, since the token item read returns nothing).
-      expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('SENTINEL_NOTE_TOKEN');
+      // freshly loaded value.
+      expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe(
+        'SENTINEL_LOADED_TOKEN'
+      );
     });
   });
 });
@@ -295,12 +323,12 @@ describe('fake-credentials mode (YNAB_SYNC_FAKE_CREDENTIALS)', () => {
     vi.unstubAllEnvs();
   });
 
-  it('is a no-op when the env var is unset — normal loadCredentials still calls loadCredentialBundle', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+  it('is a no-op when the env var is unset — normal loadCredentials still calls loadConfiguredCredentials', async () => {
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
 
     await loadCredentials();
 
-    expect(mocks.loadCredentialBundle).toHaveBeenCalledTimes(1);
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledTimes(1);
     expect(getYnabToken()).toBe('SENTINEL_YNAB_TOKEN');
   });
 
@@ -310,7 +338,7 @@ describe('fake-credentials mode (YNAB_SYNC_FAKE_CREDENTIALS)', () => {
     const result = await loadCredentials();
 
     expect(result).toEqual({ status: 'ready' });
-    expect(mocks.loadCredentialBundle).not.toHaveBeenCalled();
+    expect(mocks.loadConfiguredCredentials).not.toHaveBeenCalled();
     expect(getCredentialStatus()).toMatchObject({ status: 'ready', bankItemNames: ['Fake-Item'] });
     expect(getYnabToken()).toBe('fake-test-token');
     expect(getBankCredentialsMap()).toEqual({
@@ -325,7 +353,7 @@ describe('fake-credentials mode (YNAB_SYNC_FAKE_CREDENTIALS)', () => {
     const second = await loadCredentials();
 
     expect(second).toEqual({ status: 'ready' });
-    expect(mocks.loadCredentialBundle).not.toHaveBeenCalled();
+    expect(mocks.loadConfiguredCredentials).not.toHaveBeenCalled();
     expect(getCredentialStatus().status).toBe('ready');
   });
 
@@ -351,7 +379,7 @@ describe('fake-credentials mode (YNAB_SYNC_FAKE_CREDENTIALS)', () => {
   });
 
   it('is read fresh per call, not cached at import time — flipping mid-run takes effect immediately', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
     await loadCredentials();
     expect(getYnabToken()).toBe('SENTINEL_YNAB_TOKEN');
 
@@ -360,7 +388,7 @@ describe('fake-credentials mode (YNAB_SYNC_FAKE_CREDENTIALS)', () => {
     expect(getYnabToken()).toBe('fake-test-token');
 
     vi.unstubAllEnvs();
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
     await loadCredentials();
     expect(getYnabToken()).toBe('SENTINEL_YNAB_TOKEN');
   });
@@ -376,7 +404,7 @@ describe('demo mode (YNAB_SYNC_DEMO, DECISIONS #129)', () => {
 
     expect(await loadCredentials()).toEqual({ status: 'ready' });
 
-    expect(mocks.loadCredentialBundle).not.toHaveBeenCalled();
+    expect(mocks.loadConfiguredCredentials).not.toHaveBeenCalled();
     expect(getYnabToken()).toBe('ynab-sync-demo-token-not-a-real-secret');
     expect(getCredentialStatus()).toEqual({
       status: 'ready',
@@ -394,16 +422,15 @@ describe('demo mode (YNAB_SYNC_DEMO, DECISIONS #129)', () => {
     expect(updateBankField('Demo-OneZero', 'otpLongTermToken', 'x')).toEqual({ persisted: true });
     expect(mocks.writeTokenItem).not.toHaveBeenCalled();
     expect(mocks.writeNote).not.toHaveBeenCalled();
-    expect(mocks.readTokenItem).not.toHaveBeenCalled();
   });
 
   it('is off for any value but 1: the real load runs and the status carries no demo flag', async () => {
     vi.stubEnv('YNAB_SYNC_DEMO', 'true');
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
 
     await loadCredentials();
 
-    expect(mocks.loadCredentialBundle).toHaveBeenCalledTimes(1);
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledTimes(1);
     expect(getYnabToken()).toBe('SENTINEL_YNAB_TOKEN');
     expect(getCredentialStatus().demo).toBeUndefined();
   });
@@ -411,7 +438,7 @@ describe('demo mode (YNAB_SYNC_DEMO, DECISIONS #129)', () => {
 
 describe("getYnabToken and YNAB's third-party notice (DECISIONS #158)", () => {
   it('refuses with the 428 until the notice is acknowledged, after the credentials check', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
     await loadCredentials();
     mocks.requireYnabAcknowledged.mockImplementation(() => {
       throw new ApiError(428, "Acknowledge the notice about YNAB's terms first");
@@ -450,7 +477,7 @@ describe('accessors before load', () => {
 
 describe('updateBankField', () => {
   it('registers the new value with redact() — a rotated token is scrubbed from then on', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     mocks.writeTokenItem.mockImplementation(() => {});
     expect(redact('login with ROTATED_TOKEN_VALUE failed')).toBe(
@@ -463,7 +490,7 @@ describe('updateBankField', () => {
   });
 
   it('updates the in-memory bundle immediately and clears dirty on a successful write-back', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     mocks.writeTokenItem.mockImplementation(() => undefined);
 
@@ -474,9 +501,9 @@ describe('updateBankField', () => {
     expect(getCredentialStatus().dirty).toBeFalsy();
   });
 
-  // DECISIONS #162: the app never writes the note that holds the bank passwords.
+  // DECISIONS #162: the app never writes an item that holds a bank password.
   it('a OneZero save writes the token item alone, with only the OneZero fields, and never the note', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     mocks.writeTokenItem.mockImplementation(() => undefined);
 
@@ -492,7 +519,7 @@ describe('updateBankField', () => {
         'OneZero-Alex': { otpLongTermToken: 'NEW_SENTINEL_TOKEN', phone: '+15550001111' },
       },
     });
-    // Nothing from the note travels with it: no password, no other login, no YNAB token.
+    // Nothing from the logins travels with it: no password, no other login, no YNAB token.
     const json = JSON.stringify(written);
     for (const secret of [
       'SENTINEL_PASSWORD',
@@ -506,12 +533,13 @@ describe('updateBankField', () => {
   });
 
   it('keeps the other OneZero logins the token item already holds', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
-    mocks.readTokenItem.mockReturnValue({
-      schemaVersion: 1,
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      oneZero: { 'OneZero-Sam': { otpLongTermToken: 'SAM_TOKEN' } },
-    });
+    mocks.loadConfiguredCredentials.mockResolvedValue(
+      loaded(withOneZero(), {
+        schemaVersion: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        oneZero: { 'OneZero-Sam': { otpLongTermToken: 'SAM_TOKEN' } },
+      })
+    );
     await loadCredentials();
     mocks.writeTokenItem.mockImplementation(() => undefined);
 
@@ -530,7 +558,7 @@ describe('updateBankField', () => {
     ['a OneZero field the app never obtains', 'OneZero-Alex', 'password'],
     ['a OneZero field it does not know', 'OneZero-Alex', 'email'],
   ])('refuses %s, and writes nothing', async (_what, itemName, field) => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     const before = getBankCredentialsMap();
 
@@ -544,7 +572,7 @@ describe('updateBankField', () => {
   });
 
   it('a persist failure sets dirty + pendingPersistError but keeps the in-memory update', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     mocks.writeTokenItem.mockImplementation(() => {
       throw new Error('op write failed');
@@ -560,78 +588,10 @@ describe('updateBankField', () => {
   });
 
   it('throws, naming the item, for an unknown bank item', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
     await loadCredentials();
 
     expect(() => updateBankField('DoesNotExist', 'otpLongTermToken', 'x')).toThrow(/DoesNotExist/);
-  });
-});
-
-describe('loading the token item (DECISIONS #162)', () => {
-  it('lays the saved token and phone over the note, for OneZero logins only', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
-    mocks.readTokenItem.mockReturnValue({
-      schemaVersion: 1,
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      oneZero: {
-        'OneZero-Alex': { otpLongTermToken: 'SAVED_TOKEN', phone: '+15550001111' },
-        // Not a OneZero login in the note, and a login the note no longer has: both ignored.
-        BankHapoalim: { otpLongTermToken: 'NOT_FOR_A_BANK' },
-        'OneZero-Gone': { otpLongTermToken: 'ORPHAN' },
-      },
-    });
-
-    expect(await loadCredentials()).toEqual({ status: 'ready' });
-
-    const map = getBankCredentialsMap();
-    expect(map['OneZero-Alex']).toEqual({
-      email: 'SENTINEL_EMAIL',
-      password: 'SENTINEL_ONEZERO_PASSWORD',
-      otpLongTermToken: 'SAVED_TOKEN',
-      phone: '+15550001111',
-    });
-    expect(map.BankHapoalim).toEqual({
-      userCode: 'SENTINEL_USER_CODE',
-      password: 'SENTINEL_PASSWORD',
-    });
-    expect(map).not.toHaveProperty('OneZero-Gone');
-    // The saved token is registered with redact() like every loaded value.
-    expect(redact('token SAVED_TOKEN')).toBe('token [redacted]');
-  });
-
-  it("with no token item, keeps the note's own OneZero token (an install from before it)", async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
-
-    await loadCredentials();
-
-    expect(mocks.readTokenItem).toHaveBeenCalledTimes(1);
-    expect(getBankCredentialsMap()['OneZero-Alex']?.otpLongTermToken).toBe('SENTINEL_NOTE_TOKEN');
-  });
-
-  it('does not read the token item when the note has no OneZero login', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
-
-    await loadCredentials();
-
-    expect(mocks.readTokenItem).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['CredentialReadError', () => new CredentialReadError('token item locked'), 'read'],
-    [
-      'CredentialBundleParseError',
-      () => new CredentialBundleParseError('the token item is not JSON'),
-      'parse',
-    ],
-  ])('a %s from the token item fails the load like the note', async (_k, make, kind) => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
-    mocks.readTokenItem.mockImplementation(() => {
-      throw make();
-    });
-
-    expect((await loadCredentials()).status).toBe('error');
-    expect(getCredentialStatus()).toMatchObject({ status: 'error', errorKind: kind });
-    expect(() => getBankCredentialsMap()).toThrow(CredentialsNotLoadedError);
   });
 });
 
@@ -641,7 +601,7 @@ describe('persistPendingChanges', () => {
   });
 
   it('retries the token item and clears dirty on success, never the note', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     mocks.writeTokenItem.mockImplementationOnce(() => {
       throw new Error('op write failed');
@@ -663,7 +623,7 @@ describe('persistPendingChanges', () => {
   });
 
   it('reports the new error when the retry still fails', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     mocks.writeTokenItem.mockImplementation(() => {
       throw new Error('still locked');
@@ -678,7 +638,7 @@ describe('persistPendingChanges', () => {
 
 describe('getCredentialStatus', () => {
   it('never includes secret values, only status/bank-item-names', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
     await loadCredentials();
 
     const projection = getCredentialStatus();
@@ -706,7 +666,7 @@ describe('error text is redacted before it can reach the status projection', () 
     ['CredentialBundleParseError', () => new CredentialBundleParseError(RAW), SAFE_PARSE],
     ['an unexpected Error', () => new Error(RAW), SAFE],
   ])('%s → errorMessage carries no op:// ref and no secret value', async (_kind, make, safe) => {
-    mocks.loadCredentialBundle.mockImplementation(() => {
+    mocks.loadConfiguredCredentials.mockImplementation(() => {
       throw make();
     });
 
@@ -717,7 +677,7 @@ describe('error text is redacted before it can reach the status projection', () 
   });
 
   it('a failed write-back is redacted in pendingPersistError AND in the returned error', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(withOneZero());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(withOneZero()));
     await loadCredentials();
     mocks.writeTokenItem.mockImplementation(() => {
       throw new Error('op item edit failed: otpLongTermToken=abcd1234');
@@ -738,7 +698,7 @@ describe('error text is redacted before it can reach the status projection', () 
   });
 
   it('a successful load registers the bundle values with redact(), so a raw value with no key= prefix is scrubbed from then on', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
     expect(redact('login failed for SENTINEL_PASSWORD')).toBe('login failed for SENTINEL_PASSWORD'); // nothing registered yet
 
     await loadCredentials();
@@ -749,27 +709,27 @@ describe('error text is redacted before it can reach the status projection', () 
 });
 
 describe('concurrent loads share ONE op read', () => {
-  it('two concurrent loadCredentials() calls run loadCredentialBundle once and both resolve ready', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+  it('two concurrent loadCredentials() calls run loadConfiguredCredentials once and both resolve ready', async () => {
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
 
     const [a, b] = await Promise.all([loadCredentials(), loadCredentials()]);
 
-    expect(mocks.loadCredentialBundle).toHaveBeenCalledTimes(1);
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledTimes(1);
     expect(a).toEqual({ status: 'ready' });
     expect(b).toEqual({ status: 'ready' });
   });
 
   it('a call made after the in-flight load settled runs a fresh load — single-flight, not a cache', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
 
     await loadCredentials();
     await loadCredentials();
 
-    expect(mocks.loadCredentialBundle).toHaveBeenCalledTimes(2);
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledTimes(2);
   });
 
   it('the in-flight promise never leaks into the status projection', async () => {
-    mocks.loadCredentialBundle.mockReturnValue(makeBundle());
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
 
     await Promise.all([loadCredentials(), loadCredentials()]);
 

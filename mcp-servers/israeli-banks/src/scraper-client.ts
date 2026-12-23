@@ -236,9 +236,10 @@ export class ScraperClient {
    *   (`LOGGING_IN`, `LOGIN_SUCCESS`, …) as the scrape reaches it — the sync worker times a
    *   login's steps from them. Subscribed only when given.
    * @param options - `keepAllRows`: keep every row the bank returns, turning off the library's
-   *   own date filter and this client's drop of rows dated after `endDate`. A balance check of a
-   *   card reconciled by its bill sets it (Visa Cal dates a later instalment in its own month,
-   *   so a row on the upcoming bill can be dated after today); a sync never does.
+   *   own date filter and this client's drop of rows dated after `endDate`. The app's worker sets
+   *   it for a card reconciled by its bill (Visa Cal dates a later instalment in its own month,
+   *   so a row on the upcoming bill can be dated after today): for a balance check, and for a
+   *   sync's window that ends today, where the caller cuts the rows back to the window.
    * @returns Scraper result with accounts and transactions
    */
   async fetchTransactions(

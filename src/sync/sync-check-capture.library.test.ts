@@ -417,3 +417,62 @@ describe.each(CARDS)('a row of $name that cannot be read', (card) => {
     }
   );
 });
+
+/** The bank's December rows with one more. */
+const withRow = (card: (typeof CARDS)[number], extra: Stubs): typeof months => {
+  const december = card.months['2026-12'];
+  return {
+    ...card.months,
+    '2026-12': { ...december, rows: [...(december?.rows ?? []), extra] },
+  };
+};
+
+// A year below 1000 gives a day that is not `YYYY-MM-DD`, which a stored check cannot be compared by.
+describe.each(CARDS)('a row of $name dated before the year 1000', (card) => {
+  it('counts as unreadable, and leaves the sync as it was', async () => {
+    pending = card.pending;
+    months = withRow(
+      card,
+      card.name === 'Visa Cal'
+        ? cal('ancient', '0999-06-15T00:00:00', '2026-12-10')
+        : isra(26, 'ancient', '15/06/0999')
+    );
+    const plain = await sync(card.acct, card.window, card.now, 'plain');
+    const captured = await sync(card.acct, card.window, card.now, 'captured');
+
+    expect(named(plain.rows)).toEqual(card.synced);
+    expect(captured.rows).toStrictEqual(plain.rows);
+    expect(of(captured, 'bank.entries_dropped')).toMatchObject([
+      { attrs: { what: 'rows with no readable date', count: 2 } },
+    ]);
+    expect(named(captured.check?.source?.rows).sort()).toEqual(
+      [...card.synced, ...card.keptToo].sort()
+    );
+  });
+});
+
+// Israel's clocks move forward on 2026-03-27, so that day starts at +2 and ends at +3.
+describe('a window that ends on a daylight-saving day', () => {
+  it('gives the sync the same rows as a plain fetch', async () => {
+    pending = [];
+    months = {
+      '2026-03': { rows: [cal('first second', '2026-02-26T00:00:00', '2026-03-10')] },
+      '2026-04': {
+        rows: [
+          cal('last second', '2026-03-27T23:59:59', '2026-04-10'),
+          cal('the second after', '2026-03-28T00:00:00', '2026-04-10'),
+        ],
+      },
+    };
+    const acct = accountInput({ provider: 'visaCal', providerAccountNumber: '7101' });
+    const window = { start: '2026-02-26', end: '2026-03-27' };
+    const now = Date.parse('2026-03-27T10:00:00.000Z');
+    const plain = await sync(acct, window, now, 'plain');
+    const captured = await sync(acct, window, now, 'captured');
+
+    expect(named(plain.rows).sort()).toEqual(['first second 2026-02-26', 'last second 2026-03-27']);
+    expect(captured.rows).toStrictEqual(plain.rows);
+    expect(captured.requests).toEqual(plain.requests);
+    expect(named(captured.check?.source?.rows)).toContain('the second after 2026-03-28');
+  });
+});

@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import {
   parseJobSpec,
   prepareJobSpec,
@@ -40,6 +41,8 @@ import {
   scriptedScraper,
   scrapedTxn,
   itemAt,
+  workerLogRecorder,
+  type WorkerLogged,
 } from './test-support/index.js';
 import { toMilliunits } from './milliunits.js';
 import type { ReconcileCheck } from './reconcile-check.js';
@@ -2382,4 +2385,234 @@ describe('runSyncJob: a check job', () => {
     ]);
     expect(r.checks.map((c) => c.ynabAccountId)).toEqual(['A1', 'B1']);
   });
+});
+
+// ---------------------------------------------------------------------------
+// The balance check a sync saves from its own sign-in: beside the session, and never changing what
+// the sync does or reports.
+// ---------------------------------------------------------------------------
+
+describe('runSyncJob: the check a sync saves', () => {
+  const CHECKS_DIR = '/tmp/checks';
+  const account = (
+    id: string,
+    number: string,
+    over: Partial<AccountSyncInput> = {}
+  ): AccountSyncInput =>
+    makeInput({
+      ynabAccountId: id,
+      ynabAccountName: id,
+      providerAccountNumber: number,
+      startDate: '2026-05-01',
+      ...over,
+    });
+  const card = (id: string, number: string): AccountSyncInput =>
+    account(id, number, { provider: 'isracard', itemName: 'Isracard-A' });
+  const bankRows = (number: string): ScrapedAccount => ({
+    accountNumber: number,
+    balance: 1,
+    txns: [scrapedTxn({ identifier: `id-${number}`, description: `Shop ${number}` })],
+  });
+  const login = (...numbers: string[]): ScraperFetchResult => ({
+    success: true,
+    accounts: numbers.map(bankRows),
+  });
+
+  interface Synced {
+    events: SyncEvent[];
+    logged: WorkerLogged[];
+    checks: ReconcileCheck[];
+    sessions: SyncSession[];
+    /** Sessions and checks, in the order they were written. */
+    writes: string[];
+    options: unknown[];
+    accountReads: number;
+  }
+
+  async function sync(
+    accounts: AccountSyncInput[],
+    results: ScraperFetchResult[],
+    over: Partial<SyncJobDeps> = {},
+    /** Null for a job that names no folder. */
+    checksDir: string | null = CHECKS_DIR
+  ): Promise<Synced> {
+    const events: SyncEvent[] = [];
+    const checks: ReconcileCheck[] = [];
+    const sessions: SyncSession[] = [];
+    const writes: string[] = [];
+    const options: unknown[] = [];
+    const { log, logged } = workerLogRecorder();
+    const bank = scriptedScraper(results);
+    let accountReads = 0;
+    await runSyncJob(
+      makeJobSpec({ accounts, ...(checksDir !== null ? { checksDir } : {}) }),
+      makeJobDeps({
+        scraperFor: () => ({
+          fetchTransactions: (...args) => {
+            options.push(args[5]);
+            return bank.fetchTransactions(...args);
+          },
+        }),
+        log,
+        ynab: makeYnabPort({
+          getAccounts: () => {
+            accountReads++;
+            return Promise.resolve({
+              accounts: accounts.map((a) => ({
+                id: a.ynabAccountId,
+                name: a.ynabAccountName,
+                transfer_payee_id: `tp-${a.ynabAccountId}`,
+                deleted: false,
+                closed: false,
+                cleared_balance: 5_000,
+              })),
+            });
+          },
+        }),
+        writeSession: (session) => {
+          sessions.push(session);
+          writes.push(`session ${session.ynabAccountId}`);
+          return Promise.resolve('/tmp/x.json');
+        },
+        writeCheck: (check, dir) => {
+          expect(dir).toBe(CHECKS_DIR);
+          checks.push(check);
+          writes.push(`check ${check.ynabAccountId}`);
+          return Promise.resolve();
+        },
+        ...over,
+      }),
+      (e) => events.push(e)
+    );
+    return { events, logged, checks, sessions, writes, options, accountReads };
+  }
+
+  /** The events without the session ids, which are new on every run. */
+  const comparable = (events: SyncEvent[]): unknown[] =>
+    events.map(({ sessionId, ...event }) => ({ ...event, hasSession: sessionId !== undefined }));
+
+  it('a sync saves one check per account', async () => {
+    const r = await sync([account('A1', '7101'), account('A2', '7102')], [login('7101', '7102')]);
+
+    expect(r.writes).toEqual(['session A1', 'check A1', 'session A2', 'check A2']);
+    expect(r.checks.map((c) => c.savedBy)).toEqual(['sync', 'sync']);
+    expect(r.checks.map((c) => c.ynabClearedAtCheck)).toEqual([5_000, 5_000]);
+    // The cleared balance comes from the accounts setup already read.
+    expect(r.accountReads).toBe(1);
+    expect(r.events.at(-1)).toMatchObject({ type: 'all-done' });
+  });
+
+  it('two cards on one login sign in once', async () => {
+    const billed = (number: string, shekel: number): ScrapedAccount => ({
+      ...bankRows(number),
+      bills: [{ billingDate: '2026-06-01T21:00:00.000Z', shekel, dollar: 0, euro: 0 }],
+      offCycleDebits: [],
+    });
+    const r = await sync(
+      [card('A1', '7101'), card('A2', '7102')],
+      [{ success: true, accounts: [billed('7101', 100), billed('7102', 200)] }]
+    );
+
+    expect(r.options).toEqual([{ keepAllRows: true }]);
+    expect(r.checks.map((c) => c.source?.rows.map((row) => row.description))).toEqual([
+      ['Shop 7101'],
+      ['Shop 7102'],
+    ]);
+    expect(r.checks.map((c) => c.source?.bills?.map((bill) => bill.shekel))).toEqual([
+      [100],
+      [200],
+    ]);
+    expect(JSON.stringify(r.sessions)).not.toContain('billingDate');
+  });
+
+  it('a check that cannot be saved leaves the sync as it was', async () => {
+    const accounts = [account('A1', '7101'), account('A2', '7102')];
+    const without = await sync(accounts, [login('7101', '7102')], {}, null);
+    const failure = new Error('disk full');
+    const r = await sync(accounts, [login('7101', '7102')], {
+      writeCheck: () => Promise.reject(failure),
+    });
+
+    expect(comparable(r.events)).toEqual(comparable(without.events));
+    expect(r.sessions).toHaveLength(2);
+    expect(r.logged.filter((l) => l.event !== 'worker.check_not_saved')).toEqual(without.logged);
+    expect(r.logged.filter((l) => l.event === 'worker.check_not_saved')).toMatchObject(
+      ['A1', 'A2'].map((accountId) => ({
+        fields: { accountId, provider: 'max', error: failure, code: 'CHECK_NOT_SAVED' },
+      }))
+    );
+  });
+
+  it('a check that cannot be built leaves the sync as it was', async () => {
+    let saved = false;
+    // The rules are read again to classify the check's rows, after the session is written.
+    const rules: ProviderRules = {
+      get providers() {
+        if (saved) throw new Error('rules gone');
+        return {};
+      },
+    };
+    const r = await sync([account('A1', '7101')], [login('7101')], {
+      loadProviderRules: () => Promise.resolve(rules),
+      writeSession: () => {
+        saved = true;
+        return Promise.resolve('/tmp/x.json');
+      },
+    });
+
+    expect(r.checks).toEqual([]);
+    expect(r.events.map((e) => e.type).slice(-2)).toEqual(['account-done', 'all-done']);
+    expect(r.events.some((e) => e.type === 'account-error')).toBe(false);
+    expect(r.logged.map((l) => l.event).filter((e) => e.startsWith('worker.'))).toEqual([
+      'worker.check_not_saved',
+    ]);
+  });
+
+  describe('keeps the earlier check', () => {
+    it.each([
+      [
+        'of an account that failed',
+        account('A1', '7101'),
+        [{ success: false, errorType: 'invalidPassword', errorMessage: 'no' }],
+        {},
+      ],
+      [
+        'of an account whose session could not be written',
+        account('A1', '7101'),
+        [login('7101')],
+        { writeSession: () => Promise.reject(new Error('disk full')) },
+      ],
+      [
+        'of an account with nothing in range',
+        account('A1', '7101', { startDate: '2027-01-01' }),
+        [],
+        {},
+      ],
+    ] as const)('%s', async (_name, acct, results, over) => {
+      const writeCheck = jest.fn(() => Promise.resolve());
+      const r = await sync([acct], [...results], { ...over, writeCheck });
+
+      expect(writeCheck).not.toHaveBeenCalled();
+      expect(r.logged.some((l) => l.event === 'worker.check_not_saved')).toBe(false);
+    });
+  });
+
+  it.each([
+    ['no folder', {}, null],
+    ['no way to write', { writeCheck: undefined }, CHECKS_DIR],
+  ] as const)(
+    'a sync with nowhere to store checks (%s) fetches as before',
+    async (_n, over, dir) => {
+      const r = await sync(
+        [card('A1', '7101')],
+        [login('7101')],
+        over as Partial<SyncJobDeps>,
+        dir
+      );
+
+      expect(r.options).toEqual([undefined]);
+      expect(r.checks).toEqual([]);
+      expect(r.sessions).toHaveLength(1);
+    }
+  );
 });

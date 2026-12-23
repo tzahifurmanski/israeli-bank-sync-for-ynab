@@ -805,8 +805,11 @@ YNAB.
   (Max). A provider with none is `noBalance`. A bill-basis card's check keeps every row the bank
   returns (`keepAllRows`, which also turns off the scraper client's drop of rows dated after
   today), starts on the first of the previous month (`billCheckStart`) and carries each row's
-  `billingDate`, the bills and (Isracard, Amex) the off-cycle debits (`provider-bills.ts`); a
-  sync carries none of them, and the shared sign-in cache keys on the option.
+  `billingDate`, the bills and (Isracard, Amex) the off-cycle debits (`provider-bills.ts`). A
+  sync saves a check too (`sync-check-capture.ts`): it asks for every row in its last window
+  only, with the dates it would ask for anyway, gives the bills to the check alone, and hands its
+  own rows on cut to the window, without `billingDate`. The shared sign-in cache keys on the
+  option.
 - **Bill check** (decision 0163). The stored check is schema 2: for a `bill` basis it holds the
   chosen `bill` (`billingDate`, `amountMilli`, `upToMilli`), every `billCandidates` entry,
   `reconcileIds` (the `cleared` rows up to the bill, with their amounts), `laterBillReconciledIds`,

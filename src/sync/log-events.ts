@@ -228,6 +228,12 @@ export const LOG_EVENTS = {
     attrs: {},
     worker: true,
   },
+  'worker.check_not_saved': {
+    level: 'warn',
+    meaning: "A sync could not save an account's balance check; the sync itself was not changed.",
+    attrs: {},
+    worker: true,
+  },
   'bank.fetch_failed': {
     level: 'warn',
     meaning: "A bank's sign-in or download failed, in the scraper's own words.",

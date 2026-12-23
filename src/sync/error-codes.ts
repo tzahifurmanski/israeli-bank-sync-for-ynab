@@ -171,6 +171,11 @@ export const ERROR_CODES = {
     likelyCause: 'data/sync-timings or a file in it is damaged or belongs to another user.',
     check: 'Look at the files and permissions of data/sync-timings.',
   },
+  CHECK_NOT_SAVED: {
+    meaning: "A sync could not save an account's balance check.",
+    likelyCause: 'The disk is full, or data/reconcile cannot be written; else a defect.',
+    check: 'Read the error. The earlier check stays; checking the balance again replaces it.',
+  },
   BANK_FETCH_FAILED: {
     meaning: "The bank's site or service did not let the app sign in or download.",
     likelyCause: 'A wrong password, a block, a page that changed, or a bank that is down.',

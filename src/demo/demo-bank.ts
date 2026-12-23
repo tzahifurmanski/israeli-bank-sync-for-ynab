@@ -124,8 +124,8 @@ export class DemoBank implements ScraperPort {
     }
     progress('LOGIN_SUCCESS');
     await this.opts.sleep(this.timing.fetchMs);
-    // A check that keeps every row (a bill-basis card's) gets them all, the upcoming bill's
-    // rows included; a sync's window never carries the bills.
+    // A fetch that keeps every row (a bill-basis card's check, or its sync's window that ends
+    // today) gets them all, the upcoming bill's rows included.
     const keepAll = options?.keepAllRows === true;
     const from = keepAll ? Number.NEGATIVE_INFINITY : startDate.getTime();
     const to = keepAll

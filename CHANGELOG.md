@@ -37,6 +37,9 @@ All notable changes to this project are recorded here. The format follows
 - If the app cannot read its folder of review sessions, it now says so. It used to show no
   sessions, as if every review were finished, and would have let you reconcile an account whose
   review was still waiting.
+- Reconcile now stops when a single review session file cannot be read, and names the file. The app
+  used to leave that file out and could reconcile an account whose review was still waiting in it.
+  Repair the file, or move it out of `data/sessions`, and reconcile again.
 - The log and the sync screen no longer repeat the piece of a file that Node quotes when the file is not valid JSON. Of
   a damaged session file, that piece could be a payee.
 - Isracard and Amex: when the bank stops the sign-in at its first step, before the password is

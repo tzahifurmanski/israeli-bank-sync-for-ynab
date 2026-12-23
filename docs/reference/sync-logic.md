@@ -842,9 +842,13 @@ YNAB.
   `config` before any credential, token or spawn. Isracard and Amex are checked like any provider.
 - **Reconcile commit** (DECISIONS #157, #164, `web/src/lib/reconcile-commit.ts`). One lock per
   account (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`,
-  `waitingSession`, `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, then
+  `waitingSession`, `sessionUnreadable`, `noCheck`, `checkChanged`, `stale`, `noBalance`,
+  `expectedMismatch`, then
   `balanceMismatch` or `sumMismatch`), each a 409 before any write, `sumMismatch` with its own
-  text. The gate for a bank or Max account is the check's balance, the request's balance, YNAB's
+  text. `sessionUnreadable`: a file in `data/sessions` that cannot be read as a session is left
+  out of every list, so it may hold this account's waiting review; the commit names it and refuses
+  (`accountHasWaitingRows`), while the lists and the balance check, which writes nothing, go on
+  without it. The gate for a bank or Max account is the check's balance, the request's balance, YNAB's
   `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, all equal
   (`planReconcile`). Every account read here passes `YNAB_FULL_HISTORY_SINCE`: with no
   `since_date` YNAB lists only about the last year while `cleared_balance` counts every row, so

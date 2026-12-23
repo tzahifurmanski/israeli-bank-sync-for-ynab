@@ -186,8 +186,9 @@ in a form the app could not read.
 In `failures`, find `session.file_skipped`: it names the file and what is wrong with it. While the
 file is still valid JSON, `npm run logs -- session <id>` also shows the sync that wrote it; of a torn
 file it cannot tell, so look for a `worker.started` record near the file's time and take its job. The
-file is left as it is. When it cannot be repaired, move it out of `data/sessions/` and sync the
-account again. With no such record, look under History on the sessions page, where finished sessions
+file is left as it is, and until it is repaired or moved no account can be reconciled (a
+`route.refused` record of `POST /api/reconcile/[accountId]`). When it cannot be repaired, move it
+out of `data/sessions/` and sync the account again. With no such record, look under History on the sessions page, where finished sessions
 are, or for a `session.retention_completed` record: retention removes old ones.
 
 ### Learned names are not applied, or ignored rows came back

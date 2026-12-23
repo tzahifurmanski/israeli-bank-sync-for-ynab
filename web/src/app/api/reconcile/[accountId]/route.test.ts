@@ -41,6 +41,11 @@ describe('POST /api/reconcile/[accountId]', () => {
     ['no checkedAt', { expectedClearedBalance: -5000 }],
     ['a numeric checkedAt', { ...GOOD, checkedAt: 123 }],
     ['a null balance', { ...GOOD, expectedClearedBalance: null }],
+    ['a negative row count', { ...GOOD, expectedRows: -1 }],
+    ['a fractional row count', { ...GOOD, expectedRows: 1.5 }],
+    ['a row count beyond the safe integers', { ...GOOD, expectedRows: 2 ** 60 }],
+    ['a text row count', { ...GOOD, expectedRows: '3' }],
+    ['a null row count', { ...GOOD, expectedRows: null }],
   ])('400s %s', async (_name, body) => {
     const res = await POST(req(body), params());
 
@@ -55,7 +60,7 @@ describe('POST /api/reconcile/[accountId]', () => {
     expect(mocks.commitReconcile).not.toHaveBeenCalled();
   });
 
-  it('passes the account id and exactly the two fields to the service and returns its result', async () => {
+  it('passes the account id and exactly the known fields to the service and returns its result', async () => {
     const result = {
       reconciled: 3,
       reconciledAt: '2026-12-19T12:00:00.000Z',
@@ -68,6 +73,15 @@ describe('POST /api/reconcile/[accountId]', () => {
     expect(mocks.commitReconcile).toHaveBeenCalledWith('acct-9', GOOD);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(result);
+  });
+
+  it.each([0, 3])('passes a row count of %i on', async (expectedRows) => {
+    mocks.commitReconcile.mockResolvedValue({ reconciled: expectedRows });
+
+    const res = await POST(req({ ...GOOD, expectedRows }), params());
+
+    expect(res.status).toBe(200);
+    expect(mocks.commitReconcile).toHaveBeenCalledWith('acct-1', { ...GOOD, expectedRows });
   });
 
   it('shows an ApiError as its status, text and body', async () => {
@@ -87,7 +101,7 @@ describe('POST /api/reconcile/[accountId]', () => {
   });
 
   it.each([
-    ['billRowsChanged', 'A row this bill covers changed in YNAB. Check the balance again.'],
+    ['billRowsChanged', 'The rows this bill covers changed in YNAB. Reload the page.'],
     ['paymentNotCleared', "Mark the card's payment cleared first, on this page."],
   ])('shows the %s refusal as a 409 with its text', async (reason, text) => {
     mocks.commitReconcile.mockRejectedValue(new ApiError(409, text, { reason }));

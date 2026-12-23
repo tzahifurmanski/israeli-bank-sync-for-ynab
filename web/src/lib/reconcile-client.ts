@@ -164,16 +164,22 @@ function errorText(res: Response, body: unknown): string {
 const fixedCount = (v: unknown, key: string): number =>
   isRecord(v) && typeof v[key] === 'number' ? v[key] : 0;
 
-/** `POST /api/reconcile/<id>`: mark the account's cleared rows reconciled. Never throws. */
+/**
+ * `POST /api/reconcile/<id>`: mark the account's cleared rows reconciled. A card also sends
+ * `expectedRows`, how many rows the page said would lock: the server refuses to lock more. Never
+ * throws.
+ */
 export async function postReconcile(
   accountId: string,
   expectedClearedBalance: number,
-  checkedAt: string
+  checkedAt: string,
+  expectedRows?: number
 ): Promise<{ ok: true; reconciled: number } | { ok: false; error: string; status: number }> {
   try {
     const r = await post(`/api/reconcile/${encodeURIComponent(accountId)}`, {
       expectedClearedBalance,
       checkedAt,
+      ...(expectedRows === undefined ? {} : { expectedRows }),
     });
     return r.ok
       ? { ok: true, reconciled: fixedCount(r.body, 'reconciled') }

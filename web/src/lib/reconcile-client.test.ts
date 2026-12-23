@@ -215,6 +215,16 @@ describe('postReconcile and postClearedChange', () => {
     });
   });
 
+  it('posts the row count a card confirmed, zero included', async () => {
+    const fn = stub(200, { reconciled: 3 });
+    await postReconcile('acct-1', -5_000, 'T', 3);
+    await postReconcile('acct-1', -5_000, 'T', 0);
+    const bodies = (fn.mock.calls as unknown as [string, RequestInit][]).map(
+      ([, init]) => (JSON.parse(init.body as string) as { expectedRows?: number }).expectedRows
+    );
+    expect(bodies).toEqual([3, 0]);
+  });
+
   it('posts the ids and the target to /cleared', async () => {
     const fn = stub(200, { changed: 1 });
     expect(await postClearedChange('acct-1', ['t1'], 'uncleared', 'T')).toEqual({

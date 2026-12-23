@@ -2,8 +2,10 @@
  * The two writes a person can start from a balance check (DECISIONS #157): Reconcile, which marks
  * an account's `cleared` YNAB rows `reconciled`, and a change of one listed row to `uncleared` or
  * `cleared`. Each runs under one lock per account: the refusals, one read of YNAB, the PATCH
- * and, when an answer is not verified, a read-back. The rules (the gate, the ids) are pure and
- * live in `@sync/reconcile-commit`; this module reads the world and sends the PATCH.
+ * and, when an answer is not verified, a read-back. A card's Reconcile and every row change
+ * compare the stored check again (`rematchCheck`) with that same read, so what they judge and
+ * write is the check as YNAB is now, never as it was at check time. The rules (the gate, the ids)
+ * are pure and live in `@sync/reconcile-commit`; this module reads the world and sends the PATCH.
  *
  * What it never does: send any field but `cleared`, change a `reconciled` row, un-reconcile, or
  * trust a PATCH answer without checking each id in it. The log says which account, what changed and
@@ -13,7 +15,7 @@
 import path from 'path';
 import { isYnabRefusal, type YnabClient } from '@ynab-client';
 import type { ClearedPatch, ClearedStatus, Transaction } from '../../../src/ynab/types';
-import { isCheckFresh } from '@sync/reconcile-check';
+import { isCheckFresh, rematchCheck, type ReconcileCheck } from '@sync/reconcile-check';
 import {
   CHECKS_DIR,
   RECONCILED_DIR,
@@ -31,6 +33,9 @@ import {
   type ReconcileTxn,
   YNAB_FULL_HISTORY_SINCE,
 } from '@sync/reconcile-commit';
+import type { DecisionLookup } from '@sync/sync-decisions';
+import { loadDecisionLookup } from '@sync/sync-decisions-io';
+import { mapYnabTransactions } from '@sync/ynab-map';
 import { logEvent } from '@sync/log-file';
 import { ApiError } from './api-errors';
 import { loadSyncAccounts } from './accounts-config';
@@ -49,6 +54,8 @@ export interface ReconcileServiceDeps {
   isConfiguredAccount: (ynabAccountId: string) => Promise<boolean>;
   runningJobKind: () => JobKind | null;
   hasWaitingRows: (ynabAccountId: string) => Promise<boolean>;
+  /** The ledger as it is now: a check is compared again under it. */
+  loadDecisions: () => Promise<DecisionLookup>;
   now: () => number;
 }
 
@@ -86,7 +93,7 @@ const REFUSAL_TEXT: Record<Refusal, string> = {
   noCheck: "Check this account's balance first.",
   checkChanged: 'This account was checked again. Reload the page.',
   stale: 'The check is over a day old. Check the balance again.',
-  billRowsChanged: 'A row this bill covers changed in YNAB. Check the balance again.',
+  billRowsChanged: 'The rows this bill covers changed in YNAB. Reload the page.',
   paymentNotCleared: "Mark the card's payment cleared first, on this page.",
   noBalance: 'The provider gave no balance, so this account cannot be reconciled.',
   expectedMismatch: 'The balance on screen is not the checked one. Reload the page.',
@@ -111,10 +118,11 @@ const unknownAccount = (): ApiError => new ApiError(404, 'Unknown account');
 
 /** The defaults are built only for a dependency the caller did not pass. */
 function resolveDeps(partial: Partial<ReconcileServiceDeps>): ReconcileServiceDeps {
+  const projectRoot = partial.projectRoot ?? getProjectRoot();
   return {
     client: partial.client ?? getYnabClient(),
     budgetId: partial.budgetId ?? getBudgetId(),
-    projectRoot: partial.projectRoot ?? getProjectRoot(),
+    projectRoot,
     isConfiguredAccount:
       partial.isConfiguredAccount ??
       (async (id) => {
@@ -123,6 +131,8 @@ function resolveDeps(partial: Partial<ReconcileServiceDeps>): ReconcileServiceDe
       }),
     runningJobKind: partial.runningJobKind ?? defaultRunningJobKind,
     hasWaitingRows: partial.hasWaitingRows ?? accountHasWaitingRows,
+    loadDecisions:
+      partial.loadDecisions ?? (() => loadDecisionLookup(path.join(projectRoot, 'data'))),
     now: partial.now ?? Date.now,
   };
 }
@@ -157,6 +167,25 @@ async function requireFreshCheck(
   if (checkedAt !== check.checkedAt) throw refuse('checkChanged');
   if (!isCheckFresh(check.checkedAt, d.now())) throw refuse('stale');
   return check;
+}
+
+/**
+ * A fresh check compared again with `live`, the account's whole history the caller has just read
+ * and goes on to judge. A check stored without its rows (or a card's without its bills) keeps
+ * what it stored.
+ */
+const compareAgain = async (
+  d: ReconcileServiceDeps,
+  check: ReconcileCheck,
+  live: Transaction[]
+): Promise<ReconcileCheck> =>
+  rematchCheck(check, mapYnabTransactions(live), await d.loadDecisions());
+
+/** The balance the check asks YNAB for, when there is one and it is the one the page showed. */
+function confirmedBalance(check: ReconcileCheck, expectedClearedBalance: number): number {
+  if (check.providerBalanceMilli === null) throw refuse('noBalance');
+  if (expectedClearedBalance !== check.providerBalanceMilli) throw refuse('expectedMismatch');
+  return check.providerBalanceMilli;
 }
 
 /** Every sent id appears in the answer with the target value: the only proof a PATCH landed. */
@@ -244,14 +273,22 @@ async function sendVerified(
 }
 
 /**
- * Marks the account's `cleared` rows `reconciled`, when the stored check is fresh and the exact
- * four-way gate holds now (DECISIONS #157). Every refusal is a 409 with a `reason`, checked in the
- * documented order and before any YNAB write. On success it writes the reconcile record, even
- * when no row needed changing (a second click).
+ * Marks rows `reconciled`, when the stored check is fresh and its gate holds now. A bank or Max
+ * check locks every `cleared` row of the account through the exact four-way gate (DECISIONS #157),
+ * and its balance is refused before YNAB is read.
+ *
+ * A card's check is compared again with YNAB's rows as read here, and everything after that uses
+ * the result: the balance the page must have shown, the rows to lock, the bill gate and the
+ * record's bill. `expectedRows` is how many rows the page said would lock (the bill's rows and its
+ * payments to clear); more than that is refused, and a card's request that names none confirms
+ * none. Fewer is accepted, so a second click, or a retry after a run that stopped part-way, works.
+ *
+ * Every refusal is a 409 with a `reason`, checked in the documented order and before any YNAB
+ * write. On success it writes the reconcile record, even when no row needed changing.
  */
 export async function commitReconcile(
   ynabAccountId: string,
-  body: { expectedClearedBalance: number; checkedAt: string },
+  body: { expectedClearedBalance: number; checkedAt: string; expectedRows?: number },
   deps: Partial<ReconcileServiceDeps> = {}
 ): Promise<{ reconciled: number; reconciledAt: string; clearedBalance: number }> {
   const d = resolveDeps(deps);
@@ -262,25 +299,27 @@ export async function commitReconcile(
     const check = await requireFreshCheck(d, ynabAccountId, body.checkedAt, {
       waitingSession: true,
     });
-    if (check.providerBalanceMilli === null) throw refuse('noBalance');
-    if (body.expectedClearedBalance !== check.providerBalanceMilli) {
-      throw refuse('expectedMismatch');
-    }
 
     // A bill check commits through the bill gate (decision 0163): the account's cleared balance
-    // is not part of it, the stored ids and the sum of the rows up to the bill are.
+    // is not part of it, the rows up to the bill and their sum are.
     let ids: string[];
+    let balanceMilli: number;
     let billingDate: string | undefined;
     if (check.basis === 'bill') {
       const live = (await readAccountHistory(d, ynabAccountId)).transactions;
-      const plan = planBillReconcile({ transactions: live.map(toTxn), check });
+      const current = await compareAgain(d, check, live);
+      balanceMilli = confirmedBalance(current, body.expectedClearedBalance);
+      const rows = current.reconcileIds.length + current.paymentsToClear.length;
+      if (rows > (body.expectedRows ?? 0)) throw refuse('billRowsChanged');
+      const plan = planBillReconcile({ transactions: live.map(toTxn), check: current });
       if (plan.kind === 'refused') {
         // The bill's own sum has its own text: the account's cleared balance is not part of it.
         throw refuse(plan.reason, plan.reason === 'sumMismatch' ? BILL_SUM_TEXT : undefined);
       }
       ids = plan.ids;
-      billingDate = check.bill?.billingDate;
+      billingDate = current.bill?.billingDate;
     } else {
+      balanceMilli = confirmedBalance(check, body.expectedClearedBalance);
       const account = (await d.client.getAccounts(d.budgetId)).accounts.find(
         (a) => a.id === ynabAccountId
       );
@@ -289,7 +328,7 @@ export async function commitReconcile(
       const plan = planReconcile({
         transactions: live.map(toTxn),
         accountClearedMilli: account.cleared_balance,
-        expectedMilli: check.providerBalanceMilli,
+        expectedMilli: balanceMilli,
       });
       if (plan.kind === 'refused') throw refuse(plan.reason);
       ids = plan.ids;
@@ -308,7 +347,7 @@ export async function commitReconcile(
         schemaVersion: 1,
         ynabAccountId,
         reconciledAt,
-        clearedBalanceMilli: check.providerBalanceMilli,
+        clearedBalanceMilli: balanceMilli,
         ...(billingDate === undefined ? {} : { billingDate }),
       },
       path.join(d.projectRoot, ...RECONCILED_DIR)
@@ -316,16 +355,17 @@ export async function commitReconcile(
     return {
       reconciled: ids.length,
       reconciledAt,
-      clearedBalance: check.providerBalanceMilli,
+      clearedBalance: balanceMilli,
     };
   });
 }
 
 /**
  * Marks listed rows `uncleared` (rows the check found cleared in YNAB but not at the source) or
- * `cleared` (rows done at the source but uncleared in YNAB), so the balance can match. Only ids
- * the stored check lists and that are still in the expected state now are accepted; a `reconciled`
- * row never is. One PATCH of `{ id, cleared }` only.
+ * `cleared` (rows done at the source but uncleared in YNAB, or a card payment its bill waits for),
+ * so the balance can match. The stored check is compared again with YNAB's rows as read here,
+ * whatever its basis: only ids it lists now, and that are in the expected state now, are accepted;
+ * a `reconciled` row never is. One PATCH of `{ id, cleared }` only.
  */
 export async function changeCleared(
   ynabAccountId: string,
@@ -344,7 +384,7 @@ export async function changeCleared(
     if (sizeRefusal) throw refuse(sizeRefusal);
     const live = (await readAccountHistory(d, ynabAccountId)).transactions;
     const plan = planClearedChange({
-      check,
+      check: await compareAgain(d, check, live),
       ids: body.transactionIds,
       target: body.cleared,
       live: live.map(toTxn),

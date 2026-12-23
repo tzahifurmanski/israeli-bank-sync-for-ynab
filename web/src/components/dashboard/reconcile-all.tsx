@@ -23,6 +23,8 @@ import type { ReconcileCheckView } from '@/lib/reconcile-status';
 export interface ReconcileAllView extends ReconcileChipData {
   ynabAccountName?: string;
   check?: ReconcileCheckView | null;
+  /** How many of a card's bill rows a reconcile would lock; the card's request names it. */
+  reconcileCount?: number;
 }
 
 interface Candidate {
@@ -32,6 +34,8 @@ interface Candidate {
   checkedAt: string;
   /** A bill account: the day of its bill (`12 Dec`), listed in the dialog instead of an amount. */
   bill?: string;
+  /** A bill account: how many rows its view says would lock (it has no payment to clear). */
+  rows?: number;
 }
 
 /**
@@ -62,7 +66,7 @@ export function reconcileAllPlan(views: readonly ReconcileAllView[]): {
       name: v.ynabAccountName ?? v.ynabAccountId,
       balanceMilli: balance,
       checkedAt: check.checkedAt,
-      ...(bill !== null ? { bill } : {}),
+      ...(bill !== null ? { bill, rows: v.reconcileCount ?? 0 } : {}),
     });
   }
   return { candidates, leftOut };
@@ -89,7 +93,7 @@ export function ReconcileAll({
     setFailures([]);
     const failed: string[] = [];
     for (const c of candidates) {
-      const result = await postReconcile(c.id, c.balanceMilli, c.checkedAt);
+      const result = await postReconcile(c.id, c.balanceMilli, c.checkedAt, c.rows);
       if (!result.ok) failed.push(`${c.name}: ${result.error}`);
     }
     setFailures(failed);

@@ -289,7 +289,12 @@ export function ReconcileAccount({
     setBusy(true);
     setError(null);
     setDone(null);
-    const result = await postReconcile(account.ynabAccountId, providerBalance, check.checkedAt);
+    const result = await postReconcile(
+      account.ynabAccountId,
+      providerBalance,
+      check.checkedAt,
+      bill ? billRows : undefined
+    );
     setBusy(false);
     if (result.ok) {
       setDone(`Reconciled ${countOf(result.reconciled, 'row')}.`);
@@ -509,10 +514,7 @@ export function ReconcileAccount({
           )}
           {changedStillListed && (
             <p className="text-sm text-text-secondary">
-              {bill
-                ? // A bill check is never matched again (decision 0163): its lists are as checked.
-                  'A row changed here is still listed: a card checked by its bill keeps the lists as of the check.'
-                : 'A row changed here is still listed: the lists could not be matched with YNAB again.'}{' '}
+              A row changed here is still listed: the lists could not be matched with YNAB again.
               Check the balance again to refresh them.
             </p>
           )}

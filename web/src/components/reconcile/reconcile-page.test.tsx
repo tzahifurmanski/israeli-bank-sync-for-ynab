@@ -531,6 +531,31 @@ describe('a bill account (decision 0163)', () => {
     ).toBeInTheDocument();
   });
 
+  it('POSTs the row count its dialog names', async () => {
+    const payment = { id: 'p1', date: '2026-12-01', amountMilli: 50_000, payee: 'Transfer : Bank' };
+    const fn = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ reconciled: 3 }),
+    }));
+    vi.stubGlobal('fetch', fn);
+    render(
+      <ReconcileAccount
+        account={matchingBill({ reconcileCount: 2 }, { paymentsToClear: [payment] })}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+    expect(await screen.findByText('Reconciled 3 rows.')).toBeInTheDocument();
+    expect(JSON.parse(itemAt(fn.mock.calls, 0)[1]?.body as string)).toEqual({
+      expectedClearedBalance: -1_200_000,
+      checkedAt: '2026-05-31T12:00:00.000Z',
+      expectedRows: 3,
+    });
+  });
+
   it('shows the server refusal when the payment is not cleared yet', async () => {
     const message = "Mark the card's payment cleared first, on this page.";
     vi.stubGlobal(
@@ -750,7 +775,7 @@ describe('Reconcile actions', () => {
     ).toBeInTheDocument();
   });
 
-  it('says a bill check keeps its lists as of the check after a row is marked', async () => {
+  it('says the same of a card whose changed row is still listed', async () => {
     const BILL = { billingDate: '2026-12-12', amountMilli: 2_000, upToMilli: -2_000 };
     stubRoutes(() => [
       view({
@@ -771,12 +796,7 @@ describe('Reconcile actions', () => {
     render(<ReconcilePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
     expect(await screen.findByText('Marked uncleared')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'A row changed here is still listed: a card checked by its bill keeps the lists as of the check. Check the balance again to refresh them.'
-      )
-    ).toBeInTheDocument();
-    expect(screen.queryByText(STILL_LISTED)).toBeNull();
+    expect(screen.getByText(STILL_LISTED)).toBeInTheDocument();
   });
 
   it('Mark cleared on a card payment does not ask for a new check', async () => {

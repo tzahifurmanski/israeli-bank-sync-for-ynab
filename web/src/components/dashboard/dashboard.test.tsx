@@ -584,6 +584,33 @@ describe('Dashboard: Reconcile all matching', () => {
     });
   });
 
+  it('POSTs a card with the rows it would lock, and a bank account without a count', async () => {
+    const BILL = { billingDate: '2026-12-12', amountMilli: 6_000, upToMilli: -6_000 };
+    const fn = stubPosts(() => ({ status: 200, body: { reconciled: 2 } }));
+    const { onReconciled } = renderAll([
+      { ...item('a', 'Visa 7101', 'matches', -5_000, { checkedAt: 'T-a' }), reconcileCount: 0 },
+      {
+        ...item('b', 'Visa 7102', 'matches', -6_000, {
+          basis: 'bill',
+          bill: BILL,
+          checkedAt: 'T-b',
+        }),
+        billingDate: BILL.billingDate,
+        reconcileCount: 2,
+      },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile all matching (2)' }));
+    fireEvent.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Reconcile' })
+    );
+    await waitFor(() => expect(onReconciled).toHaveBeenCalledTimes(1));
+    const calls = fn.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([, init]) => JSON.parse(init.body as string) as unknown)).toEqual([
+      { expectedClearedBalance: -5_000, checkedAt: 'T-a' },
+      { expectedClearedBalance: -6_000, checkedAt: 'T-b', expectedRows: 2 },
+    ]);
+  });
+
   it('lists each failure as "<name>: <error>" and still tries the next account', async () => {
     const fn = stubPosts((url) =>
       url.endsWith('/a')

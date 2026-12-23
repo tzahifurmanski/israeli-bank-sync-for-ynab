@@ -276,6 +276,52 @@ describe('review_reconcile_status', () => {
     expect(textOf(result)).not.toContain('1200000');
   });
 
+  it('passes an account that waits for review through as it is', async () => {
+    const { client } = stubClient({
+      reconcile: [reconcileAccount({ state: 'waitingReview', differenceMilli: null })],
+    });
+    const result = await handleToolCall(client, 'review_reconcile_status', {});
+    const accounts = (jsonOf(result) as { accounts: Record<string, unknown>[] }).accounts;
+    expect(accounts[0]).toMatchObject({ state: 'waitingReview', differenceMilli: null });
+  });
+
+  it('gives no provider balance for a reconciled card whose stored figure is not that bill’s', async () => {
+    const bill = (billingDate: string) => ({ billingDate });
+    const card = (over: Partial<ReconcileAccount>) =>
+      reconcileAccount({
+        provider: 'isracard',
+        state: 'reconciled',
+        billingDate: '2026-12-12',
+        ...over,
+      });
+    const check = { checkedAt: '2026-12-19T12:00:00.000Z', providerBalanceMilli: -5_000 };
+    const { client } = stubClient({
+      reconcile: [
+        card({ check: { ...check, bill: bill('2026-11-12') } }),
+        card({ check: { ...check, bill: null } }),
+        card({ check: { ...check, bill: bill('2026-12-12') } }),
+        card({ state: 'matches', check: { ...check, bill: bill('2026-11-12') } }),
+      ],
+    });
+    const result = await handleToolCall(client, 'review_reconcile_status', {});
+    const accounts = (jsonOf(result) as { accounts: { providerBalanceMilli: number | null }[] })
+      .accounts;
+    expect(accounts.map((a) => a.providerBalanceMilli)).toEqual([null, null, -5_000, -5_000]);
+  });
+
+  it('names waitingReview and both balances a check can be made from', () => {
+    const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
+    expect(tool?.description).toContain('waitingReview');
+    expect(tool?.description).toContain('rows waiting for review');
+    expect(tool?.description).toContain('read by a check or by a sync');
+  });
+
+  it('names the two cases where a fresh check is not compared again', () => {
+    const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
+    expect(tool?.description).toContain('when YNAB cannot be read');
+    expect(tool?.description).toContain('a card check stored without its bills');
+  });
+
   it('names reconciled among the states in the tool description', () => {
     const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
     expect(tool?.description).toContain('reconciled');

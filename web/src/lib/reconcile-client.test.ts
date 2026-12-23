@@ -42,6 +42,33 @@ describe('parseReconcileViews', () => {
   });
 });
 
+describe('parseReconcileViews, a check a sync saved', () => {
+  const parsed = (over: Record<string, unknown>) => parseReconcileViews({ accounts: [view(over)] });
+
+  it('keeps a view that waits for review', () => {
+    expect(parsed({ state: 'waitingReview', differenceMilli: null })[0]?.state).toBe(
+      'waitingReview'
+    );
+  });
+
+  it('keeps savedBy sync and refuses any other value of it', () => {
+    expect(parsed({ check: reconcileCheck({ savedBy: 'sync' }) })[0]?.check?.savedBy).toBe('sync');
+    for (const savedBy of ['check', '', null, true]) {
+      expect(parsed({ check: { ...reconcileCheck(), savedBy } })).toEqual([]);
+    }
+  });
+
+  it.each(['notCompared', 'listsNotCompared', 'shortWindow'])(
+    'keeps %s when it is a boolean or absent, and refuses another type',
+    (field) => {
+      expect(parsed({ [field]: true })[0]).toHaveProperty(field, true);
+      expect(parsed({})).toHaveLength(1);
+      expect(parsed({ [field]: 'yes' })).toEqual([]);
+      expect(parsed({ [field]: null })).toEqual([]);
+    }
+  );
+});
+
 describe('parseReconcileViews, reconciledAt is required', () => {
   it('drops a view with no reconciledAt, because the server always sends one', () => {
     const { reconciledAt: _omit, ...without } = view();

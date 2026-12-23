@@ -268,7 +268,8 @@ export const ERROR_CODES = {
   RECONCILE_LISTS_KEPT: {
     meaning: 'A balance check could not be compared with YNAB as it is now.',
     likelyCause: 'YNAB did not answer, or refused the read.',
-    check: 'Read the error, then reload the page; until then the check is shown as stored.',
+    check:
+      'Read the error, then reload the page; until then the check is shown as stored, or as not compared when a sync saved it.',
   },
   SESSION_NOT_SAVED: {
     meaning: 'A small change to a session file could not be saved.',

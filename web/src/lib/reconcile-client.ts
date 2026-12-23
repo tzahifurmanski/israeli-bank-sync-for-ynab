@@ -20,6 +20,7 @@ const STATES: ReadonlySet<string> = new Set([
   'noBalance',
   'stale',
   'notChecked',
+  'waitingReview',
   'reconciled',
 ]);
 const BASES: ReadonlySet<string> = new Set(['bankBalance', 'bill', 'creditUsed']);
@@ -42,6 +43,8 @@ const isRows = (v: unknown): boolean =>
   );
 
 const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
+/** A flag the server sends only when it is set. */
+const isFlag = (v: unknown): boolean => v === undefined || typeof v === 'boolean';
 const isNumberOrNull = (v: unknown): boolean => v === null || isCount(v);
 
 /** A card payment the bill waits for: its YNAB id, date, amount and payee. */
@@ -91,7 +94,8 @@ function isCheck(v: unknown): boolean {
     isRecord(window) &&
     typeof window.start === 'string' &&
     typeof window.end === 'string' &&
-    LISTS.every((list) => isRows(v[list]))
+    LISTS.every((list) => isRows(v[list])) &&
+    (v.savedBy === undefined || v.savedBy === 'sync')
   );
 }
 
@@ -113,6 +117,9 @@ function isView(v: unknown): v is ReconcileAccountView {
     isCount(v.laterBillReconciled) &&
     isCount(v.reconcileCount) &&
     isCount(v.paymentsNotCleared) &&
+    isFlag(v.notCompared) &&
+    isFlag(v.listsNotCompared) &&
+    isFlag(v.shortWindow) &&
     (v.check === null || isCheck(v.check))
   );
 }

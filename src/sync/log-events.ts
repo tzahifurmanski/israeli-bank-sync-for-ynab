@@ -339,7 +339,8 @@ export const LOG_EVENTS = {
   },
   'reconcile.lists_kept': {
     level: 'warn',
-    meaning: 'A balance check could not be compared with YNAB again, so it is shown as stored.',
+    meaning:
+      'A balance check could not be compared with YNAB again: it is shown as stored, or as not compared when a sync saved it.',
     attrs: {},
   },
   'store.file_unusable': {

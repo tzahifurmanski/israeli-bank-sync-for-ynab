@@ -23,6 +23,8 @@ import type { ReconcileCheckView } from '@/lib/reconcile-status';
 export interface ReconcileAllView extends ReconcileChipData {
   ynabAccountName?: string;
   check?: ReconcileCheckView | null;
+  /** A sync read the balance and YNAB could not be read: no check is due for it. */
+  notCompared?: boolean;
   /** How many of a card's bill rows a reconcile would lock; the card's request names it. */
   reconcileCount?: number;
 }

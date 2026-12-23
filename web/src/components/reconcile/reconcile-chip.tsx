@@ -82,6 +82,8 @@ export function reconcileChipFor(
       };
     case 'noBalance':
       return { text: 'No balance from provider', tone: 'neutral' };
+    case 'waitingReview':
+      return { text: 'Import its rows first', tone: 'neutral' };
     case 'stale':
       return { text: 'Check is over a day old', tone: 'neutral' };
     case 'notChecked':

@@ -8,6 +8,7 @@
 import type { ScraperPort, ScraperFetchResult } from '@sync/sync-cli-core';
 import type {
   ProviderType,
+  ScrapedAccount,
   ScrapedTransaction,
 } from '../../../../mcp-servers/israeli-banks/src/types.js';
 
@@ -26,12 +27,14 @@ export function bankRow(input: {
   description: string;
   identifier?: string;
   memo?: string;
+  /** The day a card bills the row; the row's own day when left out. */
+  billedOn?: string;
 }): ScrapedTransaction {
   const timestamp = `${input.date}T10:00:00.000Z`;
   return {
     type: 'normal',
     date: timestamp,
-    processedDate: timestamp,
+    processedDate: input.billedOn === undefined ? timestamp : `${input.billedOn}T10:00:00.000Z`,
     originalAmount: input.amount,
     originalCurrency: 'ILS',
     chargedAmount: input.amount,
@@ -42,14 +45,20 @@ export function bankRow(input: {
   };
 }
 
+/** What a bank says of an account beside its rows, which a balance check needs. */
+export type CannedBalance = Pick<ScrapedAccount, 'balance' | 'bills' | 'offCycleDebits'>;
+
 export class FakeScraper implements ScraperPort {
   private readonly rows = new Map<string, ScrapedTransaction[]>();
+  private readonly balances = new Map<string, CannedBalance>();
   readonly calls: FakeScraperCall[] = [];
 
   /** Cans the rows returned for `provider`'s next fetch(es) — one account (`accountNumber:
-   *  '0000'`), same as the harness's single-account scenarios. */
-  set(provider: string, rows: ScrapedTransaction[]): void {
+   *  '0000'`), same as the harness's single-account scenarios. `balance` is what the account's
+   *  balance or bills read; left out, the account has none. */
+  set(provider: string, rows: ScrapedTransaction[], balance: CannedBalance = {}): void {
     this.rows.set(provider, rows);
+    this.balances.set(provider, balance);
   }
 
   fetchTransactions(
@@ -74,7 +83,7 @@ export class FakeScraper implements ScraperPort {
     }
     return Promise.resolve({
       success: true,
-      accounts: [{ accountNumber: '0000', txns: rows }],
+      accounts: [{ accountNumber: '0000', txns: rows, ...this.balances.get(provider) }],
     });
   }
 }

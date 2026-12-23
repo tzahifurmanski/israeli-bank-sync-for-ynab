@@ -651,18 +651,23 @@ paths:
       description: |
         For every account in `config/accounts.json` that YNAB still lists, the state of its
         stored balance check against YNAB's cleared balance read now: `notChecked`, `stale` (the
-        check is more than a day old), `noBalance` (the provider gave no balance), `matches`,
+        check is more than a day old), `waitingReview` (the last sync's rows wait for review, so
+        nothing is compared), `noBalance` (the provider gave no balance), `matches`,
         `mismatch` or `reconciled` (the app reconciled the account after its latest check and
         YNAB's cleared balance has not moved since; a card's check, once compared again, must
-        agree with the recorded bill instead), with the difference in milliunits, the time
+        agree with the recorded bill instead; a newer check saved by a sync keeps it while nothing
+        moved), with the difference in milliunits, the time
         of the app's own reconcile (`reconciledAt`) and the stored check for the account's page,
         without what it keeps for comparing again (`source`). A fresh check is compared again with
         the account's YNAB rows read now, so a row imported after the check is no longer listed: a bank
-        or Max check when it lists rows or the cleared balance has moved since; a card's check
+        or Max check when it lists rows, the cleared balance has moved since or a sync saved it
+        (its stored lists are empty, never compared); a card's check
         that kept its bills every time, its bill and balance included, from the account's whole
-        history. A card's check stored without its bills is shown as stored, and so is any check
-        when YNAB cannot be read. Changes nothing: it starts no check and writes no file. One YNAB
-        read per call, plus one per account compared again. With `accountId`, only that account is
+        history. A card's check stored without its bills is shown as stored, and so is a check
+        job's check when YNAB cannot be read; one a sync saved is then left out (`check: null`,
+        `notChecked`, `notCompared: true`) unless the account is `reconciled` without it. Changes
+        nothing: it starts no check and writes no file. One YNAB read per call, plus one per
+        account compared again, and none for an account that waits for review. With `accountId`, only that account is
         answered and only it is compared again; no other account's check, record or rows are read.
       parameters:
         - name: accountId
@@ -2523,7 +2528,9 @@ components:
     ReconcileState:
       type: string
       description: >-
-        `notChecked`: no stored check. `stale`: the check is more than a day old. `noBalance`:
+        `notChecked`: no stored check, or one a sync saved that could not be compared
+        (`notCompared`). `stale`: the check is more than a day old. `waitingReview`: the account's
+        last sync has rows not imported or ignored yet, so its balance is not compared. `noBalance`:
         the provider gave no balance. `matches` or `mismatch`: YNAB's cleared balance now against
         the provider's, or for a card its bill against YNAB's rows up to it. `reconciled`: the
         app's own reconcile record is newer than the latest check and YNAB's cleared balance still
@@ -2532,8 +2539,12 @@ components:
         while that check is of the recorded bill, adds up to it exactly and has no payment to
         clear, and otherwise it has the check's own state; when it was not (stale, YNAB not read,
         stored without its bills), the record alone makes it `reconciled`, and the check's figures
-        can be from before the reconcile.
-      enum: [notChecked, stale, noBalance, matches, mismatch, reconciled]
+        can be from before the reconcile. A check a sync saved, newer than the record, keeps
+        `reconciled`: a bank or Max account while the provider's balance, the record's and YNAB's
+        are all equal, also when the check is stale; a card when the check was compared again,
+        agrees with the recorded bill as above and has no row left to lock. The order is
+        `reconciled`, `notChecked`, `stale`, `waitingReview`, then the check's own state.
+      enum: [notChecked, stale, waitingReview, noBalance, matches, mismatch, reconciled]
 
     ReconcileCheckRow:
       type: object
@@ -2592,6 +2603,11 @@ components:
         checkedAt:
           type: string
           format: date-time
+        savedBy:
+          type: string
+          const: sync
+          description: >-
+            Set when a sync saved the balance, with its own sign-in; absent for a check job's check.
         window:
           type: object
           required: [start, end]
@@ -2788,6 +2804,22 @@ components:
         paymentsNotCleared:
           type: integer
           description: Uncleared transfers that would be a payment of a bill.
+        notCompared:
+          type: boolean
+          description: >-
+            Set when a sync saved the balance and YNAB could not be read to compare it: `check` is
+            null and the state `notChecked`. Reading again is enough; no sign-in is due.
+        listsNotCompared:
+          type: boolean
+          description: >-
+            Set when `check` is a sync's and was not compared for this answer (stale, review rows
+            waiting, or `reconciled` with YNAB not read): its lists and bill are empty and say
+            nothing.
+        shortWindow:
+          type: boolean
+          description: >-
+            Set when a card's check, saved by a sync, starts later than a check job's would (the
+            first of the previous month), so it may miss a row or a payment of the bill before.
         check:
           oneOf:
             - $ref: '#/components/schemas/ReconcileCheck'

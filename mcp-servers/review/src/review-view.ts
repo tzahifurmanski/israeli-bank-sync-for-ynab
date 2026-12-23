@@ -216,7 +216,10 @@ export interface ReconcileView {
   provider: string;
   state: string;
   differenceMilli: number | null;
-  /** What the provider reported at the last check; null when it gave none or none was run. */
+  /**
+   * What the provider reported at the last check; null when it gave none, none was run, or it is
+   * not the figure of the bill a reconciled card's state is about.
+   */
   providerBalanceMilli: number | null;
   /** YNAB's cleared balance, read when the app answered. */
   liveClearedMilli: number;
@@ -228,12 +231,17 @@ export interface ReconcileView {
 }
 
 export function reconcileView(account: ReconcileAccount): ReconcileView {
+  // A reconciled card names the bill a person reconciled; a check of another bill is not its figure.
+  const otherBill =
+    account.state === 'reconciled' &&
+    typeof account.billingDate === 'string' &&
+    account.check?.bill?.billingDate !== account.billingDate;
   return {
     ynabAccountName: account.ynabAccountName,
     provider: account.provider,
     state: account.state,
     differenceMilli: account.differenceMilli,
-    providerBalanceMilli: account.check?.providerBalanceMilli ?? null,
+    providerBalanceMilli: otherBill ? null : (account.check?.providerBalanceMilli ?? null),
     liveClearedMilli: account.liveClearedMilli,
     checkedAt: account.check?.checkedAt ?? null,
     reconciledAt: account.reconciledAt,

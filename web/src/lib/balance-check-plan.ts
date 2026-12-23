@@ -4,7 +4,7 @@
  * caller passes the time the states were read, so the buttons and the chips agree.
  */
 import { addDaysYmd, israelYmd, ISRAEL_TZ } from '@sync/calendar';
-import { isCheckFresh, type ReconcileState } from '@sync/reconcile-check';
+import { isCheckFresh } from '@sync/reconcile-check';
 
 export interface BalanceCheckPlan {
   /** The accounts with no current check: never checked, failed, or too old. */
@@ -24,7 +24,7 @@ export function planBalanceCheck(
   accountIds: readonly string[],
   views: readonly {
     ynabAccountId: string;
-    state?: ReconcileState;
+    waitingRows?: boolean;
     notCompared?: boolean;
     check?: { checkedAt: string } | null;
   }[],
@@ -36,7 +36,7 @@ export function planBalanceCheck(
   let oldestCheckedAt: string | null = null;
   for (const id of accountIds) {
     const view = viewOf.get(id);
-    if (view?.state === 'waitingReview' || view?.notCompared === true) continue;
+    if (view?.waitingRows === true || view?.notCompared === true) continue;
     checkable.push(id);
     const checkedAt = view?.check?.checkedAt;
     if (checkedAt === undefined || !isCheckFresh(checkedAt, now)) {

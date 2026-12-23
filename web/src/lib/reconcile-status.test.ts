@@ -951,6 +951,45 @@ describe('buildReconcileView and a check a sync saved', () => {
       expect(v).not.toHaveProperty('notCompared');
     });
 
+    it('says that rows wait whatever the state, and only then', async () => {
+      const stale = syncView({ check: bankCheck(STALE), cleared: 0, waiting: 1 });
+      const never = syncView({ check: null, cleared: 0, waiting: 1 });
+      const waits = syncView({ check: bankCheck(), cleared: 0, waiting: 1 });
+      const reconciled = syncView({
+        check: bankCheck(),
+        cleared: -15_500,
+        rec: older(),
+        waiting: 1,
+      });
+      const views = await Promise.all([stale.one, never.one, waits.one, reconciled.one]);
+      expect(views.map((v) => [v.state, v.waitingRows])).toEqual([
+        ['stale', true],
+        ['notChecked', true],
+        ['waitingReview', true],
+        ['reconciled', true],
+      ]);
+      const none = await syncView({ check: bankCheck(STALE), cleared: 0 }).one;
+      expect(none).not.toHaveProperty('waitingRows');
+    });
+
+    it('never judges a check without the session of the sync that wrote it', async () => {
+      // The sync writes its session, then its check, right after the view's first read of either.
+      let reads = 0;
+      const finished = () => reads++ > 0;
+      const before = { ...bankCheck('2026-12-19T09:00:00.000Z', 0), ynabClearedAtCheck: 0 };
+      const views = await buildReconcileView({
+        loadAccounts: () => Promise.resolve({ ok: true, mappings: [mapping] }),
+        getYnabAccounts: () => Promise.resolve([{ id: 'acct-1', cleared_balance: 0 }]),
+        readCheck: () => Promise.resolve(finished() ? bankCheck() : before),
+        listSessions: () => Promise.resolve(finished() ? [session(1)] : []),
+        readRecord: () => Promise.resolve(null),
+        getAccountRows: () => Promise.resolve([]),
+        loadDecisions: () => Promise.resolve(EMPTY_DECISION_LOOKUP),
+        now: () => NOW,
+      });
+      expect(itemAt(views, 0)).toMatchObject({ state: 'waitingReview', differenceMilli: null });
+    });
+
     it('never reads reconciled for a card by a record older than the sync', async () => {
       const { one } = syncView({
         check: cardCheck(),

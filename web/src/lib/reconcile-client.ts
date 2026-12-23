@@ -120,6 +120,7 @@ function isView(v: unknown): v is ReconcileAccountView {
     isFlag(v.notCompared) &&
     isFlag(v.listsNotCompared) &&
     isFlag(v.shortWindow) &&
+    isFlag(v.waitingRows) &&
     (v.check === null || isCheck(v.check))
   );
 }

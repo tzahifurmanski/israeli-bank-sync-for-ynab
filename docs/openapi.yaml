@@ -2822,6 +2822,11 @@ components:
           description: >-
             Set when a card's check, saved by a sync, starts later than a check job's would (the
             first of the previous month), so it may miss a row or a payment of the bill before.
+        waitingRows:
+          type: boolean
+          description: >-
+            Set, whatever the state, while the account's last sync has rows not imported or ignored
+            yet. A check of the account is refused until then.
         check:
           oneOf:
             - $ref: '#/components/schemas/ReconcileCheck'

@@ -208,6 +208,7 @@ function AcctRow({
             reconciledAt={reconcile.reconciledAt ?? null}
             billingDate={reconcile.billingDate ?? null}
             paymentsToClear={reconcile.paymentsToClear ?? 0}
+            notCompared={reconcile.notCompared === true}
             accountName={a.name}
             href={`/reconcile/${encodeURIComponent(a.id)}`}
           />
@@ -351,6 +352,18 @@ export function Dashboard({
   /** ` (2)` when a button covers only some of the accounts. */
   const countNote = (ids: readonly string[]): string =>
     ids.length > 0 && ids.length < accountIds.length ? ` (${ids.length})` : '';
+  // With no account to check, the button is disabled and this says what each one waits for.
+  const noCheckReason =
+    accountIds.length > 0 && buttonIds.length === 0
+      ? [
+          ...(reconcile?.some((r) => r.waitingRows === true)
+            ? ['Finish the waiting reviews first: their rows are not in YNAB yet.']
+            : []),
+          ...(reconcile?.some((r) => r.notCompared === true)
+            ? ['YNAB could not be read to compare the balances. Reload the page.']
+            : []),
+        ].join(' ')
+      : null;
   const reconcileById = useMemo(
     () => new Map((reconcile ?? []).map((r) => [r.ynabAccountId, r])),
     [reconcile]
@@ -487,7 +500,8 @@ export function Dashboard({
             )}
             {onCheck && (
               <p className="max-w-[420px] text-right text-xs text-text-muted">
-                Signs in to each bank once to read its balance. Nothing is written to YNAB.
+                {noCheckReason ??
+                  'Signs in to each bank once to read its balance. Nothing is written to YNAB.'}
               </p>
             )}
             {reconcileError && (

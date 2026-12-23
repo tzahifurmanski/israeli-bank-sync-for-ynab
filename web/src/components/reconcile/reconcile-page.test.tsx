@@ -221,18 +221,21 @@ describe('ReconcileAccount', () => {
 
 describe('an account whose last sync waits for review', () => {
   const NOTICE =
-    "This account's last sync has rows waiting for review. Import or ignore them, and its balance is compared without another sign-in.";
+    "This account's last sync has rows waiting for review. Import or ignore them and finish the review, and its balance is compared without another sign-in.";
+  const FIRST =
+    "This account's last sync has rows waiting for review. Import or ignore them and finish the review first.";
   const LISTS = /At the bank|Cleared in YNAB|Pending at the bank|Done at the bank|not checked/;
 
   it.each([
-    ['a check job’s own check', {}],
-    ['a sync-saved check', { savedBy: 'sync' as const }],
-  ])('shows the notice in place of the comparison: %s', (_name, saved) => {
+    ['a check job’s own check', {}, FIRST],
+    ['a sync-saved check', { savedBy: 'sync' as const }, NOTICE],
+  ])('shows the notice in place of the comparison: %s', (_name, saved, notice) => {
     render(
       <ReconcileAccount
         account={view({
           state: 'waitingReview',
           differenceMilli: null,
+          waitingRows: true,
           check: reconcileCheck({
             atSourceNotInYnab: [row('Cafe Alex', -42_500)],
             ...saved,
@@ -242,7 +245,7 @@ describe('an account whose last sync waits for review', () => {
       />
     );
 
-    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/review');
     expect(screen.getByText('Import its rows first')).toBeInTheDocument();
     // No figure, no list, no check and no reconcile.
@@ -255,9 +258,67 @@ describe('an account whose last sync waits for review', () => {
   it('shows no notice in any other state', () => {
     for (const state of ['matches', 'mismatch', 'stale', 'noBalance', 'reconciled'] as const) {
       render(<ReconcileAccount account={view({ state })} />);
-      expect(screen.queryByText(NOTICE)).toBeNull();
+      expect(screen.queryByText(/rows waiting for review/)).toBeNull();
       cleanup();
     }
+  });
+
+  it.each([
+    ['a stale check', { state: 'stale' as const }],
+    [
+      'a stale sync-saved check',
+      {
+        state: 'stale' as const,
+        listsNotCompared: true,
+        check: reconcileCheck({ savedBy: 'sync' }),
+      },
+    ],
+    ['no check', { state: 'notChecked' as const, check: null }],
+  ])('asks to finish the review first, and offers no check: %s', (_name, over) => {
+    render(
+      <ReconcileAccount
+        account={view({ differenceMilli: null, waitingRows: true, ...over })}
+        onCheckAgain={vi.fn()}
+      />
+    );
+    expect(screen.getByText(FIRST)).toBeInTheDocument();
+    expect(screen.queryByText(/without another sign-in/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/review');
+    expect(screen.queryByText(/has not been checked yet/)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('a reconciled account keeps its figures, with no notice and no check', () => {
+    render(
+      <ReconcileAccount
+        account={view({ state: 'reconciled', differenceMilli: 0, waitingRows: true })}
+        onCheckAgain={vi.fn()}
+      />
+    );
+    expect(screen.queryByText(/rows waiting for review/)).toBeNull();
+    expect(screen.getByText('Provider balance')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('a reconciled card with outdated figures is not told to check, which is refused', () => {
+    render(
+      <ReconcileAccount
+        account={view({
+          provider: 'isracard',
+          state: 'reconciled',
+          differenceMilli: 0,
+          billingDate: '2026-12-12',
+          waitingRows: true,
+          listsNotCompared: true,
+          check: reconcileCheck({ savedBy: 'sync', basis: 'bill', providerBalanceMilli: null }),
+        })}
+        onCheckAgain={vi.fn()}
+      />
+    );
+    expect(
+      screen.getByText('The figures of this check are from before you reconciled.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Check the balance again/)).toBeNull();
   });
 });
 
@@ -365,9 +426,36 @@ describe('a check a sync saved', () => {
         'YNAB could not be read, so this balance was not compared yet. Reload the page.'
       )
     ).toBeInTheDocument();
+    expect(screen.getByText('Not compared yet')).toBeInTheDocument();
     expect(screen.queryByText(/has not been checked yet/i)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check balance' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reconcile' })).toBeNull();
+  });
+
+  it('a reconciled card YNAB could not be read for says to reload, a stale one to check', () => {
+    const checkedAt = '2026-12-19T12:05:00.000Z';
+    const card = (readAt: number) => (
+      <ReconcileAccount
+        account={view({
+          provider: 'isracard',
+          state: 'reconciled',
+          differenceMilli: 0,
+          billingDate: '2026-12-12',
+          listsNotCompared: true,
+          check: synced({ basis: 'bill', providerBalanceMilli: null, checkedAt }),
+        })}
+        readAt={readAt}
+        onCheckAgain={vi.fn()}
+      />
+    );
+    const RELOAD =
+      'The figures of this check are from before you reconciled, and YNAB could not be read to compare it again. Reload the page.';
+    const { rerender } = render(card(Date.parse(checkedAt) + 60_000));
+    expect(screen.getByText(RELOAD)).toBeInTheDocument();
+    expect(screen.queryByText(/Check the balance again/)).toBeNull();
+    rerender(card(Date.parse(checkedAt) + 25 * 60 * 60_000));
+    expect(screen.queryByText(RELOAD)).toBeNull();
+    expect(screen.getByText(/Check the balance again to see them/)).toBeInTheDocument();
   });
 
   it('says the window may be short only when a card is off, and keeps Check again', () => {
@@ -435,6 +523,25 @@ describe('Reconcile page', () => {
       expect.objectContaining({ acct: 'acct-1', name: 'Visa 7101', provider: 'max' }),
     ]);
     expect(nav.push).toHaveBeenCalledWith('/sync?kind=check');
+  });
+
+  it('knows when it read the view, so a fresh check YNAB was not read for says to reload', async () => {
+    const card = view({
+      provider: 'isracard',
+      state: 'reconciled',
+      differenceMilli: 0,
+      billingDate: '2026-12-12',
+      listsNotCompared: true,
+      check: reconcileCheck({
+        savedBy: 'sync',
+        basis: 'bill',
+        providerBalanceMilli: null,
+        checkedAt: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    });
+    stubFetch(200, { accounts: [card] });
+    render(<ReconcilePage />);
+    expect(await screen.findByText(/YNAB could not be read to compare it again/)).toBeVisible();
   });
 
   it('shows a plain not-found state for an unknown account id', async () => {

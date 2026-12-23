@@ -398,10 +398,13 @@ describe('Dashboard — balance checks', () => {
       expect(screen.queryByText(/balances read by/i)).toBeNull();
     });
 
+    const FINISH_REVIEWS = /Finish the waiting reviews first: their rows are not in YNAB yet\./;
+    const RELOAD = /YNAB could not be read to compare the balances\. Reload the page\./;
     const waiting = (id: string): ReconcileAllView => ({
       ...checked(id, 1),
       state: 'waitingReview',
       differenceMilli: null,
+      waitingRows: true,
     });
     const notCompared = (id: string): ReconcileAllView => ({
       ...view({ ynabAccountId: id, state: 'notChecked', differenceMilli: null }),
@@ -432,6 +435,36 @@ describe('Dashboard — balance checks', () => {
       renderReused([waiting('r'), waiting('f')]);
       expect(screen.getByRole('button', { name: 'Check balances' })).toBeDisabled();
       expect(screen.queryByText(/balances read by/i)).toBeNull();
+      expect(screen.getByText(FINISH_REVIEWS)).toBeInTheDocument();
+      expect(screen.queryByText(RELOAD)).toBeNull();
+      expect(screen.queryByText(/Signs in to each bank once/)).toBeNull();
+    });
+
+    it('says why nothing can be checked when YNAB could not be read, alone or with a review', () => {
+      renderReused([notCompared('r'), notCompared('f')]);
+      expect(screen.getByRole('button', { name: 'Check balances' })).toBeDisabled();
+      expect(screen.getAllByText('Not compared yet')).toHaveLength(2);
+      expect(screen.getByText(RELOAD)).toBeInTheDocument();
+      expect(screen.queryByText(FINISH_REVIEWS)).toBeNull();
+      cleanup();
+      renderReused([waiting('r'), notCompared('f')]);
+      expect(screen.getByText(RELOAD)).toBeInTheDocument();
+      expect(screen.getByText(FINISH_REVIEWS)).toBeInTheDocument();
+    });
+
+    it('gives no such reason while one account can be checked', () => {
+      renderReused([checked('r', 1), waiting('f')]);
+      expect(screen.queryByText(FINISH_REVIEWS)).toBeNull();
+      expect(screen.getByText(/Signs in to each bank once/)).toBeInTheDocument();
+    });
+
+    it('offers no check of a stale account whose rows wait', () => {
+      const onCheck = renderReused([
+        { ...checked('r', 30), state: 'stale', differenceMilli: null, waitingRows: true },
+        checked('f', 25),
+      ]);
+      fireEvent.click(screen.getByRole('button', { name: 'Check balances (1)' }));
+      expect(onCheck).toHaveBeenCalledWith(['f']);
     });
 
     it('a balance YNAB could not be read for is neither due nor counted', () => {

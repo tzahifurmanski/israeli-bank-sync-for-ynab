@@ -58,7 +58,7 @@ describe('parseReconcileViews, a check a sync saved', () => {
     }
   });
 
-  it.each(['notCompared', 'listsNotCompared', 'shortWindow'])(
+  it.each(['notCompared', 'listsNotCompared', 'shortWindow', 'waitingRows'])(
     'keeps %s when it is a boolean or absent, and refuses another type',
     (field) => {
       expect(parsed({ [field]: true })[0]).toHaveProperty(field, true);

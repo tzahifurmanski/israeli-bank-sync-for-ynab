@@ -21,7 +21,7 @@ import { commitReconcile } from '@/lib/reconcile-commit';
 import { buildReconcileView, type ReconcileAccountView } from '@/lib/reconcile-status';
 import { advanceMinutes } from './harness/clock';
 import { bankRow, type CannedBalance } from './harness/fake-scraper';
-import { bulk, importSession, patchRow } from './harness/routes';
+import { bulk, closeSession, importSession, patchRow } from './harness/routes';
 import { MAX_ACCOUNT, POALIM_ACCOUNT } from './harness/run-sync';
 import { cleanupScenario, makeScenario, type Scenario } from './harness/scenario-root';
 
@@ -177,6 +177,25 @@ describe.each([BANK, CARD])('scenario: sync, then reconcile $name', (c) => {
     expect(off).toMatchObject({ state: 'mismatch', differenceMilli: 50_000 });
     expect(off.check?.atSourceNotInYnab).toEqual([
       expect.objectContaining({ amountMilli: -50_000, label: 'ignored' }),
+    ]);
+    expect(s.scraper.calls).toHaveLength(1);
+  });
+
+  it('names every ignored row although nothing reached YNAB and its balance did not move', async () => {
+    const sessionId = await sync();
+    expect((await view()).state).toBe('waitingReview');
+    advanceMinutes(5);
+    const skipped = await bulk(sessionId, 'skip-selected', ['new-1', 'new-2']);
+    expect(skipped.body).toEqual({ updated: 2 });
+    expect((await closeSession(sessionId)).status).toBe(200);
+
+    const off = await view();
+    expect(off).toMatchObject({ state: 'mismatch', differenceMilli: 150_000 });
+    // The stored lists are empty: only the comparison made for this view can name the rows.
+    expect(off.liveClearedMilli).toBe(off.check?.ynabClearedAtCheck);
+    expect(off.check?.atSourceNotInYnab.map((r) => [r.amountMilli, r.label]).sort()).toEqual([
+      [-100_000, 'ignored'],
+      [-50_000, 'ignored'],
     ]);
     expect(s.scraper.calls).toHaveLength(1);
   });

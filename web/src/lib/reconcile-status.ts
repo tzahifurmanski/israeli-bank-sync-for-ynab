@@ -112,6 +112,11 @@ export interface ReconcileAccountView {
    * (`billCheckStart`): it may miss a row or a payment of the bill before.
    */
   shortWindow?: boolean;
+  /**
+   * Set, whatever the state, while the account's last sync has rows a person has not imported or
+   * ignored: the server refuses a check of it, so no screen offers one.
+   */
+  waitingRows?: boolean;
 }
 
 /** The slice of a YNAB account this view reads. */
@@ -165,7 +170,18 @@ export async function buildReconcileView(
   const deps = { ...defaultDeps(), ...overrides };
   const loaded = await deps.loadAccounts();
   if (!loaded.ok) throw new ApiError(409, loaded.message);
-  // Before YNAB's balances: rows imported in between then read as still waiting, never as a gap.
+  const mappings =
+    only === undefined
+      ? loaded.mappings
+      : loaded.mappings.filter((m) => m.ynabAccountId === only.accountId);
+  // The order matters while a sync or an import runs. A sync writes its session before its check,
+  // so with the checks read first, none is judged without its session. YNAB's balances come last:
+  // rows imported in between then read as still waiting, never as a gap.
+  const checks = new Map(
+    await Promise.all(
+      mappings.map(async (m) => [m.ynabAccountId, await deps.readCheck(m.ynabAccountId)] as const)
+    )
+  );
   const sessions = await deps.listSessions();
   const ynabAccounts = new Map((await deps.getYnabAccounts()).map((a) => [a.id, a]));
   const now = deps.now();
@@ -175,7 +191,7 @@ export async function buildReconcileView(
   const viewOf = async (mapping: SyncAccountMapping): Promise<ReconcileAccountView | null> => {
     const ynab = ynabAccounts.get(mapping.ynabAccountId);
     if (!ynab) return null;
-    const stored = await deps.readCheck(mapping.ynabAccountId);
+    const stored = checks.get(mapping.ynabAccountId) ?? null;
     const waitingRows = hasWaitingRows(sessions, mapping.ynabAccountId);
     const { check: read, comparedAgain } =
       stored === null || waitingRows
@@ -230,12 +246,9 @@ export async function buildReconcileView(
       ...(notCompared ? { notCompared } : {}),
       ...(uncompared && !notCompared ? { listsNotCompared: true } : {}),
       ...(comparedAgain && read !== null && hasShortWindow(read) ? { shortWindow: true } : {}),
+      ...(waitingRows ? { waitingRows } : {}),
     };
   };
-  const mappings =
-    only === undefined
-      ? loaded.mappings
-      : loaded.mappings.filter((m) => m.ynabAccountId === only.accountId);
   const views = await Promise.all(mappings.map(viewOf));
   return views.filter((view) => view !== null);
 }

@@ -13,7 +13,7 @@ import { planItemFor } from '@sync/sync-plan';
 type Loaded =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; accounts: ReconcileAccountView[] };
+  | { kind: 'ready'; accounts: ReconcileAccountView[]; readAt: number };
 
 /**
  * /reconcile/<accountId>: one account's balance check. Loaded client-side from
@@ -42,7 +42,7 @@ export default function ReconcilePage() {
       if (result === null) return;
       setLoaded(
         result.ok
-          ? { kind: 'ready', accounts: result.accounts }
+          ? { kind: 'ready', accounts: result.accounts, readAt: Date.now() }
           : {
               kind: 'error',
               message: result.message ?? 'Failed to load balance checks',
@@ -55,7 +55,9 @@ export default function ReconcilePage() {
   // changed during this visit are kept. A failed refetch leaves the screen as it was.
   const refetch = useCallback(() => {
     void read().then((result) => {
-      if (result?.ok) setLoaded({ kind: 'ready', accounts: result.accounts });
+      if (result?.ok) {
+        setLoaded({ kind: 'ready', accounts: result.accounts, readAt: Date.now() });
+      }
     });
   }, [read]);
 
@@ -111,5 +113,12 @@ export default function ReconcilePage() {
     setSyncPlan([item], [accountId]);
     router.push('/sync?kind=check');
   };
-  return <ReconcileAccount account={account} onChanged={refetch} onCheckAgain={checkAgain} />;
+  return (
+    <ReconcileAccount
+      account={account}
+      readAt={loaded.readAt}
+      onChanged={refetch}
+      onCheckAgain={checkAgain}
+    />
+  );
 }

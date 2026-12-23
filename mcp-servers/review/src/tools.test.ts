@@ -316,10 +316,11 @@ describe('review_reconcile_status', () => {
     expect(tool?.description).toContain('read by a check or by a sync');
   });
 
-  it('names the two cases where a fresh check is not compared again', () => {
+  it('names the three cases where a fresh check is not compared again', () => {
     const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
     expect(tool?.description).toContain('when YNAB cannot be read');
     expect(tool?.description).toContain('a card check stored without its bills');
+    expect(tool?.description).toMatch(/except in three cases: [^;]*waitingReview[^;]*;/);
   });
 
   it('names reconciled among the states in the tool description', () => {

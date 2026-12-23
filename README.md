@@ -5,7 +5,7 @@
 
 **Bank and card transactions, reviewed by you before they reach your budget. Never by guesswork.**
 
-![A recording of the demo on invented data: Sync all fetches six demo accounts at once, the review screen suggests a category for most rows, a person picks one for a toy shop and approves rows, and the import writes 21 transactions to the demo's stand-in budget](docs/images/demo.gif)
+![A recording of the demo on invented data: Sync all fetches eight demo accounts at once, the review screen suggests a category for most rows, a person picks one for a toy shop and approves rows, the import writes 21 transactions to the demo's stand-in budget, and the dashboard then shows how each account's balance compares](docs/images/demo.gif)
 
 - **From your Israeli bank and card accounts to [YNAB](https://www.ynab.com).** It signs in to
   Bank Hapoalim, Visa Cal, Isracard, Max and OneZero with your own credentials, and matches every
@@ -131,8 +131,8 @@ run, `ps`, the browser opener, the esbuild binary that transforms TypeScript) ru
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/images/demo-dashboard.png" alt="The dashboard: six demo accounts, each with the number of transactions waiting for review"></td>
-    <td width="33%"><img src="docs/images/demo-sync.png" alt="A sync in progress: five accounts done, and the second Max sign-in waiting out a 6-second pause, counted down on screen"></td>
+    <td width="33%"><img src="docs/images/demo-dashboard.png" alt="The dashboard after a sync: 22 transactions wait for review in six of the eight demo accounts, and each account that has some says to import its rows first"></td>
+    <td width="33%"><img src="docs/images/demo-sync.png" alt="A sync in progress: seven accounts done, and the second Max sign-in waiting out a 6-second pause, counted down on screen"></td>
     <td width="33%"><img src="docs/images/demo-import.png" alt="The import dialog: 19 new transactions to create, 2 pending updates and 1 skipped, across 6 accounts"></td>
   </tr>
   <tr>

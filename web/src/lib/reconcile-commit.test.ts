@@ -153,7 +153,8 @@ const MISMATCH =
   "YNAB's cleared balance no longer equals the provider's balance. Check the balance again.";
 const ROWS_SUM =
   "YNAB's rows for this account do not add up to its cleared balance, so nothing was reconciled. Open the account in YNAB and check its transactions.";
-const BILL_CHANGED = 'The rows this bill covers changed in YNAB. Reload the page.';
+const BILL_CHANGED =
+  'The rows this bill covers changed in YNAB. Reload the page, or check the balance again.';
 const PAYMENT_FIRST = "Mark the card's payment cleared first, on this page.";
 const BILL_SUM = 'The rows up to this bill no longer add up to it. Reload the page.';
 const ROW_CHANGED = 'This row was already changed or is no longer listed. Reload the page.';
@@ -1441,7 +1442,7 @@ describe('a card check that kept its bills is compared again', () => {
     expect(await recordOf()).toMatchObject({ billingDate: LAST });
   });
 
-  it('expectedMismatch when another bill is now the match', async () => {
+  it('expectedMismatch names the bill, not the balance, when another bill is now the match', async () => {
     seedPurchase('a');
     seedPurchase('b');
     seedPurchase('later');
@@ -1449,11 +1450,28 @@ describe('a card check that kept its bills is compared again', () => {
     // The December bill's payment arrives, so the January bill is the one that matches now.
     seedPayment('cleared');
 
-    await expectRefused(commitReconcile(ACCOUNT, confirmed(2), deps), 'expectedMismatch', EXPECTED);
+    await expectRefused(
+      commitReconcile(ACCOUNT, confirmed(2), deps),
+      'expectedMismatch',
+      OTHER_BILL
+    );
     // The page that shows the January bill, and its four rows, commits it.
     const result = await commitReconcile(ACCOUNT, confirmed(4, -25_000, UP), deps);
     expect(result).toMatchObject({ reconciled: 4, clearedBalance: -25_000 });
     expect(await recordOf()).toMatchObject({ billingDate: UP, clearedBalanceMilli: -25_000 });
+  });
+
+  it('expectedMismatch names the balance when the bill is the one shown but its amount is not', async () => {
+    seedPurchase('a');
+    seedPurchase('b');
+    await storeCardCheck();
+
+    await expectRefused(
+      commitReconcile(ACCOUNT, confirmed(2, -139_000), deps),
+      'expectedMismatch',
+      EXPECTED
+    );
+    expect(await recordOf()).toBeNull();
   });
 
   it('sumMismatch: a row of the bill was set back to uncleared since the check', async () => {
@@ -1473,7 +1491,11 @@ describe('a card check that kept its bills is compared again', () => {
     await storeCardCheck();
     await fake.updateTransactions('b', [{ id: 'y-b', cleared: 'uncleared' }]);
 
-    await expectRefused(commitReconcile(ACCOUNT, confirmed(2), deps), 'expectedMismatch', EXPECTED);
+    await expectRefused(
+      commitReconcile(ACCOUNT, confirmed(2), deps),
+      'expectedMismatch',
+      OTHER_BILL
+    );
     expect(await recordOf()).toBeNull();
   });
 

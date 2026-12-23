@@ -93,7 +93,8 @@ const REFUSAL_TEXT: Record<Refusal, string> = {
   noCheck: "Check this account's balance first.",
   checkChanged: 'This account was checked again. Reload the page.',
   stale: 'The check is over a day old. Check the balance again.',
-  billRowsChanged: 'The rows this bill covers changed in YNAB. Reload the page.',
+  billRowsChanged:
+    'The rows this bill covers changed in YNAB. Reload the page, or check the balance again.',
   paymentNotCleared: "Mark the card's payment cleared first, on this page.",
   noBalance: 'The provider gave no balance, so this account cannot be reconciled.',
   expectedMismatch: 'The balance on screen is not the checked one. Reload the page.',
@@ -182,11 +183,15 @@ const compareAgain = async (
 ): Promise<ReconcileCheck> =>
   rematchCheck(check, mapYnabTransactions(live), await d.loadDecisions());
 
-/** The balance the check asks YNAB for, when there is one and it is the one the page showed. */
-function confirmedBalance(check: ReconcileCheck, expectedClearedBalance: number): number {
+/** The balance the check asks YNAB for, when there is one. */
+function checkedBalance(check: ReconcileCheck): number {
   if (check.providerBalanceMilli === null) throw refuse('noBalance');
-  if (expectedClearedBalance !== check.providerBalanceMilli) throw refuse('expectedMismatch');
   return check.providerBalanceMilli;
+}
+
+/** Refuses when the balance the page showed is not the one the check asks for now. */
+function requireShownBalance(balanceMilli: number, expectedClearedBalance: number): void {
+  if (expectedClearedBalance !== balanceMilli) throw refuse('expectedMismatch');
 }
 
 /** Every sent id appears in the answer with the target value: the only proof a PATCH landed. */
@@ -279,7 +284,7 @@ async function sendVerified(
  * and its balance is refused before YNAB is read.
  *
  * A card's check is compared again with YNAB's rows as read here, and everything after that uses
- * the result: the balance and the bill the page must have shown, the rows to lock, the bill gate
+ * the result: the bill and the balance the page must have shown, the rows to lock, the bill gate
  * and the record's bill. `expectedBillingDate` is the bill the page named: two bills in a row can
  * be equal, so the balance alone would let an old page lock the next bill's rows. `expectedRows`
  * is how many rows the page said would lock (the bill's rows and its payments to clear); more than
@@ -316,11 +321,14 @@ export async function commitReconcile(
     if (check.basis === 'bill') {
       const live = (await readAccountHistory(d, ynabAccountId)).transactions;
       const current = await compareAgain(d, check, live);
-      balanceMilli = confirmedBalance(current, body.expectedClearedBalance);
+      balanceMilli = checkedBalance(current);
+      // The bill before its balance: another bill mostly has another balance too, and the refusal
+      // names what changed.
       billingDate = current.bill?.billingDate;
       if (billingDate === undefined || billingDate !== body.expectedBillingDate) {
         throw refuse('expectedMismatch', OTHER_BILL_TEXT);
       }
+      requireShownBalance(balanceMilli, body.expectedClearedBalance);
       const rows = current.reconcileIds.length + current.paymentsToClear.length;
       if (rows > (body.expectedRows ?? 0)) throw refuse('billRowsChanged');
       const plan = planBillReconcile({ transactions: live.map(toTxn), check: current });
@@ -330,7 +338,8 @@ export async function commitReconcile(
       }
       ids = plan.ids;
     } else {
-      balanceMilli = confirmedBalance(check, body.expectedClearedBalance);
+      balanceMilli = checkedBalance(check);
+      requireShownBalance(balanceMilli, body.expectedClearedBalance);
       const account = (await d.client.getAccounts(d.budgetId)).accounts.find(
         (a) => a.id === ynabAccountId
       );

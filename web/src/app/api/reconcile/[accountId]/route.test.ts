@@ -113,7 +113,10 @@ describe('POST /api/reconcile/[accountId]', () => {
   });
 
   it.each([
-    ['billRowsChanged', 'The rows this bill covers changed in YNAB. Reload the page.'],
+    [
+      'billRowsChanged',
+      'The rows this bill covers changed in YNAB. Reload the page, or check the balance again.',
+    ],
     ['paymentNotCleared', "Mark the card's payment cleared first, on this page."],
   ])('shows the %s refusal as a 409 with its text', async (reason, text) => {
     mocks.commitReconcile.mockRejectedValue(new ApiError(409, text, { reason }));

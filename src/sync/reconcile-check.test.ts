@@ -1,4 +1,4 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import {
   CHECK_FRESH_MS,
   RECONCILE_CHECK_SCHEMA_VERSION,
@@ -20,7 +20,8 @@ import {
   reconcileCheck,
 } from './test-support/index.js';
 import { buildDecisionLookup, EMPTY_DECISION_LOOKUP, isIgnored } from './sync-decisions.js';
-import { providerKey } from './match-criteria.js';
+import { providerKey, HISTORY_LOOKBACK_DAYS } from './match-criteria.js';
+import { addDaysYmd } from './calendar.js';
 import { toMilliunits } from './milliunits.js';
 import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
 
@@ -430,6 +431,25 @@ describe('rematchCheck', () => {
     expect(again.atSourceNotInYnab.map((r) => r.label)).toEqual(['ignored', 'skippedByRule']);
   });
 
+  it('ignores YNAB rows older than the lookback for a bank check', () => {
+    const edge = addDaysYmd(WINDOW.start, -HISTORY_LOOKBACK_DAYS);
+    const before = addDaysYmd(edge, -1);
+    const check = build({
+      providerRows: [
+        providerTx({ identifier: 'ref-edge', date: edge, amount: -10 }),
+        providerTx({ identifier: 'ref-before', date: before, amount: -20 }),
+      ],
+    });
+    const rows = [
+      ynabTx({ id: 'y-edge', date: edge, amount: -10_000, cleared: 'cleared' }),
+      ynabTx({ id: 'y-before', date: before, amount: -20_000, cleared: 'cleared' }),
+    ];
+
+    const again = rematchCheck(check, rows, EMPTY_DECISION_LOOKUP);
+
+    expect(again.atSourceNotInYnab.map((r) => r.date)).toEqual([before]);
+  });
+
   it('returns a check stored without its rows as it was', () => {
     const { source: _drop, ...older } = build({ providerRows: [bank] });
 
@@ -757,11 +777,116 @@ describe('buildReconcileCheck with a bill basis', () => {
     expect(check.paymentsToClear).toEqual([]);
   });
 
-  it('keeps the bill fields when its rows are matched again', () => {
-    const check = buildBill();
+  it('stores the bills and off-cycle debits it compared with', () => {
+    const bills = [providerBill({ billingDate: '2026-12-10', shekel: 100 })];
+    const offCycleDebits = [offCycleDebit()];
+
+    const check = buildBill({ bills, offCycleDebits });
+
+    expect(check.source?.bills).toEqual(bills);
+    expect(check.source?.offCycleDebits).toEqual(offCycleDebits);
+    expect(build().source).not.toHaveProperty('bills');
+    expect(build().source).not.toHaveProperty('offCycleDebits');
+  });
+});
+
+describe('rematchCheck of a bill check', () => {
+  const stateOf = (check: ReconcileCheck) =>
+    reconcileState({ check, record: null, liveClearedMilli: 0, now: NOW }).state;
+
+  it('recomputes the bill fields from YNAB as it is now', () => {
+    const check = buildBill({ ynabRows: [] });
+    expect(stateOf(check)).toBe('mismatch');
 
     const again = rematchCheck(check, [BILL_YNAB], EMPTY_DECISION_LOOKUP);
 
+    expect(again.reconcileIds).toEqual([{ id: 'y-a', amountMilli: -100_000 }]);
+    expect(again.bill?.upToMilli).toBe(-100_000);
+    expect(again.billCandidates.map((c) => c.upToMilli)).toEqual([-100_000]);
+    expect(again.providerBalanceMilli).toBe(-100_000);
+    expect(again.atSourceNotInYnab).toEqual([]);
+    expect(stateOf(again)).toBe('matches');
+  });
+
+  it('a payment cleared since moves from paymentsToClear to reconcileIds', () => {
+    const earlier = providerTx({
+      identifier: 'e-7103',
+      date: '2026-10-20',
+      amount: -90,
+      description: 'Card 7103 shop E',
+      billingDate: '2026-11-10',
+    });
+    const earlierYnab = ynabTx({
+      id: 'y-e',
+      date: '2026-10-20',
+      amount: -90_000,
+      cleared: 'cleared',
+    });
+    const pay = ynabTx({
+      id: 'y-pay',
+      date: '2026-11-11',
+      amount: 90_000,
+      cleared: 'uncleared',
+      transfer_account_id: 'acct-bank',
+    });
+    const check = buildBill({
+      providerRows: [earlier, BILL_TX],
+      ynabRows: [earlierYnab, BILL_YNAB, pay],
+    });
+    expect(check.paymentsToClear.map((p) => p.id)).toEqual(['y-pay']);
+
+    const again = rematchCheck(
+      check,
+      [earlierYnab, BILL_YNAB, { ...pay, cleared: 'cleared' }],
+      EMPTY_DECISION_LOOKUP
+    );
+
+    expect(again.paymentsToClear).toEqual([]);
+    expect(again.reconcileIds.map((r) => r.id)).toEqual(['y-e', 'y-a', 'y-pay']);
+    expect(stateOf(again)).toBe('matches');
+  });
+
+  it('picks the bills as of the check day', () => {
+    const check = buildBill({
+      bills: [
+        providerBill({ billingDate: '2026-12-10', shekel: 100 }),
+        providerBill({ billingDate: '2026-12-20', shekel: 40 }),
+      ],
+    });
+    jest.useFakeTimers({ now: Date.parse('2027-02-01T10:00:00.000Z') });
+    try {
+      const again = rematchCheck(check, [BILL_YNAB], EMPTY_DECISION_LOOKUP);
+      // 23:00 UTC is already 20 December in Israel, when the 20 December bill is charged.
+      const nextDay = rematchCheck(
+        { ...check, checkedAt: '2026-12-19T23:00:00.000Z' },
+        [BILL_YNAB],
+        EMPTY_DECISION_LOOKUP
+      );
+
+      expect(again.billCandidates.map((c) => c.billingDate)).toEqual(['2026-12-20', '2026-12-10']);
+      expect(nextDay.billCandidates.map((c) => c.billingDate)).toEqual(['2026-12-20']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the whole history, rows from long before the window included', () => {
+    const old = ynabTx({ id: 'y-old', date: '2025-01-05', amount: -5_000, cleared: 'cleared' });
+
+    const again = rematchCheck(buildBill(), [old, BILL_YNAB], EMPTY_DECISION_LOOKUP);
+
+    expect(again.reconcileIds.map((r) => r.id)).toEqual(['y-old', 'y-a']);
+  });
+
+  it('keeps the stored bill fields of a check without its bills', () => {
+    const check = buildBill();
+    const source = check.source;
+    if (source === undefined) throw new Error('no source');
+    const { bills: _bills, offCycleDebits: _debits, ...rows } = source;
+
+    const again = rematchCheck({ ...check, source: rows }, [], EMPTY_DECISION_LOOKUP);
+
+    expect(again.atSourceNotInYnab).toHaveLength(1);
     expect(again.bill).toEqual(check.bill);
     expect(again.billCandidates).toEqual(check.billCandidates);
     expect(again.reconcileIds).toEqual(check.reconcileIds);
@@ -793,6 +918,21 @@ describe('isReconcileCheck with the bill fields', () => {
       false
     );
     expect(isReconcileCheck({ ...check, paymentsToClear: 'y-pay' })).toBe(false);
+  });
+
+  it('refuses wrongly shaped stored bills or debits and accepts a file without them', () => {
+    const check = buildBill({ offCycleDebits: [offCycleDebit()] });
+    const source = check.source;
+    if (source === undefined) throw new Error('no source');
+    const { bills: _bills, offCycleDebits: _debits, ...rows } = source;
+    const withSource = (extra: object): unknown => ({ ...check, source: { ...source, ...extra } });
+
+    expect(isReconcileCheck(check)).toBe(true);
+    expect(isReconcileCheck({ ...check, source: rows })).toBe(true);
+    expect(isReconcileCheck(withSource({ bills: [{ billingDate: 1 }] }))).toBe(false);
+    expect(isReconcileCheck(withSource({ bills: [{ ...providerBill(), euro: '0' }] }))).toBe(false);
+    expect(isReconcileCheck(withSource({ bills: 'none' }))).toBe(false);
+    expect(isReconcileCheck(withSource({ offCycleDebits: [{ date: '2026-12-15' }] }))).toBe(false);
   });
 
   it('accepts a skipped candidate and refuses an unknown skip reason', () => {

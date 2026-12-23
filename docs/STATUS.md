@@ -52,9 +52,13 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   or a result older than a day. A result is
   reused for a day: the dashboard checks only the accounts without one, and "Check again" (there
   and on each account's page) reads the balance anew. A page per account lists the row differences.
-  A result under a day old is compared with YNAB again when shown, without a bank sign-in: a
-  card checked by its bill every time, a bank or Max account's when it lists rows or the cleared
-  balance moved.
+- A sync saves each account's balance or bill too, from its own sign-in, so after an import the
+  account can be compared and reconciled with no check. While the sync's rows wait for review, the
+  account shows "Import its rows first" and is not compared.
+- A result under a day old is compared with YNAB again when shown, without a bank sign-in: a
+  card checked by its bill and a balance a sync saved every time, a bank or Max account's own
+  check when it lists rows or the cleared balance moved. If YNAB cannot be read, a balance a sync
+  saved shows "Not compared yet".
 - A check writes nothing to YNAB and creates no session. A bank account (Hapoalim, OneZero) is
   compared by its whole cleared balance. An Isracard, Amex or Visa Cal card is compared by its
   bill: the check takes the newest bill (the upcoming one, else the last charged) that equals
@@ -64,7 +68,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   person marks it cleared.
 - **Known limits.** Max gives only credit used, so it keeps that basis and usually shows "Off by".
   A rare case of equal sums (an off-cycle debit and another transfer) can show a false "Off by",
-  never a locked row.
+  never a locked row. A sync fetches a card from its own start date, which may not reach the bill
+  before this one, so the bill can show "Off by" until "Check again"; the account's page says so.
 - On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
   dashboard). For a bank account the app marks the account's `cleared` YNAB rows `reconciled`; for
   a card checked by its bill it compares the check with YNAB again and marks the rows up to that

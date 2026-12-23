@@ -363,11 +363,14 @@ fold back into their rows while the others keep their last result. `blocked`, `c
 **Balance checks** (DECISIONS #155). The dashboard shows each account's balance chip from
 `GET /api/reconcile` (`loadReconcile`) and a "Check balances" button that starts a job of
 `kind: 'check'` through `POST /api/reconcile/check`. `/sync?kind=check` follows it with the same
-runner and screen as a sync. A check is reused for a day (`isCheckFresh`, DECISIONS #168): `planBalanceCheck`
-(`web/src/lib/balance-check-plan.ts`) splits the accounts, so the button reads "Check balances (N)"
-and covers only those with no current check, beside "Check all again"; with all current it reads
-"Check again" and a line says when the oldest was read. It is disabled until `GET /api/reconcile`
-has answered. The job answers on `GET /api/sync/status`, a 409 carries the running
+runner and screen as a sync. A balance read by a check or by a sync (DECISIONS #178) is reused for
+a day (`isCheckFresh`, DECISIONS #168): `planBalanceCheck` (`web/src/lib/balance-check-plan.ts`)
+splits the accounts, so the button reads "Check balances (N)" and covers only those with no current
+balance, beside "Check all again"; with none due it reads "Check again", and a line says when the
+oldest was read. An account whose rows wait for review, or one YNAB could not be read for, is in
+neither group: "Check again (N)" then covers the others, and with no account left the button is
+disabled and the line under it says why. The button is also disabled until `GET /api/reconcile` has
+answered. The job answers on `GET /api/sync/status`, a 409 carries the running
 job's `kind` and the screen attaches as that kind, and it has no "Review N" step. A chip links to
 `/reconcile/[accountId]`, which reads `GET /api/reconcile?accountId=…` for its own account alone, on
 load and after each change, and drops an answer that is not its latest read's: the state, the
@@ -377,7 +380,13 @@ and uncleared in YNAB, and a count of transfers not checked, which a card checke
 out: its bill rules count the card's payments). A card checked by its bill also shows the bills compared and how many rows stay
 cleared on a later bill, are reconciled on a later bill (`laterBillReconciled`; the view sends
 counts, never the row ids a reconcile would lock) and are card payments toward a later bill not
-cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). Its "Check again" starts a check of that account alone. A matching account has Reconcile (a confirm dialog, then
+cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). Its "Check again" starts a check of that account alone. While the account's last
+sync has rows waiting for review, no check is offered, a notice with a link to the review stands in
+place of the comparison, and a balance under a day old reads "Import its rows first" on the chip (a
+`reconciled` account keeps its own chip and shows no notice). A balance a sync saved that YNAB could not be read for reads "Not
+compared yet" and asks for a reload. The page says "Read by the sync on …" for a sync's check, and,
+for a card whose sync started later than a check would (`shortWindow`), that a difference may come
+from the bill before (DECISIONS #178). A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
 the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear; the
 request sends n and the bill's date, and a refusal from the server is shown as it comes,
@@ -386,14 +395,15 @@ refetch neither changes, closes nor reopens it, and the server refuses what move
 a 502 the view is read again and the error stays on screen. A card is Reconciled to its recorded
 bill only while its check, once compared again, agrees with that bill; otherwise the page shows
 the check's own state. When the check was not compared again (over a day old, or YNAB could not be
-read) and disagrees with the recorded bill, one sentence asking for a new check stands in place of
-the figures, the bills compared and the row lists (`agreesWithBill`, DECISIONS #177). On an
+read) and disagrees with the recorded bill, one sentence stands in place of the figures, the bills
+compared and the row lists (`agreesWithBill`, DECISIONS #177). It asks for a new check, or for a
+reload when the check is a sync's and only YNAB could not be read. On an
 account that is not reconciled, a listed row with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
 payments to clear", its payments still `uncleared` in YNAB, each with Mark cleared; they are
 listed when the chosen bill does not match too, and the bill matches once they count (decision
 0164). The view compares a fresh check with YNAB as it is now: a card's always, its bill
-included, and a bank or Max account's when its lists name rows or the cleared balance moved
-(DECISIONS #161, #177), so an imported or changed row drops off after the refetch; the rows
+included, one a sync saved always, and a check job's of a bank or Max account when its lists name
+rows or the cleared balance moved (DECISIONS #161, #177, #178), so an imported or changed row drops off after the refetch; the rows
 changed during a visit are also kept in component state, and a note shows only while a changed
 row or payment is still listed (the check could not be compared again). The dashboard's "Reconcile all
 matching" posts each matching account with no differing row and no payment to clear in turn, a

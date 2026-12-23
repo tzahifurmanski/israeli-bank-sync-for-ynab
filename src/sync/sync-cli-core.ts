@@ -153,7 +153,7 @@ export interface YnabAccountRaw {
   transfer_payee_id: string;
   deleted: boolean;
   closed: boolean;
-  /** YNAB's cleared balance in milliunits; a check job compares the provider's balance with it. */
+  /** YNAB's cleared balance in milliunits; a check stores it, a check job's or a sync's. */
   cleared_balance?: number;
   /** When the account was last reconciled in YNAB (ISO instant); null before the first. */
   last_reconciled_at?: string | null;

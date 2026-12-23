@@ -1,9 +1,10 @@
 # 168. A balance check is reused for a day until a person checks again
 
-- **Status:** Active
+- **Status:** Amended by [#178](0178-a-sync-saves-the-balance-or-bill-that-a-reconcile-needs.md)
 - **Date:** 2026-12-22
 - **Area:** Worker and jobs
 - **Amends:** [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md), [#157](0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)
+- **Since then:** A balance a sync read counts as current too, so after a sync the dashboard signs in only for what the sync did not read; an account that waits for review, or that YNAB could not be read for, is left out ([#178](0178-a-sync-saves-the-balance-or-bill-that-a-reconcile-needs.md)).
 
 **Context.** A balance check was saved to disk but stayed current for 60 minutes only ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)). After that its chip read "Check is over an hour old" and Reconcile was refused, and "Check balances" always signed in to every bank, even minutes after the last check. Working through the differences takes longer than an hour and is done in several visits, so the owner had to fetch every balance again each time. A sync does not behave like that: its rows wait until a person has finished with them.
 

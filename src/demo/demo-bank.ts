@@ -137,7 +137,7 @@ export class DemoBank implements ScraperPort {
       success: true,
       accounts: accounts.map(({ bills, ...account }) => ({
         ...account,
-        // Only a check that keeps every row is told the bills.
+        // Only a fetch that keeps every row is told the bills.
         ...(keepAll && bills !== undefined ? { bills } : {}),
         txns: account.txns.filter((t) => {
           const at = Date.parse(t.date);

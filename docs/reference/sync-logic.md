@@ -797,7 +797,7 @@ whose category was the unassignable Split id) can be triaged.
 A check (DECISIONS #155) compares a provider's fresh balance and a window of its rows with one
 account in YNAB. It runs as a worker job of `kind: 'check'` (`src/sync/run-account-check.ts`) and
 writes `data/reconcile/checks/<ynabAccountId>.json`; it never creates a session and never writes
-YNAB.
+YNAB. A sync leaves the bank's half of a check in the same file (DECISIONS #178, below).
 
 - **Balance.** `providerBalance` (`src/sync/provider-balance.ts`) gives milliunits through
   `toMilliunits`, with a basis per provider: `bankBalance` (Hapoalim, OneZero), `bill`
@@ -805,11 +805,17 @@ YNAB.
   (Max). A provider with none is `noBalance`. A bill-basis card's check keeps every row the bank
   returns (`keepAllRows`, which also turns off the scraper client's drop of rows dated after
   today), starts on the first of the previous month (`billCheckStart`) and carries each row's
-  `billingDate`, the bills and (Isracard, Amex) the off-cycle debits (`provider-bills.ts`). A
-  sync saves a check too (`sync-check-capture.ts`): it asks for every row in its last window
-  only, with the dates it would ask for anyway, gives the bills to the check alone, and hands its
-  own rows on cut to the window, without `billingDate`. The shared sign-in cache keys on the
-  option.
+  `billingDate`, the bills and (Isracard, Amex) the off-cycle debits (`provider-bills.ts`). The
+  shared sign-in cache keys on the option.
+- **Saved by a sync** (DECISIONS #178, `sync-check-capture.ts`). Beside each session it writes, a
+  sync saves an uncompared check (`syncedCheck`, `savedBy: 'sync'`): the balance or the bills, the
+  rows and their directives in `source`, and empty lists and bill fields. A bank's or Max's rows
+  are those of all its windows. For a bill-basis card the sync asks for every row in its last
+  window only (the one that ends today), with the dates it would ask for anyway, gives the bills to
+  the check alone, and hands its own rows on cut to the window, without `billingDate`; the check
+  starts where that window does. An account that failed, was cancelled or had nothing in range
+  keeps its earlier check, and one that cannot be made or written is logged
+  (`worker.check_not_saved`) and changes nothing in the sync.
 - **Bill check** (decision 0163). The stored check is schema 2: for a `bill` basis it holds the
   chosen `bill` (`billingDate`, `amountMilli`, `upToMilli`), every `billCandidates` entry,
   `reconcileIds` (the `cleared` rows up to the bill, with their amounts), `laterBillReconciledIds`,
@@ -826,14 +832,20 @@ YNAB.
   with `bill.amountMilli`, never the live balance, and a record counts as `reconciled` only with
   a `billingDate`):
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
-  `CHECK_FRESH_MS` (24 hours, DECISIONS #168), `notChecked` with no file, and `reconciled` while the app's
+  `CHECK_FRESH_MS` (24 hours, DECISIONS #168), `notChecked` with no file, `waitingReview` while the
+  account's last sync has rows a person has not imported or ignored, and `reconciled` while the app's
   reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
   and, for a bank or Max account, still equals the live balance (DECISIONS #157). A card whose
   check was compared again (`comparedAgain`) is `reconciled` only while that check also agrees
   with the recorded bill (`agreesWithBill`: the same `billingDate`, `upToMilli` plus
   `amountMilli` equal to 0, no `paymentsToClear`); otherwise the check's own state is returned, so
   the next bill or a deleted row shows. One not compared again (stale, YNAB not read, stored
-  without its bills) stays `reconciled` by its record (DECISIONS #177).
+  without its bills) stays `reconciled` by its record (DECISIONS #177). A check a sync
+  saved is newer than the record after every sync, so it keeps `reconciled` while nothing moved: a
+  bank or Max account while the check's balance, the record's and YNAB's are all equal (a stale
+  check too), a card while the check, compared again, passes `agreesWithBill` and has no
+  `reconcileIds`. The order is `reconciled`, `notChecked`, `stale`, `waitingReview`, then what the
+  check says (DECISIONS #178).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
   Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
@@ -845,17 +857,22 @@ YNAB.
   balance again, from the account's whole history, picking the bills as of the check's own Israel
   day. A bank or Max check ignores rows older than the lookback before its window. For a fresh
   check, `GET /api/reconcile` does this for a card with its bills always (a card payment created
-  by a bank import arrives uncleared, and moves neither the lists nor the cleared balance), and
-  for a bank or Max account only when the check lists rows or the cleared balance has moved, so a
-  row imported after the check drops off. A stale card check, or one stored without its bills, is
-  shown as stored.
-- **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
+  by a bank import arrives uncleared, and moves neither the lists nor the cleared balance), for a
+  check a sync saved always, and for a check job's of a bank or Max account only when it lists rows
+  or the cleared balance has moved, so a row imported after the check drops off. A stale card check,
+  or one stored without its bills, is shown as stored. While the account's rows wait for review
+  nothing is compared and no row is read. When YNAB cannot be read, a check job's check is shown as
+  stored; a sync's has nothing to show, so the account is `notChecked` with `notCompared`, unless
+  it is `reconciled` without its rows (DECISIONS #178).
+- **Window of a check job.** From the last reconcile (the latest of `last_reconciled_at` and the newest
   `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
   start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
   `syncLookbackStart(maxMonths)` for the provider's cap, which wins over the today minus 30
-  ceiling), so a login signs in once. A login's accounts share the earliest start.
-- **Refused.** An account with a waiting review session that still has pending rows is refused as
-  `config` before any credential, token or spawn. Isracard and Amex are checked like any provider.
+  ceiling), so a login signs in once. A login's accounts share the earliest start. A sync's check
+  has the sync's own dates; a card's that starts after `billCheckStart` is sent with `shortWindow`,
+  because it may miss a row or a payment of the bill before and show a difference that is not there.
+- **Refused.** A check job refuses an account with a waiting review session that still has pending
+  rows, as `config`, before any credential, token or spawn. Isracard and Amex are checked like any provider.
 - **Reconcile commit** (DECISIONS #157, #164, `web/src/lib/reconcile-commit.ts`). One lock per
   account (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`,
   `waitingSession`, `sessionUnreadable`, `noCheck`, `checkChanged`, `stale`, `noBalance`,

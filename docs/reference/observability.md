@@ -171,8 +171,9 @@ A balance check matches again each time it is shown, so it names no rule.
    row(s)". With none of them, the bank did not send it: check the session's `fetchDateRange`.
 
 The `rows` figure of a fetch step (the timing report, `worker.step_ended`) is not `totalFetched`: a
-card's window that ends today keeps every row the bank returns, for its balance check, so the
-figure can count rows outside the dates asked for, which the sync never gets.
+bill-basis card's window (Isracard, Amex, Visa Cal) that ends today keeps every row the bank
+returns, for its balance check, so the figure can count rows outside the dates asked for, which the
+sync never gets.
 
 A bill a balance check does not know may be in a `bank.entries_dropped` record: the bank sent it
 in a form the app could not read. A sync writes such a record too, for the check it saves beside its

@@ -932,8 +932,9 @@ paths:
       description: |
         Starts a real sync over the given YNAB account ids: the server spawns the sync worker,
         which signs in to each bank, matches the rows against YNAB and writes one session per
-        account. It answers at once with the job id; follow the job with
-        `GET /api/sync/status`.
+        account. Beside each session it saves the account's balance or bill, which
+        `GET /api/reconcile` compares with YNAB. It answers at once with the job id; follow the
+        job with `GET /api/sync/status`.
 
         - One job runs at a time. While one is running, a start is 409 with that job's id, and
           the caller follows that job instead.

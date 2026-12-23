@@ -631,7 +631,10 @@ result file per account and nothing else: no session, and nothing to YNAB. `GET 
 turns the files and YNAB's cleared balance now into a state per account: matches, mismatch,
 no balance, stale (older than a day), not checked, or reconciled. It also compares a fresh
 check with YNAB's rows again: a card's every time, a bank or Max account's when it lists rows
-or its cleared balance moved. [177][d177] The gate is exact, in
+or its cleared balance moved. [177][d177] With
+`?accountId=` it answers for that account alone and reads no other account's check, record or
+rows: the account's own page asks that way, so a row click there does not read every card's
+history again. The gate is exact, in
 milliunits, with no adjustment row. An account whose review still has pending rows is refused
 before any sign-in. [155][d155]
 
@@ -739,7 +742,7 @@ has both. [68][d68]
 | POST | `/api/sync` | Starts a sync job | spawns the worker |
 | GET | `/api/sync/status` | The job's state | nothing |
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
-| GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance | nothing |
+| GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance; `?accountId=` gives one account and reads no other | nothing |
 | POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
 | POST | `/api/reconcile/[accountId]` | Marks YNAB rows reconciled when the check is fresh: every cleared row when the balances agree (bank, Max), or a card's rows up to its bill when their sum equals it | YNAB, reconcile record |
 | POST | `/api/reconcile/[accountId]/cleared` | Marks listed rows uncleared or cleared so the balance can match | YNAB |

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, cleanup, within, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, within, fireEvent, waitFor, act } from '@testing-library/react';
 import { itemAt, reconcileCheck } from '@sync/test-support';
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
 import { useJourneyStore } from '@/stores/journey-store';
@@ -1107,6 +1107,55 @@ describe('Reconcile actions', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Refused.');
       cleanup();
     }
+  });
+
+  const urlsRead = (fn: ReturnType<typeof stubRoutes>): string[] =>
+    fn.mock.calls.filter(([, i]) => i?.method !== 'POST').map(([url]) => url);
+
+  it('asks for its own account, on the first load and after a row click', async () => {
+    const fn = stubRoutes(() => [withRows({ clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')] })]);
+    render(<ReconcilePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
+    await waitFor(() => expect(urlsRead(fn).length).toBe(2));
+    expect(urlsRead(fn)).toEqual([
+      '/api/reconcile?accountId=acct-1',
+      '/api/reconcile?accountId=acct-1',
+    ]);
+  });
+
+  it('drops the answer of an older read that arrives after a newer one', async () => {
+    const named = (ynabAccountName: string) => ({
+      ...withRows({
+        clearedInYnabNotAtSource: [yrow('t1', 'Shop Sam')],
+        pendingAtSource: [yrow('t2', 'Kiosk 7102')],
+      }),
+      ynabAccountName,
+    });
+    const reads: ((name: string) => void)[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init?: RequestInit) => {
+        const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+        if (init?.method === 'POST') return Promise.resolve(answer({ changed: 1 }));
+        return new Promise((resolve) =>
+          reads.push((name) => resolve(answer({ accounts: [named(name)] })))
+        );
+      })
+    );
+    const heading = (name: string) => screen.queryByRole('heading', { level: 1, name });
+    render(<ReconcilePage />);
+    itemAt(reads, 0)('Visa 7101');
+    const [first] = await screen.findAllByRole('button', { name: 'Mark uncleared' });
+    fireEvent.click(first as HTMLElement);
+    await waitFor(() => expect(reads.length).toBe(2));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark uncleared' }));
+    await waitFor(() => expect(reads.length).toBe(3));
+
+    await act(async () => itemAt(reads, 2)('Later 7103'));
+    await act(async () => itemAt(reads, 1)('Older 7102'));
+
+    expect(heading('Later 7103')).toBeInTheDocument();
+    expect(heading('Older 7102')).toBeNull();
   });
 
   it('shows no row actions when the account is reconciled', () => {

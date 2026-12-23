@@ -131,10 +131,12 @@ function defaultDeps(): ReconcileViewDeps {
  * One view per configured account that YNAB still lists (a deleted or unknown account has no
  * balance to compare), in the configuration's order. The accounts are built at once: a card's read
  * of its whole history must not hold up the others. A broken accounts file is a 409 carrying its
- * own message, which names the file and the fix and never a value.
+ * own message, which names the file and the fix and never a value. With `only`, the view is that
+ * account's alone and no other account's check, record or rows are read.
  */
 export async function buildReconcileView(
-  overrides: Partial<ReconcileViewDeps> = {}
+  overrides: Partial<ReconcileViewDeps> = {},
+  only?: { accountId: string }
 ): Promise<ReconcileAccountView[]> {
   const deps = { ...defaultDeps(), ...overrides };
   const loaded = await deps.loadAccounts();
@@ -189,7 +191,11 @@ export async function buildReconcileView(
       paymentsNotCleared: check?.paymentsNotCleared ?? 0,
     };
   };
-  const views = await Promise.all(loaded.mappings.map(viewOf));
+  const mappings =
+    only === undefined
+      ? loaded.mappings
+      : loaded.mappings.filter((m) => m.ynabAccountId === only.accountId);
+  const views = await Promise.all(mappings.map(viewOf));
   return views.filter((view) => view !== null);
 }
 

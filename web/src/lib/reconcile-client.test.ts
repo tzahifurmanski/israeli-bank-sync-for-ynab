@@ -4,6 +4,7 @@ import {
   differingRows,
   parseReconcileViews,
   postClearedChange,
+  loadReconcile,
   postReconcile,
 } from './reconcile-client';
 
@@ -192,6 +193,23 @@ describe('differingRows: ₪0 rows', () => {
     expect(differingRows(check, new Set())).toBe(0);
     const mixed = reconcileCheck({ atSourceNotInYnab: [row(undefined, 0), row(undefined, -300)] });
     expect(differingRows(mixed, new Set())).toBe(1);
+  });
+});
+
+describe('loadReconcile', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads every account, or the one it is asked for with its id encoded', async () => {
+    const fn = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ accounts: [] }) }));
+    vi.stubGlobal('fetch', fn);
+
+    await loadReconcile();
+    await loadReconcile('a/b&c');
+
+    expect((fn.mock.calls as unknown as [string][]).map(([url]) => url)).toEqual([
+      '/api/reconcile',
+      '/api/reconcile?accountId=a%2Fb%26c',
+    ]);
   });
 });
 

@@ -123,10 +123,17 @@ export function parseReconcileViews(body: unknown): ReconcileAccountView[] {
   return (body.accounts as unknown[]).filter(isView);
 }
 
-/** Read `GET /api/reconcile`. Never throws: a network failure is `{ ok: false, status: 0 }`. */
-export async function loadReconcile(): Promise<ReconcileLoad> {
+/**
+ * Read `GET /api/reconcile`, for every account or for `accountId` alone. Never throws: a network
+ * failure is `{ ok: false, status: 0 }`.
+ */
+export async function loadReconcile(accountId?: string): Promise<ReconcileLoad> {
   try {
-    const res = await apiFetch('/api/reconcile');
+    const res = await apiFetch(
+      accountId === undefined
+        ? '/api/reconcile'
+        : `/api/reconcile?accountId=${encodeURIComponent(accountId)}`
+    );
     // silent-ok: an answer that is not JSON has no text; the screen words it from the status.
     const body: unknown = await res.json().catch(() => null);
     if (res.ok) return { ok: true, accounts: parseReconcileViews(body) };

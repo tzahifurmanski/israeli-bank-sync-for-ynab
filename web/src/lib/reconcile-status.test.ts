@@ -692,3 +692,56 @@ describe('buildReconcileView for a bill account (decision 0163)', () => {
     expect(v).toMatchObject({ billingDate: null, bill: null, billCandidates: [] });
   });
 });
+
+describe('buildReconcileView for one account', () => {
+  const amex = (id: string): SyncAccountMapping => ({
+    ynabAccountId: id,
+    ynabAccountName: `Amex ${id}`,
+    provider: 'amex',
+  });
+  const deps = () => ({
+    loadAccounts: () =>
+      Promise.resolve({ ok: true as const, mappings: [amex('acct-1'), amex('acct-2')] }),
+    getYnabAccounts: vi.fn(() =>
+      Promise.resolve([
+        { id: 'acct-1', cleared_balance: -5_000 },
+        { id: 'acct-2', cleared_balance: -5_000 },
+      ])
+    ),
+    readCheck: vi.fn((id: string) =>
+      Promise.resolve(
+        reconcileCheck({
+          ynabAccountId: id,
+          provider: 'amex',
+          basis: 'bill',
+          checkedAt: '2026-12-19T11:30:00.000Z',
+          source: { rows: [], directives: [], bills: [], offCycleDebits: [] },
+        })
+      )
+    ),
+    readRecord: vi.fn((_id: string) => Promise.resolve(null)),
+    getAccountRows: vi.fn((_id: string, _since: string) => Promise.resolve([])),
+    loadDecisions: () => Promise.resolve(EMPTY_DECISION_LOOKUP),
+    now: () => NOW,
+  });
+
+  it('reads no check, no record and no rows of another account', async () => {
+    const d = deps();
+
+    const views = await buildReconcileView(d, { accountId: 'acct-2' });
+
+    expect(views.map((v) => v.ynabAccountId)).toEqual(['acct-2']);
+    expect(d.getYnabAccounts).toHaveBeenCalledTimes(1);
+    expect(d.readCheck.mock.calls).toEqual([['acct-2']]);
+    expect(d.readRecord.mock.calls).toEqual([['acct-2']]);
+    expect(d.getAccountRows.mock.calls).toEqual([['acct-2', YNAB_FULL_HISTORY_SINCE]]);
+  });
+
+  it('gives an empty list for an id no configured account has', async () => {
+    const d = deps();
+
+    expect(await buildReconcileView(d, { accountId: 'nope' })).toEqual([]);
+    expect(d.readCheck).not.toHaveBeenCalled();
+    expect(d.getAccountRows).not.toHaveBeenCalled();
+  });
+});

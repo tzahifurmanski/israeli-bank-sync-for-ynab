@@ -662,7 +662,18 @@ paths:
         that kept its bills every time, its bill and balance included, from the account's whole
         history. A card's check stored without its bills is shown as stored, and so is any check
         when YNAB cannot be read. Changes nothing: it starts no check and writes no file. One YNAB
-        read per call, plus one per account compared again.
+        read per call, plus one per account compared again. With `accountId`, only that account is
+        answered and only it is compared again; no other account's check, record or rows are read.
+      parameters:
+        - name: accountId
+          in: query
+          required: false
+          description: >-
+            One YNAB account id, for that account alone. The list is empty when no configured
+            account has the id, or YNAB does not list it. Without it, every listed account.
+          schema:
+            type: string
+            minLength: 1
       responses:
         '200':
           description: One entry per listed account, in the order of `config/accounts.json`.
@@ -670,6 +681,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReconcileView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`accountId` is empty or repeated (`accountId must be one non-empty value`).'
         '403':
           $ref: '#/components/responses/Forbidden'
         '428':

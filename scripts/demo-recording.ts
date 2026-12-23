@@ -193,7 +193,7 @@ async function settleTheRest(page: Page): Promise<void> {
 }
 
 async function walk(page: Page, reel: Reel): Promise<void> {
-  // ── Dashboard: six demo accounts, nothing synced yet ──
+  // ── Dashboard: eight demo accounts, nothing synced yet ──
   await page.goto('/');
   await reel.place(RESTING);
   await reel.hold(1000);

@@ -43,8 +43,11 @@ All notable changes to this project are recorded here. The format follows
 - Balance check: rows you import after a check no longer stay listed as "At the bank, not in
   YNAB". The account page and "Reconcile all matching" now match the check's bank rows against
   YNAB as it is now, so the lists follow an import or a row you mark cleared or uncleared,
-  without another bank sign-in. This holds for every check but a card's bill check, whose lists
-  are what the check found; check the card again to refresh them.
+  without another bank sign-in.
+- Balance check: a card checked by its bill now follows YNAB too. Rows you import or change after
+  the check count toward the bill, and a new card payment shows up under "Card payments to clear",
+  without another bank sign-in. Reconcile refuses if the bill is not the one on screen, or if it
+  would lock more rows than it said.
 
 ### Added
 
@@ -81,8 +84,8 @@ All notable changes to this project are recorded here. The format follows
   payment made from your bank stays uncleared on the card's side, so the page lists it under
   "Card payments to clear" with Mark cleared, and the bill matches once it counts. Reconcile
   locks the rows up to that bill, and those payments, after a confirm ("Reconcile 4 rows up to
-  the 10 Jan bill? They lock in YNAB."); it is refused if a payment is still uncleared or a row
-  the bill covers changed. A second click does nothing more. "Reconcile all matching" lists a
+  the 10 Jan bill? They lock in YNAB."); it is refused if a payment is still uncleared or the
+  rows no longer add up to the bill. A second click does nothing more. "Reconcile all matching" lists a
   matching card by its bill when it has no payment to clear. The demo gains two cards that
   reconcile by bill.
 - YNAB's notice, once. YNAB's terms ask every program that uses its API to show that it is not

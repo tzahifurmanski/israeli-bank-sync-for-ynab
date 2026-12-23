@@ -827,12 +827,19 @@ YNAB.
   and still equals the live balance (DECISIONS #157).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
-  Transfers are counted, not listed; an ignored row or one a rule skips is labelled. The check
-  keeps the rows it compared and their directives (`source`); `rematchCheck` matches them again
-  against YNAB's rows read now, which `GET /api/reconcile` does for a fresh check that lists rows
-  or whose cleared balance has moved, so a row imported after the check drops off (DECISIONS
-  #161). A bill check is never matched again: it keeps rows from before its window, which YNAB's
-  rows read from the window start would not hold, so its stored lists stand (decision 0163).
+  Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
+- **Compared again** (DECISIONS #161, #176). The check keeps the rows it compared and their
+  directives (`source`), and a bill check also the card's bills and off-cycle debits
+  (`source.bills`, `source.offCycleDebits`; optional, still schema 2). `rematchCheck` matches the
+  rows again against YNAB's rows read now, under the ledger as it is now; the window and the
+  check time stay the check's own. A bill check with its bills also gets its bill fields and
+  balance again, from the account's whole history, picking the bills as of the check's own Israel
+  day. A bank or Max check ignores rows older than the lookback before its window. For a fresh
+  check, `GET /api/reconcile` does this for a card with its bills always (a card payment created
+  by a bank import arrives uncleared, and moves neither the lists nor the cleared balance), and
+  for a bank or Max account only when the check lists rows or the cleared balance has moved, so a
+  row imported after the check drops off. A stale card check, or one stored without its bills, is
+  shown as stored.
 - **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
   `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
   start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
@@ -843,7 +850,8 @@ YNAB.
 - **Reconcile commit** (DECISIONS #157, #164, `web/src/lib/reconcile-commit.ts`). One lock per
   account (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`,
   `waitingSession`, `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, then
-  `balanceMismatch` or `sumMismatch`), each a 409 before any write, `sumMismatch` with its own
+  `balanceMismatch` or `sumMismatch` for a bank or Max account; a bill check's order is below),
+  each a 409 before any write, `sumMismatch` with its own
   text. The gate for a bank or Max account is the check's balance, the request's balance, YNAB's
   `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, all equal
   (`planReconcile`). Every account read here passes `YNAB_FULL_HISTORY_SINCE`: with no
@@ -856,22 +864,29 @@ YNAB.
   later chunk is sent, and a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is
   `isCheckFresh` in `src/sync/reconcile-check.ts` (24 hours plus the clock-skew bound), used by
   the status view and both routes; `readReconcileRecord` rejects a file naming another account.
-- **Bill commit** (DECISIONS #164). A bill check runs the same refusals up to `expectedMismatch`
-  and then reads the whole history and commits through the bill gate (`planBillReconcile`), with
-  no balance gate and no `cleared_balance`. A card payment created from the bank stays
-  `uncleared` on the card's side, so a bill matches when the rows up to it plus those payments
+- **Bill commit** (DECISIONS #164, #176). A bill check runs the same refusals up to `stale`,
+  reads the whole history once and compares the check again with that read (`rematchCheck`).
+  Everything after that uses the result. It refuses `noBalance`, then `expectedMismatch` (the
+  balance is not the request's, or the bill's date is not `expectedBillingDate`; two bills in a
+  row can be equal), then `billRowsChanged` when there are more rows to lock (the bill's rows
+  and the payments to clear) than `expectedRows`. Fewer are accepted, so a second click, or a
+  retry after a partial run, answers 200. A request without a bill date is refused, and so is one
+  without a count when there are rows to lock. Then the bill gate (`planBillReconcile`), with no
+  balance gate and no `cleared_balance`. A card payment created from the bank stays `uncleared`
+  on the card's side, so a bill matches when the rows up to it plus those payments
   (`pendingPaymentsMilli`, listed as `paymentsToClear`) equal it; the payments are listed on the
-  page even when the bill does not match. The gate refuses `billRowsChanged` (a stored row
-  missing, deleted, of another amount or, for a bill row, live `uncleared`), then
-  `paymentNotCleared` (a payment still `uncleared`), then `sumMismatch` (the `reconciled` rows
-  less those a later bill reconciled, plus the bill's rows and the payments, must equal the
-  bill). A stored row already `reconciled` at its stored amount is done: it counts through the
-  reconciled sum and is left out of the PATCH, so a second click, or a retry after a partial run,
-  answers 200 with `reconciled: 0`. The PATCH is the verified chunked one above, the bill's rows
-  then the payments, and the record carries `billingDate`.
-- **Cleared route** (`planClearedChange`). It refuses a running job but not a waiting session,
-  and accepts at most `MAX_CLEARED_IDS` (200) ids that the stored check lists, or that are one of
-  its payments to clear, and that are still in the expected state; a `reconciled`, deleted or
+  page even when the bill does not match. The gate refuses `billRowsChanged` (a listed row
+  missing, deleted, of another amount or, for a bill row, live `uncleared`; possible only for a
+  check stored without its bills, whose stored ids it judges), then `paymentNotCleared` (a
+  payment still `uncleared`), then `sumMismatch` (the `reconciled` rows less those a later bill
+  reconciled, plus the bill's rows and the payments, must equal the bill). A row already
+  `reconciled` is left out of the PATCH and counts through the reconciled sum. The PATCH is the
+  verified chunked one above, the bill's rows then the payments, and the record carries
+  `billingDate`.
+- **Cleared route** (`planClearedChange`). It refuses a running job but not a waiting session.
+  It compares the stored check again with its own read, for every basis (DECISIONS #176), and
+  accepts at most `MAX_CLEARED_IDS` (200) ids that the check lists then, or that are one of its
+  payments to clear, and that are still in the expected state; a `reconciled`, deleted or
   unlisted row refuses all.
 - **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both
   folders.

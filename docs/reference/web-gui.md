@@ -378,17 +378,20 @@ cleared on a later bill, are reconciled on a later bill (`laterBillReconciled`; 
 counts, never the row ids a reconcile would lock) and are card payments toward a later bill not
 cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). Its "Check again" starts a check of that account alone. A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
-the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear, and
-the server's `paymentNotCleared` or `billRowsChanged` refusal shown as it comes), and a listed row
+the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear; the
+request sends n and the bill's date, and a refusal from the server is shown as it comes,
+DECISIONS #176), and a listed row
 with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
 payments to clear", its payments still `uncleared` in YNAB, each with Mark cleared; they are
 listed when the chosen bill does not match too, and the bill matches once they count (decision
-0164). The view matches a fresh check's lists again against YNAB now when they name rows
-or the cleared balance moved (DECISIONS #161), never a bill check's (decision 0163), so an imported or changed row drops off after the
-refetch; the rows changed during a visit are also kept in component state, and a note shows only
-while a changed row is still listed (the lists could not be matched again; for a bill check, the
-lists are as of the check). The dashboard's "Reconcile all matching" posts each matching account with no
-differing row and no payment to clear, a bill card listed as "{account}: the {d MMM} bill", in turn (DECISIONS #157). A broken accounts file is a 409 whose message the dashboard shows.
+0164). The view compares a fresh check with YNAB as it is now: a card's always, its bill
+included, and a bank or Max account's when its lists name rows or the cleared balance moved
+(DECISIONS #161, #176), so an imported or changed row drops off after the refetch; the rows
+changed during a visit are also kept in component state, and a note shows only while a changed
+row is still listed (the lists could not be matched again). The dashboard's "Reconcile all
+matching" posts each matching account with no differing row and no payment to clear in turn, a
+bill card listed as "{account}: the {d MMM} bill" and sent with its row count and bill date
+(DECISIONS #157, #176). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce

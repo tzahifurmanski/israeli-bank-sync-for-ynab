@@ -1,10 +1,10 @@
 # 163. A card is reconciled against its bill, not its cleared balance
 
-- **Status:** Amended by [#164](0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md)
+- **Status:** Amended by [#164](0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md), [#176](0176-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md)
 - **Date:** 2026-12-21
 - **Area:** Worker and jobs
 - **Amends:** [#97](0097-move-the-scraper-to-6-13-0-and-skip-isracard-amex.md), [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md), [#157](0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)
-- **Since then:** The bill commit exists: a bill check commits through its own gate over the stored ids, the card payments it waits for and the reconciled sum, after those payments are marked cleared, and the record carries the bill's date ([#164](0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md)).
+- **Since then:** The bill commit exists: a bill check commits through its own gate over the stored ids, the card payments it waits for and the reconciled sum, after those payments are marked cleared, and the record carries the bill's date ([#164](0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md)). A fresh card check is compared with YNAB again when it is read and reconciled, so its bill and lists are no longer as of the check ([#176](0176-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md)).
 
 **Context.** The balance check ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)) compares a provider's figure with YNAB's whole cleared balance. That works for a bank account. For a credit card it cannot: no card company reports "everything charged and not yet paid" the way YNAB holds it. A person reconciles a card against a statement instead: the figure is the bill the card's site shows, and when YNAB's rows up to that bill add up to it, those rows are done.
 

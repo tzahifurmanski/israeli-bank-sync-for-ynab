@@ -1,9 +1,10 @@
 # 161. A check's row lists are matched again against YNAB when read
 
-- **Status:** Active
+- **Status:** Amended by [#176](0176-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md)
 - **Date:** 2026-12-21
 - **Area:** Worker and jobs
 - **Amends:** [#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md), [#157](0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)
+- **Since then:** A card's bill check is compared again too, its bill included; its view does so on every read, and the cleared route compares any check again before it judges the ids ([#176](0176-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md)).
 
 **Context.** A balance check ([#155](0155-an-account-is-reconciled-when-the-providers-fresh-balance-equals-ynabs-cleared-balance.md)) matched the bank's rows with YNAB's once, in the check job, and stored the four row lists. The account page and `GET /api/reconcile` showed those lists beside YNAB's cleared balance read now. In the owner's first real reconcile (canary B, 2026-12-21) a bank account was off by four rows the bank had posted after the last sync. The owner synced and imported them; the balance then matched, but the page still listed the four rows as "At the bank, not in YNAB", so it counted them as rows that differ (a warning on Reconcile), and "Reconcile all matching" ([#157](0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md)) skipped the account. Only another check, another bank sign-in, cleared the lists.
 

@@ -52,6 +52,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   or a result older than a day. A result is
   reused for a day: the dashboard checks only the accounts without one, and "Check again" (there
   and on each account's page) reads the balance anew. A page per account lists the row differences.
+  A result under a day old is compared with YNAB again when shown, without a bank sign-in: a
+  card's every time, a bank account's when it lists rows or the cleared balance moved.
 - A check writes nothing to YNAB and creates no session. A bank account (Hapoalim, OneZero) is
   compared by its whole cleared balance. An Isracard, Amex or Visa Cal card is compared by its
   bill: the check takes the newest bill (the upcoming one, else the last charged) that equals
@@ -64,8 +66,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   never a locked row.
 - On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
   dashboard). For a bank account the app marks the account's `cleared` YNAB rows `reconciled`; for
-  a card checked by its bill it marks the rows up to that bill and the bill's payments, once those
-  payments are cleared and no row the bill covers has changed. Neither adds an adjustment row. On
+  a card checked by its bill it compares the check with YNAB again and marks the rows up to that
+  bill and the bill's payments, once those payments are cleared; it refuses when the bill is not
+  the one the page showed or there are more rows than it said. Neither adds an adjustment row. On
   a mismatch a listed row can be marked uncleared, or a done row cleared. The app never changes a
   `reconciled` row and has no un-reconcile; that is done in YNAB.
 

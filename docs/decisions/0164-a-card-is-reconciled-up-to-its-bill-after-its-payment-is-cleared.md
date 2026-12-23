@@ -1,9 +1,10 @@
 # 164. A card is reconciled up to its bill, after its payment is cleared
 
-- **Status:** Active
+- **Status:** Amended by [#176](0176-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md)
 - **Date:** 2026-12-22
 - **Area:** Worker and jobs
 - **Amends:** [#157](0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md), [#163](0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md)
+- **Since then:** The stored ids are no longer the gate of a check that kept its bills: a commit compares the check again on its own read, and the request confirms the balance, the bill date and the row count ([#176](0176-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md)).
 
 **Context.** [#163](0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md) made a card's check read-only: it compared the card company's bill with YNAB's rows up to that bill, and the commit route refused a bill check until the commit existed. Building the commit met a second finding. A real check showed card payments created from the bank stay `uncleared` on the card's side, so no card could match: the rows up to the bill never added up to it, because the payment that settled an earlier bill was not counted. A person reconciling a card in YNAB clears that payment first; the app had no way to.
 

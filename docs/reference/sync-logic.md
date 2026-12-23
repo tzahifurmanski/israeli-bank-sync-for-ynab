@@ -817,14 +817,15 @@ YNAB.
   start for a bank or Max one. `readReconcileCheck` reads a version 1 file of `bankBalance` or
   `creditUsed` with empty bill fields and refuses any other (`cardList`, `nextCharge`, `bill`):
   it is no check, never upgraded. A `ReconcileRecord` may carry `billingDate`.
-- **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now
-  (a `bill` check instead compares the stored `bill.upToMilli` plus its `pendingPaymentsMilli`
+- **State.** `reconcileState` is given the check as compared again (below), or as stored when it
+  was not. It compares that check's balance with YNAB's `cleared_balance` read now
+  (a `bill` check instead compares its `bill.upToMilli` plus its `pendingPaymentsMilli`
   with `bill.amountMilli`, never the live balance, and a record counts as `reconciled` only with
   a `billingDate`):
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
   `CHECK_FRESH_MS` (24 hours, DECISIONS #168), `notChecked` with no file, and `reconciled` while the app's
   reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
-  and still equals the live balance (DECISIONS #157).
+  and, for a bank or Max account, still equals the live balance (DECISIONS #157).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
   Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
@@ -875,7 +876,7 @@ YNAB.
   balance gate and no `cleared_balance`. A card payment created from the bank stays `uncleared`
   on the card's side, so a bill matches when the rows up to it plus those payments
   (`pendingPaymentsMilli`, listed as `paymentsToClear`) equal it; the payments are listed on the
-  page even when the bill does not match. The gate refuses `billRowsChanged` (a listed row
+  page even when the bill does not match. The gate refuses `billRowsChanged` (a stored row
   missing, deleted, of another amount or, for a bill row, live `uncleared`; possible only for a
   check stored without its bills, whose stored ids it judges), then `paymentNotCleared` (a
   payment still `uncleared`), then `sumMismatch` (the `reconciled` rows less those a later bill

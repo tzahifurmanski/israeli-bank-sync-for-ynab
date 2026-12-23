@@ -660,7 +660,8 @@ is verified: every sent id must come back `reconciled`. A chunk that is not conf
 failed, stops the run and the account is read back; only a read-back that finds every row
 reconciled turns it into a success, and otherwise the answer is a 502 with the counts. A success
 writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconcile` say
-`reconciled` while it is newer than the check and YNAB's balance has not moved.
+`reconciled` while it is newer than the check and, for a bank or Max account, YNAB's balance has
+not moved (a card checked by its bill does not compare the balance).
 `POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
 `cleared`, for at most 200 ids that the check lists once it is compared again with YNAB. The app
 never changes a `reconciled` row
@@ -736,7 +737,7 @@ has both. [68][d68]
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
 | GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance | nothing |
 | POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
-| POST | `/api/reconcile/[accountId]` | Marks the account's cleared YNAB rows reconciled, when its check is fresh and the balances agree | YNAB, reconcile record |
+| POST | `/api/reconcile/[accountId]` | Marks YNAB rows reconciled when the check is fresh: every cleared row when the balances agree (bank, Max), or a card's rows up to its bill when their sum equals it | YNAB, reconcile record |
 | POST | `/api/reconcile/[accountId]/cleared` | Marks listed rows uncleared or cleared so the balance can match | YNAB |
 | POST | `/api/onezero/otp/request` | Asks OneZero to phone a code through | OneZero, memory |
 | POST | `/api/onezero/otp/verify` | Checks the code and stores the new token | OneZero, 1Password |

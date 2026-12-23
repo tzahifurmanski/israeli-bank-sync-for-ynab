@@ -53,7 +53,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   reused for a day: the dashboard checks only the accounts without one, and "Check again" (there
   and on each account's page) reads the balance anew. A page per account lists the row differences.
   A result under a day old is compared with YNAB again when shown, without a bank sign-in: a
-  card's every time, a bank account's when it lists rows or the cleared balance moved.
+  card checked by its bill every time, a bank or Max account's when it lists rows or the cleared
+  balance moved.
 - A check writes nothing to YNAB and creates no session. A bank account (Hapoalim, OneZero) is
   compared by its whole cleared balance. An Isracard, Amex or Visa Cal card is compared by its
   bill: the check takes the newest bill (the upcoming one, else the last charged) that equals

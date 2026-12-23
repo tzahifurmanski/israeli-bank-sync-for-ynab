@@ -742,8 +742,10 @@ paths:
       tags: [Reconcile]
       summary: Mark an account's cleared rows reconciled
       description: |
-        Marks every non-deleted `cleared` YNAB row of the account `reconciled`, when its stored
-        balance check is fresh and four numbers are equal now, with no tolerance: the check's
+        Marks rows `reconciled`, on a fresh stored balance check. For a card (`basis: bill`, last
+        paragraphs) it locks only the bill's rows and payments and compares no cleared balance. For
+        a bank or Max account it marks every non-deleted `cleared` YNAB row of the account, when
+        four numbers are equal now, with no tolerance: the check's
         provider balance, `expectedClearedBalance` (the balance the page showed), YNAB's cleared
         balance for the account and the sum of its `cleared` and `reconciled` rows (a split
         parent counts its own amount once). The request sends YNAB only `{ id, cleared:
@@ -767,7 +769,7 @@ paths:
         those rows and uses the result for everything after. It refuses, in order: `noBalance`;
         `expectedMismatch` (the balance is not `expectedClearedBalance`, or the bill's date is not
         `expectedBillingDate`); `billRowsChanged` (more rows to lock, the bill's and its payments,
-        than `expectedRows`); then the bill gate's `billRowsChanged` (a listed row changed, which
+        than `expectedRows`); then the bill gate's `billRowsChanged` (a stored row changed, which
         only a check stored without its bills can meet), `paymentNotCleared` (the bill's payment is
         still uncleared) and `sumMismatch`. It compares no cleared balance. It marks the bill's
         rows and payments `reconciled` and writes the record with the bill's date. A request without

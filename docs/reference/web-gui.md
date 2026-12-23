@@ -388,7 +388,7 @@ listed when the chosen bill does not match too, and the bill matches once they c
 included, and a bank or Max account's when its lists name rows or the cleared balance moved
 (DECISIONS #161, #176), so an imported or changed row drops off after the refetch; the rows
 changed during a visit are also kept in component state, and a note shows only while a changed
-row is still listed (the lists could not be matched again). The dashboard's "Reconcile all
+row or payment is still listed (the check could not be compared again). The dashboard's "Reconcile all
 matching" posts each matching account with no differing row and no payment to clear in turn, a
 bill card listed as "{account}: the {d MMM} bill" and sent with its row count and bill date
 (DECISIONS #157, #176). A broken accounts file is a 409 whose message the dashboard shows.

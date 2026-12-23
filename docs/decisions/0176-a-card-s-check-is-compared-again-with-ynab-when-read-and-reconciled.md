@@ -3,7 +3,7 @@
 - **Status:** Active
 - **Date:** 2026-12-23
 - **Area:** Worker and jobs
-- **Amends:** [#161](0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md), [#163](0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md), [#164](0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md)
+- **Amends:** [#157](0157-a-person-reconciles-a-matching-account-and-the-app-never-un-reconciles.md), [#161](0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md), [#163](0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md), [#164](0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md)
 
 **Context.** A card's bill check was frozen when it ran. Its row lists were never matched again ([#161](0161-a-check-s-row-lists-are-matched-again-against-ynab-when-read.md), [#163](0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md)), because it was compared with YNAB's rows from before its window. A commit used the row ids the check stored ([#164](0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md)). So a row imported or changed after the check stayed listed, the bill kept its old difference, and a row imported after the check could not be reconciled without another bank sign-in.
 

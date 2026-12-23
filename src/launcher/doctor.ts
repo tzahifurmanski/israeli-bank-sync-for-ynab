@@ -29,7 +29,7 @@ export interface DoctorCheck {
   /** What is checked: a tool, a file or a port, as the line names it. */
   name: string;
   /** Printed before the check runs: what it is about to do that a person may notice (a prompt). */
-  notice?: string | undefined;
+  notice?: string | (() => Promise<string | undefined>) | undefined;
   run(): CheckResult | Promise<CheckResult>;
 }
 
@@ -49,8 +49,8 @@ Checks what a real sync needs on this machine and prints one line per check: ok,
 problem, with what to do. It changes nothing and never signs in to a bank or to YNAB.
 A warning still exits 0; only a problem exits 1.
 
-The 1Password check lists the item titles in the credentials vault (never an item's content),
-so 1Password may ask you to approve access. The demo (npm run demo) needs none of this.
+The 1Password check lists the item titles in each vault your logins are in (never an item's
+content), so 1Password may ask you to approve access. The demo (npm run demo) needs none of this.
 
   --no-op   Skip the 1Password check: no op command runs.
   --help    Show this help text and exit.
@@ -132,9 +132,10 @@ export async function runDoctor(
 ): Promise<DoctorReport> {
   const results: NamedResult[] = [];
   for (const check of checks) {
-    if (check.notice !== undefined) out(`${NOTICE_LABEL}  ${check.name}: ${check.notice}`);
     let result: CheckResult;
     try {
+      const notice = typeof check.notice === 'function' ? await check.notice() : check.notice;
+      if (notice !== undefined) out(`${NOTICE_LABEL}  ${check.name}: ${notice}`);
       result = await check.run();
     } catch (error) {
       result = {

@@ -75,6 +75,7 @@ import {
   __resetJobsForTests,
   __setLifecycleTimingsForTests,
   ONEZERO_NEEDS_CODE_MESSAGE,
+  ONEZERO_NO_TOKEN_MESSAGE,
   MAX_WORKER_CHILDREN,
   NO_REQUESTED_ACCOUNTS_MESSAGE,
   notConfiguredMessage,
@@ -1085,6 +1086,19 @@ describe('startSyncJob — OneZero single-use token gate', () => {
 
     finishJob(child, ['acct-1']);
     expect(getJob(jobId)?.status).toBe('done');
+  });
+
+  it('no saved token yet: says so instead of calling it spent, and starts no worker', async () => {
+    seed([MAPPING_ONEZERO]);
+    mocks.getBankCredentialsMap.mockReturnValue({ OneZero: { email: 'E', password: 'P2' } });
+
+    const { jobId } = await startSyncJob(['acct-2']);
+
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(getJob(jobId)?.accounts[0]?.error).toEqual({
+      type: 'tokenExpired',
+      message: ONEZERO_NO_TOKEN_MESSAGE,
+    });
   });
 
   it('a used token on a OneZero-only sync: no spawn at all, a terminal job showing "Refresh token"', async () => {

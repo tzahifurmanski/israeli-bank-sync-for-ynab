@@ -80,7 +80,7 @@ Who talks to what:
 
 | Outside system | Reached by | For |
 |---|---|---|
-| 1Password, through the `op` command | The server only | One read of the credentials note at boot; a write when a token or field changes |
+| 1Password, through the `op` command | The server only | One read of every login at boot; a write when a OneZero token or phone is saved |
 | Banks and card companies | The worker only | Scraping, through `israeli-bank-scrapers` and a Chromium it controls |
 | YNAB API | The worker reads; the server reads and writes | History for matching; creating and updating transactions on import |
 
@@ -158,20 +158,18 @@ to `bootServer()` in `web/src/lib/server-boot.ts`. It first points the log file 
 exactly once, then, when retention is switched on, starts the session prune in the background
 ([section 10](#10-data-at-rest)):
 
-- One `op read` of the credentials note. Default location: vault `YNAB-Automation`, item
-  `YNAB-Sync-Credentials`. Like every `op` call it is bounded at 120 seconds, so a 1Password
-  prompt nobody answers ends in the gate's Retry instead of holding the server. [130][d130]
+- `config/accounts.json` says which logins there are and where each one is in 1Password; one
+  `op inject` reads them all, with the YNAB token and the saved OneZero token. Like every `op`
+  call it is bounded at 120 seconds, so a 1Password prompt nobody answers ends in the gate's
+  Retry instead of holding the server. [175][d175] [130][d130]
 - The bundle is held in memory for the life of the process. Its state is one of `unloaded`,
   `loading`, `ready`, `error`.
 - Every secret value is registered with `src/sync/redact.ts` before anything can log.
 - A failed load does not stop the server. The UI shows a blocking gate
   (`web/src/components/credentials-gate.tsx`) with "Unlock 1Password & Retry".
-- When a value changes in the app, memory is updated first and the note second. If the write
-  fails the bundle is marked `dirty` and the gate offers "Retry save". The write sets the old
-  note aside, creates the new one under its name and only then deletes the old one, and looks
-  at the vault again after any failed step, so no single failure leaves the note missing. Two
-  failures in a row can leave it only under `<item>-previous`; the next start names it.
-  [130][d130]
+- The app writes one item of its own, `<item>-tokens`, when a OneZero sign-in gives it a token or
+  a phone. Memory is updated first and the item second. If the write fails the bundle is marked
+  `dirty` and the gate offers "Retry save". A login item is never written. [162][d162]
 
 Server state that must be shared across routes lives on `globalThis`: the credential bundle,
 the job registry, the per-session locks, the pending OneZero code request, the OneZero token
@@ -715,8 +713,8 @@ has both. [68][d68]
 | Method | Path | What it does | Changes |
 |---|---|---|---|
 | GET | `/api/credentials/status` | Credential status and item names, never a value; the build it runs | nothing |
-| POST | `/api/credentials/reload` | Reads the credentials note again | memory |
-| POST | `/api/credentials/persist` | Retries a failed write to the note | 1Password |
+| POST | `/api/credentials/reload` | Reads the logins from 1Password again | memory |
+| POST | `/api/credentials/persist` | Retries a failed save of the OneZero token | 1Password |
 | GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
@@ -838,7 +836,7 @@ is ignored by git.
   each removal is then decided again, against the directory as it is, and done under that
   session's lock, with any temp file a crash left beside it. A GET never prunes. Superseded open
   sessions are not reached by this rule and stay on disk. [125][d125]
-- Credentials are never on disk. They live in the 1Password note and in the server's memory.
+- Credentials are never on disk. They live in 1Password and in the server's memory.
 
 ## 11. Security model
 
@@ -846,9 +844,12 @@ The app holds bank credentials in memory and can write to the budget. Its defenc
 they stop:
 
 **Credentials**
-- One 1Password note holds everything. The server reads it once at boot. [55][d55] [2][d2]
-- The app never writes that note. Its one write is the OneZero token and phone, to a second
-  item, `<item>-tokens`, laid over the note at boot. [162][d162]
+- Each login stays in its own 1Password item. The server reads the fields it needs once, at boot,
+  and never writes to a login. [175][d175] [2][d2]
+- Its one write is the OneZero token and phone, to an item of its own, `<item>-tokens`.
+  [162][d162]
+- One approval of `op` opens the whole 1Password account to that terminal session, whatever vault
+  a login is in. [175][d175]
 - No route returns a credential value. The status route returns names only.
 - The worker receives the credentials it needs on standard input, never as arguments or
   environment, and never calls `op`. Its environment is an allow-list (`src/sync/worker-env.ts`),
@@ -976,7 +977,7 @@ not need them. They share code or routes with it, which is why they are here. [1
 
 **`mcp-servers/israeli-banks/`** has two tools: `israeli_banks_list_providers` and
 `israeli_banks_fetch_transactions`. It reads each credential field from 1Password on every
-fetch, from per-provider items, not from the app's note. Dates are `YYYY-MM-DD` in Israel time
+fetch, from where `config/accounts.json` says each login is. Dates are `YYYY-MM-DD` in Israel time
 and the end date is inclusive. [2][d2] [3][d3]
 
 There is no YNAB server here. An agent that needs the budget uses YNAB's own MCP server
@@ -1145,3 +1146,4 @@ account.
 [d170]: decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md
 [d172]: decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md
 [d173]: decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md
+[d175]: decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md

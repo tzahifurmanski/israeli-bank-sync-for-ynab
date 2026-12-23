@@ -12,7 +12,7 @@
    While the load is unloaded/loading/error: a lightweight overlay, polled
    every ~1.5s. On error: a blocking overlay with a friendly headline per
    errorKind + the redacted error message + an "Unlock 1Password & Retry"
-   button. On ready: renders `children` untouched, plus (non-blocking) a
+   button ("Try again" when the config file is what needs a fix). On ready: renders `children` untouched, plus (non-blocking) a
    slim "unsaved credential change" banner when the loaded bundle is
    `dirty` — kept fresh via a slow 45s background poll PLUS a refetch on
    window `focus`, so a later server-side persist failure doesn't go
@@ -36,8 +36,9 @@ const RING_CLASSES =
   'outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]';
 
 const ERROR_HEADLINES: Record<CredentialErrorKind, string> = {
-  read: '1Password is locked or the credentials note is missing',
-  parse: 'The credentials note is malformed — re-run the migration script',
+  read: '1Password is locked, or a login could not be read',
+  parse: 'The saved OneZero token could not be read',
+  config: 'config/accounts.json needs a fix',
   unknown: 'Something went wrong loading credentials',
 };
 
@@ -208,7 +209,7 @@ export function CredentialsGate({ children }: { children: React.ReactNode }) {
                 )}
               >
                 <RefreshCw className={cn('size-4', retrying && 'animate-spin')} />
-                Unlock 1Password & Retry
+                {state.errorKind === 'config' ? 'Try again' : 'Unlock 1Password & Retry'}
               </button>
             </>
           ) : (

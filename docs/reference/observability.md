@@ -425,8 +425,8 @@ does not use it.
 | `server.previous_run_unclean` | warn | The run before this one never wrote server.stopped: it crashed, was killed, or still runs. | `previousBootId`, `lastSeen`, `pid`, `pidInUse` |
 | `server.uncaught` | error | An error nothing caught reached the process. Next keeps the server running. | `origin` |
 | `config.unusable` | error | A configuration file could not be used when the server started. | `file` |
-| `credentials.loaded` | info | The credentials note was read, at start or from the credentials screen. | `bankItems` |
-| `credentials.load_failed` | error | The credentials note could not be read, at start or from the credentials screen. | `kind` |
+| `credentials.loaded` | info | The logins were read from 1Password, at start or from the credentials screen. | `bankItems` |
+| `credentials.load_failed` | error | The logins could not be read from 1Password, at start or from the credentials screen. | `kind` |
 | `credentials.saved` | info | A OneZero login's token or phone was saved to 1Password. | none |
 | `credentials.save_failed` | error | A OneZero login's token or phone is in memory only: 1Password did not take it. | none |
 | `onezero.token_saved` | info | A phone code was accepted and its token is in use. | `reusable`, `persisted` |
@@ -443,7 +443,7 @@ does not use it.
 | Code | Meaning | Usual cause | Check |
 |---|---|---|---|
 | `UNCODED` | A failure logged through the old helper, which has no code yet. | The call site still uses logServer and has not moved to logEvent. | Read the message and the stack; give the call site a code when you fix it. |
-| `CREDENTIALS_LOAD_FAILED` | The app has no 1Password credentials. | 1Password was locked, the prompt was not answered, or the note is missing. | Run npm run doctor, then retry from the credentials screen. |
+| `CREDENTIALS_LOAD_FAILED` | The app has no 1Password credentials. | 1Password was locked, the prompt was not answered, or a login is not where config/accounts.json says. | Run npm run doctor, then retry from the credentials screen. |
 | `CREDENTIALS_SAVE_FAILED` | The OneZero token or phone could not be saved to 1Password. | 1Password was locked, the prompt was not answered, or two items share the title. | Read the error, unlock 1Password and press Retry save before the app is stopped. |
 | `ONEZERO_EXCHANGE_FAILED` | OneZero took the phone code but gave no long-lived token. | OneZero did not answer, or refused the login: its email or password may be wrong. | Read the path and status in the error; the next sync works, the one after needs a code. |
 | `REQUEST_UNHANDLED` | A page or a route failed outside its own error handling. | A defect: a handler threw past its catch, or a page could not render. | Match the record's digest with the reference on the error screen, then read the stack. |

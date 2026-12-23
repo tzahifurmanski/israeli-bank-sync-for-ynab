@@ -111,12 +111,16 @@ Test fixtures shared by every suite live in `src/sync/test-support/`.
 
 | Module | What it does | I/O |
 |---|---|---|
+| `credential-load.ts` | Loads every credential the app uses: `config/accounts.json`, the plan, one `op inject`, the token item laid over the OneZero logins; words each failure by login and field; reads once more without the token item when only that is missing (DECISIONS #175) | `op`, `config/` |
+| `credential-plan.ts` | Which 1Password fields the app reads at start: `config/accounts.json`'s accounts and `logins` in, one `op://` reference per field out; a mistake in `logins` is refused (DECISIONS #175) | none |
 | `credential-store.ts` | Parses and validates a `CredentialBundle`, loads it with one `op read` (a timeout gets its own message; a missing or ambiguous note one listing of the vault, to name the copy an interrupted save left or the two notes, DECISIONS #130), collects its secret values | `op` |
 | `migrate-cli.ts` | Argument parsing and orchestration for the one-time migration, with every side effect injected; refuses while an interrupted save's copy is the only note, or a legacy `<item>-new` is beside it | injected |
 | `migrate-core.ts` | Pure planning, assembly and round-trip check for the migration | none |
 | `op-exec.ts` | The `op` runner: argv array, optional stdin, message-only errors, every call bounded at 120 s and SIGKILLed at the bound (`OpTimeoutError`, DECISIONS #130), refused before any spawn in demo mode (DECISIONS #129); test seams for the bound and the process runner | `op` |
+| `op-inject.ts` | Many fields in one `op inject`: references on standard input, each value taken exactly from between two marker lines (DECISIONS #175) | `op` |
 | `op-item-field.ts` | Sets one field on an existing item, with the value sent on stdin | `op` |
 | `op-location.ts` | Resolves vault, item and reference from options, environment and defaults; the titles an interrupted save can leave (`<item>-previous`, `<item>-new`) | environment |
+| `op-list.ts` | Lists a vault's items by title and ID in one `op item list`: no field is read, and a listing's other metadata is dropped | `op` |
 | `op-note.ts` | Reads, checks and writes the credentials note (the migration script's write; the app never calls it, DECISIONS #162); a write sets the old note aside, creates the new one under its name, then deletes the old one, re-listing the vault after any failed step; it refuses two notes with one title and a legacy `<item>-new` (DECISIONS #130) | `op` |
 | `op-read.ts` | Reads one field by reference, after validating the names | `op` |
 | `op-token-item.ts` | Reads and writes the token item (`<item>-tokens`): the OneZero token and phone the app saves, the one 1Password item it writes; creates it or edits its one field in place, values on stdin (DECISIONS #162) | `op` |
@@ -140,7 +144,7 @@ lifecycle and the doctor's effects.
 | `doctor-checks.ts` | The doctor's verdicts from facts: Node against `engines`, the install and its patches (the launcher's fixes), each config file as `reportConfigFile` judged it, the OneZero certificate (the loader's reason, the mode sentence), the port's state, and the build against the checkout (DECISIONS #149) | none (the certificate loader is injected) |
 | `doctor-chrome.ts` | The doctor's Chrome check: launches the pinned Chrome the worker's way (headless, `WORKER_BROWSER_ARGS`) through the Puppeteer the scraper library resolves in this checkout, closes it, and tells not installed (`isChromeNotInstalled`) from installed but not starting (DECISIONS #149) | starts Chrome |
 | `doctor-deps.ts` | The doctor's real effects (the launcher's probe and install check, the config reader, the OneZero loader and mode check, the Chrome launch, `defaultExec`) and the list of checks over them, the 1Password one last (DECISIONS #149) | files, loopback probe, Chrome, `op` |
-| `doctor-op.ts` | The doctor's 1Password check: one `op item list --vault <vault> --format json` through the bounded runner, filtered by `listNoteCopies` to the note's own titles; prints yes, no and counts only, never op's output; a notice before it runs, skipped by `--no-op`, refused in demo mode (DECISIONS #149) | none (the `op` runner is injected) |
+| `doctor-op.ts` | The doctor's 1Password check: is every item the app reads at start where `config/accounts.json` says; one `op item list` per vault through the bounded runner, matched by title or ID; prints the configuration's own names only, never op's output; a notice before it runs, skipped by `--no-op`, refused in demo mode (DECISIONS #149, #175) | none (the `op` runner is injected) |
 | `forward-signals.ts` | Passes Ctrl-C and SIGTERM on to the server, and exits with the server's code once it has exited (no explanation of a 130/143 that answers a forwarded signal); a server that could not be spawned is reported and exits 1 | signals, process exit |
 | `fs-scan.ts` | Finds the newest source file time, the build's time, and whether the build carries a string (the demo's build check) | files |
 | `git-head.ts` | The commit a checkout is at, for the build stamp and the launcher: one bounded `git rev-parse` (argv only, no `GIT_` variables), null without git, without a commit, or when the checkout is not the top of its own repository; and `pathsChangedBetween`, whether a watched path differs between two commits (null when git cannot tell). Imports only Node's modules: `web/next.config.ts` loads it (DECISIONS #140) | runs git |
@@ -322,8 +326,10 @@ Optional. See [the MCP section](../ARCHITECTURE.md#13-the-optional-mcp-servers).
 | `index.ts` | Standard-input bootstrap for the server |
 | `israel-day.ts` | A copy of two helpers from `src/sync/calendar.ts`. Keep the two in step |
 | `login-check.ts` | Watches Visa Cal's login request and reports, as yes/no only, whether it carried the saved username and password, plus the response status (DECISIONS #96) |
+| `accounts-logins.ts` | Reads `logins` from `config/accounts.json` for the server, refusing one it cannot use without quoting it, and names the app's token item; imported by `index.ts` alone, because it reads a file and the environment (DECISIONS #175) |
+| `login-source.ts` | Where one login is in 1Password (a `logins` entry of `config/accounts.json`: vault, item, field names, each optional), the one rule that makes its `op://` reference, and one login's saved OneZero token in the token item's JSON (DECISIONS #175) |
 | `onezero-client-pem.ts` | `pinOneZeroClientPemPath`: names OneZero's client certificate file (`<root>/config/onezero-client.pem` unless the user set `YNAB_SYNC_ONEZERO_CLIENT_PEM`) for the patched library, in every process that calls OneZero; `repoRootOfServerModule` (DECISIONS #119) |
-| `op-name.ts` | The pattern a 1Password vault or item name must match |
+| `op-name.ts` | The patterns a 1Password vault, item or field name must match |
 | `scraper-client.ts` | `ScraperClient`: wraps `israeli-bank-scrapers`. Given credentials it never calls `op`; without them it reads each field with `op read` |
 | `self-signed-client-pem.ts` | A fresh self-signed certificate and key in one PEM, for the tests' throwaway OneZero file and the demo's (DECISIONS #119, #129) |
 | `tools.ts` | Tool schemas and dispatch |

@@ -439,8 +439,25 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/credentials/op-read.ts'
       ),
+      // The one read of every login at start (DECISIONS #175).
+      [path.resolve(__dirname, '../src/credentials/credential-load.js')]: path.resolve(
+        __dirname,
+        '../src/credentials/credential-load.ts'
+      ),
+      [path.resolve(__dirname, '../src/credentials/credential-plan.js')]: path.resolve(
+        __dirname,
+        '../src/credentials/credential-plan.ts'
+      ),
+      [path.resolve(__dirname, '../src/credentials/op-inject.js')]: path.resolve(
+        __dirname,
+        '../src/credentials/op-inject.ts'
+      ),
       // op-token-item (the token item the app writes, DECISIONS #162) and the single-field
       // writer it edits that item with.
+      [path.resolve(__dirname, '../src/credentials/op-list.js')]: path.resolve(
+        __dirname,
+        '../src/credentials/op-list.ts'
+      ),
       [path.resolve(__dirname, '../src/credentials/op-token-item.js')]: path.resolve(
         __dirname,
         '../src/credentials/op-token-item.ts'
@@ -448,6 +465,10 @@ const nextConfig: NextConfig = {
       [path.resolve(__dirname, '../src/credentials/op-item-field.js')]: path.resolve(
         __dirname,
         '../src/credentials/op-item-field.ts'
+      ),
+      [path.resolve(__dirname, '../mcp-servers/israeli-banks/src/login-source.js')]: path.resolve(
+        __dirname,
+        '../mcp-servers/israeli-banks/src/login-source.ts'
       ),
       [path.resolve(__dirname, '../mcp-servers/israeli-banks/src/op-name.js')]: path.resolve(
         __dirname,

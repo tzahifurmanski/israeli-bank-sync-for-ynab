@@ -3,12 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CredentialReadError } from '@credentials/types';
 
 const mocks = vi.hoisted(() => ({
-  loadCredentialBundle: vi.fn(),
+  loadConfiguredCredentials: vi.fn(),
   writeNote: vi.fn(),
 }));
-vi.mock('@credentials/credential-store', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@credentials/credential-store')>()),
-  loadCredentialBundle: mocks.loadCredentialBundle,
+vi.mock('@credentials/credential-load', () => ({
+  loadConfiguredCredentials: mocks.loadConfiguredCredentials,
 }));
 vi.mock('@credentials/op-note', () => ({ writeNote: mocks.writeNote }));
 
@@ -21,22 +20,25 @@ function req() {
 
 beforeEach(() => {
   __resetCredentialStateForTests();
-  mocks.loadCredentialBundle.mockReset();
+  mocks.loadConfiguredCredentials.mockReset();
   mocks.writeNote.mockReset();
 });
 
 describe('POST /api/credentials/reload', () => {
   it('re-runs the load (the ONE op read) and returns ready on success', async () => {
-    mocks.loadCredentialBundle.mockReturnValue({
-      schemaVersion: 1,
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      ynab: { accessToken: 'SENTINEL_TOKEN' },
-      banks: {},
+    mocks.loadConfiguredCredentials.mockResolvedValue({
+      tokens: null,
+      bundle: {
+        schemaVersion: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        ynab: { accessToken: 'SENTINEL_TOKEN' },
+        banks: {},
+      },
     });
 
     const res = await POST(req());
 
-    expect(mocks.loadCredentialBundle).toHaveBeenCalledTimes(1);
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toEqual({ status: 'ready', bankItemNames: [] });
@@ -44,9 +46,7 @@ describe('POST /api/credentials/reload', () => {
   });
 
   it('surfaces a read error (e.g. still locked) without leaking anything but the message', async () => {
-    mocks.loadCredentialBundle.mockImplementation(() => {
-      throw new CredentialReadError('op is locked');
-    });
+    mocks.loadConfiguredCredentials.mockRejectedValue(new CredentialReadError('op is locked'));
 
     const res = await POST(req());
     const body = await res.json();
@@ -57,18 +57,19 @@ describe('POST /api/credentials/reload', () => {
   });
 
   it('lets a user retry: a failed load followed by a successful reload recovers to ready', async () => {
-    mocks.loadCredentialBundle.mockImplementationOnce(() => {
-      throw new CredentialReadError('locked');
-    });
+    mocks.loadConfiguredCredentials.mockRejectedValueOnce(new CredentialReadError('locked'));
     const first = await POST(req());
     expect((await first.json()).status).toBe('error');
 
-    mocks.loadCredentialBundle.mockImplementationOnce(() => ({
-      schemaVersion: 1,
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      ynab: { accessToken: 'a' },
-      banks: {},
-    }));
+    mocks.loadConfiguredCredentials.mockResolvedValueOnce({
+      tokens: null,
+      bundle: {
+        schemaVersion: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        ynab: { accessToken: 'a' },
+        banks: {},
+      },
+    });
     const second = await POST(req());
     expect((await second.json()).status).toBe('ready');
   });
@@ -83,6 +84,6 @@ describe('POST /api/credentials/reload', () => {
 
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: 'cross-origin request rejected' });
-    expect(mocks.loadCredentialBundle).not.toHaveBeenCalled();
+    expect(mocks.loadConfiguredCredentials).not.toHaveBeenCalled();
   });
 });

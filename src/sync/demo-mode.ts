@@ -49,7 +49,7 @@ export const DEMO_BANNER_TEXT = 'Demo data — nothing here is real, nothing is 
 /**
  * A string the web build carries only when it was built with demo support (the server's boot
  * hook logs it). The launcher refuses a build without it: an older build would ignore the switch
- * and read the real 1Password note.
+ * and read the real logins from 1Password.
  */
 export const DEMO_BUILD_SENTINEL = 'ynab-sync-demo-mode:supported:v1';
 
@@ -104,7 +104,7 @@ export function demoLoginFields(provider: DemoProvider): Record<string, string> 
   return { username: 'demo-username-not-real', password: 'demo-password-not-real' };
 }
 
-/** The credential bundle demo mode installs in place of the 1Password note. A fresh object each call. */
+/** The credential bundle demo mode installs in place of what 1Password holds. A fresh object each call. */
 export function demoCredentialBundle(updatedAt: string = new Date().toISOString()): {
   schemaVersion: 1;
   updatedAt: string;

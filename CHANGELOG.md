@@ -8,6 +8,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- The app reads each bank login from its own 1Password item, all in one call when it starts. The
+  single `YNAB-Sync-Credentials` note is no longer read, and `npm run setup:credentials` is no
+  longer part of the setup. If you kept the items the note was built from, they are read as they are.
+  **If you ever changed a password in the note itself, first put it in that login's item too:** an
+  old password there would be sent to the bank, and repeated wrong ones can lock the account.
+  To drop those copies and use your original logins, point to them with `logins` (below). Go
+  through one start and one sync before you delete the note or a copy. OneZero needs one phone
+  call unless its token is already in the `YNAB-Sync-Credentials-tokens` item.
+- `scripts/onezero-get-token.ts` saves the token where the app keeps it, not in the OneZero item.
 - The app's log is now `data/logs/events.jsonl`: one JSON record per line, with an event name, an
   error code and the ids that tie records together, kept longer (ten files of 5 MB). An older
   `ynab-sync.log` is left where it is and no longer written; delete it when you do not need it.
@@ -39,6 +48,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `logins` in `config/accounts.json` says where each login is in 1Password: its vault, its item and
+  its field names, each optional. Logins can be in different vaults, and an item you already have
+  works as it is. The bank MCP server and the fallback scripts follow it too.
+- `npm run doctor` checks that every login is in its vault, and names the ones that are not.
 - `npm run logs` explains what happened: the last failures with what each code means and what to
   check, or everything about one sync, review session or server run. It only reads, and prints no
   transaction.

@@ -271,6 +271,8 @@ describe('runMigration', () => {
     const outcome = runMigration(true, LOC, deps);
 
     expect(outcome).toEqual({ ok: true });
+    // The app reads each login from its own item now, so a password changed here changes nothing.
+    expect(rec.logs.join('\n')).toContain('the app no longer reads this note');
     expect(rec.opCalls).toContain('noteExists');
     expect(rec.opCalls).toContain('writeNote');
     expect(rec.opCalls.indexOf('noteExists')).toBeLessThan(rec.opCalls.indexOf('writeNote'));

@@ -48,7 +48,7 @@ account's balance-check state, through the app's own routes. A person still appr
 ### Layout
 
 - npm workspaces: `web/` (Next.js 16) and `mcp-servers/israeli-banks`, `mcp-servers/review`. The root `src/sync/` holds the mostly pure sync modules, most with a sibling `.test.ts`; shared test builders are in `src/sync/test-support/`.
-- `src/credentials/` is the 1Password note I/O (`op-exec.ts` is the one `op` runner). Also `src/launcher/`, `src/demo/`, `src/ci/` (guard tests), `scripts/` (launchers, the sync worker, fallback CLIs, probes), `config/` (examples and schemas committed, live files gitignored) and `data/` (sessions, ledger, logs; gitignored).
+- `src/credentials/` reads the logins from 1Password (`op-exec.ts` is the one `op` runner). Also `src/launcher/`, `src/demo/`, `src/ci/` (guard tests), `scripts/` (launchers, the sync worker, fallback CLIs, probes), `config/` (examples and schemas committed, live files gitignored) and `data/` (sessions, ledger, logs; gitignored).
 
 ### Documents
 
@@ -98,7 +98,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ### Trying the app
 
 - `npm run demo -- --no-open` runs the real app on invented data, with no bank, no YNAB account and no 1Password, and prints its address (port 3151 by default, never 3141). It is a safe sandbox to drive end to end; `README.md` has the rest.
-- `npm run doctor -- --no-op` says what a real sync still needs on this machine, one line per check (ok, warning or problem, with the fix), and changes nothing; only a problem exits 1. Without `--no-op` it runs one `op item list`, which can bring up a 1Password prompt on the person's screen: run it that way only when the person asks.
+- `npm run doctor -- --no-op` says what a real sync still needs on this machine, one line per check (ok, warning or problem, with the fix), and changes nothing; only a problem exits 1. Without `--no-op` it runs one `op item list` per vault, which can bring up a 1Password prompt on the person's screen: run it that way only when the person asks.
 - [docs/agents.md](docs/agents.md) registers the MCP servers and walks through the demo with the review server: sync an account, let an agent propose, and a person approves. [llms.txt](llms.txt) is a short map of the project for an agent that has not cloned it yet.
 
 ## Rules for every change
@@ -181,13 +181,14 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 ## Credentials, secrets and logs
 
-- One 1Password secure note (default `YNAB-Sync-Credentials` in vault `YNAB-Automation`) holds the `CredentialBundle`. `bootServer()` reads it once and registers every value with `redact()`; no route returns a value. `updateBankField` writes through stdin, never argv.
-- The app never writes the credentials note: its one write is the `<item>-tokens` item (`op-token-item.ts`), and `updateBankField` accepts only a OneZero login's `otpLongTermToken` and `phone` (DECISIONS #162).
-- `writeNote` is the migration script's alone: it sets the old note aside as `<item>-previous`, creates the new one, then deletes the old by id; after any failed step it lists the vault and acts on what is there. Never delete a note before its replacement exists, or a `<item>-new` unread (DECISIONS #130).
+- Each login is read from its own 1Password item: `config/accounts.json`'s `logins`, keyed by `itemName`, gives its `vault`, `item` and `fields`, each optional, and `planCredentialSources` is the one rule that turns them into references (DECISIONS #175).
+- `bootServer()` reads them all in one `op inject` (`op-inject.ts`, the template on stdin) and registers every value with `redact()`; no route returns a value. Never add an `op` call per login or field to the app's start (DECISIONS #175).
+- A mistake in `logins`, or a login that is not where it says, is an error naming the login, never a fallback to another item, which could be an old copy (DECISIONS #175).
+- The app never writes to a login: its one write is the `<item>-tokens` item (`op-token-item.ts`, always in the app's vault), through stdin, never argv, and `updateBankField` accepts only a OneZero login's `otpLongTermToken` and `phone` (DECISIONS #162).
+- `op-note.ts`, `migrate-*.ts` and `npm run setup:credentials` served the retired single note and stay one release for going back: nothing new uses them (DECISIONS #175).
 - Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in the bank MCP server and `src/ynab/ynab-client.ts`) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
-- The israeli-banks server runs `op` by argv `execFileSync` and validates `itemName` against `OP_NAME_PATTERN`.
+- The israeli-banks server runs `op` by argv `execFileSync`, validates every name against `OP_NAME_PATTERN` and follows the same `logins`; only its `index.ts` imports `accounts-logins.ts`, because the sync worker shares `scraper-client.ts`.
 - A test runs a stub `op` by absolute path, never the bare name: under Jest a PATH set in a test does not reach the child, and the real 1Password CLI runs.
-- Do not delete the per-item 1Password entries: the bank MCP server, fallback scripts and `scripts/migrate-credentials-to-note.ts` read them.
 - The repository holds no OneZero certificate or key, tests included (`src/ci/key-material.test.ts`, DECISIONS #119). The user supplies `config/onezero-client.pem`; tests make a throwaway pair (`throwaway-client-pem.ts`). The app warns once on a key file readable by others, never refuses it.
 - `YNAB_SYNC_FAKE_CREDENTIALS=1` (Playwright only) never calls `op`.
 - `YNAB_SYNC_TEST_YNAB_BASE_URL` is test-only and loopback-only; the worker sends the YNAB token there, so never widen `src/sync/ynab-base-url.ts` (DECISIONS #73).
@@ -296,7 +297,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 
 - `src/sync/config-files.ts` is the one runtime validator of the live config files; a message names the file, paths and the fix, never a value (DECISIONS #122). A broken rules file fails the job; a missing one means no rules.
 - A rule target matches a YNAB account after `normalizeAccountName` on both sides, through `lookupTarget`; an ambiguous target fails loud (`account-names.test.ts`, DECISIONS #126). Check targets with `npx tsx scripts/check-provider-rule-targets.ts --run`.
-- `ISRAELI_BANKS_VAULT` defaults to `Finance` in the israeli-banks server and `YNAB-Automation` in the scripts; do not "fix" either (`docs-defaults.test.ts`). The web app uses `YNAB_SYNC_OP_VAULT` / `YNAB_SYNC_OP_ITEM`.
+- `ISRAELI_BANKS_VAULT` (default `Finance`) is the israeli-banks server's alone and `YNAB_SYNC_OP_VAULT` (default `YNAB-Automation`) the app's and the scripts'; do not "fix" either (`docs-defaults.test.ts`). Each is only the vault of a login with no `vault` of its own.
 - 1Password item defaults when `itemName` is absent: `hapoalim`→`Hapoalim`, `visaCal`→`CAL`, `max`→`Max`, `isracard`→`Isracard`, `oneZero`→`OneZero`, `amex`→`Amex`. Any other name is a deployment's own, set per mapping (`docs-defaults.test.ts`).
 - Demo mode has one switch, `YNAB_SYNC_DEMO=1`, set only by the demo launcher and read only by `src/sync/demo-mode.ts`. It forces a temporary root, the demo bundle, the loopback YNAB stand-in, the demo bank and a network guard. Never set it elsewhere or let a demo path run with it off (DECISIONS #129).
 

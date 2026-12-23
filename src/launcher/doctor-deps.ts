@@ -9,6 +9,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultExec, type OpExec } from '../credentials/op-exec.js';
+import { planConfiguredCredentials } from '../credentials/credential-load.js';
+import type { CredentialPlan } from '../credentials/credential-plan.js';
 import { resolveNoteLocation } from '../credentials/op-location.js';
 import {
   CONFIG_FILE_KINDS,
@@ -62,7 +64,10 @@ export interface DoctorDeps {
   port: number;
   probe(): Promise<ProbeOutcome>;
   exec: OpExec;
-  noteLocation(): { vault: string; item: string };
+  /** Where the app reads each login from (`config/accounts.json`); runs no `op`. */
+  credentialPlan(): Promise<CredentialPlan>;
+  /** The app's own vault, `YNAB_SYNC_OP_VAULT`. */
+  appVault(): string;
   launchChrome(): Promise<void>;
   readConfig(kind: ConfigFileKind): Promise<ConfigFileRead>;
   oneZeroPemPath(): string;
@@ -88,7 +93,8 @@ export function nodeDoctorDeps(rootDir: string, options: { port?: number } = {})
     port,
     probe: () => probeStatus(port, ALREADY_RUNNING_PROBE_MS),
     exec: defaultExec,
-    noteLocation: () => resolveNoteLocation(),
+    credentialPlan: () => planConfiguredCredentials(join(rootDir, 'config')),
+    appVault: () => resolveNoteLocation().vault,
     launchChrome: () => launchPinnedChrome(rootDir),
     readConfig: (kind) => readConfigFile(join(rootDir, 'config'), kind),
     // Pinned from this root, as every process that talks to OneZero pins it (DECISIONS #119).
@@ -194,7 +200,8 @@ export function doctorChecks(deps: DoctorDeps, options: { skipOp: boolean }): Do
       skip: options.skipOp,
       demo: deps.demo,
       exec: deps.exec,
-      location: deps.noteLocation(),
+      plan: () => deps.credentialPlan(),
+      appVault: deps.appVault(),
     }),
   ];
 }

@@ -25,7 +25,7 @@ the project, and [AGENTS.md](../AGENTS.md) the rules for an agent changing the c
 
 | Server | Reports itself as | Tools | Needs |
 |---|---|---|---|
-| [`israeli-banks`](../mcp-servers/israeli-banks/README.md) | `israeli-bank-sync-banks` | `israeli_banks_list_providers`, `israeli_banks_fetch_transactions` | The 1Password CLI (`op`) signed in, one item per provider in `ISRAELI_BANKS_VAULT`, and the Chrome Puppeteer pins. Every fetch is a real bank sign-in |
+| [`israeli-banks`](../mcp-servers/israeli-banks/README.md) | `israeli-bank-sync-banks` | `israeli_banks_list_providers`, `israeli_banks_fetch_transactions` | The 1Password CLI (`op`) signed in, your logins where `config/accounts.json` says (else one item per login in `ISRAELI_BANKS_VAULT`), and the Chrome Puppeteer pins. Every fetch is a real bank sign-in |
 | [`review`](../mcp-servers/review/README.md) | `israeli-bank-sync-review` | `review_list_sessions`, `review_get_rows`, `review_propose`, `review_reconcile_status` | Only the running app, at `YNAB_SYNC_APP_URL`. No credentials, no files, no bank, no YNAB |
 
 The key you register a server under (`review` and `israeli-banks` in the examples) is your

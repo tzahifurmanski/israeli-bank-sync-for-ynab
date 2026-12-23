@@ -23,3 +23,13 @@ export function assertSafeOpName(kind: OpNameKind, value: string): void {
     );
   }
 }
+
+/** Field names and IDs are plain identifiers (`email`, `otpLongTermToken`, `card6Digits`). */
+export const OP_FIELD_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
+
+/** Throws (without echoing the value) when `field` is not a safe 1Password field name. */
+export function assertSafeOpField(field: string): void {
+  if (typeof field !== 'string' || !OP_FIELD_PATTERN.test(field)) {
+    throw new Error('Invalid 1Password field name: letters, digits and "_" only (1–64 chars).');
+  }
+}

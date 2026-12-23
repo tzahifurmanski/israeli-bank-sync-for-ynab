@@ -90,6 +90,11 @@ export interface ReconcileCheck {
    * until `rematchCheck` compares it with YNAB. A check job's own check has none.
    */
   savedBy?: 'sync';
+  /**
+   * With `savedBy`: the id of the review session that sync wrote, which tells a later sync that
+   * saved no check of its own. Never sent to a page.
+   */
+  sessionId?: string;
 }
 
 export interface CheckSource {
@@ -708,7 +713,8 @@ export function isReconcileCheck(value: unknown): value is ReconcileCheck {
     isRowList(c['completedAtSourceUnclearedInYnab']) &&
     isNumber(c['transfersNotChecked']) &&
     isOptional(c['source'], isCheckSource) &&
-    isOptional(c['savedBy'], (v) => v === 'sync')
+    isOptional(c['savedBy'], (v) => v === 'sync') &&
+    isOptional(c['sessionId'], isString)
   );
 }
 

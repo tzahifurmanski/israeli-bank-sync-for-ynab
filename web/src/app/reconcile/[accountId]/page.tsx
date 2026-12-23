@@ -13,7 +13,7 @@ import { planItemFor } from '@sync/sync-plan';
 type Loaded =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; accounts: ReconcileAccountView[]; readAt: number };
+  | { kind: 'ready'; accounts: ReconcileAccountView[] };
 
 /**
  * /reconcile/<accountId>: one account's balance check. Loaded client-side from
@@ -42,7 +42,7 @@ export default function ReconcilePage() {
       if (result === null) return;
       setLoaded(
         result.ok
-          ? { kind: 'ready', accounts: result.accounts, readAt: Date.now() }
+          ? { kind: 'ready', accounts: result.accounts }
           : {
               kind: 'error',
               message: result.message ?? 'Failed to load balance checks',
@@ -56,7 +56,7 @@ export default function ReconcilePage() {
   const refetch = useCallback(() => {
     void read().then((result) => {
       if (result?.ok) {
-        setLoaded({ kind: 'ready', accounts: result.accounts, readAt: Date.now() });
+        setLoaded({ kind: 'ready', accounts: result.accounts });
       }
     });
   }, [read]);
@@ -113,12 +113,5 @@ export default function ReconcilePage() {
     setSyncPlan([item], [accountId]);
     router.push('/sync?kind=check');
   };
-  return (
-    <ReconcileAccount
-      account={account}
-      readAt={loaded.readAt}
-      onChanged={refetch}
-      onCheckAgain={checkAgain}
-    />
-  );
+  return <ReconcileAccount account={account} onChanged={refetch} onCheckAgain={checkAgain} />;
 }

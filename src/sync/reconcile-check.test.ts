@@ -493,6 +493,14 @@ describe('isReconcileCheck', () => {
     }
   });
 
+  it('accepts the session id of a check a sync saved, or none, and refuses another type', () => {
+    const check = { ...build(), savedBy: 'sync' };
+    expect(isReconcileCheck({ ...check, sessionId: 's-1' })).toBe(true);
+    for (const sessionId of [5, null, true]) {
+      expect(isReconcileCheck({ ...check, sessionId })).toBe(false);
+    }
+  });
+
   it('refuses another schemaVersion, a version 1 file among them', () => {
     expect(isReconcileCheck({ ...build(), schemaVersion: 3 })).toBe(false);
     expect(isReconcileCheck({ ...build(), schemaVersion: 1 })).toBe(false);

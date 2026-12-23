@@ -23,8 +23,9 @@ export interface CheckCapture {
   fetchWindow(input: AccountSyncInput, start: string, end: string): Promise<ProviderTransaction[]>;
   /**
    * The check of what was fetched, not yet compared with YNAB. Null when no window ended today
-   * (the balance is only ever today's), that window's sign-in listed no account, the cleared
-   * balance is not a number, or the app does not sync the provider.
+   * (the balance is only ever today's), that window's sign-in listed no account or gave no balance
+   * (for a card, no bill list; an empty one is an answer), the cleared balance is not a number, or
+   * the app does not sync the provider.
    */
   check(): ReconcileCheck | null;
 }
@@ -70,21 +71,23 @@ export function captureForCheck(input: {
     check: (): ReconcileCheck | null => {
       const last = windows.at(-1);
       if (last?.end !== today || !isSyncProvider(acct.provider)) return null;
-      // An empty answer must not replace a good check.
+      const { bills, offCycleDebits } = last.fetched;
+      const balance = providerBalance(acct.provider, last.fetched);
+      // An answer with no account, no balance or no bill list must not replace a good check.
       if (last.fetched.noAccount) return null;
+      if (byBill ? bills === undefined : balance.expectedClearedMilli === null) return null;
       if (ynabClearedMilli === undefined || !Number.isFinite(ynabClearedMilli)) return null;
       // A card's earlier windows were cut to their dates, so only its last one is whole.
       const first = byBill ? last : (windows[0] ?? last);
       const providerRows = byBill
         ? last.fetched.rows
         : dedupeAcrossWindows(windows.flatMap((w) => w.fetched.rows)).rows;
-      const { bills, offCycleDebits } = last.fetched;
       return syncedCheck({
         ynabAccountId: acct.ynabAccountId,
         provider: acct.provider,
         now,
         window: { start: first.start, end: last.end },
-        balance: providerBalance(acct.provider, last.fetched),
+        balance,
         ynabClearedMilli,
         providerRows,
         directives: input.classify(acct.provider, providerRows),

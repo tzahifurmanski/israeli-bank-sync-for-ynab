@@ -91,10 +91,12 @@ All notable changes to this project are recorded here. The format follows
 - A sync now also saves each account's balance, or a card's bill, from the same sign-in. After you
   import, the dashboard compares it with YNAB and you can reconcile, with no "Check balances" and no
   second sign-in to the bank. While a sync's rows wait for review, the account says "Import its rows
-  first". The rows a sync puts in review are the same as before. "Check balances" stays for accounts
-  with no balance from the last day, and "Check again" reads one anew. A card synced for a short
-  period can show "Off by" when the sync did not reach the bill before this one; the account's page
-  says so, and "Check again" compares them all.
+  first", unless it is still reconciled, and its page links to the review. A sync that gets no
+  balance keeps the one an earlier sync saved, and the page says that the later rows are not in it.
+  The rows a sync puts in review are the same as before. "Check balances" stays for accounts with no
+  balance from the last day, and "Check again" reads one anew. A card synced for a short period can
+  show "Off by" when the sync did not reach the bill before this one; the account's page says so,
+  and "Check again" compares them all.
 - Balance check: results are kept for a day instead of an hour, so you can check once, leave and
   come back to work through the differences and reconcile. The dashboard says when the balances
   were checked and signs in only for accounts with no current result ("Check balances (2)");

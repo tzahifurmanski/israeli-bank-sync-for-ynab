@@ -477,10 +477,10 @@ export const DEMO_YNAB_TRANSACTIONS: readonly DemoYnabTransaction[] = [
 ];
 
 /**
- * The one card whose YNAB cleared balance the check shows as off. The stand-in holds one cleared row on it that its bank never
- * lists, so "Cleared in YNAB, not at the bank" has something to show. A Max card, not an Amex one: an
- * Amex or Isracard check is judged by the card's bill, which the demo bank does not report, so it
- * could not show it.
+ * The one card whose YNAB cleared balance the check shows as off. The stand-in holds one cleared
+ * row on it that its bank never lists, so "Cleared in YNAB, not at the bank" has something to show.
+ * A Max card, not a bill card: a bill card is judged by its bill, not its cleared balance, so it
+ * could not show a balance off by one row.
  */
 export const DEMO_RECONCILE_OFF_ACCOUNT: DemoAccountKey = 'max7103';
 

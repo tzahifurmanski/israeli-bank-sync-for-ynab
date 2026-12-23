@@ -26,12 +26,7 @@ import type { ReconcileAccountView, ReconcileCheckView as CheckView } from '@/li
 import { toProviderKey } from '@sync/dashboard-view';
 import { formatAmount, formatShekels } from '@sync/money-format';
 import type { BalanceBasis } from '@sync/provider-balance';
-import {
-  agreesWithBill,
-  isCheckFresh,
-  type CheckRow,
-  type ReconcileCheck,
-} from '@sync/reconcile-check';
+import { agreesWithBill, type CheckRow, type ReconcileCheck } from '@sync/reconcile-check';
 
 /** What the provider's balance means, one line per basis (`BALANCE_BASIS`). */
 const BASIS_LINE: Record<BalanceBasis, string> = {
@@ -277,6 +272,21 @@ function InPlaceOfComparison({
   );
 }
 
+/** Says that the last sync's rows wait for review, with the way there; `ending` closes it. */
+function WaitingNotice({ check, ending }: { check: CheckView | null; ending: string }) {
+  return (
+    <InPlaceOfComparison check={check}>
+      <span>
+        This account&apos;s last sync has rows waiting for review. Import or ignore them and finish
+        the review{ending}
+      </span>{' '}
+      <Link href="/review" className="font-semibold text-primary hover:underline">
+        Review
+      </Link>
+    </InPlaceOfComparison>
+  );
+}
+
 const STALE_LINE = 'This check is over a day old, so YNAB may have changed since.';
 
 /**
@@ -290,13 +300,10 @@ const STALE_LINE = 'This check is over a day old, so YNAB may have changed since
  */
 export function ReconcileAccount({
   account,
-  readAt,
   onChanged,
   onCheckAgain,
 }: {
   account: ReconcileAccountView;
-  /** When the view was read: whether its check was fresh then. */
-  readAt?: number;
   onChanged?: () => void;
   /** Start a new check of this account alone (a bank sign-in). Absent → no button. */
   onCheckAgain?: () => void;
@@ -333,19 +340,21 @@ export function ReconcileAccount({
       ...check.completedAtSourceUnclearedInYnab,
     ].some((row) => row.ynabId !== undefined && changed.has(row.ynabId)) ||
       check.paymentsToClear.some((payment) => changed.has(payment.id)));
+  const reconciled = account.state === 'reconciled';
   // Reconciled by its record alone (the check is stale, or YNAB could not be read): its figures
   // are from before the reconcile and would contradict the chip.
-  const figuresOutdated =
-    bill && check !== null && account.state === 'reconciled' && !agreesWithBill(check, account);
-  // The rows a sync fetched are in the balance it read, imported since or not.
+  const figuresOutdated = bill && check !== null && reconciled && !agreesWithBill(check, account);
+  const providerKey = toProviderKey(account.provider);
+  // The server refuses a check while the last sync's rows wait, so none is offered.
+  const waiting = account.waitingRows === true;
+  const startCheck = providerKey !== null && !waiting ? onCheckAgain : undefined;
+  // The rows a sync fetched are in the balance it read, imported since or not. A later sync's are
+  // not, when it saved no balance of its own.
   const bySync = check?.savedBy === 'sync';
-  // A fresh check of a sync's that was not compared, with no row waiting: YNAB could not be read.
-  const unread =
-    check !== null &&
-    account.listsNotCompared === true &&
-    account.waitingRows !== true &&
-    readAt !== undefined &&
-    isCheckFresh(check.checkedAt, readAt);
+  const laterSync =
+    account.laterSync === true &&
+    startCheck !== undefined &&
+    (account.state === 'matches' || account.state === 'mismatch');
   const movedSinceCheck =
     check !== null && !bySync && account.liveClearedMilli !== check.ynabClearedAtCheck;
 
@@ -407,8 +416,7 @@ export function ReconcileAccount({
     }
   };
 
-  const rowActionsOn = account.state !== 'reconciled';
-  const providerKey = toProviderKey(account.provider);
+  const rowActionsOn = !reconciled;
   // A left-out row of ₪0 does not keep the balance from matching, so it earns no note.
   const labelled =
     check?.atSourceNotInYnab.some((r) => r.label !== undefined && r.amountMilli !== 0) ?? false;
@@ -438,9 +446,8 @@ export function ReconcileAccount({
           paymentsToClear={check?.paymentsToClear.length ?? 0}
           notCompared={account.notCompared === true}
         />
-        {/* The server refuses a check while the sync's rows wait, so none is offered. */}
-        {onCheckAgain && providerKey && account.waitingRows !== true && (
-          <Button variant="outline" disabled={busy} onClick={onCheckAgain}>
+        {startCheck && (
+          <Button variant="outline" disabled={busy} onClick={startCheck}>
             {check === null && account.notCompared !== true ? 'Check balance' : 'Check again'}
           </Button>
         )}
@@ -494,21 +501,19 @@ export function ReconcileAccount({
         </AlertDialog>
       )}
 
-      {account.waitingRows === true && account.state !== 'reconciled' ? (
-        <InPlaceOfComparison check={check}>
-          <span>
-            This account&apos;s last sync has rows waiting for review. Import or ignore them and
-            finish the review
-            {/* Only a fresh balance a sync read is compared by itself once the review is done. */}
-            {bySync && account.state === 'waitingReview'
+      {/* A reconciled account keeps its figures below; there the check's time is said once. */}
+      {waiting && reconciled && <WaitingNotice check={null} ending="." />}
+      {waiting && !reconciled ? (
+        <WaitingNotice
+          check={check}
+          // Only a fresh balance a sync read is compared by itself once the review is done.
+          ending={
+            bySync && account.state === 'waitingReview'
               ? ', and its balance is compared without another sign-in.'
-              : ' first.'}
-          </span>{' '}
-          <Link href="/review" className="font-semibold text-primary hover:underline">
-            Review
-          </Link>
-        </InPlaceOfComparison>
-      ) : check === null ? (
+              : ' first.'
+          }
+        />
+      ) : check === null && waiting ? null : check === null ? (
         <p className="rounded-2xl border border-border bg-surface p-5 text-sm text-text-secondary shadow-[var(--sh-1)]">
           {account.notCompared === true
             ? 'YNAB could not be read, so this balance was not compared yet. Reload the page.'
@@ -518,9 +523,9 @@ export function ReconcileAccount({
         <InPlaceOfComparison check={check}>{STALE_LINE}</InPlaceOfComparison>
       ) : figuresOutdated ? (
         <InPlaceOfComparison check={check}>
-          {account.waitingRows === true
+          {waiting
             ? 'The figures of this check are from before you reconciled.'
-            : unread
+            : account.readFailed === true
               ? 'The figures of this check are from before you reconciled, and YNAB could not be read to compare it again. Reload the page.'
               : 'The figures of this check are from before you reconciled. Check the balance again to see them as they are now.'}
         </InPlaceOfComparison>
@@ -585,6 +590,11 @@ export function ReconcileAccount({
               <p className="mt-1 text-xs text-text-muted">
                 Rows you imported after it are not in the provider balance above. Check again to
                 read the balance now.
+              </p>
+            )}
+            {laterSync && (
+              <p className="mt-1 text-xs text-text-muted">
+                Rows from a later sync are not in this balance. Check again to compare them.
               </p>
             )}
             {account.state === 'mismatch' && account.shortWindow === true && (

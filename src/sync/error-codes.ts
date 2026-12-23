@@ -174,7 +174,7 @@ export const ERROR_CODES = {
   CHECK_NOT_SAVED: {
     meaning: 'A sync saved no balance check for an account.',
     likelyCause:
-      'data/reconcile cannot be written, YNAB gave no cleared balance, the bank listed no account, or a defect.',
+      'data/reconcile cannot be written, YNAB gave no cleared balance, the bank listed no account or gave no balance, or a defect.',
     check:
       'Read the message and any error. The earlier check stays; checking the balance again replaces it.',
   },

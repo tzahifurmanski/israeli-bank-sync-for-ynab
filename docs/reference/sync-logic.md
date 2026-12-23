@@ -813,9 +813,12 @@ YNAB. A sync leaves the bank's half of a check in the same file (DECISIONS #178,
   are those of all its windows. For a bill-basis card the sync asks for every row in its last
   window only (the one that ends today), with the dates it would ask for anyway, gives the bills to
   the check alone, and hands its own rows on cut to the window, without `billingDate`; the check
-  starts where that window does. An account that failed, was cancelled or had nothing in range
-  keeps its earlier check, and one that cannot be made or written is logged
-  (`worker.check_not_saved`) and changes nothing in the sync.
+  starts where that window does. The check names the sync's session (`sessionId`, optional, never
+  sent to a page): when the account's newest session is another one and newer than the check, the
+  view sends `laterSync`. An account that failed, was cancelled or had nothing in range
+  keeps its earlier check. So does one whose sign-in listed no account at all, and a bank or Max
+  account whose sign-in gave no balance (a card listed with no bill is saved). A check that cannot
+  be made or written is logged (`worker.check_not_saved`) and changes nothing in the sync.
 - **Bill check** (decision 0163). The stored check is schema 2: for a `bill` basis it holds the
   chosen `bill` (`billingDate`, `amountMilli`, `upToMilli`), every `billCandidates` entry,
   `reconcileIds` (the `cleared` rows up to the bill, with their amounts), `laterBillReconciledIds`,
@@ -863,7 +866,7 @@ YNAB. A sync leaves the bank's half of a check in the same file (DECISIONS #178,
   or one stored without its bills, is shown as stored. While the account's rows wait for review
   nothing is compared and no row is read. When YNAB cannot be read, a check job's check is shown as
   stored; a sync's has nothing to show, so the account is `notChecked` with `notCompared`, unless
-  it is `reconciled` without its rows (DECISIONS #178).
+  it is `reconciled` without its rows. Either way the view sends `readFailed` (DECISIONS #178).
 - **Window of a check job.** From the last reconcile (the latest of `last_reconciled_at` and the newest
   `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
   start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than

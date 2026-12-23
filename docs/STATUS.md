@@ -54,7 +54,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   and on each account's page) reads the balance anew. A page per account lists the row differences.
 - A sync saves each account's balance or bill too, from its own sign-in, so after an import the
   account can be compared and reconciled with no check. While the sync's rows wait for review, the
-  account shows "Import its rows first" and is not compared.
+  account is not compared, and it shows "Import its rows first" unless it is still reconciled. A
+  sync that gets no balance keeps the earlier one; when a sync had saved that one, the account's
+  page says beside the comparison that the later sync's rows are not in it.
 - A result under a day old is compared with YNAB again when shown, without a bank sign-in: a
   card checked by its bill and a balance a sync saved every time, a bank or Max account's own
   check when it lists rows or the cleared balance moved. If YNAB cannot be read, a balance a sync

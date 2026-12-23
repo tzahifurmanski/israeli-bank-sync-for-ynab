@@ -75,6 +75,12 @@ describe.each([BANK, CARD])('scenario: sync, then reconcile $name', (c) => {
     expect(patched.status).toBe(200);
     expect((await bulk(sessionId, 'approve-selected', [rowId])).body).toEqual({ updated: 1 });
   };
+  const approveBoth = async (sessionId: string): Promise<void> => {
+    advanceMinutes(5);
+    await approve(sessionId, 'new-1');
+    await approve(sessionId, 'new-2');
+    expect((await importSession(sessionId)).status).toBe(200);
+  };
   const clearedStates = async (): Promise<string[]> =>
     (await s.ynab.getTransactions('b', { accountId: c.account.ynabAccountId })).transactions.map(
       (t) => t.cleared
@@ -133,10 +139,7 @@ describe.each([BANK, CARD])('scenario: sync, then reconcile $name', (c) => {
     });
 
     // 2. A person approves and imports them, and the same balance now matches.
-    advanceMinutes(5);
-    await approve(sessionId, 'new-1');
-    await approve(sessionId, 'new-2');
-    expect((await importSession(sessionId)).status).toBe(200);
+    await approveBoth(sessionId);
     const matching = await view();
     expect(matching).toMatchObject({
       state: 'matches',
@@ -161,10 +164,29 @@ describe.each([BANK, CARD])('scenario: sync, then reconcile $name', (c) => {
     const after = await view();
     expect(after).toMatchObject({ state: 'reconciled', reconciledAt: result.reconciledAt });
     expect((after.check?.checkedAt ?? '') > result.reconciledAt).toBe(true);
+    expect(after).not.toHaveProperty('laterSync');
 
     // Two syncs, two sign-ins: no comparison and no reconcile asked the bank.
     expect(s.scraper.calls).toHaveLength(2);
   });
+
+  // A card's sync always has an answer, its list of bills, even an empty one.
+  if (c === BANK) {
+    it('says so when a later sync got no balance, and keeps the check', async () => {
+      await approveBoth(await sync());
+      const { check } = await view();
+      advanceMinutes(60);
+      const next = { date: '2026-05-20', amount: -30, description: 'Kiosk', identifier: '1003' };
+      s.scraper.set(c.account.provider, [bankRow(next)]);
+      const later = await sync();
+      await approve(later, 'new-1');
+      expect((await importSession(later)).status).toBe(200);
+
+      const off = await view();
+      expect(off).toMatchObject({ state: 'mismatch', differenceMilli: -30_000, laterSync: true });
+      expect(off.check?.checkedAt).toBe(check?.checkedAt);
+    });
+  }
 
   it('is a mismatch when a row was ignored, and labels that row', async () => {
     const sessionId = await sync();

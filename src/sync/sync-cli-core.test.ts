@@ -1,4 +1,7 @@
 import { jest } from '@jest/globals';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   parseJobSpec,
   prepareJobSpec,
@@ -33,6 +36,7 @@ import type { CategoryRules } from './category-rules.js';
 import type { RawYnabTxn } from './ynab-map.js';
 import {
   accountInput as makeInput,
+  reconcileCheck,
   jobSpec as makeJobSpec,
   jobSpec as makeValidSpec,
   ynabPort as makeYnabPort,
@@ -46,6 +50,7 @@ import {
 } from './test-support/index.js';
 import { toMilliunits } from './milliunits.js';
 import type { ReconcileCheck } from './reconcile-check.js';
+import { readReconcileCheck, writeReconcileCheck } from './reconcile-check-io.js';
 import { YNAB_FULL_HISTORY_SINCE } from './reconcile-commit.js';
 
 afterEach(() => {
@@ -2498,6 +2503,8 @@ describe('runSyncJob: the check a sync saves', () => {
     expect(r.writes).toEqual(['session A1', 'check A1', 'session A2', 'check A2']);
     expect(r.checks.map((c) => c.savedBy)).toEqual(['sync', 'sync']);
     expect(r.checks.map((c) => c.ynabClearedAtCheck)).toEqual([5_000, 5_000]);
+    // Each names the session its sync wrote.
+    expect(r.checks.map((c) => c.sessionId)).toEqual(r.sessions.map((s) => s.id));
     // The cleared balance comes from the accounts setup already read.
     expect(r.accountReads).toBe(1);
     expect(r.events.at(-1)).toMatchObject({ type: 'all-done' });
@@ -2615,6 +2622,45 @@ describe('runSyncJob: the check a sync saves', () => {
 
       expect(r.writes).toEqual(['session A1', 'check A1']);
       expect(notSaved(r.logged)).toEqual([]);
+    });
+  });
+
+  describe('leaves the earlier check file as it was', () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-check-'));
+    });
+    afterEach(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const noBalance: ScraperFetchResult = {
+      success: true,
+      accounts: [{ accountNumber: '7101', txns: [scrapedTxn({ identifier: 'id-7101' })] }],
+    };
+    it.each([
+      ['a bank that gave no balance', { provider: 'hapoalim' as const }, noBalance],
+      ['Max, which gave no balance', { provider: 'max' as const }, noBalance],
+      [
+        'a card whose sign-in listed no card, so no bills',
+        { provider: 'isracard' as const, itemName: 'Isracard-A' },
+        login(),
+      ],
+    ])('for %s', async (_name, over, answer) => {
+      const earlier = reconcileCheck({ ynabAccountId: 'A1', provider: over.provider });
+      await writeReconcileCheck(earlier, dir);
+      const acct = account('A1', '', over);
+      const without = await sync([acct], [answer], {}, null);
+      const r = await sync([acct], [answer], {
+        writeCheck: (check) => writeReconcileCheck(check, dir),
+      });
+
+      expect(await readReconcileCheck(dir, 'A1')).toEqual(earlier);
+      expect(r.sessions).toHaveLength(1);
+      expect(comparable(r.events)).toEqual(comparable(without.events));
+      expect(notSaved(r.logged)).toMatchObject([
+        { fields: { accountId: 'A1', provider: over.provider, code: 'CHECK_NOT_SAVED' } },
+      ]);
     });
   });
 

@@ -717,8 +717,8 @@ paths:
         - An account whose latest review session still has rows is not checked: its entry in the
           job's state carries a `config` error that says to finish the review first. The other
           accounts are checked.
-        - An account of a provider that gives no balance yet (Isracard, Amex) is not checked either:
-          its entry carries a `config` error saying so, and it never signs in.
+        - An Isracard, Amex or Visa Cal card is checked against its bill, with a window from the
+          first of the previous month.
         - Every call signs in to real banks, with the same cautions as `POST /api/sync`.
       requestBody:
         required: true
@@ -2571,10 +2571,10 @@ components:
       type: object
       description: >-
         One account's stored balance check as the view sends it. What it keeps for comparing again
-        (`source`: the bank rows it compared and, for a card, its bills and off-cycle debits) and
-        the row ids of a bill (`reconcileIds`, `laterBillReconciledIds`) stay on the server and are
-        never sent. A fresh check may have been compared with YNAB again since `checkedAt`
-        (`GET /api/reconcile`).
+        (`source`: the bank rows it compared and, for a card, its bills and off-cycle debits),
+        the row ids of a bill (`reconcileIds`, `laterBillReconciledIds`) and the id of the session
+        its sync wrote (`sessionId`) stay on the server and are never sent. A fresh check may have
+        been compared with YNAB again since `checkedAt` (`GET /api/reconcile`).
       required:
         - schemaVersion
         - ynabAccountId
@@ -2818,6 +2818,17 @@ components:
             Set when `check` is a sync's and was not compared for this answer (stale, review rows
             waiting, or `reconciled` with YNAB not read): its lists and bill are empty and say
             nothing.
+        readFailed:
+          type: boolean
+          description: >-
+            Set when comparing the check with YNAB again was tried for this answer and failed,
+            whether a check job or a sync saved it. Reading again is enough. Never set for a check
+            that was not tried (stale, or review rows waiting).
+        laterSync:
+          type: boolean
+          description: >-
+            Set when `check` is a sync's and a later sync wrote the account's newest session but
+            saved no check, so that sync's rows are not in this balance.
         shortWindow:
           type: boolean
           description: >-

@@ -274,6 +274,39 @@ describe('no check', () => {
     }
   );
 
+  it.each([
+    ['a bank', 'hapoalim', {}],
+    ['a bank whose balance is not a number', 'oneZero', { balance: Number.NaN }],
+    ['Max', 'max', {}],
+    ['a card with no bill list', 'isracard', {}],
+    ['a card with a balance but no bill list', 'visaCal', { balance: 1 }],
+  ])('when the sign-in gave no balance: %s', async (_name, provider, answer) => {
+    const acct = accountInput({ provider });
+    const { capture: c } = capture(acct, [{ rows: [row('end', TODAY)], ...answer }]);
+    await c.fetchWindow(acct, START, TODAY);
+
+    expect(c.check()).toBeNull();
+  });
+
+  it.each(['isracard', 'amex', 'visaCal'])(
+    'is not the answer to an empty bill list: %s has a check',
+    async (provider) => {
+      const acct = accountInput({ provider });
+      const { capture: c } = capture(acct, [{ rows: [], bills: [] }]);
+      await c.fetchWindow(acct, START, TODAY);
+
+      expect(c.check()?.source?.bills).toEqual([]);
+    }
+  );
+
+  it.each(['hapoalim', 'max'])('is not the answer to a balance of 0: %s', async (provider) => {
+    const acct = accountInput({ provider });
+    const { capture: c } = capture(acct, [{ rows: [], balance: 0 }]);
+    await c.fetchWindow(acct, START, TODAY);
+
+    expect(c.check()?.providerBalanceMilli).toBe(0);
+  });
+
   it('for a provider the app does not sync', async () => {
     const acct = accountInput({ provider: 'leumi' });
     const { capture: c } = capture(acct, [{ rows: [], balance: 1 }]);

@@ -383,10 +383,12 @@ counts, never the row ids a reconcile would lock) and are card payments toward a
 cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). Its "Check again" starts a check of that account alone. While the account's last
 sync has rows waiting for review, no check is offered, a notice with a link to the review stands in
 place of the comparison, and a balance under a day old reads "Import its rows first" on the chip (a
-`reconciled` account keeps its own chip and shows no notice). A balance a sync saved that YNAB could not be read for reads "Not
+`reconciled` account keeps its own chip and its figures, with the notice above them). A balance a sync saved that YNAB could not be read for reads "Not
 compared yet" and asks for a reload. The page says "Read by the sync on …" for a sync's check, and,
 for a card whose sync started later than a check would (`shortWindow`), that a difference may come
-from the bill before (DECISIONS #178). A matching account has Reconcile (a confirm dialog, then
+from the bill before (DECISIONS #178). When a later sync saved no balance (`laterSync`), it says
+beside a match or a difference that the later sync's rows are not in this balance, if a check may
+be offered. A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
 the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear; the
 request sends n and the bill's date, and a refusal from the server is shown as it comes,
@@ -397,7 +399,9 @@ bill only while its check, once compared again, agrees with that bill; otherwise
 the check's own state. When the check was not compared again (over a day old, or YNAB could not be
 read) and disagrees with the recorded bill, one sentence stands in place of the figures, the bills
 compared and the row lists (`agreesWithBill`, DECISIONS #177). It asks for a new check, or for a
-reload when the check is a sync's and only YNAB could not be read. On an
+reload when YNAB could not be read (`readFailed`, whoever saved the check). While rows wait for
+review it asks for neither: it says only that the figures are from before the reconcile, and the
+notice above it says to finish the review. On an
 account that is not reconciled, a listed row with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
 payments to clear", its payments still `uncleared` in YNAB, each with Mark cleared; they are
 listed when the chosen bill does not match too, and the bill matches once they count (decision

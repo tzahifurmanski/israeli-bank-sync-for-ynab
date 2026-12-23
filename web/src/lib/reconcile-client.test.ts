@@ -58,15 +58,19 @@ describe('parseReconcileViews, a check a sync saved', () => {
     }
   });
 
-  it.each(['notCompared', 'listsNotCompared', 'shortWindow', 'waitingRows'])(
-    'keeps %s when it is a boolean or absent, and refuses another type',
-    (field) => {
-      expect(parsed({ [field]: true })[0]).toHaveProperty(field, true);
-      expect(parsed({})).toHaveLength(1);
-      expect(parsed({ [field]: 'yes' })).toEqual([]);
-      expect(parsed({ [field]: null })).toEqual([]);
-    }
-  );
+  it.each([
+    'notCompared',
+    'listsNotCompared',
+    'readFailed',
+    'laterSync',
+    'shortWindow',
+    'waitingRows',
+  ])('keeps %s when it is a boolean or absent, and refuses another type', (field) => {
+    expect(parsed({ [field]: true })[0]).toHaveProperty(field, true);
+    expect(parsed({})).toHaveLength(1);
+    expect(parsed({ [field]: 'yes' })).toEqual([]);
+    expect(parsed({ [field]: null })).toEqual([]);
+  });
 });
 
 describe('parseReconcileViews, reconciledAt is required', () => {

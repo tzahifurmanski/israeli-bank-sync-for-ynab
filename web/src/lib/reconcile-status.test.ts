@@ -812,6 +812,7 @@ describe('buildReconcileView and a check a sync saved', () => {
   const unreadable = () => Promise.reject(new Error('timeout'));
 
   const syncView = (input: {
+    sessions?: Awaited<ReturnType<ReconcileViewDeps['listSessions']>>;
     check: ReconcileCheck | null;
     cleared: number;
     rows?: () => Promise<YnabTransaction[]>;
@@ -823,7 +824,7 @@ describe('buildReconcileView and a check a sync saved', () => {
       (input.rows ?? (() => Promise.resolve([])))()
     );
     const listSessions = vi.fn<ReconcileViewDeps['listSessions']>(() =>
-      Promise.resolve([session(input.waiting ?? 0)])
+      Promise.resolve(input.sessions ?? [session(input.waiting ?? 0)])
     );
     const as = input.as ?? (input.check?.basis === 'bill' ? isracard : mapping);
     const one = buildReconcileView({
@@ -919,6 +920,57 @@ describe('buildReconcileView and a check a sync saved', () => {
       });
 
       expect((await one).state).toBe('matches');
+    });
+  });
+
+  describe('a later sync that saved no balance', () => {
+    const own = (check: ReconcileCheck): ReconcileCheck => ({ ...check, sessionId: 's-1' });
+    const later = { ...session(0), id: 's-2', createdAt: '2026-12-19T11:50:00.000Z' };
+    const seen = (check: ReconcileCheck, sessions: (typeof later)[]) =>
+      syncView({
+        check,
+        sessions,
+        cleared: -20_000,
+        rows: () => Promise.resolve([bankRow]),
+      }).one;
+
+    it('is said of a bank’s and a card’s check, and the session id is never sent', async () => {
+      for (const check of [own(bankCheck()), own(cardCheck())]) {
+        const v = await seen(check, [session(0), later]);
+        expect(v).toMatchObject({ state: 'mismatch', laterSync: true });
+        expect(v.check).not.toHaveProperty('sessionId');
+        expect(JSON.stringify(v)).not.toContain('s-1');
+      }
+    });
+
+    it('is said when the check’s own session file is gone', async () => {
+      expect((await seen(own(bankCheck()), [later])).laterSync).toBe(true);
+    });
+
+    const { savedBy: _by, ...dedicated } = bankCheck();
+    it.each([
+      ['its own session is the newest', own(bankCheck()), [session(0)]],
+      [
+        'its own session was written after the check time',
+        own(bankCheck()),
+        [{ ...later, id: 's-1' }],
+      ],
+      ['no session is left', own(bankCheck()), []],
+      [
+        'only an older session is left',
+        own(bankCheck()),
+        [{ ...later, createdAt: '2026-12-19T11:00:00.000Z' }],
+      ],
+      ['the later session has no readable time', own(bankCheck()), [{ ...later, createdAt: 'z' }]],
+      [
+        'the later session is another account’s',
+        own(bankCheck()),
+        [{ ...later, ynabAccountId: 'b' }],
+      ],
+      ['the check names no session', bankCheck(), [session(0), later]],
+      ['a check job made the check', dedicated, [session(0), later]],
+    ])('is not said when %s', async (_name, check, sessions) => {
+      expect(await seen(check, sessions)).not.toHaveProperty('laterSync');
     });
   });
 
@@ -1080,6 +1132,25 @@ describe('buildReconcileView and a check a sync saved', () => {
       expect(v).toMatchObject({ state: 'reconciled', differenceMilli: 0, listsNotCompared: true });
       expect(v.check?.providerBalanceMilli).toBe(-15_500);
       expect(v).not.toHaveProperty('notCompared');
+    });
+
+    it('says that the read failed for a check of either kind, and only then', async () => {
+      const rec = billRecord({ reconciledAt: '2026-12-19T11:45:00.000Z' });
+      const { savedBy: _by, ...dedicated } = cardCheck();
+      for (const check of [cardCheck(), dedicated]) {
+        const failed = await syncView({ check, cleared: 7, rows: unreadable, rec }).one;
+        expect(failed).toMatchObject({ state: 'reconciled', readFailed: true });
+        const read = () => Promise.resolve([locked(cardRow)]);
+        const compared = await syncView({ check, cleared: 7, rows: read, rec }).one;
+        expect(compared).not.toHaveProperty('readFailed');
+      }
+      // Never attempted: rows wait, or the check is stale.
+      const waits = syncView({ check: cardCheck(), cleared: 7, rows: unreadable, rec, waiting: 1 });
+      const stale = syncView({ check: cardCheck(STALE), cleared: 7, rows: unreadable, rec });
+      for (const { one, getAccountRows } of [waits, stale]) {
+        expect(await one).not.toHaveProperty('readFailed');
+        expect(getAccountRows).not.toHaveBeenCalled();
+      }
     });
 
     it.each([

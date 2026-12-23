@@ -35,6 +35,7 @@ import { isSyncProvider } from '@sync/sync-providers';
 import type { BillCandidate } from '@sync/reconcile-bill';
 import { addDaysYmd, israelYmd } from '@sync/calendar';
 import { HISTORY_LOOKBACK_DAYS } from '@sync/match-criteria';
+import { latestSession } from '@sync/waiting-session';
 import type { DecisionLookup } from '@sync/sync-decisions';
 import { loadDecisionLookup } from '@sync/sync-decisions-io';
 import { mapYnabTransactions } from '@sync/ynab-map';
@@ -53,14 +54,15 @@ import { hasWaitingRows } from './waiting-rows';
 import { getYnabClient } from './ynab';
 
 /**
- * A stored check as the page gets it: without the bank rows it keeps (`source`) and without the
- * ids of a bill's rows (`reconcileIds`, `laterBillReconciledIds`). Those stay on the server, where
- * the commit works them out again; the view carries the counts the page shows instead, and a
- * card's Reconcile sends back the count of rows it would lock.
+ * A stored check as the page gets it: without the bank rows it keeps (`source`), the ids of a
+ * bill's rows (`reconcileIds`, `laterBillReconciledIds`) and the id of its sync's session
+ * (`sessionId`). Those stay on the server, where the commit works the rows out again; the view
+ * carries the counts the page shows instead (and `laterSync` for the session), and a card's
+ * Reconcile sends back the count of rows it would lock.
  */
 export type ReconcileCheckView = Omit<
   ReconcileCheck,
-  'source' | 'reconcileIds' | 'laterBillReconciledIds'
+  'source' | 'reconcileIds' | 'laterBillReconciledIds' | 'sessionId'
 >;
 
 export interface ReconcileAccountView {
@@ -108,6 +110,17 @@ export interface ReconcileAccountView {
    */
   listsNotCompared?: boolean;
   /**
+   * Set when comparing the check with YNAB again was tried for this view and failed, whoever saved
+   * it: another read is what is missing. Never set for a check that was not tried (it is stale, or
+   * review rows wait).
+   */
+  readFailed?: boolean;
+  /**
+   * Set when `check` is a sync's and a later sync wrote the account's newest session but saved no
+   * check: the balance is from before that sync's rows.
+   */
+  laterSync?: boolean;
+  /**
    * Set when a card's check, saved by a sync, starts later than a check job's would
    * (`billCheckStart`): it may miss a row or a payment of the bill before.
    */
@@ -134,8 +147,13 @@ export interface ReconcileViewDeps {
   /** One account's YNAB rows dated `sinceDate` or later, read now. */
   getAccountRows: (ynabAccountId: string, sinceDate: string) => Promise<YnabTransaction[]>;
   loadDecisions: () => Promise<DecisionLookup>;
-  /** The review sessions, read once per view: which accounts still have rows to review. */
-  listSessions: () => Promise<Parameters<typeof hasWaitingRows>[0]>;
+  /**
+   * The review sessions, read once per view: which accounts still have rows to review, and whether
+   * a sync ran after the one that saved an account's check.
+   */
+  listSessions: () => Promise<
+    readonly (Parameters<typeof hasWaitingRows>[0][number] & { id: string })[]
+  >;
   now: () => number;
 }
 
@@ -193,10 +211,13 @@ export async function buildReconcileView(
     if (!ynab) return null;
     const stored = checks.get(mapping.ynabAccountId) ?? null;
     const waitingRows = hasWaitingRows(sessions, mapping.ynabAccountId);
-    const { check: read, comparedAgain } =
-      stored === null || waitingRows
-        ? { check: stored, comparedAgain: false }
-        : await currentLists(stored, ynab.cleared_balance, now, deps, ledger);
+    const {
+      check: read,
+      comparedAgain,
+      readFailed,
+    } = stored === null || waitingRows
+      ? { check: stored, comparedAgain: false, readFailed: false }
+      : await currentLists(stored, ynab.cleared_balance, now, deps, ledger);
     const record = await deps.readRecord(mapping.ynabAccountId);
     // A bill-basis account with no check is reconciled only by a record that names its bill; its
     // balance is never compared with the old rule (decision 0163).
@@ -245,6 +266,8 @@ export async function buildReconcileView(
       paymentsNotCleared: check?.paymentsNotCleared ?? 0,
       ...(notCompared ? { notCompared } : {}),
       ...(uncompared && !notCompared ? { listsNotCompared: true } : {}),
+      ...(readFailed ? { readFailed } : {}),
+      ...(current !== null && hasLaterSync(current, sessions) ? { laterSync: true } : {}),
       ...(comparedAgain && read !== null && hasShortWindow(read) ? { shortWindow: true } : {}),
       ...(waitingRows ? { waitingRows } : {}),
     };
@@ -266,6 +289,24 @@ function reconciledWithoutRows(
   return (
     state === 'reconciled' &&
     (check.basis === 'bill' || check.providerBalanceMilli === liveClearedMilli)
+  );
+}
+
+/**
+ * Whether the account's newest session is not the one the check's own sync wrote, and is newer than
+ * the check: a later sync saved no check. A check that names no session (a check job's, or a file
+ * stored before the id was kept) tells nothing, and a later session whose file is gone is not seen.
+ */
+function hasLaterSync(
+  check: ReconcileCheck,
+  sessions: Awaited<ReturnType<ReconcileViewDeps['listSessions']>>
+): boolean {
+  if (check.sessionId === undefined) return false;
+  const newest = latestSession(sessions, { id: check.ynabAccountId });
+  return (
+    newest !== null &&
+    newest.id !== check.sessionId &&
+    Date.parse(newest.createdAt) > Date.parse(check.checkedAt)
   );
 }
 
@@ -294,6 +335,7 @@ function hasShortWindow(check: ReconcileCheck): boolean {
  *
  * `comparedAgain` is true only when `rematchCheck` ran: a card's newer reconcile record is held
  * against the check then, and stands on its own over one shown as stored (`reconcileState`).
+ * `readFailed` is true only when comparing was tried and could not be done.
  */
 async function currentLists(
   check: ReconcileCheck,
@@ -301,8 +343,8 @@ async function currentLists(
   now: number,
   deps: ReconcileViewDeps,
   ledger: () => Promise<DecisionLookup>
-): Promise<{ check: ReconcileCheck; comparedAgain: boolean }> {
-  const asStored = { check, comparedAgain: false };
+): Promise<{ check: ReconcileCheck; comparedAgain: boolean; readFailed: boolean }> {
+  const asStored = { check, comparedAgain: false, readFailed: false };
   if (check.source === undefined || !isCheckFresh(check.checkedAt, now)) return asStored;
   const byBill = check.basis === 'bill';
   if (byBill) {
@@ -320,7 +362,11 @@ async function currentLists(
       check.ynabAccountId,
       byBill ? YNAB_FULL_HISTORY_SINCE : addDaysYmd(check.window.start, -HISTORY_LOOKBACK_DAYS)
     );
-    return { check: rematchCheck(check, rows, await ledger()), comparedAgain: true };
+    return {
+      check: rematchCheck(check, rows, await ledger()),
+      comparedAgain: true,
+      readFailed: false,
+    };
   } catch (error) {
     logEvent('reconcile.lists_kept', {
       msg:
@@ -331,16 +377,17 @@ async function currentLists(
       error,
       accountId: check.ynabAccountId,
     });
-    return asStored;
+    return { ...asStored, readFailed: true };
   }
 }
 
-/** The check without the bank rows and the row ids it keeps: they never leave the server. */
+/** The check without the bank rows and the ids it keeps: they never leave the server. */
 function forPage(check: ReconcileCheck): ReconcileCheckView {
   const {
     source: _source,
     reconcileIds: _reconcileIds,
     laterBillReconciledIds: _laterBillReconciledIds,
+    sessionId: _sessionId,
     ...rest
   } = check;
   return rest;

@@ -1230,7 +1230,7 @@ async function runJobBody(
       const { sessionId } = await runAccount(acct, accountDeps, ctx.accountEmit);
       // Only beside a session: a failed, cancelled or empty-range account keeps its earlier check.
       if (saving && sessionId !== undefined) {
-        await saveSyncedCheck(deps, acct, saving.capture, saving.checksDir);
+        await saveSyncedCheck(deps, acct, saving.capture, saving.checksDir, sessionId);
       }
     },
     {
@@ -1257,19 +1257,20 @@ async function runJobBody(
 }
 
 /**
- * Store the check a sync captured. The account is already done and reported, so a check that
+ * Store the check a sync captured, with the id of the session it wrote. The account is already done and reported, so a check that
  * cannot be made, built or written is logged and changes nothing else; the earlier one stays.
  */
 async function saveSyncedCheck(
   deps: SyncJobDeps,
   acct: AccountSyncInput,
   capture: CheckCapture,
-  checksDir: string
+  checksDir: string,
+  sessionId: string
 ): Promise<void> {
   try {
     const check = capture.check();
     if (check) {
-      await deps.writeCheck?.(check, checksDir);
+      await deps.writeCheck?.({ ...check, sessionId }, checksDir);
       return;
     }
     (deps.log ?? NO_WORKER_LOG)('worker.check_not_saved', {

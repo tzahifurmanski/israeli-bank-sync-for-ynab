@@ -70,6 +70,14 @@ async function expectSyncedBalances(page: Page): Promise<void> {
   ).toBeVisible();
 }
 
+/** When each account's balance was read, by account id, as the page is told. */
+async function checkTimes(page: Page): Promise<Map<string, string>> {
+  const body = (await page.request.get('/api/reconcile').then((r) => r.json())) as {
+    accounts: Array<{ ynabAccountId: string; check: { checkedAt: string } | null }>;
+  };
+  return new Map(body.accounts.map((a) => [a.ynabAccountId, a.check?.checkedAt ?? '']));
+}
+
 const row = (page: Page, text: string) => page.locator('tr[data-row-id]').filter({ hasText: text });
 
 test('the demo: sync all, review, import, re-sync, then check, un-clear and reconcile', async ({
@@ -157,6 +165,9 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   // The sync saved each balance or bill, so the chips compare them with no check.
   await expectSyncedBalances(page);
 
+  const firstRead = await checkTimes(page);
+  expect(firstRead.size).toBe(8);
+
   // ── Sync again: every row now matches by import id or the ledger ──
   await page.getByRole('button', { name: 'Sync all accounts' }).click();
   await expect(page).toHaveURL(/\/sync$/);
@@ -180,6 +191,14 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   await expectBanner(page);
 
   // ── The second sync's balances: one card is off by its extra cleared row, still with no check ──
+  // The chips read the same as before it, so the times prove whose balances they are. The last one
+  // can be written just after its account reads as done.
+  await expect
+    .poll(async () => {
+      const now = await checkTimes(page);
+      return [...firstRead].filter(([id, at]) => at !== '' && (now.get(id) ?? '') > at).length;
+    })
+    .toBe(8);
   await page.goto('/');
   await expectSyncedBalances(page);
   await chipOf(page, /Off by/).click();

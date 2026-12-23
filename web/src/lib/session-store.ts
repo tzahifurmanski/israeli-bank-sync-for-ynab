@@ -95,6 +95,15 @@ export async function listSessions() {
 }
 
 /**
+ * The same summaries, with the names of the files that could not be read as a session: for a
+ * caller that acts on "no session waits", which a list alone cannot prove.
+ */
+export async function readSessions() {
+  const { entries, skipped } = await readSessionDirectory(getSessionsDir());
+  return { sessions: entries.map((entry) => entry.summary), skipped };
+}
+
+/**
  * Read a session from disk, healing anything the category policy forbids.
  *
  * A session written before the sign-aware fix can carry the income-only `Inflow: Ready to Assign`

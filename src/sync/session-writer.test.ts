@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { mkdtemp, rm, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, readdir, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -505,6 +505,22 @@ describe('listSyncSessions', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('tells which files it left out, and not one that was removed meanwhile', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await writeSyncSession(session({ id: 'good' }), tmpDir);
+    await writeFile(path.join(tmpDir, 'torn.json'), '{"id":"x",', 'utf-8');
+    await writeFile(path.join(tmpDir, 'empty.json'), '{}', 'utf-8');
+    const newer = { ...session({ id: 'newer' }), schemaVersion: 9 };
+    await writeFile(path.join(tmpDir, 'newer.json'), JSON.stringify(newer), 'utf-8');
+    await symlink(path.join(tmpDir, 'gone'), path.join(tmpDir, 'removed.json')); // ENOENT on read
+
+    const { entries, skipped } = await readSessionDirectory(tmpDir);
+    jest.restoreAllMocks();
+
+    expect(entries.map((e) => e.fileId)).toEqual(['good']);
+    expect([...skipped].sort()).toEqual(['empty.json', 'newer.json', 'torn.json']);
   });
 
   it('logs each file it leaves out, by the session it holds', async () => {
@@ -2121,6 +2137,7 @@ describe("readSessionDirectory and its signature (the retention rule's view, DEC
     expect(await readSessionDirectory(path.join(tmpDir, 'none'))).toEqual({
       entries: [],
       signature: new Map(),
+      skipped: [],
     });
   });
 });

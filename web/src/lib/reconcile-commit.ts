@@ -48,11 +48,15 @@ export interface ReconcileServiceDeps {
   projectRoot: string;
   isConfiguredAccount: (ynabAccountId: string) => Promise<boolean>;
   runningJobKind: () => JobKind | null;
+  /** Throws its own 409 (`sessionUnreadable`) when it cannot tell. */
   hasWaitingRows: (ynabAccountId: string) => Promise<boolean>;
   now: () => number;
 }
 
-/** Why a request is refused (a 409 carries it as `reason`). */
+/**
+ * Why a request is refused (a 409 carries it as `reason`). `accountHasWaitingRows` adds one of its
+ * own, `sessionUnreadable`, whose text names the file.
+ */
 type Refusal =
   | 'jobRunning'
   | 'waitingSession'

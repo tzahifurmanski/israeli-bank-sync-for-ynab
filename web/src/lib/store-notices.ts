@@ -10,7 +10,7 @@
  * path. It never throws, so a capture still cannot fail the import or the close.
  */
 import path from 'node:path';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 import type { KeptListener } from '@sync/store-file';
 import type { StoreName, StoreNotice } from '@sync/types';
 import { getProjectRoot } from './project-root';
@@ -45,14 +45,14 @@ function addNotice(notices: StoreNotice[], notice: StoreNotice): void {
 
 /**
  * Run one best-effort capture into `store`. Each copy its write kept aside is added to
- * `notices`; a failure is logged (`failureLog`, with the error) and added as one
+ * `notices`; a failure is logged (`failure`, with the error) and added as one
  * `capture-failed` notice for the store. Resolves with what the capture returned, or `undefined`
  * when it failed.
  */
 export async function captureWithNotices<T>(
   store: StoreName,
   notices: StoreNotice[],
-  failureLog: string,
+  failure: { msg: string; sessionId: string },
   capture: (onKept: KeptListener) => Promise<T>
 ): Promise<T | undefined> {
   try {
@@ -60,7 +60,12 @@ export async function captureWithNotices<T>(
       addNotice(notices, { store, kind: copy.kind, keptPath: keptPathOf(copy.path) })
     );
   } catch (error) {
-    logServer('error', failureLog, { error });
+    logEvent('store.capture_failed', {
+      ...failure,
+      code: 'STORE_CAPTURE_FAILED',
+      error,
+      attrs: { store },
+    });
     addNotice(notices, { store, kind: 'capture-failed' });
     return undefined;
   }

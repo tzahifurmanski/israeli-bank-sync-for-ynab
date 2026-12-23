@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +15,9 @@ import {
   RECONCILED_DIR,
 } from './reconcile-check-io.js';
 import { type ReconcileCheck, type ReconcileRecord } from './reconcile-check.js';
-import { reconcileCheck } from './test-support/index.js';
+import { configureLogFile, flushLogFile } from './log-file.js';
+import { LOG_FILE_NAME } from './log-path.js';
+import { logRecordsOf, reconcileCheck } from './test-support/index.js';
 
 const base = { jobStart: '2025-06-01', today: '2026-05-31' };
 
@@ -303,6 +306,69 @@ describe('reconcile record files', () => {
     expect(isSafeAccountId('abc-123_x')).toBe(true);
     expect(isSafeAccountId('../x')).toBe(false);
     expect(isSafeAccountId('')).toBe(false);
+  });
+});
+
+describe('what the log says of a file that cannot be used (DECISIONS #174)', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'reconcile-log-'));
+    configureLogFile({ dir: path.join(dir, 'logs') });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(async () => {
+    await flushLogFile();
+    configureLogFile(null);
+    jest.restoreAllMocks();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const logText = async (): Promise<string> => {
+    await flushLogFile();
+    return fs.readFile(path.join(dir, 'logs', LOG_FILE_NAME), 'utf8').catch(() => '');
+  };
+  const save = (id: string, text: string): Promise<void> =>
+    fs.writeFile(path.join(dir, `${id}.json`), text);
+
+  it('names the account, the file and what is wrong, never what it holds', async () => {
+    await fs.mkdir(path.join(dir, 'folder.json')); // reading it fails, and it is not missing
+    await save('broken', '{"payee": Corner Shop');
+    await save('newer', JSON.stringify({ schemaVersion: 99, payee: 'Corner Shop' }));
+
+    for (const read of [readReconcileCheck, readReconcileRecord]) {
+      for (const id of ['folder', 'broken', 'newer']) expect(await read(dir, id)).toBeNull();
+    }
+
+    const text = await logText();
+    expect(text).not.toMatch(/Corner|payee/);
+    const seen = logRecordsOf(text).map((r) => [r.event, r.accountId, r.attrs, r.error?.code]);
+    expect(seen).toEqual(
+      ['check', 'record'].flatMap((file) =>
+        [
+          ['folder', 'unreadable'],
+          ['broken', 'notJson'],
+          ['newer', 'otherShape'],
+        ].map(([id, problem]) => [
+          'reconcile.file_unusable',
+          id,
+          { file, problem },
+          'RECONCILE_FILE_UNUSABLE',
+        ])
+      )
+    );
+  });
+
+  it('says nothing of a file that is not there, or of a check of the first version', async () => {
+    await save('old', JSON.stringify({ schemaVersion: 1, basis: 'cardList' }));
+    expect(await readReconcileCheck(dir, 'old')).toBeNull();
+    expect(await readReconcileCheck(dir, 'none')).toBeNull();
+    expect(await readReconcileRecord(dir, 'none')).toBeNull();
+    expect(await logText()).toBe('');
+  });
+
+  it('logs a check of the first version that is damaged, not outdated', async () => {
+    await save('old', JSON.stringify({ schemaVersion: 1, basis: 'bankBalance' }));
+    expect(await readReconcileCheck(dir, 'old')).toBeNull();
+    expect(await logText()).toContain('"problem":"otherShape"');
   });
 });
 

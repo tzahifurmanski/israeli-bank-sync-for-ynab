@@ -26,7 +26,7 @@ nothing off the machine, and no route serves the log
 | `data/logs/events.jsonl` | The records of the server and of the sync worker, and whatever else the worker printed as an error, one JSON record per line. Copies are numbered from `.1`, the newest | 10 files of 5 MB |
 | `data/sync-timings/` | One report per sync: each account, sign-in, pause and step, with its length | The newest 100 |
 | `data/sync-timings/checks/` | The same for each balance check | The newest 100 |
-| `data/sessions/` | One review session per account per sync, with its rows and their states | Until the retention setting removes finished ones |
+| `data/sessions/` | One review session per account per sync, with its rows, their states and what each import of it wrote | Until the retention setting removes finished ones |
 | `data/reconcile/` | The last balance check of each account, and its last reconcile | The last one |
 | `data/sync-decisions.json` | The ledger: rows reconciled and rows ignored | All |
 
@@ -39,7 +39,7 @@ the ledger hold payees and amounts: read them on this machine, and do not paste 
 npm run logs -- failures          # the last warnings and errors, and what each code means
 npm run logs -- recent 100        # the last records of any kind
 npm run logs -- job <id>          # one sync or check: its records and its timings
-npm run logs -- session <id>      # one review session: its counts, its records and its sync's
+npm run logs -- session <id>      # one review session: its counts, its imports and its sync's records
 npm run logs -- trace <id>        # one operation, end to end; takes the reference a screen shows
 npm run logs -- run [id]          # one server run (the newest without an id)
 ```
@@ -104,14 +104,45 @@ build than the code you read is a common reason for a puzzle.
 
 ### An import failed
 
-1. The review screen names each row that failed and why. Those reasons are not in the log.
+1. `npm run logs -- session <id>` lists each import of the session: when it ran, how many rows
+   YNAB created and updated, the code of each failure, and its trace. Look the code up in
+   [Error codes](#error-codes). The text the review screen showed for a row is in the session file,
+   under `importAttempts`, because it can name a payee. The log has the row's id and code.
 2. In `failures`, look for `[import]` lines around the time, and for a `route.failed` or
-   `route.refused` record of `POST /api/sessions/[id]/import`. `route.completed` with no failure
-   beside it means the import route answered normally. A `ynab.call_failed` record in the same
-   trace has YNAB's status and its name for the refusal.
-3. `npm run logs -- session <id>` counts the session's rows by state. A row still `approved` was
-   not confirmed as imported; importing again is safe, because YNAB refuses an import id it has
-   seen.
+   `route.refused` record of `POST /api/sessions/[id]/import`. A refusal with no `import.started`
+   in its trace came before anything was sent. An `import.rows_failed` record has one reason and the rows it
+   stopped, and a `ynab.call_failed` record in the same trace YNAB's status and its name for the refusal.
+3. `import.started` with no `import.completed` in its trace is an import that did not finish.
+   `import.accepted` has the ids YNAB had taken by then. In both that case and `import.not_saved`,
+   those rows are in YNAB and the session file does not know it. Never import that session again:
+   a row with no import id (a charge the bank still lists as pending) would be created twice. Sync
+   the account, and the new session offers only what YNAB does not have.
+4. In a session that was saved, a row still `approved` was not confirmed as imported, and Import can
+   be pressed again: YNAB refuses an import id it has seen, and a row without one is held back when
+   YNAB may have it (`IMPORT_ROW_HELD`).
+
+### A reconcile failed, or did not finish
+
+1. `npm run logs -- failures`: `route.refused` of `POST /api/reconcile/[accountId]` or
+   `POST /api/reconcile/[accountId]/cleared` has the account and, in `reason`, the rule that refused it. Nothing was sent
+   to YNAB.
+2. `reconcile.unverified` means YNAB did not confirm every row. With `reconcile.completed` after it in the
+   same trace, the account was read back and every row had landed. With `route.failed`, some had
+   not, or the read-back failed too: its error and causes say which. Rows already changed stay so.
+3. `reconcile.completed` and then `route.failed` is a change YNAB took whose record the app could not write:
+   the rows are reconciled, and the app's "last reconciled" date is the old one.
+4. `reconcile.file_unusable` is an account that shows no check, or no last reconcile, because its file under
+   `data/reconcile/` cannot be used.
+
+### 1Password or the OneZero phone code failed
+
+1. `credentials.load_failed` has 1Password's own error, and `kind`: `read` (locked, not answered or
+   not found), `parse` (the note was read and its content is wrong) or `unknown` (anything else, such
+   as a vault or item name the app refuses).
+2. `credentials.save_failed` means the token works until the app stops: it is in memory only.
+3. A phone code that failed is a `route.failed` or `route.refused` record of
+   `POST /api/onezero/otp/request` or `/verify`; its error or cause has OneZero's path and status.
+   `onezero.exchange_failed` is a code that worked for one sync only.
 
 ### A row matched the wrong YNAB transaction
 
@@ -203,6 +234,8 @@ Know these before you conclude that nothing happened:
 - a read that succeeded (a GET answered below 400), because the sync screen polls;
 - which rows matched and by which rule: the log has the counts (`match.completed`), the session
   file has each match;
+- the text of a row's error in an import: the log has its code, the session file its text;
+- the ids of the rows a reconcile commit marked: the log has the number;
 - which budget, account or transaction a YNAB call was about, and what YNAB wrote in a refusal,
   because it can name a row. The screen shows it; the log has the status and YNAB's name for the
   refusal, such as `404.2 resource_not_found`;
@@ -372,6 +405,18 @@ does not use it.
 | `bank.rows_after_window` | info | Rows dated after the last day asked for were left out, as they should be. | `count` |
 | `bank.entries_dropped` | warn | Entries the bank sent could not be read and were left out. | `what`, `count` |
 | `match.completed` | info | How an account's rows were matched to YNAB, counted by the rule that matched them. | `rules`, `fetched`, `new`, `matched`, `pending`, `ignored`, `skipped` |
+| `import.started` | info | An import is about to write to YNAB. With no import.completed after it, it did not end. | `creates`, `updates` |
+| `import.accepted` | info | YNAB took these rows of an import (its ids), or was found to hold them (change: confirmed). | `change`, `ids` |
+| `import.rows_failed` | warn | Rows were not imported, all for the same reason. Written before the session is saved. | `rows`, `rowIds` |
+| `import.completed` | info | An import ended and its session file is saved. | `status`, `created`, `updated`, `duplicates`, `failed` |
+| `import.not_saved` | error | YNAB has, or may have, rows of an import that its session file does not show. | `created`, `updated`, `unanswered` |
+| `import.capture_unrecorded` | warn | A session could not note whether its ledger entries were saved. | none |
+| `reconcile.started` | info | Rows of an account are about to be marked in YNAB. A commit's ids are left out: it can be thousands. | `change`, `rows`, `ids` |
+| `reconcile.unverified` | warn | YNAB did not confirm every row of a change, so the account is read back. | `change` |
+| `reconcile.completed` | info | Every row of a change is confirmed in YNAB. The app's own record is written next. | `change`, `rows` |
+| `reconcile.file_unusable` | warn | An account's stored balance check or reconcile record is there but cannot be used. | `file`, `problem` |
+| `reconcile.lists_kept` | warn | A balance check's lists could not be matched again, so the stored ones are shown. | none |
+| `store.capture_failed` | error | What a finished review teaches the app was not saved to its store. | `store` |
 | `ynab.call` | info | YNAB answered a request. The path has its ids left out. | `method`, `path`, `status` |
 | `ynab.call_failed` | warn | A request to YNAB was refused, failed or was not answered. | `method`, `path`, `status`, `outcome`, `refusal` |
 | `ynab.rate_limited` | warn | YNAB asked the app to wait (429). The request is sent once more after the wait. | `method`, `path`, `waitMs` |
@@ -380,8 +425,12 @@ does not use it.
 | `server.previous_run_unclean` | warn | The run before this one never wrote server.stopped: it crashed, was killed, or still runs. | `previousBootId`, `lastSeen`, `pid`, `pidInUse` |
 | `server.uncaught` | error | An error nothing caught reached the process. Next keeps the server running. | `origin` |
 | `config.unusable` | error | A configuration file could not be used when the server started. | `file` |
-| `credentials.loaded` | info | The credentials note was read at start. | `bankItems` |
-| `credentials.load_failed` | error | The credentials note could not be read at start. | none |
+| `credentials.loaded` | info | The credentials note was read, at start or from the credentials screen. | `bankItems` |
+| `credentials.load_failed` | error | The credentials note could not be read, at start or from the credentials screen. | `kind` |
+| `credentials.saved` | info | A OneZero login's token or phone was saved to 1Password. | none |
+| `credentials.save_failed` | error | A OneZero login's token or phone is in memory only: 1Password did not take it. | none |
+| `onezero.token_saved` | info | A phone code was accepted and its token is in use. | `reusable`, `persisted` |
+| `onezero.exchange_failed` | warn | The long-lived token could not be had, so a token good for one sync is used. | none |
 | `request.failed` | error | A page or a route failed outside its own error handling. | `method`, `route`, `routeType`, `renderSource`, `digest` |
 | `browser.error` | error | An error nothing caught in the app's page. Its message is never sent. | `kind`, `name`, `page`, `frames` |
 | `request.rejected` | warn | A request was turned away before its route did anything: it named another host or came from another site. | `reason`, `method`, `by` |
@@ -394,7 +443,9 @@ does not use it.
 | Code | Meaning | Usual cause | Check |
 |---|---|---|---|
 | `UNCODED` | A failure logged through the old helper, which has no code yet. | The call site still uses logServer and has not moved to logEvent. | Read the message and the stack; give the call site a code when you fix it. |
-| `CREDENTIALS_LOAD_FAILED` | The server started without its 1Password credentials. | 1Password was locked, the prompt was not answered, or the note is missing. | Run npm run doctor, then retry from the credentials screen. |
+| `CREDENTIALS_LOAD_FAILED` | The app has no 1Password credentials. | 1Password was locked, the prompt was not answered, or the note is missing. | Run npm run doctor, then retry from the credentials screen. |
+| `CREDENTIALS_SAVE_FAILED` | The OneZero token or phone could not be saved to 1Password. | 1Password was locked, the prompt was not answered, or two items share the title. | Read the error, unlock 1Password and press Retry save before the app is stopped. |
+| `ONEZERO_EXCHANGE_FAILED` | OneZero took the phone code but gave no long-lived token. | OneZero did not answer, or refused the login: its email or password may be wrong. | Read the path and status in the error; the next sync works, the one after needs a code. |
 | `REQUEST_UNHANDLED` | A page or a route failed outside its own error handling. | A defect: a handler threw past its catch, or a page could not render. | Match the record's digest with the reference on the error screen, then read the stack. |
 | `REQUEST_INVALID` | A route refused a request it could not use. | A page of an older build is still open, or another program called the route. | Reload the page. The error text says which part of the request was wrong. |
 | `REQUEST_FORBIDDEN` | A request was not addressed to this machine, or was not the app's own. | The app was opened by another name than localhost, or a page of another site or port called it. | Open the app at http://localhost with its port. The record's reason says which check refused. |
@@ -425,5 +476,19 @@ does not use it.
 | `BANK_ENTRIES_DROPPED` | The bank sent entries the app could not use, so they were left out. | A date or a sum in a form the app does not know. | If a bill or a row is missing, compare with the bank and look at the parser. |
 | `YNAB_CALL_FAILED` | A request to YNAB did not succeed. | YNAB was down, slow or out of reach, or refused the request. | outcome and status say which: 401 is the token, 429 the hourly limit, 5xx is YNAB. |
 | `YNAB_RATE_LIMITED` | YNAB's limit of requests an hour was reached. | Many syncs or checks in one hour, or another app with the same token. | Count the ynab.call records of the last hour; wait for the hour to pass. |
+| `IMPORT_ROW_REFUSED` | The app's own check stopped a row before it was sent to YNAB. | No category, a category its amount may not have, or a payee that names a transfer. | Read the error of the row in the session's importAttempts, then fix the row in review. |
+| `IMPORT_ROW_UNBUILDABLE` | The app could not build the request for a row that passed its checks. | A defect: the approval rule let through a row the request cannot describe. | Read the error of the row in the session's importAttempts, then src/sync/ynab-payloads.ts. |
+| `IMPORT_ROW_HELD` | A row was held back because an earlier, unanswered import may have created it. | YNAB did not answer that import, and the row has no import id to compare by. | Sync the account again: the new sync offers the row only if YNAB does not have it. |
+| `IMPORT_ROW_UNCONFIRMED` | YNAB knows a row, and the app could not read back whether it is still there. | YNAB failed on the read after an earlier import it did not answer. | Import again once YNAB answers; the row is still approved. |
+| `IMPORT_CREATE_REFUSED` | YNAB refused the new rows, so none of them was created. | A category or a payee was deleted in YNAB since the sync, or the token was refused. | Read the error in the session's importAttempts and the status of ynab.call_failed. |
+| `IMPORT_CREATE_UNANSWERED` | YNAB gave no clear answer to the new rows, so it may have created them. | A timeout, a lost connection, or an error at YNAB. | Import again: a row with an import id is never created twice, the others are held back. |
+| `IMPORT_UPDATE_FAILED` | An update of a pending row failed, or could not be confirmed. | The transaction was deleted in YNAB, or YNAB failed or did not answer. | Look at the row in YNAB. import.accepted lists the updates YNAB took. |
+| `IMPORT_SPLIT_NOT_APPLIED` | YNAB accepted an update but did not split the transaction. | The transaction is an occurrence of a scheduled one, which YNAB does not split. | Split it in YNAB directly. |
+| `IMPORT_NOT_SAVED` | An import wrote to YNAB, or may have, and its session file could not be saved. | The disk is full, or data/sessions cannot be written. | Never import this session again: sync the account. import.accepted of the trace has the ids. |
+| `RECONCILE_UNVERIFIED` | YNAB did not confirm that every row of a reconcile change landed. | YNAB refused the request, did not answer, or left a row as it was. | With a reconcile.completed after it, the read-back found every row; else route.failed says why. |
+| `RECONCILE_FILE_UNUSABLE` | A file under data/reconcile could not be read, so the account shows none. | Its permissions, a hand edit, or a file that a newer version of the app wrote. | Open the file of that account; checking the balance again replaces a stored check. |
+| `RECONCILE_LISTS_KEPT` | The rows of a balance check could not be compared with YNAB's rows of now. | YNAB did not answer, or refused the read. | Read the error, then reload the page; the lists shown are those of the check. |
+| `SESSION_NOT_SAVED` | A small change to a session file could not be saved. | The disk is full, or data/sessions cannot be written. | Check free space and the permissions of data/sessions. |
+| `STORE_CAPTURE_FAILED` | The learned payees or the ledger of decisions did not get what a review decided. | The store file could not be read or written. | Read the error. Closing the session again retries the ledger, never the payees. |
 | `LOG_UNREADABLE` | The server could not read its own earlier log. | data/logs or a file in it belongs to another user, or is a symbolic link. | Look at the owner and permissions of data/logs; the error names the file. |
 | `LOG_RECORDS_LOST` | Records are missing from the log at this point. | The disk was full, data/logs could not be written, or a flood filled the queue. | Check free space and the permissions of data/logs; the count is on the record. |

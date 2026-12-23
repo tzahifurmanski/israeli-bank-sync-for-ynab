@@ -63,6 +63,17 @@ describe('sealRecord', () => {
     expect(JSON.stringify(sealed)).not.toContain(TRACE);
   });
 
+  it('writes a list of ids as one text, each one kept or redacted like an id by itself', () => {
+    registerSecretValues(['4736', JOB, 'hunter22']);
+    const sealed = sealRecord({
+      ...record({ event: 'import.accepted' }),
+      attrs: { ids: [TRACE, JOB, 'hunter22'] },
+    });
+    expect(sealed.attrs).toEqual({ ids: `${TRACE} [redacted] [redacted]` });
+    // Sealed again as the text it now is, for a secret learned since.
+    expect(resealRecord(sealed).attrs).toEqual(sealed.attrs);
+  });
+
   it('redacts an id field that is not a machine id', () => {
     registerSecretValues(['hunter22']);
     expect(sealRecord(record({ jobId: 'hunter22' })).jobId).toBe('[redacted]');

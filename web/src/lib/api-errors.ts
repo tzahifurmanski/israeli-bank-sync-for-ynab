@@ -2,15 +2,18 @@ import { NextResponse } from 'next/server';
 import { describeError } from '@sync/redact';
 import { isPlainObject } from './sanitize-row-update';
 
-/** An error a route may show the client verbatim: a deliberate status + message, nothing raw. */
+/**
+ * An error a route may show the client verbatim: a deliberate status + message, nothing raw. For a
+ * 5xx, `cause` is what was caught: the log keeps it, the answer never holds it.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly body: Record<string, unknown> = {},
-    options: { logAs?: string } = {}
+    options: { logAs?: string; cause?: unknown } = {}
   ) {
-    super(message);
+    super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'ApiError';
     this.logText = options.logAs ?? message;
   }

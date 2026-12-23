@@ -8,6 +8,7 @@ import { LOGS_USAGE, runLogsCommand } from './logs-command.js';
 import { saveTimingReport } from './sync-timings-io.js';
 import { buildTimingReport, TIMINGS_DIR } from './sync-timings.js';
 import { candidateRow, logRecord, pendingRow, session } from './test-support/index.js';
+import type { ImportAttempt } from './types.js';
 
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736';
 const OTHER_TRACE = 'a'.repeat(32);
@@ -202,6 +203,47 @@ describe('session', () => {
     expect(out).toContain(`written by job ${JOB}`);
     expect(out).toContain('matched by: importId 2, ledger 1');
     expect(await messages('session', SESSION)).toEqual(['signed in', 'asked']);
+  });
+
+  it('tells what each import did, with the records of its trace, and no text of a row', async () => {
+    const importAttempts: ImportAttempt[] = [
+      {
+        at: '2026-12-21T10:00:00.000Z',
+        traceId: TRACE,
+        created: ['y-1', 'y-2'],
+        updated: [],
+        errors: [
+          { rowId: 'new-1', code: 'IMPORT_ROW_REFUSED', error: 'Payee "Supermarket 7101"' },
+          { rowId: 'new-2', code: 'IMPORT_ROW_REFUSED', error: 'Payee "Supermarket 7101"' },
+        ],
+      },
+      { at: '2026-12-21T11:00:00.000Z', created: [], updated: ['y-3'], errors: [] },
+      {
+        at: '2026-12-21T12:00:00.000Z',
+        created: [],
+        updated: [],
+        errors: [
+          {
+            rowId: 'batch-create',
+            rowIds: ['new-1', 'new-2', 'new-3'],
+            code: 'IMPORT_CREATE_REFUSED',
+            error: 'YNAB API error (400)',
+          },
+        ],
+      },
+    ];
+    await save(JSON.stringify({ ...saved, importAttempts }));
+    await writeLog([logRecord({ msg: 'POST /transactions', traceId: TRACE })]);
+    const { out } = await run('session', SESSION);
+    expect(out).toContain(
+      `import at 2026-12-21T10:00:00.000Z: created 2, updated 0, failed IMPORT_ROW_REFUSED 2, trace ${TRACE.slice(0, 8)}`
+    );
+    expect(out).toContain(
+      'import at 2026-12-21T11:00:00.000Z: created 0, updated 1, failed none, trace unknown'
+    );
+    expect(out).toContain('failed IMPORT_CREATE_REFUSED 3,');
+    expect(out).not.toContain('Supermarket');
+    expect(await messages('session', SESSION)).toEqual(['POST /transactions']);
   });
 
   it('does not quote a damaged session file', async () => {

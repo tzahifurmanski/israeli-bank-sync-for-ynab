@@ -1814,6 +1814,49 @@ components:
                   - pendingPayee
                   - pendingFuzzyPayee
                   - scheduleMerged
+        importAttempts:
+          type: array
+          description: >-
+            What each import of this session wrote to YNAB and which rows it could not, oldest first.
+            Absent when it was never imported and on older files.
+          items:
+            type: object
+            required: [at, created, updated, errors]
+            properties:
+              at:
+                type: string
+                format: date-time
+              traceId:
+                type: string
+                description: The trace of that import, in the app's log.
+              created:
+                type: array
+                description: The ids YNAB gave the rows it created.
+                items:
+                  type: string
+              updated:
+                type: array
+                description: The ids of the pending YNAB rows it updated.
+                items:
+                  type: string
+              errors:
+                type: array
+                items:
+                  type: object
+                  required: [rowId, code, error]
+                  properties:
+                    rowId:
+                      type: string
+                    rowIds:
+                      type: array
+                      description: The rows of a batch, when rowId is batch-create.
+                      items:
+                        type: string
+                    code:
+                      type: string
+                      description: An error code of the log's catalogue.
+                    error:
+                      type: string
         payeeCategoryMap:
           type: array
           description: The payee history the suggestions came from.

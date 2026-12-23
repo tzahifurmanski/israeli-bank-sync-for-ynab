@@ -6,11 +6,12 @@
  * live in `@sync/reconcile-commit`; this module reads the world and sends the PATCH.
  *
  * What it never does: send any field but `cleared`, change a `reconciled` row, un-reconcile, or
- * trust a PATCH answer without checking each id in it. It never logs an amount, a balance, an
- * account id, a payee or a row.
+ * trust a PATCH answer without checking each id in it. The log says which account, what changed and
+ * how many rows (DECISIONS #174), never an amount, a balance or a payee; a refusal is recorded with
+ * its reason by the route (`observeRoute`).
  */
 import path from 'path';
-import { isYnabRefusal, ynabErrorStatus, type YnabClient } from '@ynab-client';
+import { isYnabRefusal, type YnabClient } from '@ynab-client';
 import type { ClearedPatch, ClearedStatus, Transaction } from '../../../src/ynab/types';
 import { isCheckFresh } from '@sync/reconcile-check';
 import {
@@ -30,7 +31,7 @@ import {
   type ReconcileTxn,
   YNAB_FULL_HISTORY_SINCE,
 } from '@sync/reconcile-commit';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 import { ApiError } from './api-errors';
 import { loadSyncAccounts } from './accounts-config';
 import { getBudgetId } from './budget-id';
@@ -173,20 +174,6 @@ interface WriteContext {
   kind: 'commit' | 'cleared';
 }
 
-/** What YNAB answered without its error detail, which can name a row: a log line carries this. */
-const UNVERIFIED_ANSWER = 'YNAB answered without every row in its target state';
-
-/**
- * A fixed summary of a failed chunk for the log: YNAB's status, the unverified answer, or only
- * the kind of error when YNAB did not answer. Never an error's message, which can carry a row id.
- */
-function failureSummary(failure: unknown): string {
-  const status = ynabErrorStatus(failure);
-  if (status !== undefined) return `YNAB API error (${status})`;
-  if (failure instanceof Error && failure.message === UNVERIFIED_ANSWER) return UNVERIFIED_ANSWER;
-  return failure instanceof Error ? `${failure.name}: no answer from YNAB` : 'no answer from YNAB';
-}
-
 /**
  * Sends `ids` as `{ id, cleared: target }` patches, one request per chunk, and returns when every
  * id is verified. A chunk whose answer is not verified, or that threw, STOPS the loop: nothing
@@ -201,35 +188,59 @@ async function sendVerified(
   chunkSize: number
 ): Promise<void> {
   const { d, ynabAccountId, kind } = ctx;
+  const rows = ids.length;
+  logEvent('reconcile.started', {
+    msg: `[reconcile] marking ${rows} row(s) ${target}`,
+    attrs: { change: target, rows, ...(kind === 'cleared' ? { ids } : {}) },
+    accountId: ynabAccountId,
+  });
+  const completed = () =>
+    logEvent('reconcile.completed', {
+      msg: `[reconcile] ${rows} row(s) are ${target}`,
+      attrs: { change: target, rows },
+      accountId: ynabAccountId,
+    });
   for (const part of chunk(ids, chunkSize)) {
     const patches: ClearedPatch[] = part.map((id) => ({ id, cleared: target }));
     let failure: unknown;
     try {
       const answer = await d.client.updateTransactions(d.budgetId, patches);
       if (answerConfirms(answer, patches)) continue;
-      failure = new Error(UNVERIFIED_ANSWER);
+      failure = new Error('YNAB answered without every row in its target state');
     } catch (error) {
       failure = error;
     }
 
-    logServer('warn', `[reconcile] ${kind} outcome unknown`, { error: failureSummary(failure) });
+    logEvent('reconcile.unverified', {
+      msg: `[reconcile] rows not confirmed ${target}; reading the account back`,
+      code: 'RECONCILE_UNVERIFIED',
+      error: failure,
+      attrs: { change: target },
+      accountId: ynabAccountId,
+    });
     let live: Transaction[];
     try {
       live = (await readAccountHistory(d, ynabAccountId)).transactions;
-    } catch {
-      throw new ApiError(502, YNAB_NO_ANSWER_TEXT);
+    } catch (error) {
+      throw new ApiError(502, YNAB_NO_ANSWER_TEXT, {}, { cause: error });
     }
     const inTarget = new Set(
       live.filter((t) => !t.deleted && t.cleared === target).map((t) => t.id)
     );
     const done = ids.filter((id) => inTarget.has(id)).length;
     // Success only when EVERY id is in the target state; nothing later is ever sent.
-    if (done === ids.length) return;
-    throw new ApiError(502, isYnabRefusal(failure) ? YNAB_REFUSED_TEXT : YNAB_UNCONFIRMED_TEXT, {
-      [kind === 'commit' ? 'reconciled' : 'changed']: done,
-      remaining: ids.length - done,
-    });
+    if (done === ids.length) return completed();
+    throw new ApiError(
+      502,
+      isYnabRefusal(failure) ? YNAB_REFUSED_TEXT : YNAB_UNCONFIRMED_TEXT,
+      {
+        [kind === 'commit' ? 'reconciled' : 'changed']: done,
+        remaining: ids.length - done,
+      },
+      { cause: failure }
+    );
   }
+  completed();
 }
 
 /**
@@ -302,7 +313,6 @@ export async function commitReconcile(
       },
       path.join(d.projectRoot, ...RECONCILED_DIR)
     );
-    logServer('info', `[reconcile] commit: ${ids.length} row(s) reconciled`);
     return {
       reconciled: ids.length,
       reconciledAt,
@@ -348,7 +358,6 @@ export async function changeCleared(
       body.cleared,
       plan.ids.length
     );
-    logServer('info', `[reconcile] cleared: ${plan.ids.length} row(s) changed`);
     return { changed: plan.ids.length };
   });
 }

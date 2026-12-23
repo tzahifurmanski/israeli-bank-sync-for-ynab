@@ -2080,6 +2080,14 @@ describe("readSessionDirectory and its signature (the retention rule's view, DEC
     expect(await sessionDirectorySignature(tmpDir)).toEqual(rewritten);
   });
 
+  it('throws for a directory that cannot be listed: it is not an empty one', async () => {
+    const notADirectory = path.join(tmpDir, 'file');
+    await writeFile(notADirectory, 'x');
+    await expect(readSessionDirectory(notADirectory)).rejects.toThrow('ENOTDIR');
+    await expect(sessionDirectorySignature(notADirectory)).rejects.toThrow('ENOTDIR');
+    await expect(listSyncSessions(notADirectory)).rejects.toThrow('ENOTDIR');
+  });
+
   it('is empty for a directory that is not there', async () => {
     expect((await sessionDirectorySignature(path.join(tmpDir, 'none'))).size).toBe(0);
     expect(await readSessionDirectory(path.join(tmpDir, 'none'))).toEqual({

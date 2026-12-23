@@ -19,18 +19,17 @@ import {
 import { FakeYnab, CREATE_TIMEOUT_MESSAGE, makeBudget } from '@/scenarios/harness/fake-ynab';
 import { ApiError } from './api-errors';
 
-const logs = vi.hoisted(() => ({ logServer: vi.fn() }));
-vi.mock('@sync/log-file', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@sync/log-file')>()),
-  logServer: logs.logServer,
-}));
-
+import { logCapture } from './test-support/log-capture';
 import { changeCleared, commitReconcile, type ReconcileServiceDeps } from './reconcile-commit';
 
 const ACCOUNT = 'aa000001-0000-4000-8000-000000000001';
 const NOW = Date.parse('2026-12-19T12:00:00.000Z');
 const CHECKED_AT = new Date(NOW - 10 * 60_000).toISOString();
 const ROW = -1_000;
+
+const log = logCapture();
+/** What a request left in the log: each record's event and attributes. */
+const logged = async () => (await log.records()).map((r) => [r.event, r.attrs]);
 
 let root: string;
 let fake: FakeYnab;
@@ -115,16 +114,19 @@ async function expectRefused(
   expect(updateCalls).toEqual([]);
 }
 
-/** One warn line `[reconcile] <kind> outcome unknown` carrying the error, and nothing else. */
-function expectUnknownOutcomeLogged(kind: 'commit' | 'cleared'): void {
-  const call = logs.logServer.mock.calls.find(
-    (c) => c[1] === `[reconcile] ${kind} outcome unknown`
-  );
-  expect(call).toBeDefined();
-  const [level, , options] = call as unknown[];
-  expect(level).toBe('warn');
-  // A fixed summary, never the raw error: a YNAB error detail can name a row.
-  expect(typeof (options as { error: unknown }).error).toBe('string');
+/** One `reconcile.unverified` record of the account, with the code and what failed. */
+async function expectUnknownOutcomeLogged(
+  change: 'reconciled' | 'uncleared' | 'cleared'
+): Promise<void> {
+  const unverified = (await log.records()).filter((r) => r.event === 'reconcile.unverified');
+  expect(unverified).toHaveLength(1);
+  expect(unverified[0]).toMatchObject({
+    level: 'warn',
+    accountId: ACCOUNT,
+    attrs: { change },
+    error: { code: 'RECONCILE_UNVERIFIED' },
+  });
+  expect(unverified[0]?.error?.message).toBeTruthy();
 }
 
 const RUNNING = 'A sync or balance check is running. Wait for it to finish.';
@@ -170,10 +172,11 @@ beforeEach(async () => {
     hasWaitingRows: () => Promise.resolve(state.waiting),
     now: () => NOW,
   };
-  logs.logServer.mockReset();
+  await log.start();
 });
 
 afterEach(async () => {
+  await log.stop();
   await fs.rm(root, { recursive: true, force: true });
 });
 
@@ -419,8 +422,11 @@ describe('commitReconcile: the write', () => {
       reconciledAt: new Date(NOW).toISOString(),
       clearedBalanceMilli: before,
     });
-    expect(logs.logServer).toHaveBeenCalledTimes(1);
-    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] commit: 3 row(s) reconciled');
+    expect(await logged()).toEqual([
+      ['reconcile.started', { change: 'reconciled', rows: 3 }],
+      ['reconcile.completed', { change: 'reconciled', rows: 3 }],
+    ]);
+    expect((await log.records()).map((r) => r.accountId)).toEqual([ACCOUNT, ACCOUNT]);
   });
 
   it('reconciles 450 cleared rows in three PATCHes of 200, 200 and 50 (Review Focus 1)', async () => {
@@ -446,7 +452,10 @@ describe('commitReconcile: the write', () => {
     expect(updateCalls).toEqual([]);
     expect(result.reconciled).toBe(0);
     expect((await recordOf())?.reconciledAt).toBe(new Date(NOW).toISOString());
-    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] commit: 0 row(s) reconciled');
+    expect((await logged()).at(-1)).toEqual([
+      'reconcile.completed',
+      { change: 'reconciled', rows: 0 },
+    ]);
   });
 
   it('serialises a double click: the second finds nothing to reconcile (Review Focus 4)', async () => {
@@ -490,8 +499,11 @@ describe('commitReconcile: the write', () => {
     expect(result.reconciled).toBe(3);
     expect(ids.every((id) => fake.byId(id)?.cleared === 'reconciled')).toBe(true);
     expect(await recordOf()).not.toBeNull();
-    expectUnknownOutcomeLogged('commit');
-    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] commit: 3 row(s) reconciled');
+    await expectUnknownOutcomeLogged('reconciled');
+    expect((await logged()).at(-1)).toEqual([
+      'reconcile.completed',
+      { change: 'reconciled', rows: 3 },
+    ]);
   });
 
   it('a timeout on a first chunk stops the run even when it applied: no later chunk, a 502', async () => {
@@ -567,10 +579,10 @@ describe('commitReconcile: the write', () => {
 
     await refusal(commitReconcile(ACCOUNT, await commitBody(), deps));
 
-    expect(logs.logServer).toHaveBeenCalledWith('warn', '[reconcile] commit outcome unknown', {
-      error: 'YNAB API error (400)',
-    });
-    expect(JSON.stringify(logs.logServer.mock.calls)).not.toContain(itemAt(ids, 0));
+    const text = await log.text();
+    expect(text).toContain('YNAB API error (400)');
+    // As a whole word: two characters turn up inside a trace id by chance.
+    expect(text).not.toMatch(new RegExp(`\\b${itemAt(ids, 0)}\\b`));
   });
 
   it('a 200 that leaves an id unchanged is a 502, never a success (Review Focus 6)', async () => {
@@ -585,7 +597,7 @@ describe('commitReconcile: the write', () => {
     expect(error.body).toEqual({ reconciled: 2, remaining: 1 });
     expect(fake.byId(itemAt(ids, 1))?.cleared).toBe('cleared');
     expect(await recordOf()).toBeNull();
-    expectUnknownOutcomeLogged('commit');
+    await expectUnknownOutcomeLogged('reconciled');
   });
 
   it('a 200 that names a different cleared value is not verified either', async () => {
@@ -606,7 +618,7 @@ describe('commitReconcile: the write', () => {
     // The model did apply it, so the read-back finds every row done: success.
     const result = await commitReconcile(ACCOUNT, await commitBody(), deps);
     expect(result.reconciled).toBe(2);
-    expectUnknownOutcomeLogged('commit');
+    await expectUnknownOutcomeLogged('reconciled');
   });
 
   it('says YNAB did not answer when the read-back itself fails, with no record', async () => {
@@ -687,13 +699,45 @@ describe('commitReconcile: the write', () => {
     ]);
   });
 
-  it('never logs an amount, an account id or a row', async () => {
+  it('says that YNAB took the change even when the record of it cannot be written', async () => {
+    clearedRows(2);
+    await storeCheck();
+    // A file where the folder must be: the record's own write fails, after YNAB has verified.
+    await fs.writeFile(path.join(root, ...RECONCILED_DIR), 'x');
+
+    await expect(commitReconcile(ACCOUNT, await commitBody(), deps)).rejects.toThrow();
+
+    expect((await logged()).at(-1)).toEqual([
+      'reconcile.completed',
+      { change: 'reconciled', rows: 2 },
+    ]);
+  });
+
+  it('keeps why YNAB could not be asked, or did not confirm, as the cause of its answer', async () => {
+    clearedRows(2);
+    await storeCheck();
+    updateImpl = () => Promise.reject(new Error('first failure'));
+    const body = await commitBody();
+    expect((await refusal(commitReconcile(ACCOUNT, body, deps))).cause).toMatchObject({
+      message: 'first failure',
+    });
+
+    let reads = 0;
+    getTransactionsImpl = (budgetId, options) =>
+      reads++ === 0
+        ? fake.getTransactions(budgetId, options)
+        : Promise.reject(new Error('second failure'));
+    const unread = await refusal(commitReconcile(ACCOUNT, body, deps));
+    expect(unread.message).toBe(NO_ANSWER);
+    expect(unread.cause).toMatchObject({ message: 'second failure' });
+  });
+
+  it('never logs an amount or a row', async () => {
     clearedRows(2);
     await storeCheck();
     await commitReconcile(ACCOUNT, await commitBody(), deps);
-    const text = JSON.stringify(logs.logServer.mock.calls);
-    expect(text).not.toContain(ACCOUNT);
-    expect(text).not.toContain('c0');
+    const text = await log.text();
+    expect(text).not.toMatch(/\bc0\b/);
     expect(text).not.toContain(String(ROW));
   });
 });
@@ -734,7 +778,10 @@ describe('changeCleared', () => {
     expect(updateCalls).toEqual([ids.map((id) => ({ id, cleared: 'uncleared' }))]);
     expect(ids.map((id) => fake.byId(id)?.cleared)).toEqual(['uncleared', 'uncleared']);
     expect(await recordOf()).toBeNull();
-    expect(logs.logServer).toHaveBeenCalledWith('info', '[reconcile] cleared: 2 row(s) changed');
+    expect(await logged()).toEqual([
+      ['reconcile.started', { change: 'uncleared', rows: 2, ids: ids.join(' ') }],
+      ['reconcile.completed', { change: 'uncleared', rows: 2 }],
+    ]);
   });
 
   it('marks a listed done row cleared', async () => {
@@ -863,7 +910,7 @@ describe('changeCleared', () => {
     expect(error.status).toBe(502);
     expect(error.message).toBe(UNCONFIRMED_TEXT);
     expect(error.body).toEqual({ changed: 1, remaining: 1 });
-    expectUnknownOutcomeLogged('cleared');
+    await expectUnknownOutcomeLogged('uncleared');
   });
 
   it('a 4xx is a 502 with the refusal text', async () => {
@@ -1115,7 +1162,7 @@ describe('commitReconcile: a card checked by its bill', () => {
     await expect(commitReconcile(ACCOUNT, billBody(), deps)).resolves.toMatchObject({
       reconciled: 3,
     });
-    expectUnknownOutcomeLogged('commit');
+    await expectUnknownOutcomeLogged('reconciled');
     expect(await recordOf()).toMatchObject({ billingDate: BILLING_DATE });
   });
 

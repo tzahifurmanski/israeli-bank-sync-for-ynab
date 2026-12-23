@@ -1,3 +1,5 @@
+import type { ErrorCode } from './error-codes.js';
+
 /**
  * Transaction from Israeli bank provider (normalized)
  */
@@ -466,6 +468,28 @@ export interface SyncSession {
   /** Which rule matched each bank row to its YNAB row, to explain a wrong match later. Absent on
    *  older files. Nothing in the app reads it. */
   matchedBy?: MatchedBy[];
+  /** Every import of this session that reached its end, oldest first (DECISIONS #174), to explain
+   *  a missing or a double row later. Absent before the first one and on older files. Nothing in
+   *  the app reads it. */
+  importAttempts?: ImportAttempt[];
+}
+
+/** What one press of Import did. */
+export interface ImportAttempt {
+  /** ISO 8601. */
+  at: string;
+  /** Its trace, as the app's log names it. */
+  traceId?: string;
+  /** YNAB's ids of the transactions it created in this account, or found an earlier, unanswered
+   *  attempt had created. */
+  created: string[];
+  /** YNAB's ids of the transactions whose update YNAB accepted, one whose split did not land
+   *  included. */
+  updated: string[];
+  /** The rows that were not imported: the text the person was shown, and its code
+   *  (`error-codes.ts`). The row id `batch-create` stands for every new row sent, and `rowIds`
+   *  names them. */
+  errors: Array<{ rowId: string; rowIds?: string[]; code: ErrorCode; error: string }>;
 }
 
 /**

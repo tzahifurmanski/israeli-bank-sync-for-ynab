@@ -295,7 +295,7 @@ and marks a OneZero token as used.
 ## What a record may never hold
 
 A payee, a memo, a bank description, an amount, a balance, a request body, a row or a credential.
-Seven things keep it so:
+Eight things keep it so:
 
 1. An event declares its attributes, and an undeclared one is dropped.
    `src/sync/log-events.test.ts` refuses an attribute named like bank content.
@@ -310,7 +310,9 @@ Seven things keep it so:
 6. What YNAB wrote after its status in an error is left out. So are an address's query, which can
    hold an account number, and what the scraper library quotes of a request and its answer when it
    could not parse the answer (`redactForLog`, `src/sync/log-record.ts`).
-7. An error in the page is reported without its message, and the server rebuilds the report from
+7. The path of your home folder is written as `~`, so a login value that is a part of your user
+   name does not show as a gap in it.
+8. An error in the page is reported without its message, and the server rebuilds the report from
    strict patterns (`web/src/lib/client-error-report.ts`).
 
 A message can still name a YNAB account, a 1Password item or a session. A text from a bank can

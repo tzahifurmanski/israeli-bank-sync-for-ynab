@@ -12,6 +12,7 @@
  * break every join on it. It is recognised by its exact shape (`isMachineId`), so nothing else gets
  * the exception.
  */
+import { homedir } from 'node:os';
 import type { ErrorCode } from './error-codes.js';
 import { eventInfo, type AttrKind, type LogEventName, type LogLevel } from './log-events.js';
 import { redact, redactCutEnd } from './redact.js';
@@ -170,10 +171,32 @@ const URL_QUERY = /(https?:\/\/[^\s?#"']+[?#])[^\s"']+/g;
 const SCRAPER_BODY =
   /(fetch(?:Get|Post)WithinPage parse error: [\s\S]*?), (?:data|extraHeaders|result): [\s\S]*?(?=\n\s+at |$)/g;
 
+/** This user's home folder, or '' where the system knows none (`homedir` throws then). */
+function homeFolder(): string {
+  try {
+    return homedir();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * `text` with the home folder's path as `~`. A login value can be a part of the user name in that
+ * path: masked there, the path would show what is missing, and so the value (DECISIONS #173).
+ */
+export function shortenHome(text: string, home = homeFolder()): string {
+  if (home.length < 2) return text; // none, or the root of the disk
+  let out = text;
+  for (const path of new Set([home, encodeURI(home)])) {
+    out = out.split(path).reduce((done, rest) => done + (/^[\w.-]/.test(rest) ? path : '~') + rest);
+  }
+  return out;
+}
+
 /** A text as the log may hold it: redacted, and without what a bank or YNAB wrote about a row. */
 export function redactForLog(text: string): string {
   return redact(
-    text
+    shortenHome(text)
       .replace(YNAB_DETAIL, "$1: [YNAB's text left out]")
       .replace(SCRAPER_BODY, '$1 [request and answer left out]')
       .replace(URL_QUERY, '$1[left out]')

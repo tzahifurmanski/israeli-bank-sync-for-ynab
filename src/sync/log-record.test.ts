@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
+import { homedir } from 'node:os';
+import { basename } from 'node:path';
 import {
   describeThrown,
   formatRecord,
@@ -7,6 +9,7 @@ import {
   parseLogRecord,
   resealRecord,
   sealRecord,
+  shortenHome,
   type LogRecord,
 } from './log-record.js';
 import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
@@ -216,6 +219,38 @@ describe("a request the scraper library quotes in its error (the library's own w
     expect(text).not.toMatch(/Corner Shop|123450|678901/);
     expect(text).toContain(`${name} parse error: Unexpected end of JSON input`);
     expect(text).toContain('https://bank.example/x');
+  });
+});
+
+describe("the home folder's path", () => {
+  it('is written as ~ in a message and a stack, so a login value inside it shows no gap', () => {
+    const home = homedir();
+    registerSecretValues([basename(home).slice(0, 4)]);
+    const error = new Error(`ENOENT: no such file, open '${home}/app/data/x.json'`);
+    error.stack = `Error: ${error.message}\n    at read (file://${home}/app/src/x.ts:1:2)`;
+
+    const sealed = sealRecord(
+      record({ msg: `timings → ${home}/app/x.json`, error: describeThrown(error, 'UNCODED') })
+    );
+
+    expect(sealed.msg).toBe('timings → ~/app/x.json');
+    expect(sealed.error?.message).toBe("ENOENT: no such file, open '~/app/data/x.json'");
+    expect(sealed.error?.stack).toContain('at read (file://~/app/src/x.ts:1:2)');
+  });
+
+  it.each([
+    ['the folder itself', 'cwd /Users/alex', '/Users/alex', 'cwd ~'],
+    ["another person's folder", '/Users/alexandra/x', '/Users/alex', '/Users/alexandra/x'],
+    [
+      'a space, as a file address writes it',
+      'file:///Users/al%20ex/x',
+      '/Users/al ex',
+      'file://~/x',
+    ],
+    ['a home that is the root', '/app/x', '/', '/app/x'],
+    ['no home', '/app/x', '', '/app/x'],
+  ])('%s', (_what, text, home, expected) => {
+    expect(shortenHome(text, home)).toBe(expected);
   });
 });
 

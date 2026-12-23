@@ -288,6 +288,15 @@ describe('review_reconcile_status', () => {
     );
   });
 
+  it('says a recent check is compared with YNAB as it is now, and an older one is stale', () => {
+    const tool = TOOLS.find((t) => t.name === 'review_reconcile_status');
+    expect(tool?.description).toContain(
+      'A check under a day old is compared with YNAB as it is now'
+    );
+    expect(tool?.description).toContain('an older one is reported as stale');
+    expect(tool?.description).not.toContain('at the last balance check');
+  });
+
   it('answers an isError with the app’s own text when it refuses', async () => {
     const { client } = stubClient({
       reconcileError: new AppRequestError(409, 'The accounts file needs a fix.'),

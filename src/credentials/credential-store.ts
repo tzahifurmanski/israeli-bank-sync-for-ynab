@@ -26,6 +26,24 @@ function isProviderType(value: string): value is ProviderType {
 }
 
 /**
+ * Make the bundle print a marker instead of its values, under `JSON.stringify` and under
+ * `console.log`/`util.inspect` (which never call `toJSON`). Returns the same object. A backstop
+ * on the root reference only: see `parseCredentialBundle` for what it does not cover.
+ */
+export function guardBundle(bundle: CredentialBundle): CredentialBundle {
+  const REDACTED_MARKER = '[REDACTED CredentialBundle]';
+  for (const key of ['toJSON', Symbol.for('nodejs.util.inspect.custom')]) {
+    Object.defineProperty(bundle, key, {
+      value: () => REDACTED_MARKER,
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    });
+  }
+  return bundle;
+}
+
+/**
  * Parse + validate a credential bundle JSON string.
  *
  * Pure — no I/O, no process access. Validates: the string is parseable JSON;
@@ -120,23 +138,7 @@ export function parseCredentialBundle(json: string): CredentialBundle {
     }
   }
 
-  const bundle = parsed as unknown as CredentialBundle;
-  const REDACTED_MARKER = '[REDACTED CredentialBundle]';
-  Object.defineProperty(bundle, 'toJSON', {
-    value: () => REDACTED_MARKER,
-    enumerable: false,
-    writable: false,
-    configurable: false,
-  });
-  // `console.log(bundle)` / `util.inspect(bundle)` never call `toJSON` — Node's inspect only
-  // honors this well-known symbol — so without this the toJSON guard above is bypassed entirely.
-  Object.defineProperty(bundle, Symbol.for('nodejs.util.inspect.custom'), {
-    value: () => REDACTED_MARKER,
-    enumerable: false,
-    writable: false,
-    configurable: false,
-  });
-  return bundle;
+  return guardBundle(parsed as unknown as CredentialBundle);
 }
 
 /** A note that is not there at all (op's wording for a title it cannot find). */

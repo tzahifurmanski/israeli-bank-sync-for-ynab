@@ -1,15 +1,14 @@
 /**
  * The token item: the one 1Password item the app writes (DECISIONS #162).
  *
- * The credentials note (`op-note.ts`) holds every bank login, and the app only reads it; the
- * migration script alone writes it. What the app obtains for itself, OneZero's long-lived
- * `idToken` (`otpLongTermToken`) and the phone number a OneZero sign-in captures, lives in a
- * small secure note of its own beside it, titled `<item>-tokens`, in the same vault. A OneZero
- * sign-in rewrites that item only, so no save ever writes a bank password again.
+ * The app only reads the person's own logins (`credential-load.ts`). What it obtains for itself,
+ * OneZero's long-lived `idToken` (`otpLongTermToken`) and the phone number a OneZero sign-in
+ * captures, lives in a small secure note of its own, titled `<item>-tokens`, in the app's vault.
+ * A OneZero sign-in rewrites that item only, so no save ever writes a bank password.
  *
  * The item holds one CONCEALED field, `tokens`, with JSON:
  * `{ schemaVersion: 1, updatedAt, oneZero: { [itemName]: { otpLongTermToken?, phone? } } }`,
- * keyed by the OneZero login's item name in the note.
+ * keyed by the OneZero login's name (its `itemName` in `config/accounts.json`).
  *
  * Every `op` call goes through the injectable `exec` (the bounded runner in `op-exec.ts`), and a
  * value only ever travels on standard input, never on the command line. No message names a value.
@@ -35,7 +34,7 @@ export type OneZeroTokens = Partial<Record<TokenItemOneZeroField, string>>;
 export interface TokenItemContent {
   schemaVersion: 1;
   updatedAt: string;
-  /** Keyed by the OneZero login's item name in the credentials note. */
+  /** Keyed by the OneZero login's name (its `itemName` in `config/accounts.json`). */
   oneZero: Record<string, OneZeroTokens>;
 }
 
@@ -43,7 +42,7 @@ export interface TokenItemOptions extends NoteLocationOptions {
   exec?: OpExec;
 }
 
-/** The token item's title: the credentials note's title plus `-tokens`. */
+/** The token item's title: `YNAB_SYNC_OP_ITEM` plus `-tokens`. */
 export function tokenItemTitle(item: string): string {
   return `${item}-tokens`;
 }
@@ -64,14 +63,13 @@ function where(title: string): string {
 
 /**
  * Parse the item's JSON. A failure names the place and the fix, never a value: delete the item
- * in 1Password and the app falls back to the note's token, and writes the item again at the next
- * OneZero sign-in.
+ * in 1Password, and the app writes it again at the next OneZero sign-in.
  */
 export function parseTokenItem(raw: string, title: string): TokenItemContent {
   const fail = (detail: string): CredentialBundleParseError =>
     new CredentialBundleParseError(
-      `${where(title)} ${detail}. Delete the "${title}" item in 1Password: the app then uses the ` +
-        `token in the credentials note, and saves this item again at the next OneZero sign-in.`
+      `${where(title)} ${detail}. Delete the "${title}" item in 1Password: the app then asks for one ` +
+        `OneZero sign-in, and saves the item again.`
     );
   let parsed: unknown;
   try {
@@ -162,7 +160,7 @@ const NOTES_TEXT = `Managed by ${PRODUCT_NAME}: the tokens the app obtains itsel
  * Write the token item. With no item of that title, one `op item create`; with one, an in-place
  * `op item edit` of its `tokens` field through `setOpItemField` (the item's own JSON, which holds
  * nothing but these tokens, on standard input). Two items of that title fail loud and change
- * nothing. Never touches the credentials note.
+ * nothing. Never touches a login.
  */
 export function writeTokenItem(content: TokenItemContent, opts: TokenItemOptions = {}): void {
   const { vault, item } = resolveNoteLocation(opts);

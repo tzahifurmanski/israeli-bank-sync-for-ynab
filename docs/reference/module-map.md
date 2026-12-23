@@ -111,11 +111,13 @@ Test fixtures shared by every suite live in `src/sync/test-support/`.
 
 | Module | What it does | I/O |
 |---|---|---|
+| `credential-load.ts` | Loads every credential the app uses: `config/accounts.json`, the plan, one `op inject`, the token item laid over the OneZero logins; words each failure by login and field; reads once more without the token item when only that is missing (DECISIONS #174) | `op`, `config/` |
 | `credential-plan.ts` | Which 1Password fields the app reads at start: `config/accounts.json`'s accounts and `logins` in, one `op://` reference per field out; a mistake in `logins` is refused (DECISIONS #174) | none |
 | `credential-store.ts` | Parses and validates a `CredentialBundle`, loads it with one `op read` (a timeout gets its own message; a missing or ambiguous note one listing of the vault, to name the copy an interrupted save left or the two notes, DECISIONS #130), collects its secret values | `op` |
 | `migrate-cli.ts` | Argument parsing and orchestration for the one-time migration, with every side effect injected; refuses while an interrupted save's copy is the only note, or a legacy `<item>-new` is beside it | injected |
 | `migrate-core.ts` | Pure planning, assembly and round-trip check for the migration | none |
 | `op-exec.ts` | The `op` runner: argv array, optional stdin, message-only errors, every call bounded at 120 s and SIGKILLed at the bound (`OpTimeoutError`, DECISIONS #130), refused before any spawn in demo mode (DECISIONS #129); test seams for the bound and the process runner | `op` |
+| `op-inject.ts` | Many fields in one `op inject`: references on standard input, each value taken exactly from between two marker lines (DECISIONS #174) | `op` |
 | `op-item-field.ts` | Sets one field on an existing item, with the value sent on stdin | `op` |
 | `op-location.ts` | Resolves vault, item and reference from options, environment and defaults; the titles an interrupted save can leave (`<item>-previous`, `<item>-new`) | environment |
 | `op-note.ts` | Reads, checks and writes the credentials note (the migration script's write; the app never calls it, DECISIONS #162); a write sets the old note aside, creates the new one under its name, then deletes the old one, re-listing the vault after any failed step; it refuses two notes with one title and a legacy `<item>-new` (DECISIONS #130) | `op` |

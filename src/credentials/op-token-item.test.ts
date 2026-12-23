@@ -30,7 +30,7 @@ function listing(...items: Array<{ id: string; title: string }>): string {
 }
 
 describe('tokenItemTitle and the field allow-list', () => {
-  it('names the item after the credentials note', () => {
+  it('names the item after YNAB_SYNC_OP_ITEM', () => {
     expect(tokenItemTitle('YNAB-Sync-Credentials')).toBe('YNAB-Sync-Credentials-tokens');
   });
 

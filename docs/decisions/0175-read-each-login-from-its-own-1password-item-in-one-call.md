@@ -4,6 +4,7 @@
 - **Date:** 2026-12-23
 - **Area:** Credentials and security
 - **Amends:** [#55](0055-keep-every-credential-in-one-1password-note-read-once-at-boot.md), [#130](0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md), [#162](0162-keep-onezero-s-token-in-its-own-1password-item.md)
+- **Since then:** The note's code, its migration script and `npm run setup:credentials` were removed on the same day, once the read below had started the app and synced every account of a real setup. Going back is now a checkout of the earlier commit.
 
 **Context.** [#55](0055-keep-every-credential-in-one-1password-note-read-once-at-boot.md) put every credential in one generated note, so that the app starts with one `op read` and one approval. The price was copies. A person's real login sat in their own vault, a second copy sat in an item the setup script read, and a third sat inside the note. A changed password had to be changed in each, and nothing said so when one was missed. The owner asked to keep only the original.
 

@@ -7,12 +7,10 @@ import { BUILD_STAMP_GLOBAL } from '@sync/build-stamp';
 // this exercises the route end to end (just not against real 1Password).
 const mocks = vi.hoisted(() => ({
   loadConfiguredCredentials: vi.fn(),
-  writeNote: vi.fn(),
 }));
 vi.mock('@credentials/credential-load', () => ({
   loadConfiguredCredentials: mocks.loadConfiguredCredentials,
 }));
-vi.mock('@credentials/op-note', () => ({ writeNote: mocks.writeNote }));
 
 import { loadCredentials, __resetCredentialStateForTests } from '@/lib/credentials';
 import { GET } from './route';
@@ -20,7 +18,6 @@ import { GET } from './route';
 beforeEach(() => {
   __resetCredentialStateForTests();
   mocks.loadConfiguredCredentials.mockReset();
-  mocks.writeNote.mockReset();
 });
 
 describe('GET /api/credentials/status', () => {

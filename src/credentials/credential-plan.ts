@@ -15,8 +15,7 @@ import {
   loginFieldRef,
   type LoginSource,
 } from '../../mcp-servers/israeli-banks/src/login-source.js';
-import { parseOpRef } from './op-location.js';
-import { opFieldRef } from './op-read.js';
+import { opFieldRef, parseOpRef } from './op-location.js';
 import { assertSafeOpName } from '../../mcp-servers/israeli-banks/src/op-name.js';
 import { TOKEN_ITEM_FIELD, tokenItemTitle } from './op-token-item.js';
 import { CredentialConfigError } from './types.js';

@@ -187,7 +187,6 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - `bootServer()` reads them all in one `op inject` (`op-inject.ts`, the template on stdin) and registers every value with `redact()`; no route returns a value. Never add an `op` call per login or field to the app's start (DECISIONS #175).
 - A mistake in `logins`, or a login that is not where it says, is an error naming the login, never a fallback to another item, which could be an old copy (DECISIONS #175).
 - The app never writes to a login: its one write is the `<item>-tokens` item (`op-token-item.ts`, always in the app's vault), through stdin, never argv, and `updateBankField` accepts only a OneZero login's `otpLongTermToken` and `phone` (DECISIONS #162).
-- `op-note.ts`, `migrate-*.ts` and `npm run setup:credentials` served the retired single note and stay one release for going back: nothing new uses them (DECISIONS #175).
 - Every `op` call is bounded (`OP_TIMEOUT_MS` in `op-exec.ts`, `OP_READ_TIMEOUT_MS` in the bank MCP server and `src/ynab/ynab-client.ts`) with `killSignal: 'SIGKILL'`; no variable changes it (`src/credentials/op-exec.test.ts`).
 - The israeli-banks server runs `op` by argv `execFileSync`, validates every name against `OP_NAME_PATTERN` and follows the same `logins`; only its `index.ts` imports `accounts-logins.ts`, because the sync worker shares `scraper-client.ts`.
 - A test runs a stub `op` by absolute path, never the bare name: under Jest a PATH set in a test does not reach the child, and the real 1Password CLI runs.

@@ -2,7 +2,7 @@ import { describe, it, expect } from '@jest/globals';
 import { planCredentialSources, type AccountsCredentialConfig } from './credential-plan.js';
 import { CredentialConfigError } from './types.js';
 
-/** The app's own vault and token-item prefix, as `resolveNoteLocation` gives them. */
+/** The app's own vault and token-item prefix, as `resolveAppLocation` gives them. */
 const LOC = { vault: 'App', item: 'Creds' };
 
 const isracard = (itemName: string) => ({ provider: 'isracard', itemName });

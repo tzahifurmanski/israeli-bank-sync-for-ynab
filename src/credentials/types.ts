@@ -35,12 +35,10 @@ export class CredentialsNotLoadedError extends Error {
 }
 
 /**
- * Thrown when the credential bundle JSON fails validation.
+ * Thrown when the token item's JSON fails validation (`op-token-item.ts`).
  *
- * The message MUST NEVER include bundle content — only structural facts
- * (schema keys, item names, field names). These errors can surface in logs,
- * CLI output, or the web UI, so leaking a value here would defeat the whole
- * point of the credential store.
+ * The message MUST NEVER include the item's content, only structural facts (schema keys, login
+ * and field names): it can surface in logs, CLI output or the web UI.
  */
 export class CredentialBundleParseError extends Error {
   constructor(detail: string) {

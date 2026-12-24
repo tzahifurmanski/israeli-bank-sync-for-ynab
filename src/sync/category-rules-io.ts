@@ -18,12 +18,13 @@ import path from 'node:path';
 import {
   checkConfigDocument,
   ConfigFileError,
+  isConfigFileError,
   readConfigFile,
   summarizeIssues,
 } from './config-files.js';
 import { validateCategoryRules, type CategoryRules } from './category-rules.js';
 import { describeRuleError } from './rule-pattern.js';
-import { updateStoreFile, type Usable } from './store-file.js';
+import { StoreUnusableError, updateStoreFile, type Usable } from './store-file.js';
 
 const LIVE_FILE = 'category-rules.json';
 
@@ -31,16 +32,27 @@ function getConfigDir(configDir?: string): string {
   return configDir ?? path.join(process.cwd(), 'config');
 }
 
-function validateStoreShape(parsed: unknown): Usable<CategoryRules> {
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    Array.isArray(parsed) ||
-    !Array.isArray((parsed as CategoryRules).rules)
-  ) {
-    return { ok: false, reason: 'it has no `rules` array' };
+async function validateStoreDocument(parsed: unknown): Promise<Usable<CategoryRules>> {
+  const { errors } = await checkConfigDocument('category-rules', parsed);
+  if (errors.length > 0) {
+    throw new ConfigFileError(
+      'category-rules',
+      `does not match config/category-rules.schema.json at ${summarizeIssues(errors)}`
+    );
   }
-  return { ok: true, value: parsed as CategoryRules };
+  const doc = parsed as CategoryRules & Record<string, unknown>;
+  const store: CategoryRules = {
+    ...doc,
+    rules: [...doc.rules],
+  };
+  try {
+    validateCategoryRules(store);
+  } catch (error) {
+    throw new ConfigFileError('category-rules', describeRuleError('category-rules', error), {
+      cause: error,
+    });
+  }
+  return { ok: true, value: store };
 }
 
 /**
@@ -90,42 +102,33 @@ export async function updateCategoryRulesStore(
   now: number = Date.now()
 ): Promise<CategoryRules> {
   const dir = getConfigDir(configDir);
-  const read = await readConfigFile(dir, 'category-rules');
-  let before: CategoryRules;
-  if (read.status === 'missing') {
-    before = { rules: [] };
-  } else {
-    const doc = read.doc as CategoryRules & Record<string, unknown>;
-    before = {
-      ...doc,
-      rules: [...doc.rules],
-    };
-    try {
-      validateCategoryRules(before);
-    } catch (error) {
-      throw new ConfigFileError('category-rules', describeRuleError('category-rules', error), {
-        cause: error,
-      });
-    }
-  }
+  try {
+    return await updateStoreFile(
+      path.join(dir, LIVE_FILE),
+      validateStoreDocument,
+      (): CategoryRules => ({ rules: [] }),
+      async (before) => {
+        const after = update(before);
+        if (after === before) return after;
 
-  const after = update(before);
-  if (after === before) return after;
-
-  const { errors } = await checkConfigDocument('category-rules', after);
-  if (errors.length > 0) {
-    throw new ConfigFileError(
-      'category-rules',
-      `does not match config/category-rules.schema.json at ${summarizeIssues(errors)}`
+        const { errors } = await checkConfigDocument('category-rules', after);
+        if (errors.length > 0) {
+          throw new ConfigFileError(
+            'category-rules',
+            `does not match config/category-rules.schema.json at ${summarizeIssues(errors)}`
+          );
+        }
+        validateCategoryRules(after);
+        return after;
+      },
+      now,
+      { strict: true }
     );
+  } catch (error) {
+    if (isConfigFileError(error)) throw error;
+    if (error instanceof StoreUnusableError) {
+      throw new ConfigFileError('category-rules', error.reason, { cause: error });
+    }
+    throw new ConfigFileError('category-rules', 'could not be read', { cause: error });
   }
-  validateCategoryRules(after);
-
-  return updateStoreFile(
-    path.join(dir, LIVE_FILE),
-    validateStoreShape,
-    (): CategoryRules => ({ rules: [] }),
-    () => after,
-    now
-  );
 }

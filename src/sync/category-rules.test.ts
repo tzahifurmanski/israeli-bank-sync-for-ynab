@@ -820,4 +820,26 @@ describe('updateCategoryRulesStore', () => {
       { pattern: 'דלק', categoryName: 'Fuel' },
     ]);
   });
+
+  it('never moves a broken rules file to backups/ (neither invalid JSON nor invalid regex)', async () => {
+    const { readdir } = await import('node:fs/promises');
+    for (const broken of [
+      '{ not json',
+      '{ "rules": [ { "pattern": "[unclosed", "categoryName": "Fuel" } ] }',
+    ]) {
+      await writeFile(path.join(tmpDir, 'category-rules.json'), broken, 'utf-8');
+      await expect(
+        updateCategoryRulesStore(
+          (s) =>
+            upsertPayeeCategoryRule(s, {
+              payee: 'Cafe Aroma',
+              sign: 'outflow',
+              categoryName: 'Dining Out',
+            }),
+          tmpDir
+        )
+      ).rejects.toThrow(/config\/category-rules\.json/);
+      expect(await readdir(tmpDir)).toEqual(['category-rules.json']);
+    }
+  });
 });

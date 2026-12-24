@@ -14,7 +14,7 @@ import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
 import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
-import { offerCategoryRule } from '@/hooks/use-category-rule-offer';
+import { offerCategoryRuleForRow } from '@/hooks/use-category-rule-offer';
 import { RowAccountTile } from './row-account-tile';
 import {
   expectedTotalMilliunits,
@@ -326,23 +326,18 @@ export function PendingUpdateRow({
                 // to the other rows of the same expense (`@sync/category-propagation`). Not after
                 // a refused save: the row is back on its old category, which must not spread.
                 onUpdate={(updates) => {
-                  const previousCategoryId = row.categoryId;
-                  const previousSuggestionSource = row.categorySuggestion?.source ?? null;
-                  const payeeName = row.payeeName;
-                  const amount = row.provider.amount;
+                  const snapshot = {
+                    payeeName: row.payeeName,
+                    resolvedPayeeName: row.resolvedPayeeName,
+                    categoryId: row.categoryId,
+                    categorySuggestion: row.categorySuggestion,
+                    provider: row.provider,
+                  };
+                  const hasSplitSuggestion = splitSuggestion !== null;
                   void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
                     if (!saved) return;
                     onCategoryPicked?.(sessionId, row.rowId);
-                    if ('categoryId' in updates && updates.categoryId && updates.categoryName) {
-                      offerCategoryRule({
-                        previousCategoryId,
-                        previousSuggestionSource,
-                        categoryId: updates.categoryId,
-                        categoryName: updates.categoryName,
-                        payeeName,
-                        amount,
-                      });
-                    }
+                    offerCategoryRuleForRow({ row: snapshot, updates, hasSplitSuggestion });
                   });
                 }}
                 fallback={

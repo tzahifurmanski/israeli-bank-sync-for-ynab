@@ -48,10 +48,7 @@ export async function POST(request: Request) {
 
       await addCategoryRule({ payee, sign, categoryName });
 
-      return NextResponse.json({
-        saved: true,
-        rule: { payee, sign, categoryName, source: 'review' },
-      });
+      return NextResponse.json({ saved: true });
     } catch (error) {
       return errorResponse(error, 'Failed to save the category rule');
     }

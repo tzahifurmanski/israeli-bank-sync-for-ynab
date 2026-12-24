@@ -13,6 +13,7 @@ import {
 } from '@sync/category-policy';
 import { validateSplitLines, PENDING_SPLIT_CONVERSION_SUPPORTED } from '@sync/splits';
 import { AGENT_SOURCE, hasUnsafeAgentText, STALE_ROW_MESSAGE } from '@sync/agent-proposal';
+import { normalizePayeeName } from '@sync/payee-names';
 import type {
   AgentProposalMeta,
   CategoryConfidence,
@@ -71,6 +72,9 @@ export function sanitizeCategorySuggestion(value: unknown): CategorySuggestion |
     categoryId: v.categoryId,
     categoryName: v.categoryName,
     source: v.source as CategorySuggestionSource,
+    ...(v.source === 'rule' && (v.ruleKind === 'provider' || v.ruleKind === 'category')
+      ? { ruleKind: v.ruleKind }
+      : {}),
     confidence: v.confidence as CategoryConfidence,
     reason,
   };
@@ -85,6 +89,7 @@ type ReviewRow = SyncSessionCandidate | SyncSessionPendingUpdate;
 type PatchableRow = Pick<
   ReviewRow,
   | 'payeeName'
+  | 'resolvedPayeeName'
   | 'categoryId'
   | 'categoryName'
   | 'categorySuggestion'
@@ -113,7 +118,15 @@ type PatchableRow = Pick<
  * `composeRowUpdate` by the time it reaches here.
  */
 export function applyRowUpdate<T extends PatchableRow>(target: T, updates: RowUpdate): void {
-  if (updates.payeeName !== undefined) target.payeeName = updates.payeeName;
+  if (updates.payeeName !== undefined) {
+    if (
+      target.resolvedPayeeName === undefined &&
+      normalizePayeeName(updates.payeeName) !== normalizePayeeName(target.payeeName)
+    ) {
+      target.resolvedPayeeName = target.payeeName;
+    }
+    target.payeeName = updates.payeeName;
+  }
   if (updates.categoryId !== undefined) target.categoryId = updates.categoryId;
   if (updates.categoryName !== undefined) target.categoryName = updates.categoryName;
   if (updates.categorySuggestion !== undefined)

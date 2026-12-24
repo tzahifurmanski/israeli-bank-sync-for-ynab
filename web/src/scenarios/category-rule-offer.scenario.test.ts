@@ -7,17 +7,25 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const current = vi.hoisted(() => ({ root: '', ynab: null }));
+const toastSpy = vi.hoisted(() =>
+  Object.assign(vi.fn(), {
+    success: vi.fn(),
+    error: vi.fn(),
+  })
+);
 vi.mock('@/lib/project-root', () => ({ getProjectRoot: () => current.root }));
 vi.mock('@/lib/ynab', () => ({ getYnabClient: () => current.ynab }));
+vi.mock('sonner', () => ({ toast: toastSpy }));
 
 import { makeScenario, cleanupScenario, type Scenario } from './harness/scenario-root';
 import { bankRow } from './harness/fake-scraper';
 import { advanceMinutes } from './harness/clock';
 import { SEED_SUPERPHARM_HISTORY } from './harness/fixtures';
-import { patchRow } from './harness/routes';
-import { SEED_CATEGORY_RULES } from './harness/seeds';
+import { patchRow, importSession } from './harness/routes';
+import { SEED_CATEGORY_RULES, SEED_PROVIDER_RULES } from './harness/seeds';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { POST as postCategoryRule } from '@/app/api/category-rules/route';
+import { offerCategoryRuleForRow } from '@/hooks/use-category-rule-offer';
 import type { CategoryRules } from '@sync/category-rules';
 
 describe('scenario: review category pick → category rule saved → suggested on next sync', () => {
@@ -221,6 +229,113 @@ describe('scenario: review category pick → category rule saved → suggested o
       payeeName: 'Super-Pharm',
       categoryId: 'cat-pharmacy',
       categorySuggestion: { source: 'payee_history' },
+    });
+  });
+
+  it('marks a provider-rule category directive so review does not offer an ineffective Always rule', async () => {
+    toastSpy.mockReset();
+    s.ynab.seed(SEED_SUPERPHARM_HISTORY);
+    await s.writeConfig('provider-rules.json', {
+      providers: {
+        ...SEED_PROVIDER_RULES.providers,
+        max: {
+          ...SEED_PROVIDER_RULES.providers.max,
+          categoryRules: [
+            { descriptionPattern: 'FIXED FEE', categoryName: 'Going out/Dining Out' },
+          ],
+        },
+      },
+    });
+    s.scraper.set('max', [
+      bankRow({
+        date: '2026-05-20',
+        amount: -30.0,
+        description: 'FIXED FEE',
+        identifier: '4030',
+      }),
+    ]);
+
+    const synced = await s.sync();
+    const session = await s.readSession(synced.sessionIds[0]!);
+    const row = session.newTransactions[0]!;
+    expect(row.categorySuggestion).toMatchObject({
+      source: 'rule',
+      ruleKind: 'provider',
+    });
+
+    // Picking a different category on a provider-directive row must not offer "Always"
+    // (because the provider directive would override the convention again on the next sync).
+    offerCategoryRuleForRow({
+      row,
+      updates: { categoryId: 'cat-groceries', categoryName: 'Groceries' },
+      hasSplitSuggestion: false,
+    });
+    expect(toastSpy).not.toHaveBeenCalled();
+  });
+
+  it('tracks resolvedPayeeName when a provider-renamed payee is edited and does not capture an alias on import', async () => {
+    toastSpy.mockReset();
+    s.ynab.seed(SEED_SUPERPHARM_HISTORY);
+    await s.writeConfig('provider-rules.json', {
+      providers: {
+        ...SEED_PROVIDER_RULES.providers,
+        max: {
+          ...SEED_PROVIDER_RULES.providers.max,
+          memoPayeeRules: { descriptionPatterns: ['GENERIC BANK TRANSFER'] },
+        },
+      },
+    });
+    s.scraper.set('max', [
+      bankRow({
+        date: '2026-05-20',
+        amount: -75.0,
+        description: 'GENERIC BANK TRANSFER',
+        memo: 'לטובת: Payee A',
+        identifier: '4040',
+      }),
+    ]);
+
+    const first = await s.sync();
+    const sessionId1 = first.sessionIds[0]!;
+    const session1 = await s.readSession(sessionId1);
+    expect(session1.newTransactions[0]).toMatchObject({
+      payeeName: 'Payee A',
+      payeeSource: 'rule',
+      payeeAutoResolved: true,
+    });
+
+    // User edits the provider-renamed payee from Payee A to Payee B and picks a category.
+    await patchRow(sessionId1, 'new-1', {
+      payeeName: 'Payee B',
+      categoryId: 'cat-dining',
+      categoryName: 'Going out/Dining Out',
+      reviewStatus: 'approved',
+    });
+    const updatedSession = await s.readSession(sessionId1);
+    const editedRow = updatedSession.newTransactions[0]!;
+    expect(editedRow.resolvedPayeeName).toBe('Payee A');
+    expect(editedRow.payeeName).toBe('Payee B');
+
+    // Import does NOT capture "GENERIC BANK TRANSFER -> Payee B" because payeeSource is 'rule'.
+    await importSession(sessionId1);
+    expect(await s.exists('config/payee-aliases.json')).toBe(false);
+
+    // Next sync still resolves the generic description to Payee A, not Payee B.
+    advanceMinutes(10);
+    s.scraper.set('max', [
+      bankRow({
+        date: '2026-05-22',
+        amount: -80.0,
+        description: 'GENERIC BANK TRANSFER',
+        memo: 'לטובת: Payee A',
+        identifier: '4041',
+      }),
+    ]);
+    const second = await s.sync();
+    const session2 = await s.readSession(second.sessionIds[0]!);
+    expect(session2.newTransactions[0]).toMatchObject({
+      payeeName: 'Payee A',
+      payeeSource: 'rule',
     });
   });
 });

@@ -5,11 +5,18 @@ import { apiFetch, failureText } from '@/lib/api-fetch';
 import { categoryAllowedForAmount } from '@sync/category-policy';
 import { isTransferPayeeName, normalizePayeeName } from '@sync/payee-names';
 import type { CategoryRuleSign } from '@sync/category-rules';
-import type { CategorySuggestionSource } from '@sync/types';
+import type {
+  CategorySuggestion,
+  CategorySuggestionSource,
+  RowUpdate,
+  SyncSessionCandidate,
+  SyncSessionPendingUpdate,
+} from '@sync/types';
 
 export interface CategoryRuleOfferInput {
   previousCategoryId: string | null;
   previousSuggestionSource?: CategorySuggestionSource | null;
+  previousSuggestionRuleKind?: CategorySuggestion['ruleKind'] | undefined;
   hasSplitSuggestion?: boolean;
   payeeHandEdited?: boolean;
   categoryId: string;
@@ -57,6 +64,7 @@ export function offerCategoryRule(input: CategoryRuleOfferInput): void {
   const {
     previousCategoryId,
     previousSuggestionSource,
+    previousSuggestionRuleKind,
     hasSplitSuggestion,
     payeeHandEdited,
     categoryId,
@@ -66,6 +74,7 @@ export function offerCategoryRule(input: CategoryRuleOfferInput): void {
   } = input;
   if (previousCategoryId !== null && categoryId === previousCategoryId) return;
   if (previousSuggestionSource === 'payee_history') return;
+  if (previousSuggestionSource === 'rule' && previousSuggestionRuleKind === 'provider') return;
   if (hasSplitSuggestion) return;
   if (payeeHandEdited) return;
   if (amount === 0) return;
@@ -81,5 +90,44 @@ export function offerCategoryRule(input: CategoryRuleOfferInput): void {
         void saveCategoryRule({ payee, sign, categoryName });
       },
     },
+  });
+}
+
+/**
+ * Shared eligibility wrapper for both `TransactionRow` and `PendingUpdateRow`: captures the
+ * row's pre-pick suggestion, split-suggestion, and sync-resolved-payee state before
+ * `CategoryCell`'s update runs.
+ */
+export function offerCategoryRuleForRow(params: {
+  row: Pick<
+    SyncSessionCandidate | SyncSessionPendingUpdate,
+    'payeeName' | 'categoryId' | 'categorySuggestion' | 'provider'
+  > & {
+    resolvedPayeeName?: string | undefined;
+    payeeAutoResolved?: boolean | undefined;
+  };
+  updates: RowUpdate;
+  hasSplitSuggestion: boolean;
+}): void {
+  const { row, updates, hasSplitSuggestion } = params;
+  if (!('categoryId' in updates) || !updates.categoryId || !updates.categoryName) return;
+
+  const payeeName = row.payeeName;
+  const payeeHandEdited =
+    row.resolvedPayeeName !== undefined
+      ? normalizePayeeName(payeeName) !== normalizePayeeName(row.resolvedPayeeName)
+      : row.payeeAutoResolved === false &&
+        normalizePayeeName(payeeName) !== normalizePayeeName(row.provider.description);
+
+  offerCategoryRule({
+    previousCategoryId: row.categoryId,
+    previousSuggestionSource: row.categorySuggestion?.source ?? null,
+    previousSuggestionRuleKind: row.categorySuggestion?.ruleKind,
+    hasSplitSuggestion,
+    payeeHandEdited,
+    categoryId: updates.categoryId,
+    categoryName: updates.categoryName,
+    payeeName,
+    amount: row.provider.amount,
   });
 }

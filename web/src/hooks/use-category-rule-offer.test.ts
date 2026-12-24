@@ -15,7 +15,7 @@ vi.mock('@/lib/api-fetch', async (importOriginal) => {
   return { ...actual, apiFetch: apiFetchMock };
 });
 
-import { offerCategoryRule } from './use-category-rule-offer';
+import { offerCategoryRule, offerCategoryRuleForRow } from './use-category-rule-offer';
 
 beforeEach(() => {
   toastMock.mockReset();
@@ -168,5 +168,79 @@ describe('offerCategoryRule', () => {
       amount: -45,
     });
     expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it('does not offer when the previous suggestion came from a provider rule category directive', () => {
+    offerCategoryRule({
+      previousCategoryId: 'cat-rent',
+      previousSuggestionSource: 'rule',
+      previousSuggestionRuleKind: 'provider',
+      categoryId: 'cat-dining',
+      categoryName: 'Dining Out',
+      payeeName: 'Cafe Aroma',
+      amount: -45,
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('offerCategoryRuleForRow', () => {
+  it('suppresses the offer on a pending update with a split suggestion', () => {
+    offerCategoryRuleForRow({
+      row: {
+        payeeName: 'Super-Pharm',
+        categoryId: null,
+        categorySuggestion: null,
+        provider: { date: '2026-05-20', amount: -50, description: 'Super-Pharm', type: 'normal' },
+      },
+      updates: { categoryId: 'cat-groc', categoryName: 'Groceries' },
+      hasSplitSuggestion: true,
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it('suppresses the offer when a provider-renamed payee was edited in review (even with payeeAutoResolved true)', () => {
+    offerCategoryRuleForRow({
+      row: {
+        payeeName: 'Payee B',
+        resolvedPayeeName: 'Payee A',
+        payeeAutoResolved: true,
+        categoryId: null,
+        categorySuggestion: null,
+        provider: {
+          date: '2026-05-20',
+          amount: -50,
+          description: 'Generic Bank Desc',
+          type: 'normal',
+        },
+      },
+      updates: { categoryId: 'cat-groc', categoryName: 'Groceries' },
+      hasSplitSuggestion: false,
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it('offers when a payee was edited and reverted back to the sync-resolved payee', () => {
+    offerCategoryRuleForRow({
+      row: {
+        payeeName: 'Payee A',
+        resolvedPayeeName: 'Payee A',
+        payeeAutoResolved: true,
+        categoryId: null,
+        categorySuggestion: null,
+        provider: {
+          date: '2026-05-20',
+          amount: -50,
+          description: 'Generic Bank Desc',
+          type: 'normal',
+        },
+      },
+      updates: { categoryId: 'cat-groc', categoryName: 'Groceries' },
+      hasSplitSuggestion: false,
+    });
+    expect(toastMock).toHaveBeenCalledWith(
+      'Always categorise Payee A as Groceries',
+      expect.any(Object)
+    );
   });
 });

@@ -188,24 +188,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [saved, rule]
+                required: [saved]
                 properties:
                   saved:
                     type: boolean
-                  rule:
-                    type: object
-                    required: [payee, sign, categoryName, source]
-                    properties:
-                      payee:
-                        type: string
-                      sign:
-                        type: string
-                        enum: [outflow, inflow]
-                      categoryName:
-                        type: string
-                      source:
-                        type: string
-                        enum: [review]
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':

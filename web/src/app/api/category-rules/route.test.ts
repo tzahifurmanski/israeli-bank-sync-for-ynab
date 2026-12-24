@@ -1,3 +1,4 @@
+import { logCapture } from '@/lib/test-support/log-capture';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -33,15 +34,9 @@ describe('POST /api/category-rules', () => {
       post({ payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out' })
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      saved: true,
-      rule: {
-        payee: 'Cafe Aroma',
-        sign: 'outflow',
-        categoryName: 'Dining Out',
-        source: 'review',
-      },
-    });
+    const json = await res.json();
+    expect(json).toEqual({ saved: true });
+    expect(JSON.stringify(json)).not.toContain('Cafe Aroma');
 
     const onDisk = JSON.parse(
       readFileSync(path.join(current.root, 'config', 'category-rules.json'), 'utf-8')
@@ -68,17 +63,34 @@ describe('POST /api/category-rules', () => {
   });
 
   it('refuses when config/category-rules.json is broken and never overwrites it (AC-4)', async () => {
-    const rulesPath = path.join(current.root, 'config', 'category-rules.json');
-    const broken = '{ "rules": [ { "pattern": "[unclosed", "categoryName": "Fuel" } ] }';
-    writeFileSync(rulesPath, broken, 'utf-8');
+    const log = logCapture();
+    await log.start();
+    try {
+      const rulesPath = path.join(current.root, 'config', 'category-rules.json');
+      const broken = '{ "rules": [ { "pattern": "[unclosed", "categoryName": "Fuel" } ] }';
+      writeFileSync(rulesPath, broken, 'utf-8');
 
-    const res = await POST(
-      post({ payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out' })
-    );
-    expect(res.status).toBe(409);
-    const body = await res.json();
-    expect(body.error).toContain('config/category-rules.json');
-    expect(readFileSync(rulesPath, 'utf-8')).toBe(broken);
+      const res = await POST(
+        post({ payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out' })
+      );
+      expect(res.status).toBe(409);
+      const body = await res.json();
+      expect(body.error).toContain('config/category-rules.json');
+      expect(readFileSync(rulesPath, 'utf-8')).toBe(broken);
+
+      expect((await log.records())[0]).toMatchObject({
+        event: 'route.refused',
+        error: {
+          code: 'REQUEST_CONFLICT',
+          message: 'config/category-rules.json is invalid',
+        },
+      });
+      for (const secret of ['Cafe Aroma', 'Dining Out', '[unclosed', 'Fuel']) {
+        expect(await log.text()).not.toContain(secret);
+      }
+    } finally {
+      await log.stop();
+    }
   });
 
   it('refuses invalid payloads with 400', async () => {

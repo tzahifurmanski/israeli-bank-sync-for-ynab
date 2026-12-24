@@ -517,6 +517,7 @@ function applyDirective(
         categoryId: match.id,
         categoryName: match.name,
         source: 'rule',
+        ruleKind: 'provider',
         confidence: 'medium',
         reason: `Provider rule: category "${directive.categoryName}"`,
       },

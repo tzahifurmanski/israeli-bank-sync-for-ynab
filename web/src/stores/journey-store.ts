@@ -48,9 +48,11 @@ interface JourneyState {
   lastImportedScope: string[];
   syncMonths: number;
   launchMonths: number;
+  syncRunning: boolean;
   reviewNotices: ReviewNotice[];
   setSyncPlan: (plan: SyncPlanItem[], scope: string[]) => void;
   clearSync: () => void;
+  setSyncRunning: (running: boolean) => void;
   setLastImportedScope: (ids: string[]) => void;
   setSyncMonths: (months: number) => void;
   /** Add notices, each at most once (by `reviewNoticeKey`); nothing changes for none. */
@@ -64,10 +66,12 @@ export const useJourneyStore = create<JourneyState>((set) => ({
   lastImportedScope: [],
   syncMonths: 1,
   launchMonths: 1,
+  syncRunning: false,
   reviewNotices: [],
   setSyncPlan: (plan, scope) =>
     set((s) => ({ plan, syncScope: scope, launchMonths: s.syncMonths })),
   clearSync: () => set({ plan: [], syncScope: [] }),
+  setSyncRunning: (running) => set({ syncRunning: running }),
   setLastImportedScope: (ids) => set({ lastImportedScope: ids }),
   setSyncMonths: (months) => set({ syncMonths: months }),
   addReviewNotices: (notices) =>

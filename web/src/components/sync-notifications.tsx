@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import type { SyncNotification } from '@sync/notifications';
+import { useJourneyStore } from '@/stores/journey-store';
 
 export const NOTIFICATION_PERMISSION_EVENT = 'israeli-bank-sync:notification-permission-changed';
 export const NOTIFICATION_PERMISSION_CHANNEL = 'israeli-bank-sync-notifications';
@@ -101,6 +103,13 @@ export function SyncNotifications() {
         });
         note.onclick = () => {
           window.focus();
+          if (useJourneyStore.getState().syncRunning && !item.href.startsWith('/sync')) {
+            toast('Sync in progress', {
+              description: 'Finish or cancel the current sync before opening another screen.',
+            });
+            note.close();
+            return;
+          }
           router.push(item.href);
           note.close();
         };

@@ -7,6 +7,7 @@ const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: nav.push }) }));
 
 import { SyncNotifications, NOTIFICATION_PERMISSION_EVENT } from './sync-notifications';
+import { useJourneyStore } from '@/stores/journey-store';
 
 interface FakeEventSource {
   url: string;
@@ -295,5 +296,63 @@ describe('SyncNotifications', () => {
     expect(opened[1]?.close).toHaveBeenCalledTimes(1);
 
     tab2.unmount();
+  });
+
+  it('does not navigate away to /review when a sync is actively running', () => {
+    const es = installFakeEventSource();
+    const focusSpy = vi.fn();
+    vi.stubGlobal('focus', focusSpy);
+    useJourneyStore.getState().setSyncRunning(true);
+
+    const instances: Array<{
+      onclick: (() => void) | null;
+      close: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    class MockNotification {
+      static permission: NotificationPermission = 'granted';
+      onclick: (() => void) | null = null;
+      close = vi.fn();
+      constructor() {
+        instances.push({ onclick: null, close: this.close });
+        const idx = instances.length - 1;
+        return new Proxy(this, {
+          set(target, prop, value) {
+            if (prop === 'onclick' && instances[idx]) {
+              instances[idx].onclick = value as (() => void) | null;
+            }
+            (target as Record<string | symbol, unknown>)[prop] = value;
+            return true;
+          },
+        });
+      }
+    }
+    vi.stubGlobal('Notification', MockNotification);
+
+    render(<SyncNotifications />);
+
+    es.current?.emit('notification', {
+      id: 'j-old:review',
+      kind: 'review-waiting',
+      title: 'Sync finished',
+      body: '2 transactions waiting to review (Max).',
+      href: '/review?accounts=a1',
+    } satisfies SyncNotification);
+
+    es.current?.emit('notification', {
+      id: 'j-cur:sign-in:a2',
+      kind: 'sign-in-waiting',
+      title: 'Sign-in waiting',
+      body: 'Bank Hapoalim is waiting for you in the browser window.',
+      href: '/sync?job=j-cur',
+    } satisfies SyncNotification);
+
+    instances[0]?.onclick?.();
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(instances[0]?.close).toHaveBeenCalled();
+
+    instances[1]?.onclick?.();
+    expect(nav.push).toHaveBeenCalledWith('/sync?job=j-cur');
+    useJourneyStore.getState().setSyncRunning(false);
   });
 });

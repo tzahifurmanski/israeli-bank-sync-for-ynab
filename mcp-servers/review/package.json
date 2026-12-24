@@ -1,5 +1,5 @@
 {
-  "name": "@israeli-bank-sync-for-ynab/mcp-review",
+  "name": "israeli-bank-sync-review",
   "version": "1.0.0",
   "description": "MCP server that lets an agent propose payees, categories and memos on the app's review sessions",
   "license": "AGPL-3.0-only",
@@ -13,12 +13,25 @@
     "url": "git+https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab.git",
     "directory": "mcp-servers/review"
   },
-  "private": true,
+  "bin": {
+    "israeli-bank-sync-review": "dist/index.js"
+  },
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts",
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
+    "prepack": "tsc && cp ../../LICENSE ../../NOTICE ../../THIRD_PARTY_NOTICES.md .",
     "dev": "tsc --watch",
     "test": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js",
     "test:watch": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --watch",

@@ -288,7 +288,8 @@ codes and how to investigate.
 
 ## The sync worker
 
-- `POST /api/sync` spawns `scripts/sync-cli.ts`, the only place Puppeteer runs and the only session creator, through `workerCommand` (`node --import` with tsx's loader), never the `tsx` CLI. Any long-running entry point that handles signals does the same (`launcher-signals.test.ts`, DECISIONS #81, #83).
+- `POST /api/sync` spawns `scripts/sync-cli.ts`, the only place a sync runs Puppeteer and the only session creator, through `workerCommand` (`node --import` with tsx's loader), never the `tsx` CLI. Any long-running entry point that handles signals does the same (`launcher-signals.test.ts`, DECISIONS #81, #83).
+- The web server starts Chrome only for Setup's check, through `launchChromeForSetup`: one at a time, closed at once, no page opened (DECISIONS #1075).
 - One job at a time, counted by processes: busy until the child has closed, and every lifecycle test asserts at most one live child on real timers.
 - A worker silent on stdout for 40 minutes is stopped (`WORKER_SILENCE_LIMIT_MS`).
 - A plain cleanup `cancel()` before the start POST returns sends nothing (a Strict-Mode remount re-attaches); only `cancel({ evenBeforeStart: true })` does.

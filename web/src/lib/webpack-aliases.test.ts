@@ -14,8 +14,9 @@ const WEB_SRC = path.resolve(__dirname, '..');
 const SYNC = path.resolve(WEB_SRC, '../../src/sync');
 
 /** The modules a file imports at runtime (excluding type-only imports and exports). */
-function runtimeImports(file: string): string[] {
+function runtimeImports(file: string, needle: string): string[] {
   const source = readFileSync(file, 'utf8');
+  if (!source.includes(needle)) return [];
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.ESNext, false);
   const out: string[] = [];
 
@@ -96,7 +97,7 @@ describe('web/next.config.ts aliases', () => {
       const queue = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
         // `scenarios/` is the test harness: it drives the worker, which the app does not bundle.
         .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|^scenarios\//.test(name))
-        .flatMap((name) => runtimeImports(path.join(WEB_SRC, name)))
+        .flatMap((name) => runtimeImports(path.join(WEB_SRC, name), '@sync/'))
         .filter((from) => from.startsWith('@sync/'))
         .map((from) => path.join(SYNC, `${from.slice('@sync/'.length)}.ts`));
       const aliases = webAliases();
@@ -106,7 +107,7 @@ describe('web/next.config.ts aliases', () => {
       for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
         if (seen.has(file) || !existsSync(file)) continue;
         seen.add(file);
-        for (const from of runtimeImports(file)) {
+        for (const from of runtimeImports(file, '.js')) {
           if (!from.startsWith('.') || !from.endsWith('.js')) continue;
           const asWritten = path.resolve(path.dirname(file), from);
           if (!(asWritten in aliases)) missing.add(path.relative(SYNC, asWritten));

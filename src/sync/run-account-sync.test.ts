@@ -644,6 +644,51 @@ describe('runAccountSync', () => {
     });
   });
 
+  it('reports a non-retryable failure even when an earlier window failed with a retryable error', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          if (start === '2025-05-01') {
+            throw new Error('Request timed out');
+          }
+          if (start === '2025-09-01') {
+            const err = new Error('HTTP 429');
+            (err as Error & { syncErrorType?: string }).syncErrorType = 'blocked';
+            throw err;
+          }
+          return [
+            providerTx({
+              date: '2025-02-10',
+              amount: -50,
+              description: 'Coffee',
+              identifier: 'id-1',
+            }),
+          ];
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      onEvent
+    );
+
+    expect(res.error?.type).toBe('blocked');
+    expect(events.at(-1)).toMatchObject({
+      type: 'account-error',
+      errorType: 'blocked',
+      missingWindows: [
+        { start: '2025-05-01', end: '2025-08-31' },
+        { start: '2025-09-01', end: '2025-12-31' },
+      ],
+    });
+  });
+
   it('fetches only input.windows when retrying missing dates', async () => {
     const state = freshState();
     const deps = makeDeps(

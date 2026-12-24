@@ -281,8 +281,10 @@ async function syncAccountBody(
   const providerTxs: ProviderTransaction[] = [];
   const succeededWindows: DateWindow[] = [];
   const missingWindows: DateWindow[] = [];
-  let firstError: { type: SyncErrorType; message: string } | undefined;
-  let firstRawError: unknown;
+  const windowErrors: Array<{
+    error: { type: SyncErrorType; message: string };
+    rawError: unknown;
+  }> = [];
 
   for (const [i, w] of windows.entries()) {
     if (i > 0) await deps.betweenWindows?.();
@@ -298,10 +300,7 @@ async function syncAccountBody(
       emit({ type: 'counts', fetched: providerTxs.length });
     } catch (err) {
       const classified = classifyError(err);
-      if (firstError === undefined) {
-        firstError = classified;
-        firstRawError = err;
-      }
+      windowErrors.push({ error: classified, rawError: err });
       missingWindows.push(w);
       // Stop fetching further windows if the failure is non-retryable or auth-related
       // (blocked feeds bot score; tokenExpired/auth/config will fail every window).
@@ -312,8 +311,12 @@ async function syncAccountBody(
     }
   }
 
+  const reportedError =
+    windowErrors.find((e) => !offersManualRetry(e.error.type) || e.error.type === 'auth') ??
+    windowErrors[0];
+
   if (succeededWindows.length === 0) {
-    throw firstRawError;
+    throw reportedError?.rawError;
   }
 
   const fetchDateRange = {
@@ -493,24 +496,30 @@ async function syncAccountBody(
   await deps.writeSession(session);
   writeSpan.end({ outcome: 'ok' });
   emit({ type: 'session', sessionId: session.id });
-  if (missingWindows.length > 0 && firstError) {
+  if (missingWindows.length > 0 && reportedError) {
     deps.log?.('worker.account_failed', {
-      msg: `[sync] ${input.provider}/${accountId}: partly synced (${firstError.type})`,
+      msg: `[sync] ${input.provider}/${accountId}: partly synced (${reportedError.error.type})`,
       provider: input.provider,
       accountId,
-      error: firstRawError,
+      error: reportedError.rawError,
       code: 'ACCOUNT_FAILED',
-      attrs: { errorType: firstError.type },
+      attrs: { errorType: reportedError.error.type },
     });
     emit({
       type: 'account-error',
-      errorType: firstError.type,
-      message: firstError.message,
+      errorType: reportedError.error.type,
+      message: reportedError.error.message,
       ...counts,
       sessionId: session.id,
       missingWindows,
     });
-    return { accountId, sessionId: session.id, stats, error: firstError, missingWindows };
+    return {
+      accountId,
+      sessionId: session.id,
+      stats,
+      error: reportedError.error,
+      missingWindows,
+    };
   }
   emit({ type: 'account-done', ...counts, sessionId: session.id });
   return { accountId, sessionId: session.id, stats };

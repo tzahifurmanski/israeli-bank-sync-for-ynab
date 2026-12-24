@@ -1,9 +1,9 @@
 # 67. Keep one file per decision, and guard the docs with a test
 
-- **Status:** Amended by [#118](0118-scrub-the-old-records-once-for-publication-and-guard-the-docs.md)
+- **Status:** Amended by [#118](0118-scrub-the-old-records-once-for-publication-and-guard-the-docs.md), [#gh-122](gh-122-give-every-pull-request-its-own-changelog-entry-and-decision-id.md)
 - **Date:** 2026-10-05
 - **Area:** Documentation
-- **Since then:** [#118](0118-scrub-the-old-records-once-for-publication-and-guard-the-docs.md) names each file after its whole title, and the guard refuses a name cut off mid-phrase; 35 files were renamed. It also edited old bodies once, for privacy, before publication, and added a guard against private links and home paths in the docs.
+- **Since then:** [#118](0118-scrub-the-old-records-once-for-publication-and-guard-the-docs.md) names each file after its whole title, and the guard refuses a name cut off mid-phrase; 35 files were renamed. It also edited old bodies once, for privacy, before publication, and added a guard against private links and home paths in the docs. New records are no longer numbered but named after their ticket, and the index is printed by `npm run decisions` and not kept in a file ([#gh-122](gh-122-give-every-pull-request-its-own-changelog-entry-and-decision-id.md)).
 
 **Context.** A quality review on 2026-10-05 found that the architecture and decision documents were the weakest part of the project's documentation:
 

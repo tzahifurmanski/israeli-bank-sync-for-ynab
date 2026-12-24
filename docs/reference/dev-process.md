@@ -231,25 +231,30 @@ this is the local half, for what only you know.
 
 ## Documentation guards
 
-- **Decision records (DECISIONS #67).** One file per decision under `docs/decisions/`, named after
-  its whole title. Its header is a block of `- **Key:** value` lines: `Status` (`Active`,
+- **Decision records (DECISIONS #67, #gh-122).** One file per decision under `docs/decisions/`, named
+  after its ticket and its whole title (the first 181 have a number instead of the ticket). Its
+  header is a block of `- **Key:** value` lines: `Status` (`Active`,
   `Amended by`, `Superseded by`), `Date`, `Area`, and where they apply `Original title`,
-  `Supersedes`, `Amends`, `Recorded`, `Since then`. The header is the source; `docs/DECISIONS.md`
-  is the index it renders to. A relation is stated at both ends, and the body of an earlier
+  `Supersedes`, `Amends`, `Recorded`, `Since then`. `npm run decisions` prints
+  the index from the headers. A relation is stated at both ends, and the body of an earlier
   decision is never rewritten. A decision record may cite this repository's pull requests,
   tickets and commits; no other file may (DECISIONS #118, #142).
 - **Docs guard (`src/ci/docs-guards.test.ts`).** It compares each document with its source, in
   both directions where it can. It fails on a malformed decision header or an unknown key; a
   relation stated at one end only; a decision no longer simply active without a `Since then` line
-  naming every decision in its status; an index that is not exactly what the headers render to; a
+  naming every decision in its status; a new number, an id that two records have, or an index row in
+  `docs/DECISIONS.md`; a
   repository path in `docs/ARCHITECTURE.md` or the module map that does not exist; a module map
   table that is not exactly its directory's source files; a source directory neither mapped nor
   left out by name; architecture `/api/...` paths that are not exactly the routes on disk; a
   broken decision link label; a broken relative link in any Markdown document; a `DECISIONS #N`
-  past the last decision; a claude.ai or linear.app link, a link to this repository's pull
+  with no such decision; a claude.ai or linear.app link, a link to this repository's pull
   requests or runs, or a home-directory path in a published doc; and a `docs/STATUS.md` that loses
   a section, reaches 400 lines, or gains a dated heading, a checkbox or a pull request or ticket
   number. It cannot check prose.
+- **Changelog entries (`src/ci/changelog-entries.test.ts`).** A change adds a file to `changelog.d/`,
+  and only a release edits `CHANGELOG.md` (DECISIONS #gh-122). It fails on a badly named or formed
+  entry and on an unreleased line in `CHANGELOG.md`.
 - **Private references (`src/ci/private-references.test.ts`).** No tracked file outside the
   decision records names a ticket id, this repository's pull requests, an internal change label or
   a short commit hash (DECISIONS #142).

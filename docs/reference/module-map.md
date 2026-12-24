@@ -177,7 +177,7 @@ only by the demo launcher, the worker in demo mode, and tests.
 
 `src/ynab/test-support/fake-response.ts` builds real `Response` objects for the client's tests.
 
-`src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`), the pure half of the accepted-advisory check (`audit-accepted.ts`) and the reader of quiet failures (`silent-failures.ts`).
+`src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`), the pure half of the accepted-advisory check (`audit-accepted.ts`), the reader of quiet failures (`silent-failures.ts`), the reader of the decision records (`decision-records.ts`) and the changelog entries' format and release (`changelog-entries.ts`).
 
 ## Entry points
 
@@ -202,6 +202,8 @@ Run with `npx tsx`. Only the first three are part of the app. No suite measures 
 | `git-guard.ts` | The entry point of the opt-in local git hooks (`.githooks/pre-push`, `.githooks/commit-msg`): refuses a push to `main`, scans outgoing commits and messages with gitleaks and the private denylist (logic in `src/ci/git-guard.ts`; DECISIONS #113) | git, gitleaks (reads) |
 | `audit-accepted.ts` | Maintainer's hand check, never CI: runs `npm audit --json` and compares it with the advisories accepted in DECISIONS #120 (logic in `src/ci/audit-accepted.ts`); exit 1 on a new high or critical one | `npm audit` (registry), one JSON file |
 | `check-coverage-drift.ts` | CI step: fails when a suite's coverage thresholds are more than 2 points below what it measures (logic in `src/ci/coverage-drift.ts`) | coverage summaries, the four configs |
+| `changelog.ts` | `npm run changelog`: prints what changed since the last release, from `changelog.d/`; with `--release <version>` it moves those entries into `CHANGELOG.md` (logic in `src/ci/changelog-entries.ts`; DECISIONS #gh-122) | `CHANGELOG.md` and `changelog.d/`, on a release |
+| `decisions.ts` | `npm run decisions`: prints the index of the decision records from their headers (logic in `src/ci/decision-records.ts`; DECISIONS #gh-122) | none |
 | `check-provider-rule-targets.ts` | Read-only preflight: reports whether each provider-rule transfer target resolves against the open YNAB accounts (`--run`; exit 1 on a missing or ambiguous target) | YNAB read, `op` |
 | `probe-onezero-login.ts` | Investigation probe: one login with the stored token (`--run`), or one phone call then two `/sessions/token` mints from one `idToken` (`--otp`). Prints no values | OneZero API |
 | `probe-payee-map.ts` | Read-only probe of YNAB payee history | YNAB reads |

@@ -34,7 +34,9 @@
     "app": "node --import tsx scripts/app.ts",
     "demo": "node --import tsx scripts/demo.ts",
     "doctor": "tsx scripts/doctor.ts",
-    "logs": "tsx scripts/logs.ts"
+    "logs": "tsx scripts/logs.ts",
+    "changelog": "tsx scripts/changelog.ts",
+    "decisions": "tsx scripts/decisions.ts"
   },
   "dependencies": {
     "ajv": "8.20.0",

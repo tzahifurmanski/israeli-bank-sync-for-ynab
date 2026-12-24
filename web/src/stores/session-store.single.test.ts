@@ -929,3 +929,36 @@ describe('restoreIgnoredRow', () => {
     );
   });
 });
+
+// ── setDetailsInMemo ──────────────────────────────────────────────────────────
+
+describe('setDetailsInMemo', () => {
+  it('updates detailsInMemo optimistically and keeps it when PATCH succeeds', async () => {
+    global.fetch = vi.fn(async () => ({ ok: true, status: 200 })) as unknown as typeof fetch;
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(true);
+    expect(store().notification).toBeNull();
+  });
+
+  it('reverts detailsInMemo and notifies when PATCH returns non-ok', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 500 })) as unknown as typeof fetch;
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toBe('Could not save memo preference');
+  });
+
+  it('reverts detailsInMemo and includes the error message when PATCH rejects', async () => {
+    global.fetch = vi.fn(async () => {
+      throw new Error('network down');
+    });
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toBe('Could not save memo preference (network down)');
+  });
+});

@@ -373,7 +373,8 @@ export function onePasswordCheck(deps: OnePasswordDeps): DoctorCheck {
       (vault) => `op item list --vault "${vault}"`
     );
     return (
-      `next, ${calls.join(' and ')} and each login's field names (never a field value). ` +
+      `next, ${calls.join(' and ')} and op item get on each login (the CLI returns item JSON; ` +
+      'only field IDs and labels are kept, and values are discarded without printing or logging). ' +
       '1Password may ask you to approve access. To skip this check: npm run doctor -- --no-op'
     );
   };

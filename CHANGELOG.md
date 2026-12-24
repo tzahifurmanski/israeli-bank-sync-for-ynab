@@ -71,7 +71,8 @@ All notable changes to this project are recorded here. The format follows
 - `logins` in `config/accounts.json` says where each login is in 1Password: its vault, its item and
   its field names, each optional. Logins can be in different vaults, and an item you already have
   works as it is. The bank MCP server and the fallback scripts follow it too.
-- `npm run doctor` checks that every login is in its vault, and names the ones that are not.
+- `npm run doctor` checks that every login is in its vault and has every required field, naming
+  missing items or fields and how to add or map them under `logins`.
 - `npm run logs` explains what happened: the last failures with what each code means and what to
   check, or everything about one sync, review session or server run. It only reads, and prints no
   transaction.

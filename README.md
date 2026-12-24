@@ -195,8 +195,10 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
    and its patch, Chrome, each file in `config/`, the OneZero certificate when you map a OneZero
    account, port 3141, the web build, and each login in its 1Password vault), each ok, warning or
    problem with what to do, and exits 1 when something is a problem. It changes nothing and never
-   signs in to a bank or to YNAB. Its 1Password check lists the titles in each vault you use, never
-   an item's content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
+   signs in to a bank or to YNAB. Its 1Password check lists the titles in each vault you use and
+   reads each login item's JSON via \`op item get\` (keeping only field IDs and labels; values are
+   discarded and never printed or logged), so 1Password may ask you to approve it;
+   \`npm run doctor -- --no-op\` skips that check.
 6. **Run:** `npm run app`. It builds the web app when the build is stale, starts it on
    http://localhost:3141, and opens your browser. 1Password asks once, at start. The first
    time, the app shows the notice YNAB's terms ask every program using its API to show (it is

@@ -21,7 +21,8 @@ import {
 } from '@sync/session-retention';
 import { logEvent } from '@sync/log-file';
 import { PRODUCT_NAME } from '@sync/product';
-import type { SyncSession, RowUpdate } from '@sync/types';
+import { belongsToAccount } from '@sync/waiting-session';
+import { isSessionDone, type SyncSession, type RowUpdate } from '@sync/types';
 import { getProjectRoot } from './project-root';
 import { ApiError } from './api-errors';
 import { applyRowPatch } from './row-patch';
@@ -394,4 +395,71 @@ export function whenSessionPruneSettled(): Promise<void> {
 /** Tests only: how many prune runs the scheduler has started in this process. */
 export function __sessionPruneRunsForTests(): number {
   return pruneSchedule().runs;
+}
+
+/**
+ * Close any older open sessions of the same account when a new session is written.
+ * Runs in the server through `mutateSession` so each close holds the per-session lock
+ * and never races an in-flight import or row PATCH.
+ *
+ * A superseded session was never reviewed, so its skipped rows must NOT become ignores:
+ * `superseded: true` tells `POST /api/sessions/[id]/close` to skip `captureIgnores` while
+ * still allowing `captureDecisions` retry for any `partially_imported` rows.
+ *
+ * Never throws: directory/newer-session read failures and per-session errors each log
+ * `session.superseded_close_failed` and continue so remaining sessions still close.
+ */
+export async function closeSupersededSessionsFor(
+  newerId: string,
+  nowMs: number = Date.now()
+): Promise<string[]> {
+  const dir = getSessionsDir();
+  let newer: SyncSession;
+  let entries: SessionDirectory['entries'];
+  try {
+    newer = await loadSession(newerId);
+    ({ entries } = await readSessionDirectory(dir));
+  } catch (error) {
+    logEvent('session.superseded_close_failed', {
+      msg: `[sessions] failed to close superseded sessions for ${newerId}`,
+      sessionId: newerId,
+      error,
+      code: 'SESSION_NOT_SAVED',
+    });
+    return [];
+  }
+
+  const account = { id: newer.ynabAccountId, name: newer.ynabAccountName };
+  const finishedAt = new Date(nowMs).toISOString();
+  const closedIds: string[] = [];
+
+  for (const entry of entries) {
+    if (entry.fileId === newer.id) continue;
+    if (!belongsToAccount(entry.summary, account)) continue;
+    if (isSessionDone(entry.summary.status)) continue;
+    if (entry.summary.createdAt.localeCompare(newer.createdAt) > 0) continue;
+
+    try {
+      const didClose = await mutateSession(entry.fileId, (old, ctx) => {
+        if (isSessionDone(old.status)) {
+          ctx.skipWrite();
+          return false;
+        }
+        old.status = 'closed';
+        old.finishedAt = finishedAt;
+        old.superseded = true;
+        return true;
+      });
+      if (didClose) closedIds.push(entry.fileId);
+    } catch (error) {
+      logEvent('session.superseded_close_failed', {
+        msg: `[sessions] failed to close superseded session ${entry.fileId}`,
+        sessionId: entry.fileId,
+        accountId: newer.ynabAccountId,
+        error,
+        code: 'SESSION_NOT_SAVED',
+      });
+    }
+  }
+  return closedIds;
 }

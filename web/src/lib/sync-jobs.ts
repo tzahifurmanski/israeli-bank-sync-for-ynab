@@ -134,7 +134,7 @@ import {
 import { maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
-import { listSessions } from './session-store';
+import { closeSupersededSessionsFor, listSessions } from './session-store';
 import { hasWaitingRows } from './waiting-rows';
 import type { JobKind } from './sync-runner';
 import type {
@@ -1238,7 +1238,13 @@ export async function startSyncJob(
       }
       try {
         // Stamped on receipt: a `waiting` line's pause ends `waitMs` from now (DECISIONS #105).
-        commit(entry, applyEvent(entry.state, parsed as SyncEvent, { receivedAt: Date.now() }));
+        const event = parsed as SyncEvent;
+        commit(entry, applyEvent(entry.state, event, { receivedAt: Date.now() }));
+        if (event.type === 'session' && typeof event.sessionId === 'string') {
+          void closeSupersededSessionsFor(event.sessionId).catch(() => {
+            // silent-ok: closeSupersededSessionsFor logs its own failures.
+          });
+        }
       } catch (error) {
         // silent-ok: `diagnostic` logs it, the first few times in a job.
         diagnostic('reducer', '[sync-cli event error]', () => describeError(error));

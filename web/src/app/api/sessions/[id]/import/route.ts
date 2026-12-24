@@ -57,7 +57,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           if (session.budgetId !== undefined && session.budgetId !== currentBudgetId) {
             throw new ApiError(
               409,
-              `Session was synced against a different YNAB budget (${session.budgetId}) than the current budget (${currentBudgetId}). Re-sync the account or switch YNAB_BUDGET_ID back to import it.`
+              `Session was synced against a different YNAB budget (${session.budgetId}) than the current budget (${currentBudgetId}). Re-sync the account or switch YNAB_BUDGET_ID back to import it.`,
+              {},
+              { logAs: 'Session was synced against a different YNAB budget' }
             );
           }
           const ynabClient = getYnabClient();

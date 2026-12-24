@@ -43,7 +43,10 @@ vi.mock('./accounts-config', () => ({ loadSyncAccounts: mocks.loadSyncAccounts }
 vi.mock('./onezero-client-cert', () => ({
   prepareOneZeroClientCert: mocks.prepareOneZeroClientCert,
 }));
-vi.mock('./session-store', () => ({ listSessions: mocks.listSessions }));
+vi.mock('./session-store', () => ({
+  listSessions: mocks.listSessions,
+  closeSupersededSessionsFor: vi.fn().mockResolvedValue([]),
+}));
 // YNAB's third-party notice (DECISIONS #158): acknowledged unless a test says otherwise.
 vi.mock('./ynab-acknowledgement', () => ({
   requireYnabAcknowledged: mocks.requireYnabAcknowledged,

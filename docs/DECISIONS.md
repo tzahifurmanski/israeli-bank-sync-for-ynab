@@ -157,7 +157,7 @@ describes.
 | [58](decisions/0058-a-closed-status-ends-a-review-finished-means-imported-or-closed.md) | A closed status ends a review; finished means imported or closed | 2026-07-25 | Amended by [#47](decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md) |
 | [59](decisions/0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md) | Propagate a category within the review only, with no persisted store | 2026-07-25 | Amended by [#152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) |
 | [71](decisions/0071-a-finished-review-and-an-imported-row-cannot-be-edited.md) | A finished review and an imported row cannot be edited | 2026-10-06 | Amended by [#125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md), [#134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) |
-| [72](decisions/0072-one-rule-decides-which-session-is-waiting-for-an-account.md) | One rule decides which session is waiting for an account | 2026-10-06 | Amended by [#101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) |
+| [72](decisions/0072-one-rule-decides-which-session-is-waiting-for-an-account.md) | One rule decides which session is waiting for an account | 2026-10-06 | Amended by [#101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md), [#180](decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) |
 | [88](decisions/0088-self-host-the-web-fonts-never-fetch-them-from-google.md) | Self-host the web fonts; never fetch them from Google at build | 2026-11-14 | Amended by [#91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) |
 | [91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) | Each fallback font face claims only its own family's characters | 2026-11-14 | Active |
 | [117](decisions/0117-move-to-next-js-16-on-webpack-the-request-guard-becomes-a-proxy.md) | Move to Next.js 16 on webpack; the request guard becomes a proxy | 2026-11-27 | Amended by [#136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) |
@@ -166,6 +166,7 @@ describes.
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
 | [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 | [154](decisions/0154-a-failed-account-can-be-retried-from-the-sync-screen.md) | A failed account can be retried from the sync screen | 2026-12-16 | Active |
+| [180](decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) | Close superseded sessions and bind each session to its budget | 2026-12-24 | Active |
 
 ### Worker and jobs
 
@@ -186,7 +187,7 @@ describes.
 | [86](decisions/0086-the-server-removes-the-browser-profiles-a-killed-worker-leaves.md) | The server removes the browser profiles a killed worker leaves behind | 2026-11-14 | Amended by [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [90](decisions/0090-time-every-sync-run-and-measure-speed-changes-against-a-baseline.md) | Time every sync run and measure speed changes against a baseline | 2026-11-14 | Amended by [#170](decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md) |
 | [99](decisions/0099-accounts-on-one-bank-login-share-its-sign-in.md) | Accounts on one bank login share its sign-in | 2026-11-15 | Amended by [#102](decisions/0102-sync-every-bank-at-once-one-lane-per-bank.md) |
-| [101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) | Every sync writes its own session, never reusing an open one | 2026-11-15 | Active |
+| [101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) | Every sync writes its own session, never reusing an open one | 2026-11-15 | Amended by [#180](decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) |
 | [102](decisions/0102-sync-every-bank-at-once-one-lane-per-bank.md) | Sync every bank at once, one lane per bank | 2026-11-15 | Amended by [#103](decisions/0103-the-sync-screen-shows-a-bank-s-pause-between-sign-ins.md) |
 | [103](decisions/0103-the-sync-screen-shows-a-bank-s-pause-between-sign-ins.md) | The sync screen shows a bank's pause between sign-ins | 2026-11-15 | Amended by [#105](decisions/0105-the-sync-screen-shows-its-running-time-and-counts-each-pause-down.md) |
 | [105](decisions/0105-the-sync-screen-shows-its-running-time-and-counts-each-pause-down.md) | The sync screen shows its running time and counts each pause down | 2026-11-15 | Active |

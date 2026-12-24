@@ -453,7 +453,7 @@ takes one of those names must really tell.
 | `worker.account_failed` | warn | Why an account failed, as the worker caught it: the stack and the causes. | `errorType` |
 | `worker.history_unreadable` | warn | Results of earlier sign-ins could not be read, so a sign-in may not be repeated. | none |
 | `worker.check_not_saved` | warn | A sync saved no balance check for an account; the sync itself was not changed. | none |
-| `worker.superseded_close_failed` | warn | Closing an older open session of the same account failed after a sync. | none |
+| `session.superseded_close_failed` | warn | Closing an older open session of the same account failed after a sync. | none |
 | `bank.fetch_failed` | warn | A bank's sign-in or download failed, in the scraper's own words. | `scraperError`, `errorType`, `login`, `retryable` |
 | `bank.no_account` | warn | A sign-in worked but the bank returned no account, so no row was read. | `login`, `window` |
 | `bank.rows_after_window` | info | Rows dated after the last day asked for were left out, as they should be. | `count` |

@@ -2623,6 +2623,11 @@ describe('POST /api/sessions/[id]/import — what an import leaves behind (DECIS
       expect(body.error).toMatch(/budget-new/);
       expect(mocks.createTransactions).not.toHaveBeenCalled();
       expect(mocks.updateTransaction).not.toHaveBeenCalled();
+      // The log must NOT hold the budget IDs (logAs redaction).
+      const rawLog = await log.text();
+      expect(rawLog).toContain('Session was synced against a different YNAB budget');
+      expect(rawLog).not.toContain('budget-old');
+      expect(rawLog).not.toContain('budget-new');
     } finally {
       if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
       else process.env.YNAB_BUDGET_ID = prevBudget;

@@ -8,6 +8,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- Syncing an account now closes any older open review sessions for that account (`Closed`,
+  without marking their skipped rows as ignored), instead of leaving them `Pending Review`.
+- Each session now records the YNAB budget it was synced against, and importing a session when
+  `YNAB_BUDGET_ID` points to a different budget is refused.
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The
   single `YNAB-Sync-Credentials` note is no longer read, and `npm run setup:credentials`, which
   built it, is gone. If you kept the items the note was built from, they are read as they are.

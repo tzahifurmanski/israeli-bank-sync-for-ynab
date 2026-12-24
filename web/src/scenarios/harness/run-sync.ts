@@ -16,6 +16,7 @@ import { loadLoginOutcomes } from '@sync/sync-timings-io';
 import { writeSyncSession } from '@sync/session-writer';
 import { writeReconcileCheck } from '@sync/reconcile-check-io';
 import type { JobSpec, SyncEvent } from '@sync/sync-events';
+import { closeSupersededSessionsFor } from '@/lib/session-store';
 
 /** The card account every scenario without an explicit `spec({accounts})` syncs. */
 export const MAX_ACCOUNT: AccountSyncInput = {
@@ -90,6 +91,10 @@ export async function runSync(
     .filter((e) => e.type === 'session')
     .map((e) => e.sessionId)
     .filter((id): id is string => id !== undefined);
+
+  for (const id of sessionIds) {
+    await closeSupersededSessionsFor(id);
+  }
 
   return { events, diag, sessionIds };
 }

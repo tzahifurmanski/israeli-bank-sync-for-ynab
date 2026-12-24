@@ -234,11 +234,10 @@ export const LOG_EVENTS = {
     attrs: {},
     worker: true,
   },
-  'worker.superseded_close_failed': {
+  'session.superseded_close_failed': {
     level: 'warn',
     meaning: 'Closing an older open session of the same account failed after a sync.',
     attrs: {},
-    worker: true,
   },
   'bank.fetch_failed': {
     level: 'warn',

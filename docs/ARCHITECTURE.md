@@ -954,7 +954,7 @@ they stop:
 
 | Gap | Planned fix |
 |---|---|
-| Session files hold full bank rows in plain text, and are kept until the user sets a retention period. Even then open ones, and superseded open ones, stay until they are finished | none yet |
+| Session files hold full bank rows in plain text, and are kept until the user sets a retention period. Even then open ones stay until they are finished | none yet |
 | Next.js's own console output is not redacted and not in the log file | none yet |
 
 ## 12. Invariants

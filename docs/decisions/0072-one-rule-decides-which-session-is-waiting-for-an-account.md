@@ -1,9 +1,9 @@
 # 72. One rule decides which session is waiting for an account
 
-- **Status:** Amended by [#101](0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md)
+- **Status:** Amended by [#101](0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md), [#180](0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md)
 - **Date:** 2026-10-06
 - **Area:** Web app and review
-- **Since then:** [#101](0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) removed the reuse this Context describes: every sync now writes its own session, so two syncs on one day also leave two open sessions, and this rule picks the newer.
+- **Since then:** [#101](0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) removed the reuse this Context describes: every sync now writes its own session, so two syncs on one day also leave two open sessions, and this rule picks the newer. [#180](0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) now closes older open sessions in the server when a newer one is written.
 
 **Context.** Three parts of the app answer "what is waiting for this account?": the dashboard pill, the sync plan on `/sync`, and `/review`. They answered it three ways (YNA-153).
 

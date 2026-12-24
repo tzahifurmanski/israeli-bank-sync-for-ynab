@@ -736,6 +736,13 @@ session-scoped. Every bulk action goes through one `runBulk`:
   the selection) or from a single-row edit made with other rows checked.
 - The six bulk actions are `async` and resolve once every PATCH settled.
 
+After the server saves an approval or Ignore, the toast and Cmd/Ctrl+Z undo the last confirmed
+action. Each changed row carries its previous status and the row as the action left it. Undo
+checks the live row before sending the status PATCH and the server checks the same snapshot
+under the session lock (`undoIfUnchanged`). A later edit, including a memo change, skips that row.
+A row the server refuses with a 409 (changed in another tab, say) is counted as skipped, and its
+session is reloaded once every write has settled.
+
 **Set category.** The bulk bar's "Set category" (`bulk-category-button.tsx`) opens the row
 `CategoryPicker` (through its `trigger` prop) with the first selected row's session categories and
 the selection's most restrictive amount, so one outflow greys out income-only categories. It is

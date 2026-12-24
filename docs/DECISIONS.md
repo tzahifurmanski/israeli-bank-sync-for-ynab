@@ -46,7 +46,9 @@ public. They are kept because they tie a decision to the change that made it.
 
 ## How to add a decision
 
-1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to a file with the next number.
+1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to a file with the number 1000 plus the
+   number of its ticket, so ticket 89 gives `1089-short-title.md`. Without a ticket, use the number
+   of the pull request. Never take the next free number: another open pull request may have it too.
 2. If it replaces or changes an earlier decision, say so in its `Supersedes` or `Amends` line,
    and change the earlier file's `Status` and `Since then` lines to match.
 3. Run `npm run test:sync -- src/ci/docs-guards.test.ts`. The index below is rendered from the
@@ -265,6 +267,7 @@ describes.
 | [169](decisions/0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) | The broad review checks this project's risks, not a generic list | 2026-12-22 | Active |
 | [171](decisions/0171-run-ci-on-linux-only.md) | Run CI on Linux only | 2026-12-22 | Active |
 | [179](decisions/0179-review-md-says-how-to-review-and-holds-no-rule.md) | REVIEW.md says how to review and holds no rule | 2026-12-24 | Active |
+| [183](decisions/0183-a-new-decision-takes-its-number-from-its-ticket.md) | A new decision takes its number from its ticket | 2026-12-24 | Active |
 
 ### Documentation
 

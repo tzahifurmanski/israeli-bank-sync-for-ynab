@@ -73,7 +73,7 @@ the layout alone does not say:
   one field, with the value on stdin only.
 - `scripts/sync-cli.ts` is the spawned sync worker, a thin shell over
   `src/sync/sync-cli-core.ts` (ports, `parseJobSpec`, `runSyncJob`). It is the only session
-  creator and the only place `ScraperClient` and Puppeteer run.
+  creator, the only place `ScraperClient` runs, and the only place a sync runs Puppeteer.
 - `scripts/app.ts` (`npm run app`) and `scripts/doctor.ts` (`npm run doctor`) are thin shells over
   `src/launcher/`.
 - `scripts/fetch-hapoalim.ts` (Hapoalim with browser 2FA) and `scripts/onezero-get-token.ts`
@@ -684,12 +684,11 @@ the example and never reads a file in part. It goes through `src/sync/config-fil
 checks the live file against `config/accounts.schema.json` (Ajv, compiled once, a runtime
 dependency of the root and of `web/`).
 
-- An absent `accounts.json` is an EMPTY configuration with status `missing`. The dashboard's
-  `<h1>` is "No accounts configured yet", naming the example to copy, and the "Sync sessions"
-  link stays (the credentials-gate and sessions-empty e2e specs assume both).
+- An absent `accounts.json` is an EMPTY configuration with status `missing`. With no mapped
+  accounts the dashboard shows Setup, including the doctor's checks and a "Sync sessions" link.
 - A file that cannot be read (EACCES and EIO included), is not JSON or breaks the schema is an
   EMPTY configuration with status `invalid` and a reason (`GET /api/dashboard`'s `configStatus`
-  and `configReason`); the page's `<h1>` is "config/accounts.json cannot be used".
+  and `configReason`). Setup shows the reason and the fix in an alert.
 - A key the schema does not know is a warning, never a failure.
 - Every message names the file, at most five JSON-pointer paths (or a line and column for a
   syntax error) and the fix, never a value from the file.

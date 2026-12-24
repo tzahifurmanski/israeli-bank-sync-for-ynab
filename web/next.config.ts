@@ -153,6 +153,28 @@ const nextConfig: NextConfig = {
     config.resolve ??= {};
     config.resolve.alias = {
       ...config.resolve.alias,
+      // The setup route runs the launcher's doctor on the server.
+      ...Object.fromEntries(
+        [
+          '../src/launcher/build-freshness',
+          '../src/launcher/decide',
+          '../src/launcher/doctor-checks',
+          '../src/launcher/doctor-chrome',
+          '../src/launcher/doctor-op',
+          '../src/launcher/fs-scan',
+          '../src/launcher/git-head',
+          '../src/launcher/install-state',
+          '../src/launcher/probe',
+          '../src/launcher/running-app',
+          '../src/launcher/update-notice',
+          '../src/sync/build-stamp',
+          '../src/sync/sync-events',
+        ].map((file) => [
+          path.resolve(__dirname, file + '.js'),
+          path.resolve(__dirname, file + '.ts'),
+        ])
+      ),
+
       // Map the .js imports from src/sync/ to their .ts source files
       // row-approval.ts and review-merge.ts import the agent rule (DECISIONS #131).
       [path.resolve(__dirname, '../src/sync/agent-proposal.js')]: path.resolve(

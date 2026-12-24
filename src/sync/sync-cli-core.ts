@@ -64,6 +64,7 @@ import {
   type ProviderOffCycleDebit,
 } from './provider-bills.js';
 import {
+  WORKER_BROWSER_ARGS,
   describeScraperError,
   collectJobSecretValues,
   buildSetupFailureEvents,
@@ -401,13 +402,7 @@ export async function sameBankPause(
 // Scraper selection
 // ---------------------------------------------------------------------------
 
-/**
- * Chromium flags for every browser the worker launches, headless and visible. Puppeteer starts
- * Chromium in a process group of its own, so no kill of the worker's group reaches it. Over a
- * pipe (fds 3/4) instead of a WebSocket port, Chromium exits by itself when the worker dies, even
- * by SIGKILL: the kernel closes the worker's end (DECISIONS #85; #84's reap is the backstop).
- */
-export const WORKER_BROWSER_ARGS: readonly string[] = ['--remote-debugging-pipe'];
+export { WORKER_BROWSER_ARGS } from './sync-events.js';
 
 /** Config shape passed to the injected scraper factory — mirrors `ScraperClientConfig`. */
 export interface ScraperFactoryConfig {

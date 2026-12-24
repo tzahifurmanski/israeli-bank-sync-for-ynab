@@ -13,13 +13,69 @@ import nextConfig from '../../next.config';
 const WEB_SRC = path.resolve(__dirname, '..');
 const SYNC = path.resolve(WEB_SRC, '../../src/sync');
 
-/** The modules a file still imports once transpiled, so type-only imports are gone. */
+/** The modules a file imports at runtime (excluding type-only imports and exports). */
 function runtimeImports(file: string): string[] {
-  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
-    fileName: file,
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },
-  });
-  return ts.preProcessFile(outputText).importedFiles.map((i) => i.fileName);
+  const source = readFileSync(file, 'utf8');
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.ESNext, false);
+  const out: string[] = [];
+
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const ic = stmt.importClause;
+      if (ic?.isTypeOnly) continue;
+      if (
+        ic &&
+        !ic.name &&
+        ic.namedBindings &&
+        ts.isNamedImports(ic.namedBindings) &&
+        ic.namedBindings.elements.every((e) => e.isTypeOnly)
+      ) {
+        continue;
+      }
+      out.push(stmt.moduleSpecifier.text);
+    } else if (
+      ts.isExportDeclaration(stmt) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteral(stmt.moduleSpecifier)
+    ) {
+      if (stmt.isTypeOnly) continue;
+      if (
+        stmt.exportClause &&
+        ts.isNamedExports(stmt.exportClause) &&
+        stmt.exportClause.elements.every((e) => e.isTypeOnly)
+      ) {
+        continue;
+      }
+      out.push(stmt.moduleSpecifier.text);
+    } else if (
+      ts.isImportEqualsDeclaration(stmt) &&
+      !stmt.isTypeOnly &&
+      ts.isExternalModuleReference(stmt.moduleReference) &&
+      ts.isStringLiteral(stmt.moduleReference.expression)
+    ) {
+      out.push(stmt.moduleReference.expression.text);
+    }
+  }
+
+  if (source.includes('import(') || source.includes('require(')) {
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) {
+        const firstArg = node.arguments[0];
+        if (
+          firstArg !== undefined &&
+          ts.isStringLiteral(firstArg) &&
+          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+        ) {
+          out.push(firstArg.text);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    ts.forEachChild(sf, visit);
+  }
+
+  return out;
 }
 
 function webAliases(): Record<string, string> {

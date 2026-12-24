@@ -1514,12 +1514,13 @@ describe('SyncProgress — a balance check (kind: check)', () => {
     expect(starts[1]?.plan.map((p) => p.acct)).toEqual(['b']);
   });
 
-  it('keeps missingWindows and "Partly synced" when a retry fails completely, and reuses them on the next Retry', () => {
+  it('keeps missingWindows, saved counts, priorSessionId, and the Review CTA when a retry fails completely on a zero-count plan', () => {
     const { runner, starts } = recordingRunner();
+    const onComplete = vi.fn();
     render(
       <SyncProgress
-        plan={[item({ acct: 'a', name: 'Acct A' })]}
-        onComplete={vi.fn()}
+        plan={[item({ acct: 'a', name: 'Acct A', neu: 0, pending: 0, matched: 0, fetched: 0 })]}
+        onComplete={onComplete}
         onCancel={vi.fn()}
         runner={runner}
       />
@@ -1533,6 +1534,11 @@ describe('SyncProgress — a balance check (kind: check)', () => {
             error: 'Request timed out',
             errorType: 'network',
             missingWindows: missing,
+            sessionId: 'sess-partial-1',
+            neu: 2,
+            pending: 0,
+            matched: 1,
+            fetched: 3,
           },
         ],
         overall: 100,
@@ -1542,8 +1548,9 @@ describe('SyncProgress — a balance check (kind: check)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
     expect(starts[1]?.plan[0]?.windows).toEqual(missing);
+    expect(starts[1]?.plan[0]?.priorSessionId).toBe('sess-partial-1');
 
-    // Retry fails completely without emitting missingWindows:
+    // Retry fails completely without emitting missingWindows or counts:
     act(() => {
       itemAt(starts, 1).handlers.onProgress({
         statuses: [{ ...NO_BANK, error: 'Request timed out again', errorType: 'network' }],
@@ -1553,9 +1560,14 @@ describe('SyncProgress — a balance check (kind: check)', () => {
     });
 
     expect(screen.getByText('Partly synced · missing 2025-10-02..2026-02-01')).toBeInTheDocument();
+    const reviewBtn = screen.getByRole('button', { name: /Review 2 transactions/i });
+    fireEvent.click(reviewBtn);
+    expect(onComplete).toHaveBeenCalledWith(['a']);
+
     fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
     expect(starts).toHaveLength(3);
     expect(starts[2]?.plan[0]?.windows).toEqual(missing);
+    expect(starts[2]?.plan[0]?.priorSessionId).toBe('sess-partial-1');
   });
 
   it('shows the error-type label beside "Partly synced" for blocked, config and auth failures', () => {

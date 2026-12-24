@@ -56,13 +56,42 @@ function parseSyncWindows(
     }
     const sorted = [...list].sort((a, b) => a.start.localeCompare(b.start));
     for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i]!.start <= sorted[i - 1]!.end) {
+      const prev = sorted[i - 1];
+      const curr = sorted[i];
+      if (prev && curr && curr.start <= prev.end) {
         return { ok: false, error: `windows.${accountId} entries must not overlap` };
       }
     }
-    out[accountId] = list;
+    out[accountId] = sorted;
   }
   return { ok: true, windows: out };
+}
+
+function parsePriorSessionIds(
+  raw: unknown
+):
+  { ok: true; priorSessionIds: Record<string, string> | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, priorSessionIds: undefined };
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {
+      ok: false,
+      error: 'priorSessionIds must be an object mapping accountId to sessionId',
+    };
+  }
+  const out: Record<string, string> = {};
+  for (const [accountId, value] of Object.entries(raw)) {
+    if (
+      typeof value !== 'string' ||
+      value.length === 0 ||
+      value.includes('/') ||
+      value.includes('\\') ||
+      value.includes('..')
+    ) {
+      return { ok: false, error: `priorSessionIds.${accountId} must be a valid session id` };
+    }
+    out[accountId] = value;
+  }
+  return { ok: true, priorSessionIds: out };
 }
 
 // Spawns a child process (scripts/sync-cli.ts) — must run on the Node runtime.
@@ -98,9 +127,14 @@ export async function POST(request: Request) {
       if (!parsedWindows.ok) {
         return refusal(400, parsedWindows.error);
       }
+      const parsedPriorSessionIds = parsePriorSessionIds(body.priorSessionIds);
+      if (!parsedPriorSessionIds.ok) {
+        return refusal(400, parsedPriorSessionIds.error);
+      }
       const { jobId } = await startSyncJob(accountIds, {
         months: parsed.months,
         windows: parsedWindows.windows,
+        priorSessionIds: parsedPriorSessionIds.priorSessionIds,
       });
       return NextResponse.json({ jobId });
     } catch (error) {

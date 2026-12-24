@@ -49,7 +49,8 @@ import type {
 } from './types.js';
 import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
 import { captureForCheck, type CheckCapture } from './sync-check-capture.js';
-import type { SessionOrigin } from './session-writer.js';
+import type { PriorSessionResult, SessionOrigin } from './session-writer.js';
+import type { DateWindow } from './sync-windows.js';
 import { runCheckBody } from './run-account-check.js';
 import type { ReconcileCheck } from './reconcile-check.js';
 import { NO_WORKER_LOG, type WorkerLog } from './log-file.js';
@@ -913,6 +914,13 @@ export interface SyncJobDeps {
   writeSession(session: SyncSession, sessionsDir?: string): Promise<string>;
   /** Load the latest waiting session for an account, so a windows retry keeps its rows. */
   loadWaitingSession?: (accountId: string, sessionsDir?: string) => Promise<SyncSession | null>;
+  /** Load and verify a specific partial session (or fall back to waiting session when id is absent). */
+  loadPriorSession?: (
+    accountId: string,
+    priorSessionId: string | undefined,
+    expectedMissingWindows: readonly DateWindow[] | undefined,
+    sessionsDir?: string
+  ) => Promise<PriorSessionResult>;
   /** Server-side diagnostic sink (stderr in the real worker) — the fetch-window summary log and unresolved-transfer-target notices. Never carries the NDJSON event stream. */
   logDiag(line: string): void;
   /**
@@ -1219,7 +1227,27 @@ async function runJobBody(
         writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
         ...(deps.loadWaitingSession
           ? {
-              loadWaitingSession: (id: string) => deps.loadWaitingSession!(id, spec.sessionsDir),
+              loadWaitingSession: (id: string) =>
+                deps.loadWaitingSession
+                  ? deps.loadWaitingSession(id, spec.sessionsDir)
+                  : Promise.resolve(null),
+            }
+          : {}),
+        ...(deps.loadPriorSession
+          ? {
+              loadPriorSession: (
+                id: string,
+                priorSessionId: string | undefined,
+                expectedMissingWindows: readonly DateWindow[] | undefined
+              ) =>
+                deps.loadPriorSession
+                  ? deps.loadPriorSession(
+                      id,
+                      priorSessionId,
+                      expectedMissingWindows,
+                      spec.sessionsDir
+                    )
+                  : Promise.resolve({ status: 'none' as const }),
             }
           : {}),
         // Diagnostic only → the injected sink (stderr in the real worker), so it

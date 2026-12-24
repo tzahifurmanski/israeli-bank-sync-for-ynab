@@ -27,8 +27,10 @@ import { addDaysYmd, israelYmd } from './calendar.js';
 import { matchTransactions, HISTORY_LOOKBACK_DAYS } from './matcher.js';
 import {
   createSyncSession,
-  mergePriorSession,
+  extractSessionBankRows,
+  preserveReviewEdits,
   requireDirective,
+  type PriorSessionResult,
   type SessionOrigin,
 } from './session-writer.js';
 import type { WorkerLog } from './log-file.js';
@@ -66,6 +68,8 @@ export interface AccountSyncInput {
   maxMonths?: number;
   /** Explicit windows to fetch (used when retrying only the missing dates of a partial sync). */
   windows?: DateWindow[];
+  /** Partial session id this retry is completing, to verify it was not superseded before merging. */
+  priorSessionId?: string;
 }
 
 /** Injected I/O — fakes in tests, real clients in the CLI. */
@@ -106,6 +110,12 @@ export interface AccountSyncDeps {
   writeSession(session: SyncSession): Promise<string>;
   /** Load the latest waiting (not done) session for this account, so a windows retry keeps its rows. */
   loadWaitingSession?: (ynabAccountId: string) => Promise<SyncSession | null>;
+  /** Load and verify a specific partial session (or fall back to waiting session when id is absent). */
+  loadPriorSession?: (
+    ynabAccountId: string,
+    priorSessionId: string | undefined,
+    expectedMissingWindows: readonly DateWindow[] | undefined
+  ) => Promise<PriorSessionResult>;
   /**
    * Optional server-side diagnostic sink for the fetch-window summary (stderr in
    * the CLI). Secrets-free; lets a real run prove ≤6-month windowing in its logs.
@@ -278,21 +288,41 @@ async function syncAccountBody(
   const now = deps.now ?? Date.now();
   const maxMonths = input.maxMonths ?? 4;
   const todayYmd = israelYmd(now);
-  const windows = input.windows?.length
-    ? input.windows.flatMap((w) => {
-        if (w.start > todayYmd) return [];
-        const end = w.end > todayYmd ? todayYmd : w.end;
-        return windowExceedsMaxMonths({ start: w.start, end }, maxMonths)
-          ? splitDateRange(w.start, end, maxMonths, now)
-          : [{ start: w.start, end }];
-      })
-    : splitDateRange(input.startDate, input.endDate, maxMonths, now);
+  const windows = (
+    input.windows?.length
+      ? input.windows.flatMap((w) => {
+          if (w.start > todayYmd) return [];
+          const end = w.end > todayYmd ? todayYmd : w.end;
+          return windowExceedsMaxMonths({ start: w.start, end }, maxMonths)
+            ? splitDateRange(w.start, end, maxMonths, now)
+            : [{ start: w.start, end }];
+        })
+      : splitDateRange(input.startDate, input.endDate, maxMonths, now)
+  ).sort((a, b) => a.start.localeCompare(b.start));
   deps.logWindow?.(formatWindowLog(input.provider, windows, maxMonths));
 
   if (windows.length === 0) {
     // Nothing in range (e.g. a future start) — done with zero work, no session.
     emit({ type: 'account-done', fetched: 0, matched: 0, neu: 0, pending: 0 });
     return { accountId, stats: { ...ZERO_STATS } };
+  }
+
+  const resolvePriorSession = async (): Promise<SyncSession | null> => {
+    if (deps.loadPriorSession && (input.priorSessionId || input.windows?.length)) {
+      const priorRes = await deps.loadPriorSession(accountId, input.priorSessionId, input.windows);
+      if (priorRes.status === 'superseded') {
+        throw new Error(priorRes.reason);
+      }
+      return priorRes.status === 'ok' ? priorRes.session : null;
+    }
+    if (input.windows?.length && deps.loadWaitingSession) {
+      return await deps.loadWaitingSession(accountId);
+    }
+    return null;
+  };
+
+  if (input.priorSessionId) {
+    await resolvePriorSession();
   }
 
   // Fetch — windowed.
@@ -355,227 +385,208 @@ async function syncAccountBody(
     throw reportedError?.rawError;
   }
 
-  const fetchDateRange = {
-    start: succeededWindows[0]!.start,
-    end: succeededWindows[succeededWindows.length - 1]!.end,
-  };
+  const finishSync = async (): Promise<AccountSyncResult> => {
+    const prior = await resolvePriorSession();
+    const combinedWindows = (
+      prior
+        ? [...(prior.partialSync?.succeededWindows ?? [prior.fetchDateRange]), ...succeededWindows]
+        : succeededWindows
+    ).sort((a, b) => a.start.localeCompare(b.start));
+    const firstWindow = combinedWindows[0];
+    const lastWindow = combinedWindows[combinedWindows.length - 1];
+    if (!firstWindow || !lastWindow) {
+      throw new Error('No succeeded fetch windows to build a session');
+    }
+    const fetchDateRange = { start: firstWindow.start, end: lastWindow.end };
 
-  // Cross-window dedup: the loop above concatenates every window's rows with no
-  // dedup, so a row a provider hands back in TWO adjacent windows — a boundary-day
-  // transaction, or any provider whose windowed response trails into the next
-  // window's range — would otherwise be counted, matched and offered twice. Dedup by
-  // identifier + date + amount, first occurrence wins. A row with NO identifier is
-  // NEVER deduped: two genuine same-day same-amount purchases look identical without
-  // one, and merging them would silently drop a real transaction. Everything
-  // downstream (classification, matching, the final fetched count) uses this deduped
-  // array.
-  const { rows: dedupedTxs, dropped: droppedDuplicates } = dedupeAcrossWindows(providerTxs);
-  if (droppedDuplicates > 0) {
-    // Same diagnostic channel `logWindow` already uses for the fetch-window summary
-    // (stderr in the real worker, via `logDiag` — see sync-cli-core.ts) — no new dep.
-    // Redacted like every other diagnostic on this channel (see the `classifyRows`
-    // unresolved-transfer-target notice in sync-cli-core.ts) — provider text can
-    // theoretically end up embedded in this line via a future change, and nothing
-    // downstream re-checks it before it reaches stderr/the UI.
-    deps.logWindow?.(
-      redact(
-        `[sync] ${input.provider}/${accountId}: dropped ${droppedDuplicates} duplicate row(s) repeated across fetch windows`
-      )
+    // Cross-window dedup: the loop above concatenates every window's rows with no
+    // dedup, so a row a provider hands back in TWO adjacent windows — a boundary-day
+    // transaction, or any provider whose windowed response trails into the next
+    // window's range — would otherwise be counted, matched and offered twice. Dedup by
+    // identifier + date + amount, first occurrence wins. A row with NO identifier is
+    // NEVER deduped: two genuine same-day same-amount purchases look identical without
+    // one, and merging them would silently drop a real transaction. Everything
+    // downstream (classification, matching, the final fetched count) uses this deduped
+    // array.
+    const rawCombinedTxs = prior ? [...extractSessionBankRows(prior), ...providerTxs] : providerTxs;
+    const { rows: dedupedTxs, dropped: droppedDuplicates } = dedupeAcrossWindows(rawCombinedTxs);
+    if (droppedDuplicates > 0) {
+      deps.logWindow?.(
+        redact(
+          `[sync] ${input.provider}/${accountId}: dropped ${droppedDuplicates} duplicate row(s) repeated across fetch windows`
+        )
+      );
+    }
+
+    const allDirectives = deps.classifyRows ? deps.classifyRows(input.provider, dedupedTxs) : [];
+    const directiveByTx = new Map<ProviderTransaction, ResolvedRowDirective>(
+      dedupedTxs.map((tx, i) => [tx, allDirectives[i] ?? { kind: 'regular' }])
     );
-  }
+    const directiveOf = (tx: ProviderTransaction): ResolvedRowDirective =>
+      requireDirective(directiveByTx, tx, 'classify→match');
 
-  // --- provider-rules classification (PR2 wiring), run BEFORE matching so a
-  // `transfer` directive can drive the matcher's transfer-placeholder tier (a
-  // rule-classified CC payment may claim a pending YNAB transfer to the same
-  // card even though the placeholder's estimated amount matches nothing).
-  // Classified in ONE call over the FULL fetched set — batch rules (the cc-split
-  // date-pairing) must see every row, exactly as the legacy scripts did (the old
-  // post-match classify over new+pending let a pair straddling the matched
-  // boundary silently degrade to regular). Directives are keyed by row object
-  // identity — matchTransactions forwards the same references into its result.
-  // No classifier injected → all-regular directives, provably unchanged behavior.
-  const allDirectives = deps.classifyRows ? deps.classifyRows(input.provider, dedupedTxs) : [];
-  const directiveByTx = new Map<ProviderTransaction, ResolvedRowDirective>(
-    dedupedTxs.map((tx, i) => [tx, allDirectives[i] ?? { kind: 'regular' }])
-  );
-  /** Total lookup: every fetched row was seeded above, so a miss can only mean row object
-   *  identity broke between classify and match (a future clone/re-materialization step) —
-   *  and a silently-regular directive is exactly the invisible degrade this pipeline
-   *  refuses everywhere else. Fail loud instead of defaulting — `requireDirective`
-   *  (session-writer.ts) is the same throw-on-miss helper `createSyncSession` uses. */
-  const directiveOf = (tx: ProviderTransaction): ResolvedRowDirective =>
-    requireDirective(directiveByTx, tx, 'classify→match');
+    emit({ type: 'phase', phase: 'match' });
+    const historySince = addDaysYmd(fetchDateRange.start, -HISTORY_LOOKBACK_DAYS);
+    const span = deps.span ?? NO_SPAN;
+    const ynabTxs = await timed(span, 'ynab.history', () =>
+      deps.getYnabTransactions(input, historySince)
+    );
+    const matchSpan = span.child('match');
+    const isPartialFetch = missingWindows.length > 0 || Boolean(input.windows?.length);
+    const matchResult = matchTransactions(dedupedTxs, ynabTxs, {
+      provider: input.provider,
+      decisions: deps.decisions,
+      directives: directiveByTx,
+      ...(isPartialFetch ? { fetchedWindows: combinedWindows } : {}),
+    });
+    matchSpan.end({ outcome: 'ok' });
 
-  // Match against existing YNAB transactions for this account. `decisions` carries the rows
-  // already reconciled in an earlier review, so they count as matched rather than being
-  // offered as pending updates again (YNAB itself cannot record that we handled them).
-  emit({ type: 'phase', phase: 'match' });
-  // The widest matching tier (a schedule-merged row, SCHEDULE_MATCH_DRIFT_DAYS) looks that far
-  // before a bank date, so history must start that far before the window — or a YNAB row just
-  // before the range is never seen and the bank row on the start date is re-created as a
-  // duplicate. The after side needs no widening — `sinceDate` has no upper bound, so the
-  // fetch already reaches every later transaction.
-  const historySince = addDaysYmd(fetchDateRange.start, -HISTORY_LOOKBACK_DAYS);
-  const span = deps.span ?? NO_SPAN;
-  const ynabTxs = await timed(span, 'ynab.history', () =>
-    deps.getYnabTransactions(input, historySince)
-  );
-  const matchSpan = span.child('match');
-  const isPartialFetch = missingWindows.length > 0 || Boolean(input.windows?.length);
-  const matchResult = matchTransactions(dedupedTxs, ynabTxs, {
-    provider: input.provider,
-    decisions: deps.decisions,
-    directives: directiveByTx,
-    ...(isPartialFetch ? { fetchedWindows: succeededWindows } : {}),
-  });
-  matchSpan.end({ outcome: 'ok' });
-
-  // Partition NEW rows out of the session: rule-driven `skip` directives, plus an
-  // UNCONDITIONAL future-dated guard for ALL providers (YNAB rejects dates after
-  // today, so a future row could never import; string compare is safe for ISO
-  // dates). "Today" is the Israel calendar date of the run's clock — the same wall-clock
-  // conversion `parseProviderDate` applied to every tx.date. Israel's day starts at
-  // 22:00Z in winter and 21:00Z in summer, so a run in that late-evening-UTC band must not
-  // skip rows dated "today" in Israel — the old hardcoded +2h got this wrong only between
-  // 21:00 and 22:00 UTC during daylight time, which is exactly the window the SUMMER test
-  // below pins.
-  // Today is the Israel calendar date of the run's clock (computed above).
-  const keptNew: ProviderTransaction[] = [];
-  const skippedTransactions: Array<{ transaction: ProviderTransaction; reason: string }> = [];
-  matchResult.newTransactions.forEach((tx) => {
-    const directive = directiveOf(tx);
-    if (tx.date > todayYmd) {
-      skippedTransactions.push({
-        transaction: tx,
-        reason: `Future-dated (${tx.date} is after today ${todayYmd}) — YNAB rejects future dates`,
-      });
-      return;
-    }
-    if (directive.kind === 'skip') {
-      skippedTransactions.push({ transaction: tx, reason: directive.reason });
-      return;
-    }
-    keptNew.push(tx);
-  });
-
-  // The forwarded MatchResult reflects the partition, so session stats stay
-  // consistent (matched + pending + new + skipped === totalFetched).
-  const forwardedMatchResult = {
-    ...matchResult,
-    newTransactions: keptNew,
-    stats: { ...matchResult.stats, new: keptNew.length },
-  };
-
-  // Rows the user Skipped (= ignored) in an earlier finished review land in the session's
-  // "Ignored" group, not in review, so they are not counted as review work here either.
-  const ignoredNew = keptNew.filter((tx) => isIgnoredBankRow(deps.decisions, accountId, tx));
-  const ignoredPending = matchResult.pendingMatches.filter((m) =>
-    isIgnoredBankRow(deps.decisions, accountId, m.provider, m.ynab.id)
-  );
-  const counts = {
-    fetched: dedupedTxs.length, // the SETTLED count — cross-window duplicates already dropped
-    matched: matchResult.stats.matched,
-    // AFTER skip partitioning and ignores — what will actually land in review
-    neu: keptNew.length - ignoredNew.length,
-    pending: matchResult.stats.pending - ignoredPending.length,
-  };
-  emit({ type: 'counts', ...counts });
-  // How each row was decided, in counts: the rows themselves are in the session file, never here.
-  deps.log?.('match.completed', {
-    msg: `[sync] ${input.provider}/${accountId}: compared ${counts.fetched} bank row(s) with YNAB, ${counts.neu} new`,
-    provider: input.provider,
-    accountId,
-    attrs: {
-      rules: ruleCounts(matchResult.matchedBy ?? []) || undefined,
-      fetched: counts.fetched,
-      new: counts.neu,
-      matched: counts.matched,
-      pending: counts.pending,
-      ignored: ignoredNew.length + ignoredPending.length,
-      skipped: skippedTransactions.length,
-    },
-  });
-
-  // Categorize + persist (createSyncSession auto-resolves payee/category).
-  emit({ type: 'phase', phase: 'categorize' });
-  const writeSpan = span.child('write');
-  // "Skipped" here is the rule/future-dated partition above — the same list
-  // `createSyncSession` counts, so this matches the session's own stats.skipped.
-  const stats = { ...counts, skipped: skippedTransactions.length };
-
-  // Always a new session, never an open one reused by account + range (DECISIONS #101).
-  // On a windows-limited retry, carry forward any waiting partial session's rows so
-  // retrying missing dates never hides the rows that the partial sync kept.
-  const freshSession = createSyncSession({
-    matchResult: forwardedMatchResult,
-    provider: input.provider,
-    ynabAccountId: accountId,
-    ynabAccountName: input.ynabAccountName,
-    fetchDateRange,
-    categories: deps.categories,
-    payeeCategoryMap: deps.payeeCategoryMap,
-    existingPayees: deps.existingPayees,
-    payeeAliases: deps.payeeAliases,
-    splitShapes: deps.splitShapes,
-    // ONE identity-keyed map, the same one already threaded into `matchTransactions` above —
-    // no positionally-aligned array to drift out of sync with it. It carries an entry for
-    // every fetched row (including matched/skipped ones `createSyncSession` never looks up),
-    // so every lookup `createSyncSession` performs (over `keptNew` and `pendingMatches[].provider`,
-    // both subsets of `dedupedTxs`) is guaranteed to hit.
-    directives: directiveByTx,
-    ...(deps.categoryRules !== undefined ? { categoryRules: deps.categoryRules } : {}),
-    skippedTransactions,
-    ignores: deps.decisions,
-    ...(deps.origin ? { origin: deps.origin } : {}),
-    // Same injected clock the windowing/future-date logic above already uses — so the
-    // session id is deterministic under a pinned/fake clock instead of a second,
-    // uncontrolled `new Date()` read inside session creation.
-    now: new Date(now),
-  });
-  const prior =
-    input.windows?.length && deps.loadWaitingSession
-      ? await deps.loadWaitingSession(accountId)
-      : null;
-  const session = prior ? mergePriorSession(prior, freshSession) : freshSession;
-  const finalCounts = prior
-    ? {
-        fetched: session.stats.totalFetched,
-        matched: session.stats.matched,
-        neu: session.newTransactions.length,
-        pending: session.pendingUpdates.length,
+    const keptNew: ProviderTransaction[] = [];
+    const skippedTransactions: Array<{ transaction: ProviderTransaction; reason: string }> = [];
+    matchResult.newTransactions.forEach((tx) => {
+      const directive = directiveOf(tx);
+      if (tx.date > todayYmd) {
+        skippedTransactions.push({
+          transaction: tx,
+          reason: `Future-dated (${tx.date} is after today ${todayYmd}) — YNAB rejects future dates`,
+        });
+        return;
       }
-    : counts;
-  const finalStats = prior
-    ? { ...finalCounts, skipped: session.skippedTransactions.length }
-    : stats;
-  await deps.writeSession(session);
-  writeSpan.end({ outcome: 'ok' });
-  emit({ type: 'session', sessionId: session.id });
-  if (missingWindows.length > 0 && reportedError) {
-    deps.log?.('worker.account_failed', {
-      msg: `[sync] ${input.provider}/${accountId}: partly synced (${reportedError.error.type})`,
+      if (directive.kind === 'skip') {
+        skippedTransactions.push({ transaction: tx, reason: directive.reason });
+        return;
+      }
+      keptNew.push(tx);
+    });
+
+    const forwardedMatchResult = {
+      ...matchResult,
+      newTransactions: keptNew,
+      stats: { ...matchResult.stats, new: keptNew.length },
+    };
+
+    const ignoredNew = keptNew.filter((tx) => isIgnoredBankRow(deps.decisions, accountId, tx));
+    const ignoredPending = matchResult.pendingMatches.filter((m) =>
+      isIgnoredBankRow(deps.decisions, accountId, m.provider, m.ynab.id)
+    );
+    const counts = {
+      fetched: dedupedTxs.length,
+      matched: matchResult.stats.matched,
+      neu: keptNew.length - ignoredNew.length,
+      pending: matchResult.stats.pending - ignoredPending.length,
+    };
+    emit({ type: 'counts', ...counts });
+    deps.log?.('match.completed', {
+      msg: `[sync] ${input.provider}/${accountId}: compared ${counts.fetched} bank row(s) with YNAB, ${counts.neu} new`,
       provider: input.provider,
       accountId,
-      error: reportedError.rawError,
-      code: 'ACCOUNT_FAILED',
-      attrs: { errorType: reportedError.error.type },
+      attrs: {
+        rules: ruleCounts(matchResult.matchedBy ?? []) || undefined,
+        fetched: counts.fetched,
+        new: counts.neu,
+        matched: counts.matched,
+        pending: counts.pending,
+        ignored: ignoredNew.length + ignoredPending.length,
+        skipped: skippedTransactions.length,
+      },
     });
-    emit({
-      type: 'account-error',
-      errorType: reportedError.error.type,
-      message: reportedError.error.message,
-      ...finalCounts,
-      sessionId: session.id,
-      missingWindows,
+
+    emit({ type: 'phase', phase: 'categorize' });
+    const writeSpan = span.child('write');
+    const stats = { ...counts, skipped: skippedTransactions.length };
+
+    const freshSession = createSyncSession({
+      matchResult: forwardedMatchResult,
+      provider: input.provider,
+      ynabAccountId: accountId,
+      ynabAccountName: input.ynabAccountName,
+      fetchDateRange,
+      categories: deps.categories,
+      payeeCategoryMap: deps.payeeCategoryMap,
+      existingPayees: deps.existingPayees,
+      payeeAliases: deps.payeeAliases,
+      splitShapes: deps.splitShapes,
+      directives: directiveByTx,
+      ...(deps.categoryRules !== undefined ? { categoryRules: deps.categoryRules } : {}),
+      skippedTransactions,
+      ignores: deps.decisions,
+      ...(deps.origin ? { origin: deps.origin } : {}),
+      now: new Date(now),
     });
-    return {
-      accountId,
-      sessionId: session.id,
-      stats: finalStats,
-      error: reportedError.error,
-      missingWindows,
-    };
+    let session = prior ? preserveReviewEdits(prior, freshSession) : freshSession;
+    if (missingWindows.length > 0) {
+      const unmatched = new Set<ProviderTransaction>([
+        ...matchResult.newTransactions,
+        ...matchResult.pendingMatches.map((m) => m.provider),
+      ]);
+      const matchedTransactions = dedupedTxs.filter((tx) => !unmatched.has(tx));
+      session = {
+        ...session,
+        partialSync: {
+          succeededWindows: combinedWindows,
+          missingWindows,
+          matchedTransactions,
+        },
+      };
+    }
+
+    await deps.writeSession(session);
+    writeSpan.end({ outcome: 'ok' });
+    emit({ type: 'session', sessionId: session.id });
+    if (missingWindows.length > 0 && reportedError) {
+      deps.log?.('worker.account_failed', {
+        msg: `[sync] ${input.provider}/${accountId}: partly synced (${reportedError.error.type})`,
+        provider: input.provider,
+        accountId,
+        error: reportedError.rawError,
+        code: 'ACCOUNT_FAILED',
+        attrs: { errorType: reportedError.error.type },
+      });
+      emit({
+        type: 'account-error',
+        errorType: reportedError.error.type,
+        message: reportedError.error.message,
+        ...counts,
+        sessionId: session.id,
+        missingWindows,
+      });
+      return {
+        accountId,
+        sessionId: session.id,
+        stats,
+        error: reportedError.error,
+        missingWindows,
+      };
+    }
+    emit({ type: 'account-done', ...counts, sessionId: session.id });
+    return { accountId, sessionId: session.id, stats };
+  };
+
+  if (reportedError && !offersManualRetry(reportedError.error.type)) {
+    try {
+      return await finishSync();
+    } catch (postErr) {
+      const postError = classifyError(postErr);
+      const combinedMessage = `${reportedError.error.message} (post-fetch processing failed: ${postError.message})`;
+      deps.log?.('worker.account_failed', {
+        msg: `[sync] ${input.provider}/${accountId}: failed (${reportedError.error.type})`,
+        provider: input.provider,
+        accountId,
+        error: postErr,
+        code: 'ACCOUNT_FAILED',
+        attrs: { errorType: reportedError.error.type },
+      });
+      emit({
+        type: 'account-error',
+        errorType: reportedError.error.type,
+        message: combinedMessage,
+      });
+      return {
+        accountId,
+        error: { type: reportedError.error.type, message: combinedMessage },
+      };
+    }
   }
-  emit({ type: 'account-done', ...finalCounts, sessionId: session.id });
-  return { accountId, sessionId: session.id, stats: finalStats };
+
+  return await finishSync();
 }

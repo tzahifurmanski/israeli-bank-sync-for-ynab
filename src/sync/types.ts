@@ -394,6 +394,12 @@ export interface SplitSuggestion {
  */
 export const SESSION_SCHEMA_VERSION = 1;
 
+export interface PartialSyncState {
+  succeededWindows: Array<{ start: string; end: string }>;
+  missingWindows: Array<{ start: string; end: string }>;
+  matchedTransactions: ProviderTransaction[];
+}
+
 export interface SyncSession {
   /**
    * The session file's schema ({@link SESSION_SCHEMA_VERSION}, DECISIONS #125).
@@ -472,6 +478,9 @@ export interface SyncSession {
    *  a missing or a double row later. Absent before the first one and on older files. Nothing in
    *  the app reads it. */
   importAttempts?: ImportAttempt[];
+  /** Present on a partly synced session so a retry can re-match all fetched bank rows together
+   *  with the union of succeeded windows and verify the missing dates. */
+  partialSync?: PartialSyncState;
 }
 
 /** What one press of Import did. */

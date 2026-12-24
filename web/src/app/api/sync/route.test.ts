@@ -189,15 +189,54 @@ describe('POST /api/sync', () => {
   });
 
   describe('windows validation', () => {
-    it('passes valid non-overlapping windows within 12 months through to startSyncJob', async () => {
+    it('passes valid non-overlapping windows within 12 months through to startSyncJob, sorted by start', async () => {
       mocks.startSyncJob.mockResolvedValue({ jobId: 'j-win' });
       const today = new Date().toISOString().slice(0, 10);
-      const windows = { a: [{ start: today, end: today }] };
+      const earlier = new Date(Date.now() - 86_400_000 * 30).toISOString().slice(0, 10);
+      const windows = {
+        a: [
+          { start: today, end: today },
+          { start: earlier, end: earlier },
+        ],
+      };
 
       const res = await POST(req({ accountIds: ['a'], windows }));
 
       expect(res.status).toBe(200);
-      expect(mocks.startSyncJob).toHaveBeenCalledWith(['a'], { months: undefined, windows });
+      expect(mocks.startSyncJob).toHaveBeenCalledWith(['a'], {
+        months: undefined,
+        windows: {
+          a: [
+            { start: earlier, end: earlier },
+            { start: today, end: today },
+          ],
+        },
+        priorSessionIds: undefined,
+      });
+    });
+
+    it('passes valid priorSessionIds through to startSyncJob and rejects invalid ones', async () => {
+      mocks.startSyncJob.mockResolvedValue({ jobId: 'j-prior' });
+      const res = await POST(
+        req({
+          accountIds: ['a'],
+          priorSessionIds: { a: '2025-10-01T00-00-00_max_a' },
+        })
+      );
+      expect(res.status).toBe(200);
+      expect(mocks.startSyncJob).toHaveBeenCalledWith(['a'], {
+        months: undefined,
+        windows: undefined,
+        priorSessionIds: { a: '2025-10-01T00-00-00_max_a' },
+      });
+
+      const badRes = await POST(
+        req({
+          accountIds: ['a'],
+          priorSessionIds: { a: '../escape' },
+        })
+      );
+      expect(badRes.status).toBe(400);
     });
 
     it('400s when windows is not a plain object', async () => {

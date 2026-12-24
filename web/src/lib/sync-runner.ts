@@ -63,6 +63,8 @@ export interface AccountStatus {
   waitUntil?: number;
   /** Date windows that failed when other windows of this account succeeded (partly synced). */
   missingWindows?: DateWindow[];
+  /** Session id saved by this account (used on a partial retry to verify the source session). */
+  sessionId?: string;
 }
 
 export interface SyncSnapshot {
@@ -284,6 +286,7 @@ export function mapJobStateToSnapshot(plan: SyncPlanItem[], job: JobState): Sync
       if (a.waitUntil !== undefined) status.waitUntil = a.waitUntil;
     }
     if (a.missingWindows !== undefined) status.missingWindows = a.missingWindows;
+    if (a.sessionId !== undefined) status.sessionId = a.sessionId;
     return status;
   });
   const fraction = (s: AccountStatus): number => {
@@ -470,6 +473,15 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
                         : (() => {
                             const entries = plan.flatMap((p) =>
                               p.windows?.length ? [[p.acct, p.windows] as const] : []
+                            );
+                            return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+                          })(),
+                    priorSessionIds:
+                      kind === 'check'
+                        ? undefined
+                        : (() => {
+                            const entries = plan.flatMap((p) =>
+                              p.priorSessionId ? [[p.acct, p.priorSessionId] as const] : []
                             );
                             return entries.length > 0 ? Object.fromEntries(entries) : undefined;
                           })(),

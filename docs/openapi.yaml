@@ -2524,15 +2524,25 @@ components:
             minItems: 1
             maxItems: 12
             items:
-              type: object
-              required: [start, end]
-              properties:
-                start:
-                  type: string
-                  format: date
-                end:
-                  type: string
-                  format: date
+              $ref: '#/components/schemas/DateWindow'
+        priorSessionIds:
+          type: object
+          description: >-
+            Optional per-account partial session id that a `windows` retry intends to merge with.
+            The worker verifies the session still waits for that account and has not been superseded.
+          additionalProperties:
+            type: string
+
+    DateWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          format: date
 
     JobKind:
       type: string
@@ -3036,15 +3046,25 @@ components:
           type: integer
         matched:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         neu:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         pending:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         sessionId:
           type: string
-          description: The session this account wrote; open it with `GET /api/sessions/{id}`.
+          description: >-
+            The session this account wrote (also present on a partly synced `error` account);
+            open it with `GET /api/sessions/{id}`.
         error:
           $ref: '#/components/schemas/SyncError'
+        missingWindows:
+          type: array
+          description: Date windows that failed when other windows of this account succeeded (partly synced).
+          items:
+            $ref: '#/components/schemas/DateWindow'
         durationMs:
           type: integer
         waitMs:

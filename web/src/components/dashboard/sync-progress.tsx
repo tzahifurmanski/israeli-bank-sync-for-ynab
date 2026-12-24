@@ -234,7 +234,20 @@ export function SyncProgress({
   // their rows, so the other accounts' results stay on screen and in the Review CTA.
   // Each entry keeps its plan item beside its index, so the re-run starts exactly the rows it
   // was built from.
-  const [rerun, setRerun] = useState<{ index: number; item: SyncPlanItem }[] | null>(null);
+  const [rerun, setRerun] = useState<
+    | {
+        index: number;
+        item: SyncPlanItem;
+        saved?: {
+          sessionId?: string;
+          matched?: number;
+          neu?: number;
+          pending?: number;
+          fetched?: number;
+        };
+      }[]
+    | null
+  >(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   // The in-flight run's cancel — the same fn the effect cleanup calls, so the "Stop sync"
   // button and the unmount that follows it cancel once (the fn is idempotent).
@@ -246,13 +259,30 @@ export function SyncProgress({
         ? (sub) =>
             setSnapshot((prev) => {
               const statuses = [...prev.statuses];
-              rerun.forEach(({ index, item }, k) => {
+              rerun.forEach(({ index, item, saved }, k) => {
                 const next = sub.statuses[k];
                 if (!next) return;
-                statuses[index] =
+                const restoredMissing =
                   next.phase === 'error' && !next.missingWindows?.length && item.windows?.length
-                    ? { ...next, missingWindows: item.windows }
-                    : next;
+                    ? item.windows
+                    : next.missingWindows;
+                const restoreSaved =
+                  next.phase === 'error' && next.sessionId === undefined && saved !== undefined;
+                statuses[index] = {
+                  ...next,
+                  ...(restoredMissing ? { missingWindows: restoredMissing } : {}),
+                  ...(restoreSaved
+                    ? {
+                        ...(saved.sessionId !== undefined ? { sessionId: saved.sessionId } : {}),
+                        ...(saved.matched !== undefined ? { matched: saved.matched } : {}),
+                        ...(saved.neu !== undefined ? { neu: saved.neu } : {}),
+                        ...(saved.pending !== undefined ? { pending: saved.pending } : {}),
+                        ...(saved.fetched !== undefined && next.fetched === 0
+                          ? { fetched: saved.fetched }
+                          : {}),
+                      }
+                    : {}),
+                };
               });
               // Every account outside the re-run already finished its first run.
               const others = plan.length - rerun.length;
@@ -279,22 +309,47 @@ export function SyncProgress({
     onCancel(outcome);
   };
 
+  const retryPlanItem = (item: SyncPlanItem, s: AccountStatus): SyncPlanItem => {
+    if (!s.missingWindows?.length) return item;
+    const sessionId = s.sessionId ?? item.priorSessionId;
+    return {
+      ...item,
+      windows: s.missingWindows,
+      ...(sessionId ? { priorSessionId: sessionId } : {}),
+    };
+  };
+
   /** The failed rows a predicate picks, each with its plan item (and missing windows if partly synced). */
   const failedRows = (pick: (s: AccountStatus) => boolean) =>
     plan.flatMap((item, index) => {
       const s = snapshot.statuses[index];
       if (s?.phase !== 'error' || !pick(s)) return [];
-      return [
-        {
-          index,
-          item: s.missingWindows?.length ? { ...item, windows: s.missingWindows } : item,
-        },
-      ];
+      return [{ index, item: retryPlanItem(item, s) }];
     });
 
   /** Start a job for these rows alone; the other rows keep what their last run showed. */
   const rerunRows = (rows: { index: number; item: SyncPlanItem }[]) => {
     if (rows.length === 0) return;
+    const withSaved = rows.map((r) => {
+      const s = snapshot.statuses[r.index];
+      const prevSaved = rerun?.find((prev) => prev.index === r.index)?.saved;
+      const hasCounts =
+        s !== undefined &&
+        (s.sessionId !== undefined ||
+          s.matched !== undefined ||
+          s.neu !== undefined ||
+          s.pending !== undefined);
+      const saved = hasCounts
+        ? {
+            ...(s.sessionId !== undefined ? { sessionId: s.sessionId } : {}),
+            ...(s.matched !== undefined ? { matched: s.matched } : {}),
+            ...(s.neu !== undefined ? { neu: s.neu } : {}),
+            ...(s.pending !== undefined ? { pending: s.pending } : {}),
+            fetched: s.fetched,
+          }
+        : prevSaved;
+      return saved ? { ...r, saved } : r;
+    });
     setAllDone(false);
     setFailure(null);
     // The last run's start and elapsed time go: the re-run reports its own.
@@ -302,7 +357,7 @@ export function SyncProgress({
       statuses: prev.statuses.map((s, i) => (rows.some((r) => r.index === i) ? QUEUED : s)),
       overall: prev.overall,
     }));
-    setRerun(rows);
+    setRerun(withSaved);
   };
 
   const syncExpiredAgain = () => rerunRows(failedRows((s) => s.errorType === 'tokenExpired'));
@@ -668,16 +723,7 @@ export function SyncProgress({
                     )}
                     {retryable.some((r) => r.index === i) && (
                       <button
-                        onClick={() =>
-                          rerunRows([
-                            {
-                              index: i,
-                              item: s.missingWindows?.length
-                                ? { ...p, windows: s.missingWindows }
-                                : p,
-                            },
-                          ])
-                        }
+                        onClick={() => rerunRows([{ index: i, item: retryPlanItem(p, s) }])}
                         aria-label={`Retry ${p.name}`}
                         className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
                       >

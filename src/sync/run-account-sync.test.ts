@@ -5,10 +5,11 @@ import {
   buildDecisionLookup,
   DECISION_SCHEMA_VERSION,
   EMPTY_DECISION_LOOKUP,
+  isFallbackKey,
   type SyncDecision,
 } from './sync-decisions.js';
 import type { SyncEvent, SyncErrorType } from './sync-events.js';
-import { providerTx } from './test-support/index.js';
+import { itemAt, providerTx } from './test-support/index.js';
 import { indexAccounts } from './account-names.js';
 import type {
   ProviderTransaction,
@@ -727,11 +728,12 @@ describe('runAccountSync', () => {
 
   it('does not release a fallback-keyed ledger row from the missing window to match a row in a fetched window', async () => {
     const state = freshState();
-    const settledInMissingWindow = providerTx({
+    const settledInMissingWindow = makeIdLessTx({
       date: '2025-08-31',
       amount: -100,
       description: 'Pending Card Charge',
     });
+    expect(isFallbackKey(providerKey(settledInMissingWindow))).toBe(true);
     const decisions = buildDecisionLookup({
       schemaVersion: DECISION_SCHEMA_VERSION,
       decisions: [
@@ -797,7 +799,9 @@ describe('runAccountSync', () => {
 
     expect(res.stats?.matched).toBe(0);
     expect(res.stats?.neu).toBe(1);
-    expect(state.written[0]!.newTransactions.map((r) => r.provider.date)).toEqual(['2025-09-01']);
+    expect(itemAt(state.written, 0).newTransactions.map((r) => r.provider.date)).toEqual([
+      '2025-09-01',
+    ]);
   });
 
   it('does not re-split a month-end-clamped missing window on retry (one sign-in, not two)', async () => {
@@ -840,11 +844,12 @@ describe('runAccountSync', () => {
 
   it('does not release a fallback-keyed ledger owner dated outside the retried windows', async () => {
     const state = freshState();
-    const settledOutsideRetry = providerTx({
+    const settledOutsideRetry = makeIdLessTx({
       date: '2025-10-01',
       amount: -100,
       description: 'Earlier Window Charge',
     });
+    expect(isFallbackKey(providerKey(settledOutsideRetry))).toBe(true);
     const decisions = buildDecisionLookup({
       schemaVersion: DECISION_SCHEMA_VERSION,
       decisions: [
@@ -907,7 +912,9 @@ describe('runAccountSync', () => {
 
     expect(res.stats?.matched).toBe(0);
     expect(res.stats?.neu).toBe(1);
-    expect(state.written[0]!.newTransactions.map((r) => r.provider.date)).toEqual(['2025-10-02']);
+    expect(itemAt(state.written, 0).newTransactions.map((r) => r.provider.date)).toEqual([
+      '2025-10-02',
+    ]);
   });
 
   it('emits missingWindows when a windows-limited retry fails completely', async () => {
@@ -995,16 +1002,236 @@ describe('runAccountSync', () => {
       onEvent
     );
 
-    const merged = state.written[1]!;
+    const merged = itemAt(state.written, 1);
     expect(merged.newTransactions.map((r) => r.provider.description)).toEqual([
       'W1 row',
       'W3 row',
       'W2 row',
     ]);
+    const rowIds = [
+      ...merged.newTransactions.map((r) => r.rowId),
+      ...merged.pendingUpdates.map((r) => r.rowId),
+      ...(merged.ignoredRows ?? []).map((r) => r.row.rowId),
+    ];
+    expect(new Set(rowIds).size).toBe(rowIds.length);
     expect(merged.fetchDateRange).toEqual({ start: '2025-01-01', end: '2025-12-31' });
     expect(retryRes.stats?.neu).toBe(3);
     const doneEvent = events.find((e) => e.type === 'account-done');
     expect(doneEvent).toMatchObject({ type: 'account-done', neu: 3, fetched: 3 });
+  });
+
+  it.each(['forward', 'reverse'] as const)(
+    'matches combined bank rows across partial and retry windows in one pass (%s order) without dropping a boundary charge, and preserves review edits',
+    async (order) => {
+      const state = freshState();
+      const pendingYnab: YnabTransaction = {
+        id: 'ynab-pending-boundary',
+        date: '2025-09-30',
+        amount: -75_000,
+        payee_name: 'Boundary Merchant',
+        category_id: null,
+        category_name: null,
+        memo: null,
+        cleared: 'uncleared',
+        import_id: null,
+      };
+      const chargeA = providerTx({
+        date: '2025-09-30',
+        amount: -75,
+        description: 'Charge Sep 30',
+        identifier: 'id-sep-30',
+      });
+      const chargeB = providerTx({
+        date: '2025-10-01',
+        amount: -75,
+        description: 'Charge Oct 1',
+        identifier: 'id-oct-1',
+      });
+      const w1 = { start: '2025-09-01', end: '2025-09-30' };
+      const w2 = { start: '2025-10-01', end: '2025-10-31' };
+      const firstSuccess = order === 'forward' ? chargeA : chargeB;
+      const retrySuccess = order === 'forward' ? chargeB : chargeA;
+      const failStart = order === 'forward' ? w2.start : w1.start;
+      const retryWindow = order === 'forward' ? w2 : w1;
+
+      await runAccountSync(
+        makeInput({ startDate: '2025-09-01', endDate: '2025-10-31', maxMonths: 1 }),
+        makeDeps(
+          {
+            fetchWindow: async (_input, start) => {
+              if (start === failStart) throw new Error('Request timed out');
+              return [firstSuccess];
+            },
+            getYnabTransactions: async () => [pendingYnab],
+          },
+          state
+        ),
+        collect().onEvent
+      );
+
+      const prior = itemAt(state.written, 0);
+      expect(prior.pendingUpdates).toHaveLength(1);
+      // Simulate user review edit on the prior pending update before clicking Retry.
+      itemAt(prior.pendingUpdates, 0).memo = 'User reviewed memo';
+      itemAt(prior.pendingUpdates, 0).reviewStatus = 'approved';
+
+      const retryRes = await runAccountSync(
+        makeInput({
+          startDate: retryWindow.start,
+          endDate: retryWindow.end,
+          maxMonths: 1,
+          windows: [retryWindow],
+          priorSessionId: prior.id,
+        }),
+        makeDeps(
+          {
+            loadPriorSession: async () => ({ status: 'ok', session: prior }),
+            fetchWindow: async () => [retrySuccess],
+            getYnabTransactions: async () => [pendingYnab],
+          },
+          state
+        ),
+        collect().onEvent
+      );
+
+      expect(retryRes.error).toBeUndefined();
+      const merged = itemAt(state.written, 1);
+      expect(merged.pendingUpdates).toHaveLength(1);
+      expect(merged.newTransactions).toHaveLength(1);
+      expect(itemAt(merged.pendingUpdates, 0).memo).toBe('User reviewed memo');
+      expect(itemAt(merged.pendingUpdates, 0).reviewStatus).toBe('approved');
+      const allIds = [
+        ...merged.newTransactions.map((r) => r.rowId),
+        ...merged.pendingUpdates.map((r) => r.rowId),
+      ];
+      expect(new Set(allIds).size).toBe(2);
+    }
+  );
+
+  it('fails explicitly without merging when priorSessionId was superseded by an intervening sync', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        loadPriorSession: async () => ({
+          status: 'superseded',
+          reason: 'A newer sync session superseded the partial sync.',
+        }),
+        fetchWindow: async () => {
+          throw new Error('should not fetch when already superseded');
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({
+        startDate: '2025-05-01',
+        endDate: '2025-08-31',
+        maxMonths: 4,
+        windows: [{ start: '2025-05-01', end: '2025-08-31' }],
+        priorSessionId: '2025-05-01T00-00-00_max_acct-1',
+      }),
+      deps,
+      onEvent
+    );
+
+    expect(res.error?.message).toContain('superseded');
+    expect(state.written).toHaveLength(0);
+    expect(state.fetchCalls).toHaveLength(0);
+    expect(events.some((e) => e.type === 'account-error')).toBe(true);
+  });
+
+  it('preserves a non-retryable blocked classification when post-fetch YNAB read fails', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          if (start === '2025-05-01') {
+            throw Object.assign(new Error('429 Block Automation'), { syncErrorType: 'blocked' });
+          }
+          return [makeTx({ date: '2025-02-10', identifier: 'w1-ok' })];
+        },
+        getYnabTransactions: async () => {
+          throw new Error('YNAB API request timed out after 30000ms');
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      onEvent
+    );
+
+    expect(res.error?.type).toBe('blocked');
+    expect(res.error?.message).toContain('YNAB API request timed out');
+    const errEvent = events.find((e) => e.type === 'account-error');
+    expect(errEvent?.errorType).toBe('blocked');
+    expect(state.written).toHaveLength(0);
+  });
+
+  it('sorts reversed retry windows so YNAB history covers the earliest window', async () => {
+    const state = freshState();
+    let seenSinceDate: string | undefined;
+    const marchYnab: YnabTransaction = {
+      id: 'ynab-march',
+      date: '2025-03-10',
+      amount: -50_000,
+      payee_name: 'March Store',
+      category_id: null,
+      category_name: null,
+      memo: null,
+      cleared: 'cleared',
+      import_id: null,
+    };
+
+    const res = await runAccountSync(
+      makeInput({
+        startDate: '2025-03-01',
+        endDate: '2025-11-30',
+        maxMonths: 4,
+        windows: [
+          { start: '2025-11-01', end: '2025-11-30' },
+          { start: '2025-03-01', end: '2025-03-31' },
+        ],
+      }),
+      makeDeps(
+        {
+          fetchWindow: async (_input, start, end) => {
+            state.fetchCalls.push({ start, end });
+            if (start === '2025-03-01') {
+              return [
+                providerTx({
+                  date: '2025-03-10',
+                  amount: -50,
+                  description: 'March Store',
+                  identifier: 'id-mar',
+                }),
+              ];
+            }
+            return [];
+          },
+          getYnabTransactions: async (_input, sinceDate) => {
+            seenSinceDate = sinceDate;
+            return [marchYnab];
+          },
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    expect(seenSinceDate).toBe('2025-02-19');
+    expect(itemAt(state.written, 0).fetchDateRange).toEqual({
+      start: '2025-03-01',
+      end: '2025-11-30',
+    });
+    expect(res.stats?.matched).toBe(1);
+    expect(res.stats?.neu).toBe(0);
   });
 
   // The module header claims failure isolation covers the WHOLE routine, but until this

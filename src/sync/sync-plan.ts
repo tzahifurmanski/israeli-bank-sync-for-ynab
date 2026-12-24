@@ -36,6 +36,8 @@ export interface SyncPlanItem {
   pending: number; // pending updates
   /** Explicit windows to fetch when retrying only the missing dates of a partial sync. */
   windows?: DateWindow[];
+  /** Partial session id this retry is completing, verified before merging. */
+  priorSessionId?: string;
 }
 
 /** Minimal shape the model needs from a session summary (subset of `SyncSessionSummary`). */

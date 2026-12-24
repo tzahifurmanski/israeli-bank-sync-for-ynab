@@ -858,6 +858,7 @@ export async function startSyncJob(
     months?: number | undefined;
     kind?: 'sync' | 'check';
     windows?: Record<string, DateWindow[]> | undefined;
+    priorSessionIds?: Record<string, string> | undefined;
   } = {}
 ): Promise<{ jobId: string }> {
   // Before anything else (DECISIONS #158): a refusal here is a 428 the route shows as is; past
@@ -909,6 +910,7 @@ export async function startSyncJob(
         .filter((m): m is NonNullable<typeof m> => Boolean(m))
         .map((m) => {
           const acctWindows = isCheck ? undefined : opts.windows?.[m.ynabAccountId];
+          const priorSessionId = isCheck ? undefined : opts.priorSessionIds?.[m.ynabAccountId];
           const a: JobAccountSpec = {
             ynabAccountId: m.ynabAccountId,
             ynabAccountName: m.ynabAccountName,
@@ -916,6 +918,7 @@ export async function startSyncJob(
             startDate: acctWindows?.[0]?.start ?? start,
             maxMonths: maxMonthsForProvider(m.provider),
             ...(acctWindows?.length ? { windows: acctWindows } : {}),
+            ...(priorSessionId ? { priorSessionId } : {}),
           };
           if (m.itemName) a.itemName = m.itemName;
           if (m.providerAccountNumber) a.providerAccountNumber = m.providerAccountNumber;

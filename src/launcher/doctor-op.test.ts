@@ -393,6 +393,24 @@ describe('the 1Password check', () => {
     expect(text).not.toContain(STUB_SECRET);
   });
 
+  it('matches field labels and ids case-insensitively, as 1Password secret references do', async () => {
+    const { exec } = listing(['ynab_api_token', 'Isracard'], {
+      Isracard: [
+        { id: 'rand1', label: 'ID', value: STUB_SECRET },
+        { id: 'rand2', label: 'Card6Digits', value: STUB_SECRET },
+        { id: 'PASSWORD', value: STUB_SECRET },
+      ],
+    });
+    const { status, text } = await run(
+      deps({
+        exec,
+        plan: planOf({ mappings: [{ provider: 'isracard' }] }),
+      })
+    );
+    expect(status).toBe('ok');
+    expect(text).not.toContain(STUB_SECRET);
+  });
+
   it('does not call op item get for a missing login item', async () => {
     const { exec, calls } = listing(ALL.filter((t) => t !== 'Max'));
     const { status } = await run(deps({ exec }));

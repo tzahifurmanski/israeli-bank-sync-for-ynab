@@ -244,7 +244,10 @@ function judgeItems(
       if (kind === 'login') {
         const actual = loginFields.get(login) ?? [];
         for (const { credField, opField } of fields) {
-          if (actual.some((f) => f.label === opField || f.id === opField)) continue;
+          const want = opField.toLowerCase();
+          if (actual.some((f) => f.label?.toLowerCase() === want || f.id?.toLowerCase() === want)) {
+            continue;
+          }
           const fieldLabel =
             opField === credField ? `"${opField}"` : `"${opField}" (for ${credField})`;
           found.push(

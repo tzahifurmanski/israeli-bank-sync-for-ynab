@@ -68,10 +68,11 @@ describes.
 | [129](decisions/0129-demo-mode-runs-the-real-app-on-invented-data-behind-one-switch.md) | Demo mode runs the real app on invented data, behind one switch | 2026-11-27 | Amended by [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md), [#147](decisions/0147-the-app-syncs-six-providers-amex-first-class-any-other-is-a-config-error.md) |
 | [137](decisions/0137-the-product-is-named-israeli-bank-sync-for-ynab.md) | The product is named Israeli Bank Sync for YNAB | 2026-11-28 | Amended by [#141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) |
 | [140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) | The launcher says when the running app or install lags the checkout | 2026-11-29 | Active |
-| [141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) | Packages, MCP servers and schema ids carry the product name | 2026-11-29 | Amended by [#182](decisions/0182-only-the-review-mcp-server-ships-as-an-npm-package.md) |
+| [141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) | Packages, MCP servers and schema ids carry the product name | 2026-11-29 | Amended by [#183](decisions/0183-only-the-review-mcp-server-ships-as-an-npm-package.md) |
 | [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Amended by [#181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) |
 | [158](decisions/0158-show-ynab-s-third-party-notice-once-before-any-ynab-call.md) | Show YNAB's third-party notice once, before any YNAB call | 2026-12-19 | Active |
 | [181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) | Doctor checks login field names via op item get | 2026-12-24 | Active |
+| [182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md) | A launchd agent starts the app at login | 2026-12-24 | Active |
 
 ### Sync and matching
 
@@ -248,7 +249,7 @@ describes.
 | [98](decisions/0098-run-ci-on-every-change-and-drop-the-docs-only.md) | Run CI on every change and drop the docs-only workflow | 2026-11-15 | Amended by [#165](decisions/0165-skip-the-heavy-ci-jobs-when-a-pull-request-changes-only-documents.md), [#166](decisions/0166-run-ci-on-pull-requests-only-not-after-a-merge.md) |
 | [107](decisions/0107-no-personal-data-anywhere-invented-values-replace-real-rows.md) | No personal data anywhere; invented values replace real rows | 2026-11-27 | Amended by [#118](decisions/0118-scrub-the-old-records-once-for-publication-and-guard-the-docs.md), [#121](decisions/0121-code-and-tests-drop-household-payees-and-co-brand-card-names.md), [#139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md) |
 | [108](decisions/0108-scan-the-tree-for-secrets-in-ci-with-a-pinned-gitleaks.md) | Scan the tree for secrets in CI with a pinned gitleaks | 2026-11-27 | Amended by [#119](decisions/0119-load-onezero-s-client-certificate-from-a-local-file-not-the-patch.md) |
-| [109](decisions/0109-license-the-project-agpl-3-0-only-the-scraper-patch-stays-mit.md) | License the project AGPL-3.0-only; the scraper patch stays MIT | 2026-11-27 | Amended by [#139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md), [#182](decisions/0182-only-the-review-mcp-server-ships-as-an-npm-package.md) |
+| [109](decisions/0109-license-the-project-agpl-3-0-only-the-scraper-patch-stays-mit.md) | License the project AGPL-3.0-only; the scraper patch stays MIT | 2026-11-27 | Amended by [#139](decisions/0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md), [#183](decisions/0183-only-the-review-mcp-server-ships-as-an-npm-package.md) |
 | [111](decisions/0111-internal-tooling-and-plans-are-removed-from-the-tree-before-publication.md) | Internal tooling and plans are removed from the tree before publication | 2026-11-27 | Amended by [#142](decisions/0142-curate-the-process-material-and-confine-private-references-to-decision-records.md) |
 | [112](decisions/0112-make-the-workflows-fit-for-a-public-repository.md) | Make the workflows fit for a public repository | 2026-11-27 | Amended by [#142](decisions/0142-curate-the-process-material-and-confine-private-references-to-decision-records.md) |
 | [113](decisions/0113-an-opt-in-local-guard-keeps-sensitive-text-from-a-plain-push.md) | An opt-in local guard keeps sensitive text from a plain push | 2026-11-27 | Active |
@@ -264,7 +265,7 @@ describes.
 | [169](decisions/0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) | The broad review checks this project's risks, not a generic list | 2026-12-22 | Active |
 | [171](decisions/0171-run-ci-on-linux-only.md) | Run CI on Linux only | 2026-12-22 | Active |
 | [179](decisions/0179-review-md-says-how-to-review-and-holds-no-rule.md) | REVIEW.md says how to review and holds no rule | 2026-12-24 | Active |
-| [182](decisions/0182-only-the-review-mcp-server-ships-as-an-npm-package.md) | Only the review MCP server ships as an npm package | 2026-12-24 | Active |
+| [183](decisions/0183-only-the-review-mcp-server-ships-as-an-npm-package.md) | Only the review MCP server ships as an npm package | 2026-12-24 | Active |
 
 ### Documentation
 
@@ -279,7 +280,7 @@ describes.
 | [118](decisions/0118-scrub-the-old-records-once-for-publication-and-guard-the-docs.md) | Scrub the old records once for publication, and guard the docs | 2026-11-27 | Amended by [#142](decisions/0142-curate-the-process-material-and-confine-private-references-to-decision-records.md) |
 | [127](decisions/0127-describe-the-api-routes-in-openapi-held-equal-to-the-route-files.md) | Describe the API routes in OpenAPI, held equal to the route files | 2026-11-27 | Active |
 | [142](decisions/0142-curate-the-process-material-and-confine-private-references-to-decision-records.md) | Curate the process material and confine private references to decision records | 2026-11-29 | Amended by [#143](decisions/0143-agents-get-an-llms-txt-per-client-mcp-snippets-and-a-demo-walkthrough.md), [#150](decisions/0150-agents-md-is-the-rule-file-and-the-reference-docs-describe-the-present.md) |
-| [143](decisions/0143-agents-get-an-llms-txt-per-client-mcp-snippets-and-a-demo-walkthrough.md) | Agents get an llms.txt, per-client MCP snippets and a demo walkthrough | 2026-11-29 | Amended by [#182](decisions/0182-only-the-review-mcp-server-ships-as-an-npm-package.md) |
+| [143](decisions/0143-agents-get-an-llms-txt-per-client-mcp-snippets-and-a-demo-walkthrough.md) | Agents get an llms.txt, per-client MCP snippets and a demo walkthrough | 2026-11-29 | Amended by [#183](decisions/0183-only-the-review-mcp-server-ships-as-an-npm-package.md) |
 | [144](decisions/0144-the-readme-opens-on-a-scripted-recording-one-version-is-stated-everywhere.md) | The README opens on a scripted recording; one version is stated everywhere | 2026-11-29 | Amended by [#145](decisions/0145-a-plain-npm-install-downloads-no-chrome-a-missing-one-is-explained.md) |
 | [145](decisions/0145-a-plain-npm-install-downloads-no-chrome-a-missing-one-is-explained.md) | A plain npm install downloads no Chrome; a missing one is explained | 2026-11-29 | Active |
 | [150](decisions/0150-agents-md-is-the-rule-file-and-the-reference-docs-describe-the-present.md) | AGENTS.md is the rule file and the reference docs describe the present | 2026-11-29 | Active |

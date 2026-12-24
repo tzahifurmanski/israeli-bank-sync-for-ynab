@@ -32,6 +32,7 @@
     "typecheck:root": "tsc -p tsconfig.eslint.json --noEmit",
     "dev:web": "npm run dev --workspace=web",
     "app": "node --import tsx scripts/app.ts",
+    "service": "tsx scripts/service.ts",
     "demo": "node --import tsx scripts/demo.ts",
     "doctor": "tsx scripts/doctor.ts",
     "logs": "tsx scripts/logs.ts"

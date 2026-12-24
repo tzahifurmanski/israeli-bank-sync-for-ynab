@@ -10,7 +10,9 @@ All notable changes to this project are recorded here. The format follows
 
 - The review MCP server can be packed and installed as `israeli-bank-sync-review`. Agent clients
   now run that command. See the [installation steps](docs/agents.md#install-the-review-server).
-
+- macOS: `npm run service -- install` starts the app when you log in and keeps it running in the
+  background, on this machine only. It shows the launchd agent file and asks before writing it.
+  `uninstall` removes it and `status` says how it is doing.
 ### Changed
 
 - A failed account on the sync screen shows its full message, what to do, and an error code with

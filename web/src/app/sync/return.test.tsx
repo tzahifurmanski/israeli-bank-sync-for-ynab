@@ -123,6 +123,21 @@ describe('/sync page: leaving and returning', () => {
     expect(useJourneyStore.getState().launchMonths).toBe(3);
   });
 
+  // The job carries the config's provider strings, not the screen's keys (`visaCal` vs `cal`).
+  it.each(['visaCal', 'oneZero', 'hapoalim', 'isracard', 'amex', 'max'])(
+    'after a reload, shows the running job of a %s account',
+    async (provider) => {
+      const running: JobState = {
+        ...job,
+        accounts: job.accounts.map((a) => ({ ...a, provider })),
+      };
+      current = { job: running };
+      statusAnswer = () => json(running);
+      render(<SyncPage />);
+      await expectProgress();
+    }
+  );
+
   it('with no plan and no running job, goes home', async () => {
     render(<SyncPage />);
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/'));

@@ -135,7 +135,7 @@ for (const [how, leave] of [
     await page.getByRole('link', { name: 'View progress' }).click();
     await expect(page).toHaveURL('/sync');
     await expect(page.getByRole('button', { name: /cancel sync/i })).toBeVisible();
-    await expect(page.getByText('Visa - Card')).toBeVisible();
+    await expect(page.getByText('Visa - Card', { exact: true })).toBeVisible();
 
     expect(wire.counts.syncPost).toBe(1); // re-attached, never started again
     expect(wire.cancelJobs).toEqual([]);

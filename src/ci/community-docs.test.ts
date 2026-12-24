@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PRODUCT_NAME } from '../sync/product.js';
 import { SYNC_PROVIDERS, isSyncProvider } from '../sync/sync-providers.js';
+import { ENTRIES_DIR } from './changelog-entries.js';
 import { CREDENTIAL_FIELDS } from '../../mcp-servers/israeli-banks/src/types.js';
 
 /**
@@ -248,8 +249,11 @@ describe('CHANGELOG.md', () => {
     );
   });
 
-  it('names no pull request, no ticket and no private link', () => {
-    const text = read('CHANGELOG.md');
+  it.each([
+    'CHANGELOG.md',
+    ...fs.readdirSync(path.join(ROOT, ENTRIES_DIR)).map((file) => `${ENTRIES_DIR}/${file}`),
+  ])('%s names no pull request, no ticket and no private link', (file) => {
+    const text = read(file);
     expect(text).not.toMatch(/PR ?#\d+/);
     expect(text).not.toMatch(/\bYNA-\d+/);
     expect(text).not.toMatch(/claude\.ai\/|linear\.app\//i);

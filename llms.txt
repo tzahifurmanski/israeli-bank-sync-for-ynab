@@ -29,7 +29,7 @@ For the YNAB budget itself, use YNAB's own MCP server (https://api.ynab.com/mcp)
 ## How it is built
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): processes, the sync pipeline, review and import, data at rest
-- [docs/DECISIONS.md](docs/DECISIONS.md): the index of design decisions, one file each under docs/decisions/
+- [docs/DECISIONS.md](docs/DECISIONS.md): how to read the design decisions, one file each under docs/decisions/; `npm run decisions` prints the index
 - [docs/process.md](docs/process.md): coding agents write most changes, a person approves every merge, and guard tests hold the rules
 
 ## Optional

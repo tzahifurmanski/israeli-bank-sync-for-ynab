@@ -57,6 +57,7 @@ export default function SessionPage() {
   );
 
   const updateTransaction = useSessionStore((s) => s.updateTransaction);
+  const onUndo = useSessionStore((s) => (s.lastStatus ? s.undoLastStatus : undefined));
   const restoreIgnoredRow = useSessionStore((s) => s.restoreIgnoredRow);
   const propagateCategory = useCategoryPropagation(rowKey);
 
@@ -118,6 +119,7 @@ export default function SessionPage() {
   );
 
   const { focusedRowId } = useKeyboardNav(rowIds, {
+    onUndo,
     onToggleApprove: handleToggleApprove,
     onToggleSkip: handleToggleSkip,
     onOpenCategoryPicker: (id) => requestEditor(id, 'category'),

@@ -160,7 +160,7 @@ export function describeThrown(thrown: unknown, code: ErrorCode): LoggedError {
 
 /**
  * What YNAB itself wrote after its status (`apiErrorMessage`, `src/ynab/ynab-client.ts`), up to an
- * error's frames. The screen shows it; it can name a payee or quote a row, so the log keeps the
+ * error's frames. It can name a payee or quote a row, so the log and the sync screen keep the
  * status, and `ynab.call_failed` keeps YNAB's name for the refusal.
  */
 const YNAB_DETAIL = /(YNAB API error \(\d{3}\)): [\s\S]*?(?=\n\s+at |$)/g;

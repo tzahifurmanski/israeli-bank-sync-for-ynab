@@ -111,6 +111,10 @@ Three processes, each started by the one before it.
    1Password can prompt in the same terminal. Forward Ctrl-C to it. [68][d68]
 4. Open the browser once the server answers.
 
+On macOS, `npm run service -- install` adds a launchd agent that starts the same server at
+login, through `scripts/service-start.ts`: no build, no browser, and nothing when the port is held
+([decision 182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md)).
+
 The launcher never calls `op` itself. `npm run app` runs it as `node --import tsx`, so the
 process a signal reaches is the launcher itself, the one that forwards it to the server. Under
 the `tsx` CLI it was a supervisor that SIGKILLs a script slow to answer a signal, which left
@@ -744,6 +748,7 @@ has both. [68][d68]
 | GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
+| GET | `/api/setup` | The doctor's checks with 1Password skipped, or just 1Password on an explicit click (`X-Check-1Password: 1`) | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |
 | PATCH | `/api/sessions/[id]/transaction/[rowId]` | Edits one row; with `agentProposal`, an agent's proposal on a pending row only | session file |

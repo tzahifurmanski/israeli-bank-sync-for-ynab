@@ -131,6 +131,7 @@ import {
   isWorkerChildReport,
   jobErrorEvent,
 } from '@sync/sync-events';
+import { accountFailureCode } from '@sync/failure-code';
 import { maxMonthsForProvider, syncLookbackStart, type DateWindow } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
@@ -329,7 +330,10 @@ function logTransitions(entry: JobEntry, previous: JobState, firstEnd: boolean):
       msg:
         `[sync] account ${account.accountId} (${account.provider}) failed` +
         (error ? ` [${error.type}]: ${error.message}` : ''),
-      code: 'JOB_ACCOUNT_FAILED',
+      // The code the sync screen shows under this account (DECISIONS #180).
+      code: error
+        ? accountFailureCode({ ...error, provider: account.provider })
+        : 'JOB_ACCOUNT_FAILED',
       accountId: account.accountId,
       provider: account.provider,
       attrs: { errorType: error?.type },

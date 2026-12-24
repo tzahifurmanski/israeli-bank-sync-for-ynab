@@ -250,6 +250,53 @@ paths:
           $ref: '#/components/responses/ServerError'
           description: '`Failed to build dashboard`, for example when the project root cannot be found.'
 
+  /api/setup:
+    get:
+      operationId: getSetup
+      tags: [Dashboard]
+      summary: Check what a real sync needs on this machine
+      description: >-
+        Runs the checks from `npm run doctor -- --no-op`, including a headless Chrome launch.
+        Requests that overlap share one launch, and one that worked counts for a minute.
+        Only the Check 1Password button sends the opt-in header. That request runs just the
+        1Password check, which can prompt for approval to list item titles and read each login
+        item in full. The doctor discards field values during parsing and checks field IDs and
+        labels. The 1Password result omits vault, login, item and field names and values. A problem in
+        a configuration file is named by its place in the file, as `/api/dashboard` names it, which
+        can include a login's key. Neither request signs in to a bank or YNAB. The response is never
+        cached.
+      parameters:
+        - in: header
+          name: X-Check-1Password
+          description: Send 1 to request only the 1Password check.
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: One result per check in doctor order, including skipped checks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, status, detail]
+                      properties:
+                        name: { type: string }
+                        status: { type: string, enum: [ok, warning, problem] }
+                        detail: { type: string }
+                        fix: { type: string }
+                        skipped: { type: string }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/sessions:
     get:
       operationId: listSessions
@@ -412,8 +459,9 @@ paths:
             import may already be in YNAB, so it cannot be edited. Import again, or sync this
             account again.` (an edit other than `reviewStatus` to a row with
             `createOutcomeUnknown`, an agent proposal included), `This row changed since you
-            loaded it; reload` (an approval without the row's current `agentRevision`), `An agent
-            may propose only on a row that is still pending review`, `This row is a transfer: an
+            loaded it; reload` (an approval without the row's current `agentRevision` or a mismatch
+            with `undoIfUnchanged`), `An agent may propose only on a row that is still pending
+            review`, `This row is a transfer: an
             agent may not change its payee or its category`, `This row is a split: an agent may
             not give it a single category`, or a session file this version will not open (the
             texts are under `SessionSchemaRefused`).
@@ -2284,6 +2332,11 @@ components:
           type: string
           description: Never `imported`. `approved` approves the row for import.
           enum: [pending, approved, skipped]
+        undoIfUnchanged:
+          description: >-
+            For review Undo, the row as it was after the action. The server compares the entire
+            row under the session lock before applying the status change. A mismatch returns 409.
+          $ref: '#/components/schemas/ReviewRow'
         categorySuggestion:
           description: >-
             Where a category came from. An object that is not a valid suggestion is stored as

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 export interface KeyboardNavActions {
+  onUndo?: (() => void | Promise<void>) | undefined;
   onOpenCategoryPicker?: (rowId: string) => void;
   onToggleApprove?: (rowId: string) => void;
   onToggleSkip?: (rowId: string) => void;
@@ -48,6 +49,21 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
       const focused = rowIds[focusedIndex];
 
       switch (e.key) {
+        case 'z':
+          if (
+            actions.onUndo &&
+            (e.ctrlKey || e.metaKey) &&
+            !e.shiftKey &&
+            !e.altKey &&
+            !e.defaultPrevented &&
+            !e.repeat &&
+            !(e.target instanceof HTMLElement && e.target.isContentEditable)
+          ) {
+            e.preventDefault();
+            void actions.onUndo();
+          }
+          break;
+
         case 'j':
         case 'ArrowDown':
           e.preventDefault();

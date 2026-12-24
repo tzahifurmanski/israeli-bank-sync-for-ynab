@@ -1,6 +1,8 @@
 'use client';
 
 import { create, type StoreApi } from 'zustand';
+import { toast } from 'sonner';
+import { isSessionDone } from '@sync/types';
 import type {
   CloseRouteResponse,
   SyncSession,
@@ -137,7 +139,14 @@ interface SessionState {
    * propagation after a pick or an approval — goes on only on true: after a refusal the row
    * holds what it had before, not what the person chose.
    */
-  updateTransaction: (sessionId: string, rowId: string, updates: RowUpdate) => Promise<boolean>;
+  updateTransaction: (
+    sessionId: string,
+    rowId: string,
+    updates: RowUpdate,
+    undo?: UndoWrite
+  ) => Promise<boolean>;
+  lastStatus: StatusAction | null;
+  undoLastStatus: () => Promise<void>;
 
   /**
    * Spread the category of a just-approved row onto the other still-uncategorized rows for
@@ -255,11 +264,33 @@ function groupGidsBySession(gids: Set<string>): Map<string, Set<string>> {
   return bySession;
 }
 
-/** One row a bulk action flipped, with the status it had before — enough to undo exactly that. */
+/** What makes a row write an Undo: the server applies it only to the row as the action left it. */
+interface UndoWrite {
+  ifUnchanged: SessionRow;
+  /** The server refused (409): the row or its session changed. The caller reloads and says so. */
+  onConflict: (reason: string) => void;
+}
+
+/** JSON with every object's keys sorted: a reload may list an unchanged row's fields differently. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v
+  );
+}
+
+/** Save only the old status for restoration. The new row is a precondition, never a patch. */
 interface BulkTouch {
   sessionId: string;
   rowId: string;
   before: ReviewStatus;
+  after: SessionRow;
+}
+
+interface StatusAction {
+  order: number;
+  touches: BulkTouch[];
 }
 
 /** The wire body of `PATCH /api/sessions/[id]/transaction/bulk`. */
@@ -369,9 +400,11 @@ function flipRows(
   const flip = <T extends SessionRow>(row: T): T => {
     // A row the server holds as `imported` is never flipped (the server skips it too), so the
     // optimistic update matches what the bulk route will actually do.
-    if (row.reviewStatus === 'imported' || !predicate(row)) return row;
-    touches.push({ sessionId: session.id, rowId: row.rowId, before: row.reviewStatus });
-    return { ...row, reviewStatus: status };
+    if (row.reviewStatus === 'imported' || row.reviewStatus === status || !predicate(row))
+      return row;
+    const after = { ...row, reviewStatus: status };
+    touches.push({ sessionId: session.id, rowId: row.rowId, before: row.reviewStatus, after });
+    return after;
   };
   return {
     session: {
@@ -469,7 +502,12 @@ const REOPEN_TO_RETRY = 'Open the list again to retry.';
  * optimistic state. Resolves once every call has settled. Never writes `error`: on the
  * single-session screen a truthy `error` IS the full-page "Failed to load session".
  */
-async function runBulk(set: StoreApi<SessionState>['setState'], calls: BulkCall[]): Promise<void> {
+async function runBulk(
+  set: StoreApi<SessionState>['setState'],
+  calls: BulkCall[],
+  notReady?: number
+): Promise<void> {
+  const order = ++statusOrder;
   const outcomes = await trackWrite(() =>
     Promise.all(
       calls.map(async (call): Promise<BulkFailure | null> => {
@@ -483,6 +521,9 @@ async function runBulk(set: StoreApi<SessionState>['setState'], calls: BulkCall[
     )
   );
   const failed = outcomes.filter((f): f is BulkFailure => f !== null);
+  const saved = calls.flatMap((call, index) => (outcomes[index] === null ? call.touches : []));
+  if (notReady !== undefined && !failed.length) notify(set, approveSummary(saved.length, notReady));
+  offerStatusUndo({ order, touches: saved }, notReady);
   const first = failed[0];
   if (!first) return;
   set((state) =>
@@ -517,6 +558,32 @@ function approveSummary(ready: number, notReady: number): string {
   }
   if (ready > 0) return `Approved ${ready}`;
   return `No transactions approved — ${notReady} selected are not ready (no category or incomplete split)`;
+}
+
+// A slow confirmation for an earlier click must not replace the latest confirmed action.
+let statusOrder = 0;
+/** An id of its own for each action: sonner drops a new message that reuses the id of one that was
+ *  just dismissed and is still leaving the screen. */
+const statusToast = ({ order }: StatusAction): string => `review-status-${order}`;
+
+function offerStatusUndo(action: StatusAction, notReady = 0): void {
+  const { lastStatus, undoLastStatus } = useSessionStore.getState();
+  const first = action.touches[0];
+  if (!first || (lastStatus && lastStatus.order > action.order)) return;
+  if (lastStatus) toast.dismiss(statusToast(lastStatus));
+  useSessionStore.setState({ lastStatus: action });
+  const count = action.touches.length;
+  const description =
+    first.after.reviewStatus === 'approved' ? approveSummary(count, notReady) : `Ignored ${count}`;
+  toast.success(description, {
+    id: statusToast(action),
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        if (useSessionStore.getState().lastStatus === action) void undoLastStatus();
+      },
+    },
+  });
 }
 
 /** GET a same-origin JSON endpoint; a non-2xx becomes "Failed to fetch <what>: <status>". */
@@ -690,6 +757,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   reviewScope: [],
   accountFilter: null,
   notification: null,
+  lastStatus: null,
 
   fetchSessions: async () => {
     set({ loading: true, error: null });
@@ -702,7 +770,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   fetchSession: async (id: string) => {
-    set({ loading: true, error: null });
+    set({ loading: true, error: null, lastStatus: null });
     try {
       const data = await getJson<SyncSession>(`/api/sessions/${id}`, 'session');
       // Drop any sessions left over from a previous /review visit. The two slices back
@@ -747,7 +815,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  updateTransaction: async (sessionId, rowId, updates) => {
+  updateTransaction: async (sessionId, rowId, updates, undo) => {
     const { activeSession, activeSessions } = get();
 
     // Route by sessionId: the single-session screen patches `activeSession`; the
@@ -783,6 +851,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       row && sourceSession
         ? composeRowUpdate(row, updates, { categories: sourceSession.categories })
         : updates;
+    const status = healedUpdates.reviewStatus;
+    const action =
+      !undo && row && row.reviewStatus !== status && (status === 'approved' || status === 'skipped')
+        ? {
+            order: ++statusOrder,
+            touches: [
+              { sessionId, rowId, before: row.reviewStatus, after: { ...row, ...healedUpdates } },
+            ],
+          }
+        : null;
 
     // Snapshot for revert.
     const prevActive = activeSession;
@@ -807,14 +885,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         ? { ...healedUpdates, agentRevision: shownRevision }
         : healedUpdates;
 
+    let conflict = false;
     try {
       await trackWrite(async () => {
         const res = await apiFetch(`/api/sessions/${sessionId}/transaction/${rowId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(wireBody),
+          body: JSON.stringify({ ...wireBody, undoIfUnchanged: undo?.ifUnchanged }),
         });
         if (!res.ok) {
+          conflict = res.status === 409;
           throw new Error(
             failureText(res, await serverErrorText(res), 'Failed to update transaction')
           );
@@ -826,14 +906,80 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // which would wrongly turn a reverted row edit into a fatal screen (and `/review`
       // doesn't read `error` at all, so the failure would otherwise be silent there).
       const message = err instanceof Error ? err.message : String(err);
-      set({ activeSession: prevActive, activeSessions: prevSessions });
+      // A refused inverse must not roll back other rows restored in parallel.
+      if (undo && row) {
+        set((state) =>
+          revertTouches(state, [
+            { sessionId, rowId, before: row.reviewStatus, after: undo.ifUnchanged },
+          ])
+        );
+        if (conflict) {
+          undo.onConflict(message);
+          return false;
+        }
+      } else {
+        set({ activeSession: prevActive, activeSessions: prevSessions });
+      }
       const said = `Couldn't save changes (${message}) — the row was reverted.`;
       notify(set, said, FAILURE_NOTICE_MS);
       // The row changed since this screen loaded it: show what the agent wrote (DECISIONS #131).
       if (message === STALE_ROW_MESSAGE) await reloadStale(set, sessionId, said);
       return false;
     }
+    if (action) offerStatusUndo(action);
     return true;
+  },
+
+  undoLastStatus: async () => {
+    const action = get().lastStatus;
+    if (!action) return;
+    set({ lastStatus: null });
+    toast.dismiss(statusToast(action));
+    let restored = 0;
+    let changed = 0;
+    let failed = 0;
+    const stale = new Map<string, string>();
+    await Promise.all(
+      action.touches.map(({ sessionId, rowId, before, after }) =>
+        afterEarlierRun(toGid(sessionId, rowId), async () => {
+          const live = liveRow(get(), sessionId, rowId);
+          // A focus refresh may have replaced even unchanged rows with fresh objects.
+          if (
+            !live ||
+            isSessionDone(live.session.status) ||
+            (live.row !== after && canonicalJson(live.row) !== canonicalJson(after))
+          ) {
+            changed++;
+            return;
+          }
+          let conflict = false;
+          const onConflict = (reason: string): void => {
+            conflict = true;
+            stale.set(sessionId, reason);
+          };
+          const saved = await get().updateTransaction(
+            sessionId,
+            rowId,
+            { reviewStatus: before },
+            { ifUnchanged: after, onConflict }
+          );
+          if (saved) restored++;
+          else if (conflict) changed++;
+          else failed++;
+        })
+      )
+    );
+    const summary = [`Restored ${restored}`];
+    if (changed) summary.push(`skipped ${changed} changed row${changed === 1 ? '' : 's'}`);
+    if (failed) summary.push(`${failed} failed`);
+    if (failed) toast.error(summary.join(', '));
+    else toast.success(summary.join(', '));
+    // Once, after every write settled: a reload in between could show a row from before its restore.
+    await Promise.all(
+      [...stale].map(([id, reason]) =>
+        reloadStale(set, id, `Some rows were not restored (${reason}).`)
+      )
+    );
   },
 
   propagateCategoryToSiblings: (sessionId, rowId) =>
@@ -880,18 +1026,21 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     );
     set({ activeSession: session, selectedRows: new Set() });
     // `touches` IS the approvable part of the selection — no second pass to count it.
-    notify(set, approveSummary(touches.length, selectedRows.size - touches.length));
-    await runBulk(set, [
-      {
-        sessionId,
-        body: {
-          action: 'approve-selected',
-          rowIds: [...selectedRows],
-          ...agentRevisionsOf(activeSession),
+    await runBulk(
+      set,
+      [
+        {
+          sessionId,
+          body: {
+            action: 'approve-selected',
+            rowIds: [...selectedRows],
+            ...agentRevisionsOf(activeSession),
+          },
+          touches,
         },
-        touches,
-      },
-    ]);
+      ],
+      selectedRows.size - touches.length
+    );
   },
 
   bulkSkipSelected: async (sessionId) => {
@@ -1023,7 +1172,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   // ── Multi-account review ────────────────────────────────
 
   fetchSessionsForReview: async (accountIds) => {
-    set({ loading: true, error: null });
+    set({ loading: true, error: null, lastStatus: null });
     try {
       const summaries = await getJson<SessionSummary[]>('/api/sessions', 'sessions');
       // The ONE rule the dashboard and sync plan also use (`waitingSession`): per account, the
@@ -1085,7 +1234,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const { activeSessions, selectedRows } = get();
     if (activeSessions.length === 0 || selectedRows.size === 0) return;
     const bySession = groupGidsBySession(selectedRows);
-    let ready = 0;
     let notReady = 0;
     const calls: BulkCall[] = [];
     const next = activeSessions.map((s) => {
@@ -1098,7 +1246,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         'approved'
       );
       // `touches` IS this session's approvable selection — no second pass to count it.
-      ready += touches.length;
       notReady += rowIds.size - touches.length;
       // One bulk PATCH per session — each carries only THAT session's bare rowIds.
       calls.push({
@@ -1109,8 +1256,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       return session;
     });
     set({ activeSessions: next, selectedRows: new Set() });
-    notify(set, approveSummary(ready, notReady));
-    await runBulk(set, calls);
+    await runBulk(set, calls, notReady);
   },
 
   bulkSkipSelectedReview: async () => {

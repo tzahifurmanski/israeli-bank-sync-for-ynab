@@ -1,4 +1,4 @@
-# 180. Keep succeeded windows on partial sync and retry missing ones
+# 1088. Keep succeeded windows on partial sync and retry missing ones
 
 - **Status:** Active
 - **Date:** 2026-12-24

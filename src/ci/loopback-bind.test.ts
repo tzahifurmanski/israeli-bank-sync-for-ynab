@@ -2,6 +2,7 @@ import { describe, it, expect } from '@jest/globals';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LOOPBACK_HOST } from '../launcher/server-args.js';
+import { agentPlist, serviceServerCommand } from '../launcher/service.js';
 
 /**
  * Bind-address guard (docs/decisions/0068-*).
@@ -177,6 +178,21 @@ describe('the checker (pure, fed strings)', () => {
     'a plain `next dev` from the root',
   ])('does not mistake prose for a command: %s', (prose) => {
     expect(serverStarts(prose)).toEqual([]);
+  });
+});
+
+describe("the login service's start command (DECISIONS #182)", () => {
+  it('the agent runs scripts/service-start.ts, which starts the server on loopback only', () => {
+    expect(agentPlist('/checkout')).toContain(
+      '<string>/checkout/scripts/service-start.ts</string>'
+    );
+    expect(read('scripts/service-start.ts')).toContain('runServiceStart(');
+    expect(read('src/launcher/service-run.ts')).toContain('serviceServerCommand(');
+
+    const [, ...serverArgs] = serviceServerCommand('/checkout', '/node').args;
+
+    expect(serverArgs[0]).toBe('start');
+    expect(bindProblem(serverArgs.slice(1).join(' '))).toBeNull();
   });
 });
 

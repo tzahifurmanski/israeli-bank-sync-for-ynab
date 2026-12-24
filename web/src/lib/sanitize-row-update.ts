@@ -32,7 +32,8 @@ export const CLIENT_REVIEW_STATUSES = [
 ] as const satisfies readonly ReviewStatus[];
 
 export type SanitizedRowUpdate =
-  { ok: true; update: RowUpdate } | { ok: false; problems: string[] };
+  | { ok: true; update: RowUpdate; undoIfUnchanged?: Record<string, unknown> }
+  | { ok: false; problems: string[] };
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === 'string';
@@ -196,5 +197,10 @@ export function sanitizeRowUpdate(body: unknown): SanitizedRowUpdate {
     }
   }
 
+  if (has('undoIfUnchanged')) {
+    if (!isPlainObject(body.undoIfUnchanged)) problems.push('undoIfUnchanged: expected a row');
+    else if (problems.length === 0)
+      return { ok: true, update, undoIfUnchanged: body.undoIfUnchanged };
+  }
   return problems.length > 0 ? { ok: false, problems } : { ok: true, update };
 }

@@ -278,6 +278,43 @@ this is the local half, for what only you know.
   SHA, so `gh pr checks --watch` right after `gh pr ready` can exit on the stale skipped one. Wait
   for the new run to appear.
 
+## Release
+
+A release is cut when a milestone closes, or monthly, whichever comes first.
+
+### Who does what
+
+- **Agent (as a pull request).** Prepares the version change across every file listed below,
+  updates `CHANGELOG.md`, and runs the checks (`npm run lint`, `npm run typecheck`,
+  `npm run format:check`, `npm test`, `npm run build`).
+- **Maintainer only.** Approves and merges the pull request, runs a real sync on the maintainer's
+  own accounts before tagging, creates and pushes the `v<x.y.z>` tag, and publishes the GitHub
+  release.
+
+### Steps
+
+1. **Update the changelog and every versioned file in one pull request** (DECISIONS #144).
+   `src/ci/release-version.test.ts` holds all of these equal to the topmost versioned heading in
+   `CHANGELOG.md`:
+   - `CHANGELOG.md` — move the `## [Unreleased]` entries under `## [x.y.z] - YYYY-MM-DD`, leave an
+     empty `## [Unreleased]` section above it, and update the `[Unreleased]` and `[x.y.z]`
+     comparison links at the bottom of the file.
+   - Every package manifest (`version`): `package.json`, `web/package.json`,
+     `mcp-servers/israeli-banks/package.json`, `mcp-servers/review/package.json`.
+   - `package-lock.json` — its top-level `version` and its `packages[""]`, `packages["web"]`,
+     `packages["mcp-servers/israeli-banks"]`, and `packages["mcp-servers/review"]` entries,
+     refreshed with `npm install --package-lock-only` so only the version fields change.
+   - Each MCP server's reported version literal in `new Server({ name, version })`:
+     `mcp-servers/israeli-banks/src/index.ts`, `mcp-servers/review/src/index.ts`.
+   - `docs/openapi.yaml` — `info.version`.
+2. **Merge the pull request** through the merge gate above.
+3. **Run a real sync on the maintainer's accounts.** No release is tagged before a real sync passes
+   on real accounts, because CI cannot reach a bank.
+4. **Tag the release** on `main` (`git tag -a v<x.y.z> -m "v<x.y.z>"` and push the tag).
+5. **Publish the GitHub release** for `v<x.y.z>` with release notes taken from that version's
+   section in `CHANGELOG.md`. Release notes carry no private reference (no ticket ids, private
+   pull requests, internal change labels, short commit hashes, or personal data).
+
 ## The automated review (`claude-review`)
 
 `.github/workflows/claude-code-review.yml` runs on same-repository pull requests that are not

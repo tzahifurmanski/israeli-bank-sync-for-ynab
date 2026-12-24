@@ -43,6 +43,7 @@ After a Playwright run, restore the one generated file Next rewrites: `git check
 - **Decisions.** A design decision gets a record: copy `docs/decisions/TEMPLATE.md` to a new file under `docs/decisions/` and add its row to `docs/DECISIONS.md`. The guard test in `src/ci/docs-guards.test.ts` prints the row.
 - **Docs stay in step.** That same guard test checks that `docs/reference/module-map.md` lists exactly the source files, and that the route table in `docs/ARCHITECTURE.md` matches the API routes. Adding, renaming or deleting a module or route means updating its row.
 - **Status page.** If your change alters what works, fixes or finds a known issue, or changes the plan, update [docs/STATUS.md](docs/STATUS.md) in the same pull request. It describes the current state, so add no dated entry. A change users will notice also gets an entry in [CHANGELOG.md](CHANGELOG.md), under its topmost unreleased heading.
+- **Releases.** Releases follow the procedure in [docs/reference/dev-process.md](docs/reference/dev-process.md#release).
 - **Commit messages** use the conventional form, such as `fix(sync): ...` or `docs: ...`.
 
 ## No personal data

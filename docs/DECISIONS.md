@@ -261,6 +261,7 @@ describes.
 | [166](decisions/0166-run-ci-on-pull-requests-only-not-after-a-merge.md) | Run CI on pull requests only, not after a merge | 2026-12-22 | Active |
 | [169](decisions/0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) | The broad review checks this project's risks, not a generic list | 2026-12-22 | Active |
 | [171](decisions/0171-run-ci-on-linux-only.md) | Run CI on Linux only | 2026-12-22 | Active |
+| [179](decisions/0179-review-md-says-how-to-review-and-holds-no-rule.md) | REVIEW.md says how to review and holds no rule | 2026-12-24 | Active |
 
 ### Documentation
 

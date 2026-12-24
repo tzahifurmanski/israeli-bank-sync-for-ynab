@@ -23,6 +23,7 @@ them ([process.md](process.md#what-is-private)).
 | How the project is built: agents, approval, checks and what is private | [process.md](process.md) |
 | The rules to follow when changing code | [../AGENTS.md](../AGENTS.md), for every coding agent ([../CLAUDE.md](../CLAUDE.md) imports it for Claude Code) |
 | Why a sync or an import failed, or where a row went | [reference/observability.md](reference/observability.md#how-to-investigate), with `npm run logs` |
+| How a pull request is reviewed, by a person or a model | [../REVIEW.md](../REVIEW.md) |
 | What changed in each release | [../CHANGELOG.md](../CHANGELOG.md) |
 | How to contribute, and the terms a contribution is under | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | Where to ask a question or report a problem | [../SUPPORT.md](../SUPPORT.md) |

@@ -22,7 +22,8 @@ function makeTenRowSession() {
   const newTransactions = Array.from({ length: 10 }, (_, i) => ({
     rowId: `n${i + 1}`,
     provider: {
-      date: `2026-05-${String(20 - i).padStart(2, '0')}`,
+      // Ascending dates so n1..n10 match the default date-asc table order.
+      date: `2026-05-${String(11 + i).padStart(2, '0')}`,
       amount: -(10 + i),
       description: `Merchant ${i + 1}`,
       type: 'normal' as const,

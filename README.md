@@ -80,7 +80,8 @@ READMEs describe them (November 2026):
 | Balance check and reconcile | Yes: when an account's balance check matches, you click Reconcile | — | — |
 
 If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
-another budgeting app, one of those fits better.
+another budgeting app, one of those fits better. If you are switching to this app from Caspion
+or moneyman, see [Coming from Caspion or moneyman](docs/coming-from-caspion-or-moneyman.md).
 
 ## What it does
 

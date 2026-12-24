@@ -119,6 +119,24 @@ for example `ys:hapoalim:260805.40000404.-1187420` (DECISIONS #40).
 - YNAB cannot change the `import_id` of an existing transaction, so a row imported under one id
   keeps it; the date and amount tiers handle later runs.
 
+### Import ids from other tools
+
+Budgets populated by Caspion or moneyman carry import ids that do not start with `ys:` and cannot
+be rebuilt from a bank fetch here, so `importIdTier` skips them and `clearedDateAmountTier`
+matches them by date (±1 day) and exact amount instead:
+
+- **Caspion:** the first 10 characters of the date, then the charged amount as a plain number,
+  then the description, all cut to 36 characters with no prefix and no separator (for example
+  `2026-03-14-45.9SUPER MARKET TEL AVIV`). Rows it wrote before December 2024 have no
+  `import_id`. It sends `cleared: 'cleared'`, omits `approved`, sets `category_id` only on an
+  exact category-name match, and uses the memo as `payee_name` when the memo starts with the
+  Hebrew word for "in favour of" (`לטובת`).
+- **moneyman:** 32 lowercase hex characters (the start of a SHA-256) with no prefix (for example
+  `f6d1f768a6250bb4989ffc56a407d957`). Before the end of September 2026 the id was a decimal
+  integer as text. It sends `cleared: 'cleared'` for a completed row and omits `cleared`
+  otherwise, sends `approved: false`, and sets no category. Because its non-completed rows still
+  carry an `import_id`, `isPendingTransaction` is `false` and `clearedDateAmountTier` matches them.
+
 ### Restatement repair (pass 2)
 
 The row we already created, whose `chargedAmount` the provider has since re-stated (a

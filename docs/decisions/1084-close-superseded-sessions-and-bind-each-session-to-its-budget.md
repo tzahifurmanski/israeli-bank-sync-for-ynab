@@ -1,4 +1,4 @@
-# 180. Close superseded sessions and bind each session to its budget
+# 1084. Close superseded sessions and bind each session to its budget
 
 - **Status:** Active
 - **Date:** 2026-12-24

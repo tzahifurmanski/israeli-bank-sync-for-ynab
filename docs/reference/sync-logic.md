@@ -645,7 +645,7 @@ live in `src/sync/store-file.ts`, which offers two doors and no plain "write" (D
   (`status: 'closed'`, `finishedAt`, `superseded: true`) under `mutateSession`. Because a
   superseded session was never reviewed, `superseded: true` skips `captureIgnores` on close
   while still capturing any uncaptured reconciliation decisions from a `partially_imported`
-  session (DECISIONS #180).
+  session (DECISIONS #1084).
 - Its reconciliation capture is only a **retry**. The import route is the authoritative recorder,
   and its capture is best-effort, so a `partially_imported` session (not `isSessionDone`, so still
   closeable) whose import-time capture threw gets a second attempt here. A failure is non-fatal for

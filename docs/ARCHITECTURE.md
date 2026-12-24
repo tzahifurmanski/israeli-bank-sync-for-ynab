@@ -111,6 +111,10 @@ Three processes, each started by the one before it.
    1Password can prompt in the same terminal. Forward Ctrl-C to it. [68][d68]
 4. Open the browser once the server answers.
 
+On macOS, `npm run service -- install` adds a launchd agent that starts the same server at
+login, through `scripts/service-start.ts`: no build, no browser, and nothing when the port is held
+([decision 182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md)).
+
 The launcher never calls `op` itself. `npm run app` runs it as `node --import tsx`, so the
 process a signal reaches is the launcher itself, the one that forwards it to the server. Under
 the `tsx` CLI it was a supervisor that SIGKILLs a script slow to answer a signal, which left
@@ -864,7 +868,7 @@ is ignored by git.
   sync writes a session for an account, older open sessions of that account are closed
   (`superseded: true`, `finishedAt` set) and become eligible for retention; un-imported
   superseded sessions do not count toward the three newest finished slots. [125][d125]
-  [180][d180]
+  [1084][d1084]
 - Credentials are never on disk. They live in 1Password and in the server's memory.
 
 ## 11. Security model
@@ -1179,4 +1183,4 @@ account.
 [d176]: decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md
 [d177]: decisions/0177-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md
 [d178]: decisions/0178-a-sync-saves-the-balance-or-bill-that-a-reconcile-needs.md
-[d180]: decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md
+[d1084]: decisions/1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md

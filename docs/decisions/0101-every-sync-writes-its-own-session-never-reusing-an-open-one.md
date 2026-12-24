@@ -1,10 +1,10 @@
 # 101. Every sync writes its own session, never reusing an open one
 
-- **Status:** Amended by [#180](0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md)
+- **Status:** Amended by [#1084](1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md)
 - **Date:** 2026-11-15
 - **Area:** Worker and jobs
 - **Amends:** [#72](0072-one-rule-decides-which-session-is-waiting-for-an-account.md)
-- **Since then:** [#180](0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) closes superseded open sessions in the server when a newer session is written, rather than leaving them `pending_review` on disk.
+- **Since then:** [#1084](1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md) closes superseded open sessions in the server when a newer session is written, rather than leaving them `pending_review` on disk.
 
 **Context.** On 2026-11-15 the owner ran "Sync all" twice, in the morning and in the afternoon, with a 1-month lookback both times. The morning run left an open session with no rows for every account. In the afternoon, two Isracard cards each had one new row. The sync screen said "1 new" on both, but `/review` showed 0 transactions.
 

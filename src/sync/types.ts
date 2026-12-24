@@ -461,7 +461,7 @@ export interface SyncSession {
   ledgerCaptured?: boolean;
   /**
    * True when this session was closed automatically because a newer sync for the same account
-   * superseded it (DECISIONS #180). Tells the close route not to record its skipped rows as
+   * superseded it (DECISIONS #1084). Tells the close route not to record its skipped rows as
    * ignores while still allowing reconciliation capture retries.
    */
   superseded?: boolean;

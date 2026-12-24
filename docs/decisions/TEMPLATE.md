@@ -7,8 +7,8 @@
 <!--
 How to add a decision
 
-1. Copy this file to `NNNN-short-title.md`, where NNNN is the next number, zero-padded to four
-   digits, and the rest is the whole title in lower-case words joined by hyphens (an apostrophe
+1. Copy this file to `NNNN-short-title.md`, where NNNN is 1000 plus the number of the ticket (of
+   the pull request, if there is no ticket), and the rest is the whole title in lower-case words joined by hyphens (an apostrophe
    becomes a hyphen: `onezero-s`). The docs guard holds the name to the title: a shortened name
    must be the title's first whole words and must not end on a word such as "and", "the" or
    "not".

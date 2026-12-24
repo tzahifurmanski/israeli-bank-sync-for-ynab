@@ -46,7 +46,9 @@ public. They are kept because they tie a decision to the change that made it.
 
 ## How to add a decision
 
-1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to a file with the next number.
+1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to a file with the number 1000 plus the
+   number of its ticket, so ticket 89 gives `1089-short-title.md`. Without a ticket, use the number
+   of the pull request. Never take the next free number: another open pull request may have it too.
 2. If it replaces or changes an earlier decision, say so in its `Supersedes` or `Amends` line,
    and change the earlier file's `Status` and `Since then` lines to match.
 3. Run `npm run test:sync -- src/ci/docs-guards.test.ts`. The index below is rendered from the
@@ -69,8 +71,10 @@ describes.
 | [137](decisions/0137-the-product-is-named-israeli-bank-sync-for-ynab.md) | The product is named Israeli Bank Sync for YNAB | 2026-11-28 | Amended by [#141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) |
 | [140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) | The launcher says when the running app or install lags the checkout | 2026-11-29 | Active |
 | [141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) | Packages, MCP servers and schema ids carry the product name | 2026-11-29 | Active |
-| [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Active |
+| [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Amended by [#181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) |
 | [158](decisions/0158-show-ynab-s-third-party-notice-once-before-any-ynab-call.md) | Show YNAB's third-party notice once, before any YNAB call | 2026-12-19 | Active |
+| [181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) | Doctor checks login field names via op item get | 2026-12-24 | Active |
+| [182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md) | A launchd agent starts the app at login | 2026-12-24 | Active |
 
 ### Sync and matching
 
@@ -157,7 +161,7 @@ describes.
 | [58](decisions/0058-a-closed-status-ends-a-review-finished-means-imported-or-closed.md) | A closed status ends a review; finished means imported or closed | 2026-07-25 | Amended by [#47](decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md) |
 | [59](decisions/0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md) | Propagate a category within the review only, with no persisted store | 2026-07-25 | Amended by [#152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) |
 | [71](decisions/0071-a-finished-review-and-an-imported-row-cannot-be-edited.md) | A finished review and an imported row cannot be edited | 2026-10-06 | Amended by [#125](decisions/0125-log-to-a-redacted-rotating-file-prune-finished-sessions-version.md), [#134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) |
-| [72](decisions/0072-one-rule-decides-which-session-is-waiting-for-an-account.md) | One rule decides which session is waiting for an account | 2026-10-06 | Amended by [#101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md), [#180](decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) |
+| [72](decisions/0072-one-rule-decides-which-session-is-waiting-for-an-account.md) | One rule decides which session is waiting for an account | 2026-10-06 | Amended by [#101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md), [#1084](decisions/1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md) |
 | [88](decisions/0088-self-host-the-web-fonts-never-fetch-them-from-google.md) | Self-host the web fonts; never fetch them from Google at build | 2026-11-14 | Amended by [#91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) |
 | [91](decisions/0091-each-fallback-font-face-claims-only-its-own-family-s-characters.md) | Each fallback font face claims only its own family's characters | 2026-11-14 | Active |
 | [117](decisions/0117-move-to-next-js-16-on-webpack-the-request-guard-becomes-a-proxy.md) | Move to Next.js 16 on webpack; the request guard becomes a proxy | 2026-11-27 | Amended by [#136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) |
@@ -166,7 +170,8 @@ describes.
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
 | [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 | [154](decisions/0154-a-failed-account-can-be-retried-from-the-sync-screen.md) | A failed account can be retried from the sync screen | 2026-12-16 | Active |
-| [180](decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) | Close superseded sessions and bind each session to its budget | 2026-12-24 | Active |
+| [180](decisions/0180-a-failed-account-shows-its-message-next-step-and-code.md) | A failed account shows its message, next step and code | 2026-12-24 | Active |
+| [1084](decisions/1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md) | Close superseded sessions and bind each session to its budget | 2026-12-24 | Active |
 
 ### Worker and jobs
 
@@ -187,7 +192,7 @@ describes.
 | [86](decisions/0086-the-server-removes-the-browser-profiles-a-killed-worker-leaves.md) | The server removes the browser profiles a killed worker leaves behind | 2026-11-14 | Amended by [#130](decisions/0130-bound-op-save-the-note-crash-safely-allow-list-worker-variables-flag-readable-keys.md) |
 | [90](decisions/0090-time-every-sync-run-and-measure-speed-changes-against-a-baseline.md) | Time every sync run and measure speed changes against a baseline | 2026-11-14 | Amended by [#170](decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md) |
 | [99](decisions/0099-accounts-on-one-bank-login-share-its-sign-in.md) | Accounts on one bank login share its sign-in | 2026-11-15 | Amended by [#102](decisions/0102-sync-every-bank-at-once-one-lane-per-bank.md) |
-| [101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) | Every sync writes its own session, never reusing an open one | 2026-11-15 | Amended by [#180](decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md) |
+| [101](decisions/0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md) | Every sync writes its own session, never reusing an open one | 2026-11-15 | Amended by [#1084](decisions/1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md) |
 | [102](decisions/0102-sync-every-bank-at-once-one-lane-per-bank.md) | Sync every bank at once, one lane per bank | 2026-11-15 | Amended by [#103](decisions/0103-the-sync-screen-shows-a-bank-s-pause-between-sign-ins.md) |
 | [103](decisions/0103-the-sync-screen-shows-a-bank-s-pause-between-sign-ins.md) | The sync screen shows a bank's pause between sign-ins | 2026-11-15 | Amended by [#105](decisions/0105-the-sync-screen-shows-its-running-time-and-counts-each-pause-down.md) |
 | [105](decisions/0105-the-sync-screen-shows-its-running-time-and-counts-each-pause-down.md) | The sync screen shows its running time and counts each pause down | 2026-11-15 | Active |
@@ -263,6 +268,7 @@ describes.
 | [169](decisions/0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) | The broad review checks this project's risks, not a generic list | 2026-12-22 | Active |
 | [171](decisions/0171-run-ci-on-linux-only.md) | Run CI on Linux only | 2026-12-22 | Active |
 | [179](decisions/0179-review-md-says-how-to-review-and-holds-no-rule.md) | REVIEW.md says how to review and holds no rule | 2026-12-24 | Active |
+| [183](decisions/0183-a-new-decision-takes-its-number-from-its-ticket.md) | A new decision takes its number from its ticket | 2026-12-24 | Active |
 
 ### Documentation
 

@@ -84,7 +84,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             captureDecisions(decisionsForSession(session, providerKey, toMilliunits), now, onKept)
         );
         // A superseded session was never reviewed, so its skipped rows must NOT become ignores
-        // (DECISIONS #180). `captureDecisions` above still retries any uncaptured reconciliations.
+        // (DECISIONS #1084). `captureDecisions` above still retries any uncaptured reconciliations.
         const ignores = session.superseded
           ? 0
           : await captureWithNotices(

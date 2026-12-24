@@ -5,8 +5,8 @@ import path from 'node:path';
 /**
  * Licence metadata guard (DECISIONS #109, DECISIONS #139).
  *
- * The project is AGPL-3.0-only. This pins that every workspace manifest says so, that the MCP
- * packages can never be published by accident, that `LICENSE` is the AGPL text, and that
+ * The project is AGPL-3.0-only. This pins that every workspace manifest says so, that only the review
+ * MCP server is publishable, that `LICENSE` is the AGPL text, and that
  * `THIRD_PARTY_NOTICES.md` names every bundled font family.
  *
  * It also pins the attribution: every manifest names the same `author` as the root (a name, never
@@ -144,8 +144,9 @@ describe('licence metadata', () => {
     expect(readManifest(dir).license).toBe(LICENSE_ID);
   });
 
-  it.each(MCP_PACKAGES)('%s is private', (dir) => {
-    expect(readManifest(dir).private).toBe(true);
+  it('keeps the patched bank server private and makes review publishable', () => {
+    expect(readManifest('mcp-servers/israeli-banks').private).toBe(true);
+    expect(readManifest('mcp-servers/review').private).toBeUndefined();
   });
 
   it('LICENSE is the GNU AGPL text', () => {

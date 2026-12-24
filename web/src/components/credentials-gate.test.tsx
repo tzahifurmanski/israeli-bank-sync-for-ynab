@@ -42,6 +42,12 @@ function stubFetch() {
       const url = String(input);
       const method = init?.method ?? 'GET';
       calls.push(`${method} ${url}`);
+      if (url === '/api/setup') {
+        return {
+          ok: true,
+          json: async () => ({ results: [{ name: 'Node.js', status: 'ok', detail: 'Ready.' }] }),
+        };
+      }
       if (url.endsWith('/api/credentials/status')) {
         outstandingStatusFetches += 1;
         maxOutstandingStatusFetches = Math.max(
@@ -185,6 +191,18 @@ describe('CredentialsGate', () => {
     expect(await screen.findByText('Connecting to 1Password…')).toBeInTheDocument();
     expect(screen.queryByText('App Content')).not.toBeInTheDocument();
     expect(screen.queryByText('data/logs/events.jsonl')).toBeNull(); // only on an error
+  });
+
+  it('allows setup checks when credentials failed while keeping the app gated', async () => {
+    const { calls, setStatus } = stubFetch();
+    setStatus({ status: 'error', errorKind: 'read' });
+    render(<CredentialsGate>App Content</CredentialsGate>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open setup' }));
+    expect(await screen.findByText(/Node.js: Ready/)).toBeInTheDocument();
+    expect(screen.queryByText('App Content')).toBeNull();
+    expect(calls).not.toContain('POST /api/credentials/reload');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sign-in' }));
+    expect(screen.getByRole('button', { name: 'Open setup' })).toBeInTheDocument();
   });
 
   it('shows a blocking overlay with the "read" headline + redacted message on error, and retries via POST reload', async () => {

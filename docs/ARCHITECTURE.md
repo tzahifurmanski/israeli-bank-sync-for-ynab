@@ -749,6 +749,7 @@ has both. [68][d68]
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | POST | `/api/accounts` | Adds, edits, or removes an account mapping or `logins` entry under the lock | `config/accounts.json` |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
+| GET | `/api/setup` | The doctor's checks with 1Password skipped, or just 1Password on an explicit click (`X-Check-1Password: 1`) | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |
 | PATCH | `/api/sessions/[id]/transaction/[rowId]` | Edits one row; with `agentProposal`, an agent's proposal on a pending row only | session file |

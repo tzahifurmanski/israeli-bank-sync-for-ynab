@@ -19,6 +19,7 @@ them ([process.md](process.md#what-is-private)).
 | How to call the running app's HTTP routes, as a client or an agent | [openapi.yaml](openapi.yaml) |
 | How to register the MCP servers, and try the review agent on the demo | [agents.md](agents.md), with the per-client snippets in the [README](../README.md#for-ai-agents) and a project map for agents in [../llms.txt](../llms.txt) |
 | How to install and use the app | [../README.md](../README.md) |
+| Switching from Caspion or moneyman | [coming-from-caspion-or-moneyman.md](coming-from-caspion-or-moneyman.md) |
 | What works today, what does not, and what is planned | [STATUS.md](STATUS.md) |
 | How the project is built: agents, approval, checks and what is private | [process.md](process.md) |
 | The rules to follow when changing code | [../AGENTS.md](../AGENTS.md), for every coding agent ([../CLAUDE.md](../CLAUDE.md) imports it for Claude Code) |

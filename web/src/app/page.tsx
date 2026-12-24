@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { Setup } from '@/components/dashboard/setup';
 import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
 import { ReviewNotices } from '@/components/review/review-notices';
@@ -36,50 +36,12 @@ interface ReconcileData {
   error?: string;
 }
 
-/** The fallback when the server sent no accounts report (never, from this build's route). */
-const ACCOUNTS_MISSING_ADVICE =
-  'Copy config/accounts.example.json to config/accounts.json and fill in your YNAB account ids.';
-
-/**
- * The page with no accounts to show (no example-seed fallback). Still a page: its h1 is
- * the state, and the sessions link stays — earlier sessions remain reviewable. It tells a
- * missing `config/accounts.json` from one that cannot be used, and names the file either way.
- */
-function NoAccounts({ data }: { data: DashboardData | null }) {
-  const accountsReport = data?.configFiles?.find((f) => f.file === 'config/accounts.json');
-  const invalid = data?.configStatus === 'invalid';
-  return (
-    <div className="mx-auto max-w-[720px] px-7 py-24 text-center">
-      <h1 className="text-lg font-semibold">
-        {invalid ? 'config/accounts.json cannot be used' : 'No accounts configured yet'}
-      </h1>
-      {invalid ? (
-        <div role="alert" className="mt-2 flex flex-col gap-2 text-sm text-text-secondary">
-          <p className="break-words">
-            <code>config/accounts.json</code> {data?.configReason ?? 'could not be used'}.
-          </p>
-          <p>{accountsReport?.advice} Then reload this page.</p>
-        </div>
-      ) : (
-        <p className="mt-1 text-sm text-text-secondary">
-          <code>config/accounts.json</code> is missing.{' '}
-          {accountsReport?.advice ?? ACCOUNTS_MISSING_ADVICE} Then reload this page.
-        </p>
-      )}
-      <p className="mt-4 text-sm">
-        <Link href="/sessions" className="font-semibold text-primary hover:underline">
-          Sync sessions
-        </Link>
-      </p>
-    </div>
-  );
-}
-
 export default function Home() {
   const router = useRouter();
   const setSyncPlan = useJourneyStore((s) => s.setSyncPlan);
   const syncMonths = useJourneyStore((s) => s.syncMonths);
   const setSyncMonths = useJourneyStore((s) => s.setSyncMonths);
+  const [showSetup, setShowSetup] = useState(false);
   const [data, setData] = useState<DashboardData | null>(null);
   const [reconcile, setReconcile] = useState<ReconcileData>({ chips: [], loading: true });
   const [loading, setLoading] = useState(true);
@@ -122,13 +84,15 @@ export default function Home() {
     else setReconcile((prev) => ({ ...prev, loading: false }));
   }, []);
 
+  const hasAccounts = Boolean(data?.accounts.length);
   useEffect(() => {
+    if (!hasAccounts) return;
     let cancelled = false;
     void refreshReconcile(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [refreshReconcile]);
+  }, [hasAccounts, refreshReconcile]);
 
   const reviewScope = useCallback(
     (ids: string[]) => router.push(`/review?accounts=${ids.map(encodeURIComponent).join(',')}`),
@@ -178,7 +142,21 @@ export default function Home() {
     );
   }
 
-  if (!data || data.accounts.length === 0) return <NoAccounts data={data} />;
+  if (!data || !hasAccounts || showSetup) {
+    const accountsReport = data?.configFiles?.find((f) => f.file === 'config/accounts.json');
+    return (
+      <Setup onBack={hasAccounts ? () => setShowSetup(false) : undefined}>
+        {data?.configStatus === 'invalid' && (
+          <div role="alert" className="mt-4 space-y-2 break-words text-sm text-text-secondary">
+            <p>
+              <code>config/accounts.json</code> {data.configReason ?? 'could not be used'}.
+            </p>
+            <p>{accountsReport?.advice} Then reload this page.</p>
+          </div>
+        )}
+      </Setup>
+    );
+  }
 
   return (
     <>
@@ -210,7 +188,18 @@ export default function Home() {
         {...(reconcile.error !== undefined ? { reconcileError: reconcile.error } : {})}
         onReview={(id) => reviewScope([id])}
         onReviewAll={(ids) => reviewScope(ids)}
-        footer={data.configFiles && <ConfigFilesDisclosure files={data.configFiles} />}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowSetup(true)}
+              className="mt-8 text-sm font-semibold text-primary hover:underline"
+            >
+              Setup
+            </button>
+            {data.configFiles && <ConfigFilesDisclosure files={data.configFiles} />}
+          </>
+        }
       />
     </>
   );

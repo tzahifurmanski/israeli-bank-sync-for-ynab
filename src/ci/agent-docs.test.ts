@@ -18,11 +18,9 @@ import { APP_URL_ENV, resolveAppUrl } from '../../mcp-servers/review/src/app-url
  *      resolves. It names each MCP server by the name the server reports in its handshake (read
  *      from the server's `index.ts`), linked to that server's README.
  *   2. Every JSON block in the agent documents parses, and so does every TOML block (a small
- *      subset parser: tables, strings and string arrays; any other line fails). Every server
- *      entry in a JSON, TOML or `claude mcp add` snippet runs `node` on
- *      `mcp-servers/<server>/dist/index.js`, under its own key, for a workspace whose
- *      `package.json` `main` and `tsconfig.json` build that file from `src/index.ts`. No build
- *      is needed. The README's Claude Code block is `.mcp.json.example`, and no agent document
+ *      subset parser: tables, strings and string arrays; any other line fails). Each snippet runs the installed
+ *      review bin or the bank workspace's built entry under the server's own key.
+ *      The README's Claude Code block is `.mcp.json.example`, and no agent document
  *      points at a Claude Code settings file for the servers (Claude Code reads none there).
  *   3. No snippet registers a YNAB server of this repository's, and no document names the
  *      switches the removed one read: YNAB runs its own (DECISIONS #156). Every agent document
@@ -201,16 +199,29 @@ const ENTRY_PATH =
 /** Why `entry` does not run a server this tree builds, or null when it does. */
 function entryProblem(entry: ServerEntry): string | null {
   const at = `${entry.where} "${entry.key}"`;
-  if (entry.command !== 'node') return `${at}: command must be "node"`;
-  if (!Array.isArray(entry.args) || entry.args.length !== 1) return `${at}: args must be one path`;
-  const arg: unknown = entry.args[0];
-  const server = typeof arg === 'string' ? ENTRY_PATH.exec(arg)?.[1] : undefined;
-  if (server === undefined)
-    return `${at}: ${String(arg)} is not mcp-servers/<server>/dist/index.js`;
-  if (server !== entry.key) return `${at}: registered under "${entry.key}" but runs ${server}`;
-  const dir = `mcp-servers/${server}`;
+  if (!/^[a-z-]+$/.test(entry.key)) return `${at}: invalid server key`;
+  const dir = `mcp-servers/${entry.key}`;
   if (!fs.existsSync(path.join(ROOT, dir, 'package.json'))) return `${at}: no workspace ${dir}`;
-  const manifest = JSON.parse(read(`${dir}/package.json`)) as { main?: unknown };
+  const manifest = JSON.parse(read(`${dir}/package.json`)) as {
+    name: string;
+    main: string;
+    bin?: Record<string, string>;
+  };
+  if (entry.key === 'review') {
+    if (entry.command !== manifest.name || manifest.bin?.[manifest.name] !== manifest.main)
+      return `${at}: expected the installed ${manifest.name} bin`;
+    if (!Array.isArray(entry.args) || entry.args.length !== 0)
+      return `${at}: review takes no arguments`;
+  } else {
+    if (entry.command !== 'node') return `${at}: command must be "node"`;
+    if (!Array.isArray(entry.args) || entry.args.length !== 1)
+      return `${at}: args must be one path`;
+    const arg: unknown = entry.args[0];
+    const server = typeof arg === 'string' ? ENTRY_PATH.exec(arg)?.[1] : undefined;
+    if (server === undefined)
+      return `${at}: ${String(arg)} is not mcp-servers/<server>/dist/index.js`;
+    if (server !== entry.key) return `${at}: registered under "${entry.key}" but runs ${server}`;
+  }
   if (manifest.main !== 'dist/index.js')
     return `${at}: ${dir}/package.json main is not dist/index.js`;
   const tsconfig = JSON.parse(read(`${dir}/tsconfig.json`)) as {
@@ -324,7 +335,7 @@ describe('MCP snippets in the agent documents', () => {
     expect(broken).toEqual([]);
   });
 
-  it("runs node on a server entry file the tree builds, under the server's own key", () => {
+  it('runs the review bin and the built bank server under their own keys', () => {
     const entries = serverEntries();
     // Four clients times two servers, the CLI lines and the walkthrough's demo entries.
     expect(entries.length).toBeGreaterThanOrEqual(10);
@@ -422,8 +433,13 @@ describe('MCP snippets in the agent documents', () => {
       args: [arg],
       env: {},
     });
-    expect(entryProblem(entry('review', 'mcp-servers/review/dist/index.js'))).toBeNull();
-    expect(entryProblem(entry('review', 'mcp-servers/review/src/index.ts'))).toMatch(/is not/);
+    const review = { ...entry('review', ''), command: 'israeli-bank-sync-review', args: [] };
+    expect(entryProblem(review)).toBeNull();
+    expect(entryProblem({ ...review, args: ['extra'] })).toMatch(/no arguments/);
+    expect(entryProblem(entry('review', 'mcp-servers/review/dist/index.js'))).toMatch(/installed/);
+    expect(entryProblem(entry('israeli-banks', 'mcp-servers/israeli-banks/src/index.ts'))).toMatch(
+      /is not/
+    );
     expect(entryProblem(entry('israeli-banks', 'mcp-servers/review/dist/index.js'))).toMatch(
       /runs review/
     );

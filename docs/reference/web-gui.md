@@ -339,6 +339,11 @@ does not know which one it has:
 - `createRealSyncRunner`: the real pipeline below, used when `NEXT_PUBLIC_REAL_SYNC=1` (production
   builds default to it; the variable is inlined at build time).
 
+**A failed account** (DECISIONS #180) shows its message, a "What to do" line, the error code and
+the job's id with a copy button, and its Retry or Refresh token. The code is `accountFailureCode`'s
+(`src/sync/failure-code.ts`), the same one `job.account_failed` logs. A failure of the whole run
+says this once, in its banner.
+
 **The runner's failure contract.** `SyncRunnerHandlers.onError` is required and fires instead of
 `onDone`, after an `onProgress` that paints every account as `error`, when:
 
@@ -686,7 +691,7 @@ errors.
 
 **On `/sync`.** A configuration panel (role `alert`, warning colours) shows the job's error once,
 or each account's config error grouped by message with the account names. Rows show a short
-"Configuration error" chip with the full text in its title. There is no retry or refresh
+"Configuration error" chip and, under it, the full text. There is no retry or refresh
 affordance for it. A non-config job error (credentials) gets its own "Nothing was synced." banner.
 
 **On the dashboard.** `GET /api/dashboard` adds `configStatus` (`ok`/`missing`/`invalid`),

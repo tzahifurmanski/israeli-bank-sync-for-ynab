@@ -901,10 +901,13 @@ describe('YnabClient', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('rethrows a non-timeout fetch failure unchanged', async () => {
+    it('names a non-timeout fetch failure as YNAB, keeping the error as its cause', async () => {
       const networkError = new Error('getaddrinfo ENOTFOUND api.ynab.com');
       mockFetch.mockRejectedValueOnce(networkError);
-      await expect(client.getBudgets()).rejects.toBe(networkError);
+      await expect(client.getBudgets()).rejects.toMatchObject({
+        message: 'YNAB API could not be reached: getaddrinfo ENOTFOUND api.ynab.com',
+        cause: networkError,
+      });
     });
 
     it('retries once on 429 using the real default sleep when no sleep override is given', async () => {

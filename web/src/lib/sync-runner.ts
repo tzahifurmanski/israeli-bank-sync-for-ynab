@@ -54,6 +54,8 @@ export interface AccountStatus {
   /** classified failure reason — set alongside `error` so the UI can offer
       type-specific recovery (e.g. a "Refresh token" CTA for 'tokenExpired'). */
   errorType?: SyncErrorType;
+  /** the job that reported `error`, for the user to quote; a re-run's rows carry their own. */
+  jobId?: string;
   /** how long the account took, ms — set once it finished (done or error). */
   durationMs?: number;
   /** while `waiting`: how long its bank's pause is, ms. */
@@ -78,6 +80,8 @@ export interface SyncSnapshot {
    * use, or credentials that are not loaded. Every planned row is painted from it too.
    */
   jobError?: { type: SyncErrorType; message: string };
+  /** The server's job, set with `jobError`: the reference its banner shows. */
+  jobId?: string;
   /**
    * The log file the server is writing for this job, relative to the project root: set only
    * from the server's job state, so a failure the client saw on its own (no job, lost polls) or
@@ -260,6 +264,7 @@ export function mapJobStateToSnapshot(plan: SyncPlanItem[], job: JobState): Sync
         fetched: 0,
         error: jobError.message,
         errorType: jobError.type,
+        jobId: job.jobId,
       };
     }
     if (!a) return { phase: 'queued', stepIdx: -1, fetched: 0 };
@@ -274,6 +279,7 @@ export function mapJobStateToSnapshot(plan: SyncPlanItem[], job: JobState): Sync
     if (a.error) {
       status.error = a.error.message;
       status.errorType = a.error.type;
+      status.jobId = job.jobId;
     }
     if (a.durationMs !== undefined) status.durationMs = a.durationMs;
     if (a.phase === 'waiting') {
@@ -298,6 +304,7 @@ export function mapJobStateToSnapshot(plan: SyncPlanItem[], job: JobState): Sync
     overall,
     ...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
     ...(ended ? { elapsedMs: job.finishedAt! - job.startedAt! } : {}),
+    ...(jobError ? { jobId: job.jobId } : {}),
     ...(jobError ? { jobError: { type: jobError.type, message: jobError.message } } : {}),
     ...(job.logFile !== undefined ? { logFile: job.logFile } : {}),
   };

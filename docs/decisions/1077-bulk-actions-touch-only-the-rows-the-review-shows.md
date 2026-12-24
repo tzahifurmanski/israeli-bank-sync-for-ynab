@@ -1,4 +1,4 @@
-# 180. Bulk actions touch only the rows the review shows
+# 1077. Bulk actions touch only the rows the review shows
 
 - **Status:** Active
 - **Date:** 2026-12-24

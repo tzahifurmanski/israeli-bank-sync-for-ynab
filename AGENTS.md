@@ -90,9 +90,10 @@ npx playwright test --config web/playwright.config.ts   # e2e; E2E_PORT, E2E_REA
 npm run lint && npm run typecheck && npm run format:check
 npm run dev:web                                # the web app in dev mode, :3141
 npm run app                                    # the app (--build forces a rebuild)
+npm run service -- status                      # the macOS login service (install, uninstall, status)
 npm run demo                                   # the real app on invented data, offline once built (:3151)
 npm run logs -- failures                       # the last failures, what each means and what to check (read only)
-npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list`
+npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list` per vault and `op item get` per login
 ```
 
 Enable the local commit guard once per clone: `git config core.hooksPath .githooks`.
@@ -100,7 +101,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ### Trying the app
 
 - `npm run demo -- --no-open` runs the real app on invented data, with no bank, no YNAB account and no 1Password, and prints its address (port 3151 by default, never 3141). It is a safe sandbox to drive end to end; `README.md` has the rest.
-- `npm run doctor -- --no-op` says what a real sync still needs on this machine, one line per check (ok, warning or problem, with the fix), and changes nothing; only a problem exits 1. Without `--no-op` it runs one `op item list` per vault, which can bring up a 1Password prompt on the person's screen: run it that way only when the person asks.
+- `npm run doctor -- --no-op` says what a real sync still needs on this machine, one line per check (ok, warning or problem, with the fix), and changes nothing; only a problem exits 1. Without `--no-op` it runs one `op item list` per vault and `op item get` per login, which can bring up a 1Password prompt on the person's screen: run it that way only when the person asks.
 - [docs/agents.md](docs/agents.md) registers the MCP servers and walks through the demo with the review server: sync an account, let an agent propose, and a person approves. [llms.txt](llms.txt) is a short map of the project for an agent that has not cloned it yet.
 
 ## Rules for every change
@@ -174,7 +175,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A repeat close re-runs the capture only when `ledgerCaptured !== true`.
 - Propagation fills a picked or approved row's category into same-payee or same-description pending rows that are uncategorised or still hold an untouched fill (`holdsPropagatedFill`), at `medium`, never persisted, never onto expenses for an income-only category (DECISIONS #59, #152).
 - The bulk "Set category" sets a category only on the selected rows `bulkCategoryFor` accepts, one row PATCH each, keeps them pending and selected, and never propagates (DECISIONS #152).
-- A bulk action acts only on visible rows (a collapsed group is hidden): Approve All and Approve high-confidence take the visible selection, else the visible rows, and send `rowIds` for any narrowed scope (DECISIONS #180).
+- A bulk action acts only on visible rows (a collapsed group is hidden): Approve All and Approve high-confidence take the visible selection, else the visible rows, and send `rowIds` for any narrowed scope (DECISIONS #1077).
 - `waitingSession` is the one rule for which session waits per account, and every sync writes its own session (DECISIONS #72, #101).
 - `closeSessions` never throws; show each failure it returns (DECISIONS #134).
 
@@ -243,6 +244,7 @@ codes and how to investigate.
 - Visa Cal: a ~30 s sign-in ending "wrong username or password" is Cal rejecting it; "… in session storage" is Cal accepting it with a dashboard that never loaded. Each gets one retry, after the pause, only when that login's last attempt succeeded (`shouldRetrySignIn`).
 - Never widen that retry to Isracard, Amex, Hapoalim or other Cal timeouts; `login-check.ts` records only yes or no (DECISIONS #96, #106).
 - The sync screen's Retry is a person's click, only once the job is over, and never for `blocked`, `config` or `tokenExpired`; `offersManualRetry` is the one rule (DECISIONS #154).
+- A failed account's code and "What to do" line come from `accountFailureCode` (`src/sync/failure-code.ts`) and the code's `todo`, and the server logs that same code; a new `SyncErrorType` gets a case there (`failure-code.test.ts`, DECISIONS #180).
 - OneZero keeps its long-lived `idToken` in `otpLongTermToken`, saved to the token item; never store the single-use OTP token there or send an `idToken` to `/getIdToken` (DECISIONS #94, #162).
 - OneZero allows one phone sign-in per account, so a refresh signs the phone app out; never refresh automatically, each one is a phone call (DECISIONS #100).
 - A refused OneZero request can mean a rotated certificate: check upstream and send one anonymous `/devices/token` before waiting (DECISIONS #87).
@@ -279,6 +281,7 @@ codes and how to investigate.
 - A toast that says something was done waits for the server to confirm it (DECISIONS #172).
 - Error screens show fixed text and a reference (Next's `digest`, or that of the page's own report once the server has it), never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
+- The macOS login service (`npm run service`) writes one file outside the checkout, its launchd agent, and only after showing it and asking. What the agent runs goes through `node --import`, binds loopback, never builds, and never starts on a port that is held (`src/launcher/service*.test.ts`, `loopback-bind.test.ts`, DECISIONS #182).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
 - `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).
 - `getBudgetId()` is the one reader of `YNAB_BUDGET_ID`; never write the literal `'last-used'` elsewhere in `web/src` (`budget-id-coverage.test.ts`).
@@ -336,7 +339,7 @@ codes and how to investigate.
 
 ## Docs, decisions and CI
 
-- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), named after its whole title; `docs-guards.test.ts` prints its index row.
+- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), numbered 1000 plus its ticket's number, never the next free one (DECISIONS #183), and named after its whole title; `docs-guards.test.ts` prints its index row.
 - A decision that replaces or changes one says so in `Supersedes` or `Amends`, and the earlier file's `Status` and `Since then` change to match; never rewrite an old body.
 - The docs guard holds the module map equal to the source files and the architecture route table equal to the routes; a route or method change also updates `docs/openapi.yaml` (`openapi-guard.test.ts`, DECISIONS #127).
 - `docs/STATUS.md` is a current-state page, never a log: no dated entry, to-do, pull request or ticket (DECISIONS #116).

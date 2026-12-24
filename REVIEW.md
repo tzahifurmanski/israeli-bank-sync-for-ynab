@@ -11,8 +11,9 @@ checkout, tells a reviewer what verdict to give.
 
 ## What to check
 
-1. **The ticket.** Each acceptance criterion is met or not, with evidence: a file and line, or a
-   test's name. A change the ticket did not ask for is a finding.
+1. **The ticket, when there is one.** Each acceptance criterion is met or not, with evidence: a
+   file and line, or a test's name. A change the ticket did not ask for is a finding. A pull
+   request with no ticket is held to its own description in the same way.
 2. **Correctness.** A finding names a concrete failure: the input or state, then the wrong result.
    Look first for what goes wrong in this project: a duplicate import, a result that depends on
    row order, extra bank sign-ins, and processes or files left behind.
@@ -39,7 +40,7 @@ checkout, tells a reviewer what verdict to give.
 
 Name these in the summary, whatever the verdict:
 
-- `patches/**`, the scraper library's version, or a lock file changed beyond what the ticket needs.
+- `patches/**`, the scraper library's version, or a lock file changed beyond what the change needs.
 - `.github/**`.
 - `AGENTS.md`, `CLAUDE.md`, `SECURITY.md` or this file. A change that loosens a rule is judged by
   the rule as it is on the base branch.
@@ -57,7 +58,7 @@ Name these in the summary, whatever the verdict:
 - `blocker`: money written wrongly or without approval, lost data, a security or privacy hole, a
   weakened guard test, or the feature does not work.
 - `major`: wrong behaviour in a realistic case, any other broken rule of `AGENTS.md`, or no test
-  for the behaviour the ticket asks for.
+  for the behaviour the change adds.
 - `minor`: wrong behaviour in an unusual case.
 - `nit`: everything else.
 

@@ -284,8 +284,8 @@ A release is cut when a milestone closes, or monthly, whichever comes first.
 
 ### Who does what
 
-- **Agent (as a pull request).** Prepares the version change across every file listed below,
-  updates `CHANGELOG.md`, and runs the checks (`npm run lint`, `npm run typecheck`,
+- **Agent.** May prepare one pull request updating `CHANGELOG.md` and every versioned file
+  listed below, and run the checks (`npm run lint`, `npm run typecheck`,
   `npm run format:check`, `npm test`, `npm run build`).
 - **Maintainer only.** Approves and merges the pull request, runs a real sync on the maintainer's
   own accounts before tagging, creates and pushes the `v<x.y.z>` tag, and publishes the GitHub
@@ -298,7 +298,7 @@ A release is cut when a milestone closes, or monthly, whichever comes first.
    `CHANGELOG.md`:
    - `CHANGELOG.md` — move the `## [Unreleased]` entries under `## [x.y.z] - YYYY-MM-DD`, leave an
      empty `## [Unreleased]` section above it, and update the `[Unreleased]` and `[x.y.z]`
-     comparison links at the bottom of the file.
+     comparison links at the bottom of the file to use the new tag.
    - Every package manifest (`version`): `package.json`, `web/package.json`,
      `mcp-servers/israeli-banks/package.json`, `mcp-servers/review/package.json`.
    - `package-lock.json` — its top-level `version` and its `packages[""]`, `packages["web"]`,
@@ -307,13 +307,23 @@ A release is cut when a milestone closes, or monthly, whichever comes first.
    - Each MCP server's reported version literal in `new Server({ name, version })`:
      `mcp-servers/israeli-banks/src/index.ts`, `mcp-servers/review/src/index.ts`.
    - `docs/openapi.yaml` — `info.version`.
-2. **Merge the pull request** through the merge gate above.
-3. **Run a real sync on the maintainer's accounts.** No release is tagged before a real sync passes
-   on real accounts, because CI cannot reach a bank.
-4. **Tag the release** on `main` (`git tag -a v<x.y.z> -m "v<x.y.z>"` and push the tag).
-5. **Publish the GitHub release** for `v<x.y.z>` with release notes taken from that version's
-   section in `CHANGELOG.md`. Release notes carry no private reference (no ticket ids, private
-   pull requests, internal change labels, short commit hashes, or personal data).
+2. **Merge the pull request** through the [merge gate](#merge-gate). The maintainer alone
+   performs this and all remaining steps.
+3. **Run a real sync on the maintainer's own accounts.** Check out the merged release commit on
+   `main`, record its SHA with `git rev-parse HEAD`, and run the sync from that checkout.
+4. **Tag that exact commit only after the real sync passes.** Replace `x.y.z` with the version
+   from `CHANGELOG.md` and `commit-sha` with the SHA recorded before the sync.
+
+   ```sh
+   version="x.y.z"
+   commit="commit-sha"
+   git tag -a "v$version" -m "v$version" "$commit"
+   git push origin "v$version"
+   ```
+
+5. **Publish the GitHub release** for the pushed tag. Take the release notes from that version's
+   section in `CHANGELOG.md`. Remove every private reference and any mention of repository tickets
+   or pull requests, internal change labels, short commit hashes or personal data.
 
 ## The automated review (`claude-review`)
 

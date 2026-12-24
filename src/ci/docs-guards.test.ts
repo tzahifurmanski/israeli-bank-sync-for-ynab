@@ -122,6 +122,8 @@ const LIVE_PATHS = new Set([
   // The OneZero app's client certificate and key, supplied by the user (DECISIONS #119).
   'config/onezero-client.pem',
   'data/sync-decisions.json',
+  // Server-side notification preferences, off by default (web/src/lib/notifications.ts).
+  'data/notification-settings.json',
   // One timing report per sync run, and the baseline built from them (src/sync/sync-timings-io.ts).
   'data/sync-timings/',
   // One stored balance check per YNAB account (src/sync/reconcile-check-io.ts, DECISIONS #155).

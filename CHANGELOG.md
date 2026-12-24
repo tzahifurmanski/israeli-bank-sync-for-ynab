@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Browser notifications (asked for on a click from the dashboard) while an app tab is open, and an
+  opt-in macOS notification setting (off by default) when no tab is open, for three sync events:
+  rows waiting for review, a sync failure, and an interactive sign-in waiting for a person. Text
+  carries counts and provider names only, and clicking opens the review or sync screen.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

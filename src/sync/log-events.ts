@@ -547,6 +547,11 @@ export const LOG_EVENTS = {
     attrs: { method: 'text', route: 'text', status: 'number', reason: 'text' },
     repeats: TRACED_REPEATS,
   },
+  'notification.failed': {
+    level: 'warn',
+    meaning: 'A macOS notification could not be posted via osascript.',
+    attrs: { kind: 'text' },
+  },
 } as const satisfies Record<string, EventInfo>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

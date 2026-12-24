@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
+import { NotificationSettings } from '@/components/dashboard/notification-settings';
 import { ReviewNotices } from '@/components/review/review-notices';
 import { apiFetch, failureText } from '@/lib/api-fetch';
 import type { DashAccount } from '@sync/dashboard-view';
@@ -210,7 +211,12 @@ export default function Home() {
         {...(reconcile.error !== undefined ? { reconcileError: reconcile.error } : {})}
         onReview={(id) => reviewScope([id])}
         onReviewAll={(ids) => reviewScope(ids)}
-        footer={data.configFiles && <ConfigFilesDisclosure files={data.configFiles} />}
+        footer={
+          <>
+            <NotificationSettings />
+            {data.configFiles && <ConfigFilesDisclosure files={data.configFiles} />}
+          </>
+        }
       />
     </>
   );

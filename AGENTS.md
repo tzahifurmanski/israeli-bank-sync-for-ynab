@@ -57,7 +57,7 @@ account's balance-check state, through the app's own routes. A person still appr
 - [docs/process.md](docs/process.md) says how changes are made and checked.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the system is built.
 - [docs/openapi.yaml](docs/openapi.yaml) describes the app's HTTP routes (OpenAPI 3.1). The server is loopback-only and same-origin only, with no authentication; approve and import are for the review screen, where a person approves every row.
-- [docs/DECISIONS.md](docs/DECISIONS.md) is the decision index; `docs/decisions/` has one file per decision.
+- `docs/decisions/` has one file per decision, and `npm run decisions` prints the index; [docs/DECISIONS.md](docs/DECISIONS.md) says how to read one.
 - [docs/STATUS.md](docs/STATUS.md) is the current state and known issues.
 - [docs/LESSONS.md](docs/LESSONS.md) holds the engineering lessons behind several rules below.
 - [SECURITY.md](SECURITY.md) is the threat model and its known limits.
@@ -90,6 +90,7 @@ npx playwright test --config web/playwright.config.ts   # e2e; E2E_PORT, E2E_REA
 npm run lint && npm run typecheck && npm run format:check
 npm run dev:web                                # the web app in dev mode, :3141
 npm run app                                    # the app (--build forces a rebuild)
+npm run service -- status                      # the macOS login service (install, uninstall, status)
 npm run demo                                   # the real app on invented data, offline once built (:3151)
 npm run logs -- failures                       # the last failures, what each means and what to check (read only)
 npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list` per vault and `op item get` per login
@@ -269,7 +270,7 @@ codes and how to investigate.
 - Every route handler, GET included, opens with `const rejected = requireSameOrigin(request); if (rejected) return rejected;` (`route-guard-coverage.test.ts`). A GET changes nothing, and `images.unoptimized` stays on (DECISIONS #74).
 - Bodies are parsed, never cast, and every catch-all is `errorResponse(...)` (`route-error-coverage.test.ts`, DECISIONS #75). Tests build requests with `routeRequest`.
 - `mutateSession(id, fn)` is the only way to change a session; it holds the lock from read to write. JSON on disk goes only through `writeJsonAtomic`.
-- `POST /api/accounts` (`mutateAccountsConfig`) is the only route that writes `config/accounts.json` (and the only writer of hand-edited configuration, aside from learned aliases in `config/payee-aliases.json`): it runs under `sharedWriteLock('accounts-config')`, refuses while a sync or check job runs, validates against the schema and credential plan, and never overwrites a broken file (DECISIONS #182).
+- `POST /api/accounts` (`mutateAccountsConfig`) is the only route that writes `config/accounts.json` (and the only writer of hand-edited configuration, aside from learned aliases in `config/payee-aliases.json`): it runs under `sharedWriteLock('accounts-config')`, refuses while a sync or check job runs, validates against the schema and credential plan, and never overwrites a broken file (DECISIONS #1082).
 - The import route holds only its sequence; its stages live in `web/src/lib/import/`, take the YNAB client as a parameter, and import neither `@/lib/ynab` nor `@/lib/session-store` (`route-structure.test.ts`, DECISIONS #135).
 - Cross-route registries live on `globalThis` under `__ynabSync…` keys.
 - Session files carry `schemaVersion`; a newer one is refused and never written, and a bump needs a migration for every older version.
@@ -280,6 +281,7 @@ codes and how to investigate.
 - A toast that says something was done waits for the server to confirm it (DECISIONS #172).
 - Error screens show fixed text and a reference (Next's `digest`, or that of the page's own report once the server has it), never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
+- The macOS login service (`npm run service`) writes one file outside the checkout, its launchd agent, and only after showing it and asking. What the agent runs goes through `node --import`, binds loopback, never builds, and never starts on a port that is held (`src/launcher/service*.test.ts`, `loopback-bind.test.ts`, DECISIONS #182).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
 - `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).
 - `getBudgetId()` is the one reader of `YNAB_BUDGET_ID`; never write the literal `'last-used'` elsewhere in `web/src` (`budget-id-coverage.test.ts`).
@@ -337,12 +339,12 @@ codes and how to investigate.
 
 ## Docs, decisions and CI
 
-- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), named after its whole title; `docs-guards.test.ts` prints its index row.
+- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), numbered 1000 plus its ticket's number, never the next free one (DECISIONS #183), and named after its whole title. It adds no index row (`docs-guards.test.ts`, DECISIONS #1122).
 - A decision that replaces or changes one says so in `Supersedes` or `Amends`, and the earlier file's `Status` and `Since then` change to match; never rewrite an old body.
 - The docs guard holds the module map equal to the source files and the architecture route table equal to the routes; a route or method change also updates `docs/openapi.yaml` (`openapi-guard.test.ts`, DECISIONS #127).
 - `docs/STATUS.md` is a current-state page, never a log: no dated entry, to-do, pull request or ticket (DECISIONS #116).
 - `REVIEW.md` says how a pull request is reviewed and holds no rule of its own: a rule goes here, and a change to a rule that `REVIEW.md` repeats changes it there in the same diff (DECISIONS #179).
-- A user-visible change gets a `CHANGELOG.md` entry under its topmost unreleased heading.
+- A user-visible change gets an entry in a file of its own, `changelog.d/<ticket>.<kind>.md` ([format](changelog.d/README.md)); only a release edits `CHANGELOG.md`, with `npm run changelog -- --release <version>` (`changelog-entries.test.ts`, DECISIONS #1122).
 - One version: every manifest, the lock file's entries, each MCP server's reported version and `docs/openapi.yaml`'s `info.version` equal the changelog's topmost `## [x.y.z]` (`release-version.test.ts`, DECISIONS #144). A release changes them all at once.
 - The README opens on `docs/images/demo.gif`, made only by `scripts/demo-recording.ts` from a fresh `npm run demo` (it imports to the stand-in, so one demo per take); the stills come from `scripts/demo-screenshots.ts`. Neither is ever made by hand.
 - A change to a screen the recording or the stills pass through makes them due again; never download a browser for them (`DEMO_SCREENSHOTS_CHROMIUM` names one). `readme-assets.test.ts` holds the recording to the first screen, alt text, a looping GIF and 5 MB (DECISIONS #144).

@@ -29,7 +29,8 @@ export async function PATCH(
       // Every check that needs the session (finished / imported / category policy / picker set /
       // split rules) runs INSIDE `updateTransaction`'s lock, against the session it just read — a
       // copy loaded here, before the lock, could be stale by the time the write happens.
-      const session = await updateTransaction(id, rowId, body);
+      // A comparison only. No field from the snapshot goes into the update.
+      const session = await updateTransaction(id, rowId, body, parsed.undoIfUnchanged);
 
       // Return the updated transaction row
       const updatedTx =

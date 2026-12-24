@@ -181,7 +181,7 @@ describe('the checker (pure, fed strings)', () => {
   });
 });
 
-describe("the login service's start command (DECISIONS #180)", () => {
+describe("the login service's start command (DECISIONS #182)", () => {
   it('the agent runs scripts/service-start.ts, which starts the server on loopback only', () => {
     expect(agentPlist('/checkout')).toContain(
       '<string>/checkout/scripts/service-start.ts</string>'

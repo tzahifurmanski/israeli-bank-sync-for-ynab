@@ -1,4 +1,4 @@
-# 180. A launchd agent starts the app at login
+# 182. A launchd agent starts the app at login
 
 - **Status:** Active
 - **Date:** 2026-12-24

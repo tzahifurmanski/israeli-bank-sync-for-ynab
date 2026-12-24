@@ -7,20 +7,12 @@
 
 ![A recording of the demo on invented data: Sync all fetches eight demo accounts at once, the review screen suggests a category for most rows, a person picks one for a toy shop and approves rows, the import writes 21 transactions to the demo's stand-in budget, and the dashboard then shows how each account's balance compares](docs/images/demo.gif)
 
-- **From your Israeli bank and card accounts to [YNAB](https://www.ynab.com).** It signs in to
-  Bank Hapoalim, Visa Cal, Isracard, Max and OneZero with your own credentials, and matches every
-  transaction against your budget before it offers anything as new.
-- **Deterministic, with no AI in the money path.** Payees and categories come from your YNAB
-  history, payee renames you taught it and rules you wrote. With no evidence, a row gets no
-  category.
-- **A person approves every row.** Nothing is written to YNAB until you approve it on the review
-  screen.
-- **Local only.** It runs on your own machine and listens on `127.0.0.1`, and your credentials
-  stay in 1Password. There is no hosted service. Real syncs run on macOS.
-- **Optional MCP servers for AI agents.** An agent can fetch bank transactions, propose a
-  payee, a category and a memo on rows waiting for review, and read whether each account's
-  balance matches; for the budget itself it uses YNAB's own MCP server. The app does not need
-  them ([For AI agents](#for-ai-agents)).
+## Is this for you?
+
+- **For:** someone in Israel who budgets in [YNAB](https://www.ynab.com), has their logins in
+  1Password, uses a Mac, and wants to approve what reaches the budget.
+- **Not for:** someone who wants rows to arrive with no review, wants a spreadsheet or another
+  budgeting app, or is on Windows.
 
 ## Try it in four commands
 
@@ -46,10 +38,10 @@ connection.
 ## Contents
 
 - [Why this exists](#why-this-exists)
+- [Related projects](#related-projects)
 - [What it does](#what-it-does)
 - [The demo](#the-demo)
 - [Real setup](#real-setup)
-- [Related projects](#related-projects)
 - [For AI agents](#for-ai-agents)
 - [How it is built](#how-it-is-built)
 - [Security](#security)
@@ -68,6 +60,27 @@ built on it export the transactions automatically. This one stops before your bu
 row is matched against what YNAB already holds, payees and categories are suggested
 deterministically (your YNAB history, payee renames you taught it, rules you wrote), there is
 no AI in the money path, and nothing is imported until a person approves it.
+
+Tools that write straight to the budget rely on an import id to know a row they already sent, so
+a change in how that id is built can bring rows in a second time. This app puts a review step
+in front: it matches each bank row against what YNAB already holds, a person approves every row,
+and a person can reconcile an account when its balance check matches.
+
+## Related projects
+
+Two well-known open-source projects build on the same
+[israeli-bank-scrapers](https://github.com/eshaham/israeli-bank-scrapers) library. As their
+READMEs describe them (November 2026):
+
+| | This project | [Caspion](https://github.com/brafdlog/caspion) | [moneyman](https://github.com/daniel-hauser/moneyman) |
+|---|---|---|---|
+| Sends transactions to | YNAB | Google Sheets, YNAB, Excel (CSV) or a JSON file | YNAB, Actual Budget, Google Sheets, Buxfer, Azure Data Explorer, PostgreSQL, Telegram, a web address, local JSON files |
+| How it runs | A local web app; you start each sync | A desktop app, with a command-line mode for scheduled runs | On a schedule in GitHub Actions, or in a self-hosted Docker container |
+| A person approves each row before it is written | Yes, on the review screen | Not described in its README | Not described in its README |
+| Balance check and reconcile | Yes: when an account's balance check matches, you click Reconcile | — | — |
+
+If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
+another budgeting app, one of those fits better.
 
 ## What it does
 
@@ -195,8 +208,10 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
    and its patch, Chrome, each file in `config/`, the OneZero certificate when you map a OneZero
    account, port 3141, the web build, and each login in its 1Password vault), each ok, warning or
    problem with what to do, and exits 1 when something is a problem. It changes nothing and never
-   signs in to a bank or to YNAB. Its 1Password check lists the titles in each vault you use, never
-   an item's content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
+   signs in to a bank or to YNAB. Its 1Password check lists the titles in each vault you use and
+   reads each login item's JSON via `op item get` (keeping only field IDs and labels; values are
+   discarded and never printed or logged), so 1Password may ask you to approve it;
+   `npm run doctor -- --no-op` skips that check.
 6. **Run:** `npm run app`. It builds the web app when the build is stale, starts it on
    http://localhost:3141, and opens your browser. 1Password asks once, at start. The first
    time, the app shows the notice YNAB's terms ask every program using its API to show (it is
@@ -359,21 +374,6 @@ run, then opens the browser on the old app; it never stops it for you. Edits you
 build without committing them are not detected while the commit is the same. Before it builds,
 it says when `node_modules` does not match `package-lock.json` or lacks a patch, and when your
 Node is older than `engines` asks. It never runs `npm install` itself.
-
-## Related projects
-
-Two well-known open-source projects build on the same
-[israeli-bank-scrapers](https://github.com/eshaham/israeli-bank-scrapers) library. As their
-READMEs describe them (November 2026):
-
-| | This project | [Caspion](https://github.com/brafdlog/caspion) | [moneyman](https://github.com/daniel-hauser/moneyman) |
-|---|---|---|---|
-| Sends transactions to | YNAB | Google Sheets, YNAB, Excel (CSV) or a JSON file | YNAB, Actual Budget, Google Sheets, Buxfer, Azure Data Explorer, PostgreSQL, Telegram, a web address, local JSON files |
-| How it runs | A local web app; you start each sync | A desktop app, with a command-line mode for scheduled runs | On a schedule in GitHub Actions, or in a self-hosted Docker container |
-| A person approves each row before it is written | Yes, on the review screen | Not described in its README | Not described in its README |
-
-If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
-another budgeting app, one of those fits better.
 
 ## For AI agents
 

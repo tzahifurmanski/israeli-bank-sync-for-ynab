@@ -1,5 +1,5 @@
 /**
- * The macOS login service (`npm run service`, DECISIONS #180), the pure part: the launchd agent
+ * The macOS login service (`npm run service`, DECISIONS #182), the pure part: the launchd agent
  * file, the command it ends up running, and the arguments of the `service` command.
  */
 import path from 'node:path';

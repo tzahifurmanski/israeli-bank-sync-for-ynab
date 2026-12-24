@@ -1,6 +1,6 @@
 /**
  * scripts/service.ts — `npm run service -- install | uninstall | status`: start the app at login
- * on macOS (DECISIONS #180). A thin shell over `src/launcher/service-command.ts`.
+ * on macOS (DECISIONS #182). A thin shell over `src/launcher/service-command.ts`.
  */
 import { spawnSync } from 'child_process';
 import { homedir } from 'os';

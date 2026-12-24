@@ -1,5 +1,5 @@
 /**
- * What `npm run service -- install | uninstall | status` does (DECISIONS #180). The only file it
+ * What `npm run service -- install | uninstall | status` does (DECISIONS #182). The only file it
  * writes outside the checkout is the launchd agent, after showing it and asking. `launchctl`, the
  * question, the output and the port probe are injected (`scripts/service.ts`).
  */

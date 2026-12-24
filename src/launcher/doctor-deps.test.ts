@@ -116,13 +116,22 @@ const notListening = async (): Promise<ProbeOutcome> => ({
   detail: 'ECONNREFUSED',
 });
 
-/** A fake `op` that lists every item, recording each call. */
+/** A fake `op` that lists every item and returns login fields, recording each call. */
 function itemListing(): { exec: OpExec; calls: string[][] } {
   const calls: string[][] = [];
+  const fieldsByItem: Record<string, string[]> = {
+    OneZero: ['email', 'password'],
+    Max: ['username', 'password'],
+  };
   return {
     calls,
     exec: (_cmd, args) => {
       calls.push(args);
+      if (args[0] === 'item' && args[1] === 'get') {
+        const item = args[2] ?? '';
+        const fields = (fieldsByItem[item] ?? []).map((name) => ({ id: name, label: name }));
+        return JSON.stringify({ id: item, title: item, fields });
+      }
       return LISTING;
     },
   };
@@ -202,7 +211,11 @@ describe('doctorChecks', () => {
       'warning  Web build: there is no web build yet. Fix: npm run app builds it when it first starts.'
     );
     expect(lineFor(out, '1Password')).toMatch(/^ok {7}1Password: the 1Password CLI is signed in/);
-    expect(op.calls).toEqual([['item', 'list', '--vault', VAULT, '--format', 'json']]);
+    expect(op.calls).toEqual([
+      ['item', 'list', '--vault', VAULT, '--format', 'json'],
+      ['item', 'get', 'OneZero', '--vault', VAULT, '--format', 'json'],
+      ['item', 'get', 'Max', '--vault', VAULT, '--format', 'json'],
+    ]);
     expect(lineFor(out, 'Dependencies')).toBe(
       'ok       Dependencies: node_modules matches package-lock.json, and every patch in patches/ is applied.'
     );
@@ -328,7 +341,10 @@ describe('doctorChecks', () => {
       const { lines: out } = await lines(
         doctorChecks(fakedDeps(root, { exec: op.exec }), { skipOp: false })
       );
-      expect(op.calls.map((args) => args[3])).toEqual(['Other-Vault', 'Family']);
+      expect(op.calls.filter((args) => args[1] === 'list').map((args) => args[3])).toEqual([
+        'Other-Vault',
+        'Family',
+      ]);
       expect(lineFor(out, '1Password')).toContain(
         'no item "Max (Alex)" in vault "Family" (the login "Max")'
       );

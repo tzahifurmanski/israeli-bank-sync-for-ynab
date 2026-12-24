@@ -200,7 +200,7 @@ export default tseslint.config(
       'web/src/lib/sync-jobs.ts',
       // The launcher: runs `op`/`next`, spawns the server.
       'scripts/app.ts',
-      // The login service (DECISIONS #180): what the agent runs spawns the server, and the
+      // The login service (DECISIONS #182): what the agent runs spawns the server, and the
       // command that installs it runs `launchctl` (argv only).
       'scripts/service-start.ts',
       'scripts/service.ts',
@@ -233,7 +233,7 @@ export default tseslint.config(
     files: ['src/sync/write-json-atomic.ts', 'src/demo/demo-root.ts'],
     rules: { 'no-restricted-imports': restrictedImports({ childProcess: true, fsWrite: false }) },
   },
-  // writeFile: the launchd agent file, XML and not a store (DECISIONS #180). It is written to a
+  // writeFile: the launchd agent file, XML and not a store (DECISIONS #182). It is written to a
   // temporary file and renamed into place.
   {
     files: ['src/launcher/service-command.ts'],

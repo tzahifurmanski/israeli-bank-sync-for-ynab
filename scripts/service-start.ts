@@ -1,6 +1,6 @@
 /**
  * scripts/service-start.ts — what the macOS login service runs (`npm run service`, DECISIONS
- * #180). launchd starts it as `node --import <tsx's loader>`, never under the `tsx` CLI, which
+ * #182). launchd starts it as `node --import <tsx's loader>`, never under the `tsx` CLI, which
  * could SIGKILL it before it forwards a signal and leave `next start` running (DECISIONS #83).
  * The logic is `src/launcher/service-run.ts`.
  */

@@ -113,7 +113,7 @@ Three processes, each started by the one before it.
 
 On macOS, `npm run service -- install` adds a launchd agent that starts the same server at
 login, through `scripts/service-start.ts`: no build, no browser, and nothing when the port is held
-([decision 180](decisions/0180-a-launchd-agent-starts-the-app-at-login.md)).
+([decision 182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md)).
 
 The launcher never calls `op` itself. `npm run app` runs it as `node --import tsx`, so the
 process a signal reaches is the launcher itself, the one that forwards it to the server. Under

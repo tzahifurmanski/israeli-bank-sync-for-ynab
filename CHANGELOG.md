@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- macOS: `npm run service -- install` starts the app when you log in and keeps it running in the
+  background, on this machine only. It shows the launchd agent file and asks before writing it.
+  `uninstall` removes it and `status` says how it is doing.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

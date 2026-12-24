@@ -302,6 +302,7 @@ Everything the app stores is a file in the checkout you run it from, and git ign
 | `data/sync-decisions.json` | The ledger: rows already reconciled, and rows you ignored |
 | `data/logs/` | `events.jsonl`, one JSON record per line, rotated, credentials redacted, readable only by you |
 | `data/sync-timings/` | A timing report per sync |
+| `data/service/` | The login service's links to `node` and `op`, if you installed it |
 | `config/backups/`, `data/backups/` | Daily snapshots of the ledger and the learned renames |
 | `data/ynab-acknowledgement.json` | When you acknowledged YNAB's notice, and for which text; remove it to see the notice again |
 
@@ -311,7 +312,39 @@ ones. Back up the ledger and the
 learned renames yourself: they cannot be rebuilt from YNAB. Your bank and YNAB credentials
 are not among these files: they stay in 1Password and in the app's memory.
 
+### Start at login (macOS)
+
+To have the app always there, without a terminal, install it as a launchd agent for your user.
+Build first (`npm run build`): the service never builds.
+
+```bash
+npm run service -- install     # shows the file, asks, then writes it
+npm run service -- status      # installed, loaded, answering?
+npm run service -- uninstall   # stops it and removes every file install made
+```
+
+- `install` writes one file outside the checkout,
+  `~/Library/LaunchAgents/local.israeli-bank-sync-for-ynab.plist`, and links `node` and `op` into
+  `data/service/bin`. Run it again after you move the checkout or change where either is installed
+  (uninstall before moving).
+- The app starts at your **next login**, on http://localhost:3141, this machine only. No browser
+  opens. 1Password asks once, as with `npm run app`; if it is locked or not running yet, the app
+  shows its credentials screen with a Retry button.
+- launchd restarts it after a crash, at most once a minute, and each restart reads 1Password again.
+- It never fights an app you started by hand: when port 3141 is taken it does not start, and it
+  does not try again until your next login. While it runs, `npm run app` only opens the browser.
+- It does not see your shell's variables (`YNAB_SYNC_OP_VAULT`, `YNAB_BUDGET_ID` and the like).
+  `install` names the ones you have set; put them in `web/.env.local`.
+- Its terminal output goes to `data/logs/service.log`; the app's log stays
+  `data/logs/events.jsonl`.
+- macOS can refuse a background process access to `~/Documents`, `~/Desktop` and `~/Downloads`.
+  If `service.log` says so, keep the checkout elsewhere.
+
 ### Updating
+
+With the login service installed, run steps 2 to 4 as `git pull`, `npm install`,
+`npm run build`, then restart it:
+`launchctl kickstart -k gui/$(id -u)/local.israeli-bank-sync-for-ynab`. Otherwise:
 
 1. Stop the running app: Ctrl-C in the terminal where `npm run app` runs.
 2. `git pull`

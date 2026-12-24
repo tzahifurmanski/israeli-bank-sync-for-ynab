@@ -15,12 +15,32 @@
  * corrupt rules file would silently disable the conventions.
  */
 import path from 'node:path';
-import { ConfigFileError, readConfigFile } from './config-files.js';
+import {
+  checkConfigDocument,
+  ConfigFileError,
+  readConfigFile,
+  summarizeIssues,
+} from './config-files.js';
 import { validateCategoryRules, type CategoryRules } from './category-rules.js';
 import { describeRuleError } from './rule-pattern.js';
+import { updateStoreFile, type Usable } from './store-file.js';
+
+const LIVE_FILE = 'category-rules.json';
 
 function getConfigDir(configDir?: string): string {
   return configDir ?? path.join(process.cwd(), 'config');
+}
+
+function validateStoreShape(parsed: unknown): Usable<CategoryRules> {
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    !Array.isArray((parsed as CategoryRules).rules)
+  ) {
+    return { ok: false, reason: 'it has no `rules` array' };
+  }
+  return { ok: true, value: parsed as CategoryRules };
 }
 
 /**
@@ -50,4 +70,62 @@ export async function readCategoryRulesFile(
 export async function loadCategoryRules(configDir?: string): Promise<CategoryRules> {
   const read = await readCategoryRulesFile(configDir);
   return read.status === 'missing' ? { rules: [] } : read.rules;
+}
+
+/**
+ * Change the live `config/category-rules.json`: load and validate it first, apply `update`,
+ * validate the result against `config/category-rules.schema.json`, take the daily snapshot via
+ * `updateStoreFile`, and write via `writeJsonAtomic`.
+ *
+ * Unlike the alias store, a broken `category-rules.json` is NEVER moved aside or
+ * overwritten — `readConfigFile` / `validateCategoryRules` throws `ConfigFileError` naming
+ * `config/category-rules.json` and leaves the file untouched.
+ *
+ * Callers serialize their own calls under `sharedWriteLock('category-rules')`
+ * (`web/src/lib/category-rules-store.ts`).
+ */
+export async function updateCategoryRulesStore(
+  update: (store: CategoryRules) => CategoryRules,
+  configDir?: string,
+  now: number = Date.now()
+): Promise<CategoryRules> {
+  const dir = getConfigDir(configDir);
+  const read = await readConfigFile(dir, 'category-rules');
+  let before: CategoryRules;
+  if (read.status === 'missing') {
+    before = { rules: [] };
+  } else {
+    const doc = read.doc as CategoryRules;
+    before = {
+      ...(typeof doc.$schema === 'string' ? { $schema: doc.$schema } : {}),
+      rules: [...doc.rules],
+    };
+    try {
+      validateCategoryRules(before);
+    } catch (error) {
+      throw new ConfigFileError('category-rules', describeRuleError('category-rules', error), {
+        cause: error,
+      });
+    }
+  }
+
+  const after = update(before);
+  if (after === before) return after;
+
+  const { errors } = await checkConfigDocument('category-rules', after);
+  if (errors.length > 0) {
+    throw new ConfigFileError(
+      'category-rules',
+      `does not match config/category-rules.schema.json at ${summarizeIssues(errors)}`
+    );
+  }
+  validateCategoryRules(after);
+
+  return updateStoreFile(
+    path.join(dir, LIVE_FILE),
+    validateStoreShape,
+    (): CategoryRules => ({ rules: [] }),
+    () => after,
+    now
+  );
 }

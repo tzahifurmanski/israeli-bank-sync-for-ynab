@@ -13,6 +13,7 @@ import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
 import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
+import { offerCategoryRule } from '@/hooks/use-category-rule-offer';
 import { RowAccountTile } from './row-account-tile';
 import { rowIsApprovable, expectedTotalMilliunits, generateImportId } from '@sync/matcher';
 import { CLEAR_CATEGORY, CLEAR_TRANSFER, CLEAR_SPLIT } from '@sync/splits';
@@ -302,11 +303,24 @@ export function TransactionRow({
                 // CategoryCell calls this only for a picked category: once it is saved, spread it
                 // to the other rows of the same expense (`@sync/category-propagation`). Not after
                 // a refused save: the row is back on its old category, which must not spread.
-                onUpdate={(updates) =>
+                onUpdate={(updates) => {
+                  const previousCategoryId = row.categoryId;
+                  const payeeName = row.payeeName;
+                  const amount = row.provider.amount;
                   void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
-                    if (saved) onCategoryPicked?.(sessionId, row.rowId);
-                  })
-                }
+                    if (!saved) return;
+                    onCategoryPicked?.(sessionId, row.rowId);
+                    if ('categoryId' in updates && updates.categoryId && updates.categoryName) {
+                      offerCategoryRule({
+                        previousCategoryId,
+                        categoryId: updates.categoryId,
+                        categoryName: updates.categoryName,
+                        payeeName,
+                        amount,
+                      });
+                    }
+                  });
+                }}
                 fallback={<span className="text-sm text-text-muted italic">No category</span>}
               />
             )}

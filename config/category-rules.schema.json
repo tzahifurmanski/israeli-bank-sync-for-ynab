@@ -21,20 +21,39 @@
     "categoryConventionRule": {
       "type": "object",
       "description": "One merchant convention (provider-independent).",
-      "required": ["pattern", "categoryName"],
+      "required": ["categoryName"],
       "properties": {
         "pattern": {
           "type": "string",
           "minLength": 1,
           "description": "Regex source (iu flags, case-insensitive) tested against the trimmed raw bank description OR the trimmed resolved payee name"
         },
+        "payee": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact payee name matched after the app's payee-name normalization"
+        },
+        "sign": {
+          "type": "string",
+          "enum": ["outflow", "inflow"],
+          "description": "When set, the rule applies only to transactions with that sign (outflow = money out, inflow = money in)"
+        },
         "categoryName": {
           "type": "string",
           "minLength": 1,
           "description": "YNAB category NAME, resolved emoji/whitespace-tolerantly against the session snapshot at session time"
         },
-        "note": { "type": "string" }
+        "note": { "type": "string" },
+        "source": {
+          "type": "string",
+          "enum": ["review"],
+          "description": "Set to 'review' on rules created by the app from a review correction"
+        }
       },
+      "oneOf": [
+        { "properties": { "pattern": { "type": "string" } }, "required": ["pattern"] },
+        { "properties": { "payee": { "type": "string" } }, "required": ["payee"] }
+      ],
       "additionalProperties": false
     }
   }

@@ -20,6 +20,8 @@
  * `confidence: 'medium'` suggestion on a review row — nothing rules-driven
  * imports without user approval.
  */
+import { categoryAllowedForAmount, incomeOnlyMessage } from './category-policy.js';
+import { normalizePayeeName } from './payee-names.js';
 import { compileRulePattern } from './rule-pattern.js';
 import type { SyncSessionCategory } from './types.js';
 
@@ -27,18 +29,39 @@ import type { SyncSessionCategory } from './types.js';
 // Config shape (mirrors config/category-rules.schema.json)
 // ---------------------------------------------------------------------------
 
-/** One merchant convention. Provider-independent — these are conventions about
- *  MERCHANTS ("bakeries are groceries"), not about any bank's row format. */
-export interface CategoryConventionRule {
+export type CategoryRuleSign = 'outflow' | 'inflow';
+export type CategoryRuleSource = 'review';
+
+interface CategoryRuleBase {
+  /** YNAB category NAME — resolved emoji/whitespace-tolerantly against the
+   *  session's category snapshot at session time (see `findCategoryByName`). */
+  categoryName: string;
+  /** When set, the rule matches only transactions with that sign. */
+  sign?: CategoryRuleSign;
+  note?: string;
+  /** Set to `'review'` when the app wrote this rule from a review correction. */
+  source?: CategoryRuleSource;
+}
+
+/** A hand-written regex convention. */
+export interface PatternCategoryRule extends CategoryRuleBase {
   /** Regex SOURCE compiled with the `iu` flags (case-insensitive, unlike
    *  provider-rules' `u`-only patterns) and tested against the trimmed RAW bank
    *  description OR the trimmed RESOLVED payee name. */
   pattern: string;
-  /** YNAB category NAME — resolved emoji/whitespace-tolerantly against the
-   *  session's category snapshot at session time (see `findCategoryByName`). */
-  categoryName: string;
-  note?: string;
+  payee?: never;
 }
+
+/** An exact-payee convention (after `normalizePayeeName`). */
+export interface PayeeCategoryRule extends CategoryRuleBase {
+  /** Exact payee name, matched after `normalizePayeeName`. */
+  payee: string;
+  pattern?: never;
+}
+
+/** One merchant convention. Provider-independent — these are conventions about
+ *  MERCHANTS ("bakeries are groceries"), not about any bank's row format. */
+export type CategoryConventionRule = PatternCategoryRule | PayeeCategoryRule;
 
 /** The full config store: an ORDERED rule list (first match wins). */
 export interface CategoryRules {
@@ -55,19 +78,17 @@ function compilePattern(source: string, where: string): RegExp {
   return compileRulePattern(source, where, { errorPrefix: 'category-rules', flags: 'iu' });
 }
 
-/** The only keys a rule may carry (mirrors the schema's additionalProperties:false).
- *  `satisfies` pins every entry to a real `CategoryConventionRule` key, so a
- *  renamed field can't silently drift out of this list. */
-const RULE_KEYS = [
-  'pattern',
-  'categoryName',
-  'note',
-] as const satisfies readonly (keyof CategoryConventionRule)[];
+/** The only keys a rule may carry (mirrors the schema's additionalProperties:false). */
+const RULE_KEYS = ['pattern', 'payee', 'sign', 'categoryName', 'note', 'source'] as const;
 
-/** One rule with its pre-compiled regex — the batch form the matcher consumes. */
+const VALID_SIGNS = new Set<string>(['outflow', 'inflow']);
+const VALID_SOURCES = new Set<string>(['review']);
+
+/** One rule with its pre-compiled matcher — the batch form the matcher consumes. */
 export interface CompiledCategoryRule {
   rule: CategoryConventionRule;
-  re: RegExp;
+  re?: RegExp;
+  normalizedPayee?: string;
 }
 export type CompiledCategoryRules = CompiledCategoryRule[];
 
@@ -90,16 +111,44 @@ function compileRule(rule: unknown, i: number): CompiledCategoryRule {
       );
     }
   }
-  const r = rule as Partial<CategoryConventionRule>;
-  if (typeof r.pattern !== 'string') {
-    throw new Error(`category-rules: ${where} is missing a string "pattern"`);
+  const r = rule as {
+    pattern?: unknown;
+    payee?: unknown;
+    sign?: unknown;
+    categoryName?: unknown;
+    source?: unknown;
+  };
+  const hasPattern = r.pattern !== undefined;
+  const hasPayee = r.payee !== undefined;
+  if (hasPattern && hasPayee) {
+    throw new Error(`category-rules: ${where} cannot have both "pattern" and "payee"`);
   }
-  const re = compilePattern(r.pattern, where);
+  if (!hasPattern && !hasPayee) {
+    throw new Error(`category-rules: ${where} must have either "pattern" or "payee"`);
+  }
+  if (r.sign !== undefined && (typeof r.sign !== 'string' || !VALID_SIGNS.has(r.sign))) {
+    throw new Error(`category-rules: ${where} has invalid "sign" (must be "outflow" or "inflow")`);
+  }
+  if (r.source !== undefined && (typeof r.source !== 'string' || !VALID_SOURCES.has(r.source))) {
+    throw new Error(`category-rules: ${where} has invalid "source" (must be "review")`);
+  }
   if (typeof r.categoryName !== 'string' || r.categoryName.trim() === '') {
-    // Named by position only: the pattern can hold a value (DECISIONS #122).
+    // Named by position only: the pattern/payee can hold a value (DECISIONS #122).
     throw new Error(`category-rules: ${where} has an empty categoryName`);
   }
-  return { rule: r as CategoryConventionRule, re };
+
+  if (hasPattern) {
+    if (typeof r.pattern !== 'string') {
+      throw new Error(`category-rules: ${where} is missing a string "pattern"`);
+    }
+    const re = compilePattern(r.pattern, where);
+    return { rule: r as PatternCategoryRule, re };
+  }
+
+  if (typeof r.payee !== 'string' || normalizePayeeName(r.payee) === '') {
+    throw new Error(`category-rules: ${where} has an empty payee`);
+  }
+  return { rule: r as PayeeCategoryRule, normalizedPayee: normalizePayeeName(r.payee) };
 }
 
 /**
@@ -121,24 +170,39 @@ export function validateCategoryRules(store: CategoryRules): void {
 // Matching (pure)
 // ---------------------------------------------------------------------------
 
+function signForAmount(amount: number): CategoryRuleSign | null {
+  if (amount < 0) return 'outflow';
+  if (amount > 0) return 'inflow';
+  return null;
+}
+
 /**
  * First rule whose pattern matches the trimmed bank description OR the trimmed
  * RESOLVED payee name (post-alias/rename — a learned rename must not hide a
- * convention that names the target). Null when nothing matches. Takes the
- * PRE-COMPILED rules (compile once per batch, match per row).
+ * convention that names the target), or whose `payee` matches the normalized
+ * payee name exactly. Null when nothing matches. Takes the PRE-COMPILED rules
+ * (compile once per batch, match per row).
  */
 export function matchCategoryRule(
   description: string,
   payeeName: string,
-  compiled: CompiledCategoryRules
+  compiled: CompiledCategoryRules,
+  amount?: number
 ): CategoryConventionRule | null {
   const desc = description.trim();
   const payee = payeeName.trim();
+  const normPayee = normalizePayeeName(payee);
+  const amountSign = amount === undefined ? undefined : signForAmount(amount);
   // Rows reaching the rule fallback usually resolved to the raw description
   // (payee === description) — skip the duplicate exec for that common case.
   const payeeDiffers = payee !== desc;
-  for (const { rule, re } of compiled) {
-    if (re.test(desc) || (payeeDiffers && re.test(payee))) return rule;
+  for (const { rule, re, normalizedPayee } of compiled) {
+    if (rule.sign !== undefined && rule.sign !== amountSign) continue;
+    if (re) {
+      if (re.test(desc) || (payeeDiffers && re.test(payee))) return rule;
+    } else if (normalizedPayee !== undefined && normPayee === normalizedPayee) {
+      return rule;
+    }
   }
   return null;
 }
@@ -161,13 +225,77 @@ export function resolveCategoryRule(
   description: string,
   payeeName: string,
   compiled: CompiledCategoryRules,
-  categories: SyncSessionCategory[]
+  categories: SyncSessionCategory[],
+  amount?: number
 ): CategoryRuleResolution | null {
-  const rule = matchCategoryRule(description, payeeName, compiled);
+  const rule = matchCategoryRule(description, payeeName, compiled, amount);
   if (!rule) return null;
   const match = findCategoryByName(rule.categoryName, categories);
   if (!match) return null; // unknown or ambiguous name — never guess
   return { rule, categoryId: match.id, categoryName: match.name };
+}
+
+// ---------------------------------------------------------------------------
+// Upsert (pure)
+// ---------------------------------------------------------------------------
+
+export interface PayeeCategoryRuleInput {
+  payee: string;
+  sign: CategoryRuleSign;
+  categoryName: string;
+}
+
+/**
+ * Idempotent pure upsert of an exact-payee rule written by the review UI.
+ * Refuses income-only categories on outflows and unassignable internal categories
+ * (`category-policy.ts`). If an app-written (`source: 'review'`) rule for the same
+ * normalized payee and sign already exists, updates it in place (or returns the
+ * same reference on a no-op). Otherwise prepends it so it is not shadowed by a
+ * broader hand-written regex rule, keeping all other rules and their order intact.
+ */
+export function upsertPayeeCategoryRule(
+  store: CategoryRules,
+  input: PayeeCategoryRuleInput
+): CategoryRules {
+  const payee = input.payee.trim();
+  const categoryName = input.categoryName.trim();
+  const normPayee = normalizePayeeName(payee);
+  if (!normPayee) {
+    throw new Error('category-rules: payee must not be empty');
+  }
+  if (!categoryName) {
+    throw new Error('category-rules: categoryName must not be empty');
+  }
+  const signedAmount = input.sign === 'outflow' ? -1 : 1;
+  if (!categoryAllowedForAmount(categoryName, signedAmount)) {
+    throw new Error(incomeOnlyMessage(categoryName));
+  }
+
+  const newRule: PayeeCategoryRule = {
+    payee,
+    sign: input.sign,
+    categoryName,
+    source: 'review',
+  };
+
+  const idx = store.rules.findIndex(
+    (r) =>
+      r.source === 'review' &&
+      r.payee !== undefined &&
+      r.sign === input.sign &&
+      normalizePayeeName(r.payee) === normPayee
+  );
+
+  if (idx !== -1) {
+    const existing = store.rules[idx] as PayeeCategoryRule;
+    if (existing.categoryName === categoryName && existing.payee === payee) {
+      return store;
+    }
+    const nextRules = store.rules.map((r, i) => (i === idx ? newRule : r));
+    return { ...store, rules: nextRules };
+  }
+
+  return { ...store, rules: [newRule, ...store.rules] };
 }
 
 // ---------------------------------------------------------------------------

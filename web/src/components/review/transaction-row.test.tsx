@@ -827,5 +827,60 @@ describe('TransactionRow', () => {
       );
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
     });
+
+    it('opens category, payee, transfer, memo, and split editors on editorRequest, and ignores them when read-only', async () => {
+      const cat = renderRow(
+        <TransactionRow
+          row={makeRow()}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          {...PROPS}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search categories...')).toHaveFocus();
+      cat.unmount();
+
+      const payee = renderRow(
+        <TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind: 'payee' }} {...PROPS} />
+      );
+      expect(await screen.findByPlaceholderText('Search payees...')).toHaveFocus();
+      payee.unmount();
+
+      const xfer = renderRow(
+        <TransactionRow
+          row={makeRow()}
+          editorRequest={{ key: 'r1', kind: 'transfer' }}
+          {...PROPS}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search accounts...')).toHaveFocus();
+      xfer.unmount();
+
+      const memo = renderRow(
+        <TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind: 'memo' }} {...PROPS} />
+      );
+      expect(screen.getByPlaceholderText('Add memo...')).toHaveFocus();
+      memo.unmount();
+
+      const split = renderRow(
+        <TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind: 'split' }} {...PROPS} />
+      );
+      expect(split.container.querySelectorAll('tbody > tr')).toHaveLength(2);
+      split.unmount();
+
+      for (const kind of ['category', 'payee', 'transfer', 'memo', 'split'] as const) {
+        const ro = renderRow(
+          <TransactionRow
+            row={makeRow({ reviewStatus: 'imported' })}
+            editorRequest={{ key: 'r1', kind }}
+            {...PROPS}
+          />
+        );
+        expect(ro.container.querySelectorAll('tbody > tr')).toHaveLength(1);
+        expect(screen.queryByPlaceholderText('Search categories...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search payees...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search accounts...')).not.toBeInTheDocument();
+        ro.unmount();
+      }
+    });
   });
 });

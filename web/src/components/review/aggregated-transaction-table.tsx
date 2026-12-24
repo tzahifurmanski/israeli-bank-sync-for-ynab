@@ -11,6 +11,7 @@ import { SectionHeader } from './section-header';
 import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
 import { gid as toGid } from '@sync/review-merge';
+import type { RowEditorRequest } from '@/hooks/use-row-editor-request';
 import type { TaggedCandidate, TaggedPendingUpdate } from '@sync/review-merge';
 import type { SyncSession } from '@sync/types';
 
@@ -33,6 +34,8 @@ interface AggregatedTransactionTableProps {
   /** See `TransactionTable`'s doc — same keyboard `Enter` seam, gid-keyed. */
   openEditorKey?: string | null | undefined;
   onEditorConsumed?: (() => void) | undefined;
+  editorRequest?: RowEditorRequest | null | undefined;
+  onEditorRequestConsumed?: (() => void) | undefined;
   onOpenCategoryPicker?: ((gid: string) => void) | undefined;
   onEditPayee?: ((gid: string) => void) | undefined;
   onToggleApprove?: ((gid: string) => void) | undefined;
@@ -47,6 +50,8 @@ export function AggregatedTransactionTable({
   focusedGid,
   openEditorKey,
   onEditorConsumed,
+  editorRequest,
+  onEditorRequestConsumed,
   onOpenCategoryPicker,
   onEditPayee,
   onToggleApprove,
@@ -198,6 +203,8 @@ export function AggregatedTransactionTable({
                         currentAccountId={session?.ynabAccountId}
                         openEditorKey={openEditorKey}
                         onEditorConsumed={onEditorConsumed}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
                         onOpenCategoryPicker={onOpenCategoryPicker}
                         onEditPayee={onEditPayee}
                         onToggleApprove={onToggleApprove}
@@ -237,6 +244,8 @@ export function AggregatedTransactionTable({
                         currentAccountId={session?.ynabAccountId}
                         openEditorKey={openEditorKey}
                         onEditorConsumed={onEditorConsumed}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
                         onOpenCategoryPicker={onOpenCategoryPicker}
                         onEditPayee={onEditPayee}
                         onToggleApprove={onToggleApprove}

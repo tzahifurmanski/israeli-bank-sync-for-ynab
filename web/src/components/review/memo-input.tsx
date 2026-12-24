@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 interface MemoInputProps {
   /** The row's memo as the store has it. */
@@ -10,6 +10,10 @@ interface MemoInputProps {
   /** Another memo worth one click (a pending row's bank or YNAB memo) — shown beneath the field
    *  with a "use" button that commits it. */
   hint?: { label: string; value: string } | null;
+  /** Ref to the textarea so the keyboard `m` shortcut can focus it. */
+  inputRef?: RefObject<HTMLTextAreaElement | null> | undefined;
+  /** Called when Enter or Escape exits the memo field so focus can return to the row. */
+  onExitFocus?: (() => void) | undefined;
 }
 
 /**
@@ -26,11 +30,16 @@ interface MemoInputProps {
 const supportsFieldSizing = () =>
   typeof CSS !== 'undefined' && CSS.supports?.('field-sizing', 'content') === true;
 
-export function MemoInput({ memo, onCommit, hint }: MemoInputProps) {
+export function MemoInput({ memo, onCommit, hint, inputRef, onExitFocus }: MemoInputProps) {
   const [draft, setDraft] = useState(memo ?? '');
   // True from the first keystroke until blur — the one state the store must not overwrite.
   const dirty = useRef(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+
+  const assignRef = (el: HTMLTextAreaElement | null) => {
+    fieldRef.current = el;
+    if (inputRef) inputRef.current = el;
+  };
 
   // `field-sizing-content` grows the field in CSS. Only a browser without it (Firefox today)
   // measures here: reset first so the field also shrinks when text is deleted.
@@ -47,7 +56,7 @@ export function MemoInput({ memo, onCommit, hint }: MemoInputProps) {
 
   const field = (
     <textarea
-      ref={fieldRef}
+      ref={assignRef}
       rows={1}
       value={draft}
       placeholder="Add memo..."
@@ -56,6 +65,12 @@ export function MemoInput({ memo, onCommit, hint }: MemoInputProps) {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault();
           e.currentTarget.blur();
+          onExitFocus?.();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onExitFocus?.();
         }
       }}
       onChange={(e) => {

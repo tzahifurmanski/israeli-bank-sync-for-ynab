@@ -7,6 +7,10 @@ export interface KeyboardNavActions {
   onToggleApprove?: (rowId: string) => void;
   onToggleSkip?: (rowId: string) => void;
   onEditPayee?: (rowId: string) => void;
+  onEditMemo?: (rowId: string) => void;
+  onMakeTransfer?: (rowId: string) => void;
+  onOpenSplitEditor?: (rowId: string) => void;
+  onOpenShortcutsHelp?: () => void;
   onFocusSearch?: () => void;
 }
 
@@ -30,19 +34,28 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      // Don't intercept if user is typing in an input/textarea
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      // Don't intercept if user is typing in an input/textarea/contentEditable
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         // Allow Escape to blur out of inputs
         if (e.key === 'Escape') {
-          (e.target as HTMLElement).blur();
+          target?.blur();
           e.preventDefault();
         }
         return;
       }
 
-      // Don't intercept if a dialog is open (command palette, etc.) — let it handle all keys.
+      // Don't intercept if a dialog is open (command palette, shortcuts help, etc.) — let it handle all keys.
       if (document.querySelector('[role="dialog"]')) return;
+
+      if (e.key === 'f' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        actions.onFocusSearch?.();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       // The focused row's id, or undefined when nothing in the list is focused.
       const focused = rowIds[focusedIndex];
@@ -88,11 +101,30 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
           }
           break;
 
-        case 'f':
-          if (e.ctrlKey || e.metaKey) {
+        case 'm':
+          if (focused !== undefined) {
             e.preventDefault();
-            actions.onFocusSearch?.();
+            actions.onEditMemo?.(focused);
           }
+          break;
+
+        case 't':
+          if (focused !== undefined) {
+            e.preventDefault();
+            actions.onMakeTransfer?.(focused);
+          }
+          break;
+
+        case 's':
+          if (focused !== undefined) {
+            e.preventDefault();
+            actions.onOpenSplitEditor?.(focused);
+          }
+          break;
+
+        case '?':
+          e.preventDefault();
+          actions.onOpenShortcutsHelp?.();
           break;
 
         case 'Escape':
@@ -105,12 +137,18 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [focusedIndex, rowIds, actions]);
 
-  // Scroll focused row into view
+  // Scroll focused row into view and keep DOM focus on the row when navigating
   useEffect(() => {
     const focused = rowIds[focusedIndex];
     if (focused !== undefined) {
       const el = document.querySelector(`[data-row-id="${focused}"]`);
       el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (el instanceof HTMLElement && el.tabIndex >= -1) {
+        const active = document.activeElement;
+        if (!active || active === document.body || active.hasAttribute('data-row-id')) {
+          el.focus({ preventScroll: true });
+        }
+      }
     }
   }, [focusedIndex, rowIds]);
 

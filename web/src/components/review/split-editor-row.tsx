@@ -29,7 +29,20 @@ export interface SplitEditorRowProps {
 /** Row-navigation keys the app's `useKeyboardNav` window listener acts on. Stopped here so
  *  interacting with the editor's own controls never also approves/skips/moves focus on the row
  *  underneath — see the module doc below. */
-const ROW_NAV_KEYS = new Set([' ', 'Enter', 'x', 'j', 'k', 'e', 'ArrowUp', 'ArrowDown']);
+const ROW_NAV_KEYS = new Set([
+  ' ',
+  'Enter',
+  'x',
+  'j',
+  'k',
+  'e',
+  'm',
+  't',
+  's',
+  '?',
+  'ArrowUp',
+  'ArrowDown',
+]);
 
 /** Sign of the parent total; treats a (degenerate) zero total as positive. */
 function parentSignOf(totalMilli: number): 1 | -1 {

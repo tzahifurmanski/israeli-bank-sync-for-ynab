@@ -208,4 +208,20 @@ describe('/review — the close after an import', () => {
       },
     ]);
   });
+
+  it('opens the shortcuts dialog on ? and closes on Esc with focus restored', async () => {
+    stubServer();
+    render(<ReviewPage />);
+    await screen.findByText('Book Nook');
+
+    const helpBtn = screen.getByRole('button', { name: 'Keyboard shortcuts' });
+    expect(helpBtn).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Keyboard shortcuts');
+    expect(dialog).toHaveTextContent('Make transfer');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });

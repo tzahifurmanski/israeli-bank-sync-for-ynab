@@ -11,6 +11,7 @@ import { SectionHeader } from './section-header';
 import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
 import { getSessionView } from '@sync/review-merge';
+import type { RowEditorRequest } from '@/hooks/use-row-editor-request';
 import type { SyncSessionCategory, PayeeCategoryMapping } from '@sync/types';
 
 interface TransactionTableProps {
@@ -28,6 +29,8 @@ interface TransactionTableProps {
    *  ONE matching row reacts. */
   openEditorKey?: string | null | undefined;
   onEditorConsumed?: (() => void) | undefined;
+  editorRequest?: RowEditorRequest | null | undefined;
+  onEditorRequestConsumed?: (() => void) | undefined;
   onOpenCategoryPicker?: ((rowId: string) => void) | undefined;
   onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
@@ -46,6 +49,8 @@ export function TransactionTable({
   payeeCategoryMap,
   openEditorKey,
   onEditorConsumed,
+  editorRequest,
+  onEditorRequestConsumed,
   onOpenCategoryPicker,
   onEditPayee,
   onToggleApprove,
@@ -183,6 +188,8 @@ export function TransactionTable({
                       payeeCategoryMap={payeeCategoryMap}
                       openEditorKey={openEditorKey}
                       onEditorConsumed={onEditorConsumed}
+                      editorRequest={editorRequest}
+                      onEditorRequestConsumed={onEditorRequestConsumed}
                       onOpenCategoryPicker={onOpenCategoryPicker}
                       onEditPayee={onEditPayee}
                       onToggleApprove={onToggleApprove}
@@ -217,6 +224,8 @@ export function TransactionTable({
                       payeeCategoryMap={payeeCategoryMap}
                       openEditorKey={openEditorKey}
                       onEditorConsumed={onEditorConsumed}
+                      editorRequest={editorRequest}
+                      onEditorRequestConsumed={onEditorRequestConsumed}
                       onOpenCategoryPicker={onOpenCategoryPicker}
                       onEditPayee={onEditPayee}
                       onToggleApprove={onToggleApprove}

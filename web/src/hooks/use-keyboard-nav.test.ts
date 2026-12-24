@@ -124,6 +124,77 @@ describe('useKeyboardNav', () => {
     expect(onEditPayee).toHaveBeenCalledExactlyOnceWith('r1');
   });
 
+  it('m calls onEditMemo for the focused row', () => {
+    const onEditMemo = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onEditMemo }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('m');
+    });
+    expect(onEditMemo).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('t calls onMakeTransfer for the focused row', () => {
+    const onMakeTransfer = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onMakeTransfer }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('t');
+    });
+    expect(onMakeTransfer).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('s calls onOpenSplitEditor for the focused row', () => {
+    const onOpenSplitEditor = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenSplitEditor }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('s');
+    });
+    expect(onOpenSplitEditor).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('? calls onOpenShortcutsHelp even when no row is focused', () => {
+    const onOpenShortcutsHelp = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenShortcutsHelp }));
+    act(() => {
+      pressKey('?', { shiftKey: true });
+    });
+    expect(onOpenShortcutsHelp).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores single-letter shortcuts when Ctrl, Meta, or Alt is held', () => {
+    const actions: KeyboardNavActions = {
+      onEditPayee: vi.fn(),
+      onEditMemo: vi.fn(),
+      onMakeTransfer: vi.fn(),
+      onOpenSplitEditor: vi.fn(),
+      onToggleSkip: vi.fn(),
+    };
+    renderHook(() => useKeyboardNav(ROW_IDS, actions));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('e', { ctrlKey: true });
+      pressKey('m', { metaKey: true });
+      pressKey('t', { altKey: true });
+      pressKey('s', { ctrlKey: true });
+      pressKey('x', { metaKey: true });
+    });
+    expect(actions.onEditPayee).not.toHaveBeenCalled();
+    expect(actions.onEditMemo).not.toHaveBeenCalled();
+    expect(actions.onMakeTransfer).not.toHaveBeenCalled();
+    expect(actions.onOpenSplitEditor).not.toHaveBeenCalled();
+    expect(actions.onToggleSkip).not.toHaveBeenCalled();
+  });
+
   it('Ctrl+f and Cmd+f call onFocusSearch; a plain "f" does not', () => {
     const onFocusSearch = vi.fn();
     renderHook(() => useKeyboardNav(ROW_IDS, { onFocusSearch }));
@@ -154,12 +225,15 @@ describe('useKeyboardNav', () => {
     expect(result.current.focusedRowId).toBeNull();
   });
 
-  it('Enter/Space/x/e are no-ops while nothing is focused', () => {
+  it('Enter/Space/x/e/m/t/s are no-ops while nothing is focused', () => {
     const actions: KeyboardNavActions = {
       onOpenCategoryPicker: vi.fn(),
       onToggleApprove: vi.fn(),
       onToggleSkip: vi.fn(),
       onEditPayee: vi.fn(),
+      onEditMemo: vi.fn(),
+      onMakeTransfer: vi.fn(),
+      onOpenSplitEditor: vi.fn(),
     };
     renderHook(() => useKeyboardNav(ROW_IDS, actions));
     act(() => {
@@ -167,11 +241,17 @@ describe('useKeyboardNav', () => {
       pressKey(' ');
       pressKey('x');
       pressKey('e');
+      pressKey('m');
+      pressKey('t');
+      pressKey('s');
     });
     expect(actions.onOpenCategoryPicker).not.toHaveBeenCalled();
     expect(actions.onToggleApprove).not.toHaveBeenCalled();
     expect(actions.onToggleSkip).not.toHaveBeenCalled();
     expect(actions.onEditPayee).not.toHaveBeenCalled();
+    expect(actions.onEditMemo).not.toHaveBeenCalled();
+    expect(actions.onMakeTransfer).not.toHaveBeenCalled();
+    expect(actions.onOpenSplitEditor).not.toHaveBeenCalled();
   });
 
   it('ignores every shortcut while a [role="dialog"] is open', () => {

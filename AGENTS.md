@@ -92,7 +92,7 @@ npm run dev:web                                # the web app in dev mode, :3141
 npm run app                                    # the app (--build forces a rebuild)
 npm run demo                                   # the real app on invented data, offline once built (:3151)
 npm run logs -- failures                       # the last failures, what each means and what to check (read only)
-npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list`
+npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list` per vault and `op item get` per login
 ```
 
 Enable the local commit guard once per clone: `git config core.hooksPath .githooks`.
@@ -100,7 +100,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ### Trying the app
 
 - `npm run demo -- --no-open` runs the real app on invented data, with no bank, no YNAB account and no 1Password, and prints its address (port 3151 by default, never 3141). It is a safe sandbox to drive end to end; `README.md` has the rest.
-- `npm run doctor -- --no-op` says what a real sync still needs on this machine, one line per check (ok, warning or problem, with the fix), and changes nothing; only a problem exits 1. Without `--no-op` it runs one `op item list` per vault, which can bring up a 1Password prompt on the person's screen: run it that way only when the person asks.
+- `npm run doctor -- --no-op` says what a real sync still needs on this machine, one line per check (ok, warning or problem, with the fix), and changes nothing; only a problem exits 1. Without `--no-op` it runs one `op item list` per vault and `op item get` per login, which can bring up a 1Password prompt on the person's screen: run it that way only when the person asks.
 - [docs/agents.md](docs/agents.md) registers the MCP servers and walks through the demo with the review server: sync an account, let an agent propose, and a person approves. [llms.txt](llms.txt) is a short map of the project for an agent that has not cloned it yet.
 
 ## Rules for every change

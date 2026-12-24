@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { recordsLoggedBy } from '../sync/test-support/index.js';
 import {
   DEMO_OP_REFUSED,
   OpTimeoutError,
@@ -45,11 +46,41 @@ function deps(overrides: Partial<OnePasswordDeps> = {}): OnePasswordDeps {
   };
 }
 
-/** A fake runner that answers `op item list` with these titles, and records each call. */
-function listing(titles: string[]): { exec: OpExec; calls: string[][] } {
+/** Default fields per login title so existing tests pass field checks while carrying STUB_SECRET values. */
+const DEFAULT_LOGIN_FIELDS: Record<string, string[]> = {
+  Max: ['username', 'password'],
+  Hapoalim: ['userCode', 'password'],
+  OneZero: ['email', 'password'],
+  Isracard: ['id', 'card6Digits', 'password'],
+  'Bank (Alex)': ['userCode', 'password'],
+};
+
+function itemJson(
+  item: string,
+  itemFields: Readonly<Record<string, Array<{ id?: string; label?: string; value?: string }>>>
+): string {
+  const fields =
+    itemFields[item] ??
+    (DEFAULT_LOGIN_FIELDS[item] ?? ['username', 'password']).map((name) => ({
+      id: name,
+      label: name,
+      type: 'CONCEALED',
+      value: STUB_SECRET,
+    }));
+  return JSON.stringify({ id: item, title: item, fields });
+}
+
+/** A fake runner that answers `op item list` and `op item get`, and records each call. */
+function listing(
+  titles: string[],
+  itemFields: Readonly<Record<string, Array<{ id?: string; label?: string; value?: string }>>> = {}
+): { exec: OpExec; calls: string[][] } {
   const calls: string[][] = [];
   const exec: OpExec = (_cmd, args) => {
     calls.push(args);
+    if (args[0] === 'item' && args[1] === 'get') {
+      return itemJson(args[2] ?? '', itemFields);
+    }
     return JSON.stringify(
       titles.map((title, i) => ({
         id: `id${i}`,
@@ -63,13 +94,19 @@ function listing(titles: string[]): { exec: OpExec; calls: string[][] } {
 }
 
 /** A fake runner with a listing per vault: `[id, title]` pairs. */
-function vaults(content: Record<string, Array<[string, string]>>): {
+function vaults(
+  content: Record<string, Array<[string, string]>>,
+  itemFields: Readonly<Record<string, Array<{ id?: string; label?: string; value?: string }>>> = {}
+): {
   exec: OpExec;
   calls: string[][];
 } {
   const calls: string[][] = [];
   const exec: OpExec = (_cmd, args) => {
     calls.push(args);
+    if (args[0] === 'item' && args[1] === 'get') {
+      return itemJson(args[2] ?? '', itemFields);
+    }
     const items = content[args[3] ?? ''];
     if (items === undefined) throw execError(`[ERROR] "${args[3]}" isn't a vault in this account.`);
     return JSON.stringify(
@@ -101,23 +138,30 @@ async function run(d: OnePasswordDeps): Promise<{ lines: string[]; status: strin
 }
 
 describe('the 1Password check', () => {
-  it('lists the vault with one call that reads titles only, never an item', async () => {
+  it('lists the vault and checks each login item fields without repeating values', async () => {
     const { exec, calls } = listing([...ALL, STUB_TITLE]);
-    const { lines, status } = await run(deps({ exec }));
-    expect(calls).toEqual([['item', 'list', '--vault', 'YNAB-Automation', '--format', 'json']]);
+    const { lines, status, text } = await run(deps({ exec }));
+    expect(calls).toEqual([
+      ['item', 'list', '--vault', 'YNAB-Automation', '--format', 'json'],
+      ['item', 'get', 'Max', '--vault', 'YNAB-Automation', '--format', 'json'],
+      ['item', 'get', 'Hapoalim', '--vault', 'YNAB-Automation', '--format', 'json'],
+      ['item', 'get', 'OneZero', '--vault', 'YNAB-Automation', '--format', 'json'],
+    ]);
     expect(status).toBe('ok');
     expect(lines[1]).toBe(
       'ok       1Password: the 1Password CLI is signed in, and the YNAB token and 3 logins are ' +
-        'in vault "YNAB-Automation". Their fields are checked when the app starts.'
+        'in vault "YNAB-Automation", with every login field in place.'
     );
+    expect(text).not.toContain(STUB_SECRET);
   });
 
   it('says before it runs that 1Password may ask, and how to skip it', async () => {
     const { lines } = await run(deps({ exec: listing(ALL).exec }));
     expect(lines[0]).toBe(
-      'note     1Password: next, op item list --vault "YNAB-Automation" (item titles only, never ' +
-        "an item's content). 1Password may ask you to approve access. To skip this check: " +
-        'npm run doctor -- --no-op'
+      'note     1Password: next, op item list --vault "YNAB-Automation" and op item get on each ' +
+        'login (the CLI returns item JSON; only field IDs and labels are kept, and values are ' +
+        'discarded without printing or logging). 1Password may ask you to approve access. To ' +
+        'skip this check: npm run doctor -- --no-op'
     );
   });
 
@@ -144,7 +188,12 @@ describe('the 1Password check', () => {
         }),
       })
     );
-    expect(calls.map((args) => args[3]).sort()).toEqual(['Family', 'Private', 'YNAB-Automation']);
+    expect(
+      calls
+        .filter((args) => args[1] === 'list')
+        .map((args) => args[3])
+        .sort()
+    ).toEqual(['Family', 'Private', 'YNAB-Automation']);
     for (const vault of ['Family', 'Private', 'YNAB-Automation']) {
       expect(lines[0]).toContain(`op item list --vault "${vault}"`);
     }
@@ -302,6 +351,84 @@ describe('the 1Password check', () => {
     );
   });
 
+  it('a login whose item lacks card6Digits is a problem naming the login, the field, and the fix', async () => {
+    const { exec } = listing(['ynab_api_token', 'Isracard'], {
+      Isracard: [
+        { id: 'id', label: 'id', value: STUB_SECRET },
+        { id: 'password', label: 'password', value: STUB_SECRET },
+      ],
+    });
+    const { lines, status, text } = await run(
+      deps({
+        exec,
+        plan: planOf({ mappings: [{ provider: 'isracard' }] }),
+      })
+    );
+    expect(status).toBe('problem');
+    expect(lines[1]).toContain(
+      'no field "card6Digits" on item "Isracard" in vault "YNAB-Automation" (the login "Isracard")'
+    );
+    expect(lines[1]).toContain('add the field to the item in 1Password, or map it under "logins"');
+    expect(text).not.toContain(STUB_SECRET);
+  });
+
+  it('matches a field by id or label, including mapped field names under logins', async () => {
+    const { exec } = listing(['ynab_api_token', 'Isracard'], {
+      Isracard: [
+        { id: 'custom-id', label: 'id', value: STUB_SECRET },
+        { id: 'cardnum', value: STUB_SECRET },
+        { label: 'password', value: STUB_SECRET },
+      ],
+    });
+    const { status, text } = await run(
+      deps({
+        exec,
+        plan: planOf({
+          mappings: [{ provider: 'isracard' }],
+          logins: { Isracard: { fields: { card6Digits: 'cardnum' } } },
+        }),
+      })
+    );
+    expect(status).toBe('ok');
+    expect(text).not.toContain(STUB_SECRET);
+  });
+
+  it('matches field labels and ids case-insensitively, as 1Password secret references do', async () => {
+    const { exec } = listing(['ynab_api_token', 'Isracard'], {
+      Isracard: [
+        { id: 'rand1', label: 'ID', value: STUB_SECRET },
+        { id: 'rand2', label: 'Card6Digits', value: STUB_SECRET },
+        { id: 'PASSWORD', value: STUB_SECRET },
+      ],
+    });
+    const { status, text } = await run(
+      deps({
+        exec,
+        plan: planOf({ mappings: [{ provider: 'isracard' }] }),
+      })
+    );
+    expect(status).toBe('ok');
+    expect(text).not.toContain(STUB_SECRET);
+  });
+
+  it('does not call op item get for a missing login item', async () => {
+    const { exec, calls } = listing(ALL.filter((t) => t !== 'Max'));
+    const { status } = await run(deps({ exec }));
+    expect(status).toBe('problem');
+    expect(calls.some((args) => args[1] === 'get' && args[2] === 'Max')).toBe(false);
+  });
+
+  it('op item get returning non-JSON is a problem that never repeats its output', async () => {
+    const exec: OpExec = (_cmd, args) => {
+      if (args[1] === 'get') return `bad json ${STUB_SECRET}`;
+      return JSON.stringify(ALL.map((title, i) => ({ id: `id${i}`, title })));
+    };
+    const { lines, status, text } = await run(deps({ exec }));
+    expect(status).toBe('problem');
+    expect(lines[1]).toContain('could not read login "Max" in vault "YNAB-Automation"');
+    expect(text).not.toContain(STUB_SECRET);
+  });
+
   it('a vault named in "logins" that does not exist points at the setting', async () => {
     const { exec } = vaults({ 'YNAB-Automation': ALL.map((t) => [t, t]) });
     const { lines } = await run(
@@ -401,16 +528,65 @@ posixOnly('the 1Password check against a stub op (real child processes)', () => 
     fs.rmSync(binDir, { recursive: true, force: true });
   });
 
-  it('a signed-in op with every item: ok, and nothing it printed reaches the output', async () => {
+  it('a signed-in op with every item: ok, and no field value reaches the output or log', async () => {
     const listingJson = JSON.stringify([
       ...ALL.map((title) => ({ id: title, title, additional_information: STUB_SECRET })),
       { id: 'n2', title: STUB_TITLE, additional_information: STUB_SECRET },
     ]);
-    const op = stubOp(`printf '%s' '${listingJson}'\nprintf '${STUB_SECRET}\\n' >&2`);
-    const { status, text } = await run(deps({ exec: at(op, 5000) }));
-    expect(status).toBe('ok');
-    expect(text).not.toContain(STUB_SECRET);
-    expect(text).not.toContain(STUB_TITLE);
+    const itemPayload = JSON.stringify({
+      id: 'item-1',
+      title: 'login',
+      fields: [
+        { id: 'username', label: 'username', value: STUB_SECRET },
+        { id: 'userCode', label: 'userCode', value: STUB_SECRET },
+        { id: 'email', label: 'email', value: STUB_SECRET },
+        { id: 'password', label: 'password', value: STUB_SECRET },
+      ],
+    });
+    const op = stubOp(
+      `if [ "$2" = get ]; then printf '%s' '${itemPayload}'; else printf '%s' '${listingJson}'; fi\nprintf '${STUB_SECRET}\\n' >&2`
+    );
+    let result: Awaited<ReturnType<typeof run>> | undefined;
+    const records = await recordsLoggedBy(async () => {
+      result = await run(deps({ exec: at(op, 5000) }));
+    });
+    expect(result?.status).toBe('ok');
+    expect(result?.text).not.toContain(STUB_SECRET);
+    expect(result?.text).not.toContain(STUB_TITLE);
+    expect(JSON.stringify(records)).not.toContain(STUB_SECRET);
+    expect(JSON.stringify(records)).not.toContain(STUB_TITLE);
+  });
+
+  it('a stub op where a login lacks card6Digits reports the missing field and never leaks values to output or log', async () => {
+    const listingJson = JSON.stringify([
+      { id: 'y1', title: 'ynab_api_token', additional_information: STUB_SECRET },
+      { id: 'i1', title: 'Isracard', additional_information: STUB_SECRET },
+    ]);
+    const itemPayload = JSON.stringify({
+      id: 'i1',
+      title: 'Isracard',
+      fields: [
+        { id: 'id', label: 'id', value: STUB_SECRET },
+        { id: 'password', label: 'password', value: STUB_SECRET },
+      ],
+    });
+    const op = stubOp(
+      `if [ "$2" = get ]; then printf '%s' '${itemPayload}'; else printf '%s' '${listingJson}'; fi`
+    );
+    let result: Awaited<ReturnType<typeof run>> | undefined;
+    const records = await recordsLoggedBy(async () => {
+      result = await run(
+        deps({
+          exec: at(op, 5000),
+          plan: planOf({ mappings: [{ provider: 'isracard' }] }),
+        })
+      );
+    });
+    expect(result?.status).toBe('problem');
+    expect(result?.lines[1]).toContain('Isracard');
+    expect(result?.lines[1]).toContain('card6Digits');
+    expect(result?.text).not.toContain(STUB_SECRET);
+    expect(JSON.stringify(records)).not.toContain(STUB_SECRET);
   });
 
   it('a stub that is not signed in: the sign-in problem, none of its stderr', async () => {

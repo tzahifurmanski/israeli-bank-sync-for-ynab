@@ -15,19 +15,28 @@ export interface KeyboardNavActions {
   onFocusSearch?: () => void;
 }
 
-export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
-  const [focusedIndex, setFocusedIndex] = useState(-1);
+const NO_ROW = { id: null, index: -1 };
 
-  // Out of range (-1 = nothing focused, or a list that shrank) reads as no row.
-  const focusedRowId = rowIds[focusedIndex] ?? null;
+export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
+  // The row, not only its place: an edit can move it in a sorted list, and the next key must act
+  // on the same row. The place is for a row that leaves the list: the one after it takes over.
+  const [highlight, setHighlight] = useState<{ id: string | null; index: number }>(NO_ROW);
+  const known = highlight.id === null ? -1 : rowIds.indexOf(highlight.id);
+  const place = known >= 0 ? known : highlight.index;
+  const focusedRowId = rowIds[place] ?? null;
+  const focusedIndex = focusedRowId === null ? -1 : place;
+  // Not while no row has the place: a list that is empty for a moment gets its highlight back.
+  if (focusedRowId !== null && (focusedRowId !== highlight.id || place !== highlight.index)) {
+    setHighlight({ id: focusedRowId, index: place });
+  }
 
   const setFocusedRowId = useCallback(
     (rowId: string | null) => {
       if (rowId === null) {
-        setFocusedIndex(-1);
+        setHighlight(NO_ROW);
       } else {
-        const idx = rowIds.indexOf(rowId);
-        if (idx >= 0) setFocusedIndex(idx);
+        const index = rowIds.indexOf(rowId);
+        if (index >= 0) setHighlight({ id: rowId, index });
       }
     },
     [rowIds]
@@ -41,7 +50,7 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
       const id = rowIds[next];
       if (id === undefined) return;
       index = next;
-      setFocusedIndex(next);
+      setHighlight({ id, index: next });
       document.querySelector<HTMLElement>(`[data-row-id="${id}"]`)?.focus({ preventScroll: true });
     }
 
@@ -178,7 +187,7 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
           break;
 
         case 'Escape':
-          setFocusedIndex(-1);
+          setHighlight(NO_ROW);
           break;
       }
     }
@@ -186,6 +195,17 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [focusedIndex, rowIds, actions]);
+
+  // An editor gives the focus back to its row, also when the mouse opened it on another row than
+  // the highlighted one. The keys act on the row that has the focus.
+  useEffect(() => {
+    function handleFocusIn(e: FocusEvent) {
+      const rowId = e.target instanceof HTMLElement ? e.target.dataset.rowId : undefined;
+      if (rowId !== undefined) setFocusedRowId(rowId);
+    }
+    document.addEventListener('focusin', handleFocusIn);
+    return () => document.removeEventListener('focusin', handleFocusIn);
+  }, [setFocusedRowId]);
 
   // A list refresh can change the highlighted row while a field has focus.
   useEffect(() => {
@@ -200,7 +220,6 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
   return {
     focusedIndex,
     focusedRowId,
-    setFocusedIndex,
     setFocusedRowId,
   };
 }

@@ -389,6 +389,61 @@ describe('useKeyboardNav', () => {
     });
   });
 
+  describe('when the list changes under the highlight', () => {
+    const start = (at: string) => {
+      const onToggleApprove = vi.fn();
+      const actions = { onToggleApprove };
+      const view = renderHook(({ ids }) => useKeyboardNav(ids, actions), {
+        initialProps: { ids: ROW_IDS },
+      });
+      act(() => {
+        view.result.current.setFocusedRowId(at);
+      });
+      return { ...view, onToggleApprove };
+    };
+
+    it('stays on the row that an edit moved, so Space approves that row', () => {
+      const { result, rerender, onToggleApprove } = start('r1');
+      rerender({ ids: ['r2', 'r3', 'r1'] });
+      expect(result.current.focusedRowId).toBe('r1');
+      expect(result.current.focusedIndex).toBe(2);
+      pressKey(' ');
+      expect(onToggleApprove).toHaveBeenCalledExactlyOnceWith('r1');
+    });
+
+    it('goes to the row that took the place of one that left, and stays with it', () => {
+      const { result, rerender } = start('r2');
+      rerender({ ids: ['r1', 'r3'] });
+      expect(result.current.focusedRowId).toBe('r3');
+      rerender({ ids: ['r3', 'r1'] });
+      expect(result.current.focusedRowId).toBe('r3');
+    });
+
+    it('is on no row while the list is empty, and on the same row once it is back', () => {
+      const { result, rerender } = start('r2');
+      rerender({ ids: [] });
+      expect(result.current.focusedRowId).toBeNull();
+      expect(result.current.focusedIndex).toBe(-1);
+      rerender({ ids: ['r3', 'r2', 'r1'] });
+      expect(result.current.focusedRowId).toBe('r2');
+    });
+  });
+
+  it('follows the focus to a row, but not to a control inside one', () => {
+    for (const id of ['r2', 'r3']) {
+      const row = document.body.appendChild(document.createElement('div'));
+      row.dataset.rowId = id;
+      row.tabIndex = -1;
+      row.appendChild(document.createElement('button'));
+    }
+    const at = (selector: string) => document.querySelector<HTMLElement>(selector);
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    act(() => at('[data-row-id="r3"]')?.focus());
+    expect(result.current.focusedRowId).toBe('r3');
+    act(() => at('[data-row-id="r2"] button')?.focus());
+    expect(result.current.focusedRowId).toBe('r3');
+  });
+
   it('scrolls the newly-focused row into view', () => {
     const row = document.createElement('div');
     row.setAttribute('data-row-id', 'r2');

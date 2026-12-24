@@ -832,7 +832,9 @@ they address a row in the DOM (`rowId` or `gid`), which is the `keyOf` argument 
 
 ### Review shortcuts and the single-session view
 
-On both review screens, `useKeyboardNav` moves focus with j/k or the arrow keys. Pressing
+On both review screens, `useKeyboardNav` moves focus with j/k or the arrow keys. The highlight belongs
+to a row, not to a place in the list: it goes along when an edit re-sorts the table, and it follows
+the focus that an editor gives back to its row. Pressing
 `?` or activating the toolbar’s `?` button opens the shortcut list. Escape returns focus
 to the control or row that opened it.
 

@@ -61,6 +61,7 @@ account's balance-check state, through the app's own routes. A person still appr
 - [docs/STATUS.md](docs/STATUS.md) is the current state and known issues.
 - [docs/LESSONS.md](docs/LESSONS.md) holds the engineering lessons behind several rules below.
 - [SECURITY.md](SECURITY.md) is the threat model and its known limits.
+- [REVIEW.md](REVIEW.md) says how a pull request is reviewed.
 
 ### Reference (the detail behind the rules)
 
@@ -338,6 +339,7 @@ codes and how to investigate.
 - A decision that replaces or changes one says so in `Supersedes` or `Amends`, and the earlier file's `Status` and `Since then` change to match; never rewrite an old body.
 - The docs guard holds the module map equal to the source files and the architecture route table equal to the routes; a route or method change also updates `docs/openapi.yaml` (`openapi-guard.test.ts`, DECISIONS #127).
 - `docs/STATUS.md` is a current-state page, never a log: no dated entry, to-do, pull request or ticket (DECISIONS #116).
+- `REVIEW.md` says how a pull request is reviewed and holds no rule of its own: a rule goes here, and a change to a rule that `REVIEW.md` repeats changes it there in the same diff (DECISIONS #179).
 - A user-visible change gets a `CHANGELOG.md` entry under its topmost unreleased heading.
 - One version: every manifest, the lock file's entries, each MCP server's reported version and `docs/openapi.yaml`'s `info.version` equal the changelog's topmost `## [x.y.z]` (`release-version.test.ts`, DECISIONS #144). A release changes them all at once.
 - The README opens on `docs/images/demo.gif`, made only by `scripts/demo-recording.ts` from a fresh `npm run demo` (it imports to the stand-in, so one demo per take); the stills come from `scripts/demo-screenshots.ts`. Neither is ever made by hand.

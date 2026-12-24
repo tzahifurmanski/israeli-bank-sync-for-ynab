@@ -952,7 +952,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       });
       if (!res.ok) {
         set({ detailsInMemo: prev });
-        notify(set, 'Could not save memo preference', FAILURE_NOTICE_MS);
+        const text = await serverErrorText(res);
+        notify(set, failureText(res, text, 'Could not save memo preference'), FAILURE_NOTICE_MS);
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

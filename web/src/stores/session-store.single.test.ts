@@ -1189,13 +1189,26 @@ describe('setDetailsInMemo', () => {
     expect(store().notification).toBeNull();
   });
 
-  it('reverts detailsInMemo and notifies when PATCH returns non-ok', async () => {
-    global.fetch = vi.fn(async () => ({ ok: false, status: 500 })) as unknown as typeof fetch;
+  it('reverts detailsInMemo and names the log reference when PATCH fails', async () => {
+    global.fetch = vi.fn(async () => new Response('{}', { status: 500 }));
 
     await store().setDetailsInMemo(true);
 
     expect(store().detailsInMemo).toBe(false);
-    expect(store().notification).toBe('Could not save memo preference');
+    expect(store().notification).toMatch(
+      /^Could not save memo preference: 500, reference [0-9a-f]+$/
+    );
+  });
+
+  it("reverts detailsInMemo and shows the server's words when PATCH is refused", async () => {
+    global.fetch = vi.fn(async () =>
+      Response.json({ error: 'detailsInMemo must be true or false' }, { status: 400 })
+    );
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toBe('detailsInMemo must be true or false');
   });
 
   it('reverts detailsInMemo and includes the error message when PATCH rejects', async () => {

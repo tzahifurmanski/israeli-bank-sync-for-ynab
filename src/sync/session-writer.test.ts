@@ -29,6 +29,7 @@ import {
   pendingRow,
   candidateRow,
   recordsLoggedBy,
+  itemAt,
 } from './test-support/index.js';
 import type {
   MatchResult,
@@ -2165,7 +2166,7 @@ describe('createSyncSession — includeDetailsInMemo', () => {
       ...base,
       matchResult: makeMatchResult({ newTransactions: [foreignTx] }),
     });
-    expect(session.newTransactions[0]!.memo).toBeNull();
+    expect(itemAt(session.newTransactions, 0).memo).toBeNull();
   });
 
   it('when enabled, puts original currency/amount and instalment into a new row memo', () => {
@@ -2175,7 +2176,7 @@ describe('createSyncSession — includeDetailsInMemo', () => {
       includeDetailsInMemo: true,
       matchResult: makeMatchResult({ newTransactions: [foreignTx] }),
     });
-    expect(session.newTransactions[0]!.memo).toBe('USD 40.00 · 4 of 12');
+    expect(itemAt(session.newTransactions, 0).memo).toBe('USD 40.00 · 4 of 12');
   });
 
   it('when enabled, a pending update memo still starts from YNAB', () => {
@@ -2187,6 +2188,6 @@ describe('createSyncSession — includeDetailsInMemo', () => {
         pendingMatches: [{ provider: foreignTx, ynab: ynabPending }],
       }),
     });
-    expect(session.pendingUpdates[0]!.memo).toBe('My YNAB note');
+    expect(itemAt(session.pendingUpdates, 0).memo).toBe('My YNAB note');
   });
 });

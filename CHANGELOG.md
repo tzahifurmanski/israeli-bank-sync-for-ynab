@@ -8,12 +8,14 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- macOS: `npm run service -- install` starts the app when you log in and keeps it running in the
+  background, on this machine only. It shows the launchd agent file and asks before writing it.
+  `uninstall` removes it and `status` says how it is doing.
 - Review rows now show the original foreign currency and amount (e.g., `USD 40.00`) beside the
   charged shekel amount and the instalment position (e.g., `4 of 12`) when the bank reports
   them.
 - Added an off-by-default "Details in memo" preference (`data/preferences.json`, toggled on the
   review screen) that seeds new row memos during sync and offers a one-click memo hint in review.
-
 ### Changed
 
 - A failed account on the sync screen shows its full message, what to do, and an error code with

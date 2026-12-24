@@ -72,6 +72,7 @@ describes.
 | [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Amended by [#181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) |
 | [158](decisions/0158-show-ynab-s-third-party-notice-once-before-any-ynab-call.md) | Show YNAB's third-party notice once, before any YNAB call | 2026-12-19 | Active |
 | [181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) | Doctor checks login field names via op item get | 2026-12-24 | Active |
+| [182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md) | A launchd agent starts the app at login | 2026-12-24 | Active |
 
 ### Sync and matching
 
@@ -168,7 +169,7 @@ describes.
 | [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 | [154](decisions/0154-a-failed-account-can-be-retried-from-the-sync-screen.md) | A failed account can be retried from the sync screen | 2026-12-16 | Active |
 | [180](decisions/0180-a-failed-account-shows-its-message-next-step-and-code.md) | A failed account shows its message, next step and code | 2026-12-24 | Active |
-| [182](decisions/0182-keep-user-review-preferences-in-their-own-file-off-by-default.md) | Keep user review preferences in their own file, off by default | 2026-12-24 | Active |
+| [183](decisions/0183-keep-user-review-preferences-in-their-own-file-off-by-default.md) | Keep user review preferences in their own file, off by default | 2026-12-24 | Active |
 
 ### Worker and jobs
 

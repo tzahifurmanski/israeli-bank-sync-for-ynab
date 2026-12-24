@@ -90,6 +90,7 @@ npx playwright test --config web/playwright.config.ts   # e2e; E2E_PORT, E2E_REA
 npm run lint && npm run typecheck && npm run format:check
 npm run dev:web                                # the web app in dev mode, :3141
 npm run app                                    # the app (--build forces a rebuild)
+npm run service -- status                      # the macOS login service (install, uninstall, status)
 npm run demo                                   # the real app on invented data, offline once built (:3151)
 npm run logs -- failures                       # the last failures, what each means and what to check (read only)
 npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list` per vault and `op item get` per login
@@ -279,6 +280,7 @@ codes and how to investigate.
 - A toast that says something was done waits for the server to confirm it (DECISIONS #172).
 - Error screens show fixed text and a reference (Next's `digest`, or that of the page's own report once the server has it), never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
+- The macOS login service (`npm run service`) writes one file outside the checkout, its launchd agent, and only after showing it and asking. What the agent runs goes through `node --import`, binds loopback, never builds, and never starts on a port that is held (`src/launcher/service*.test.ts`, `loopback-bind.test.ts`, DECISIONS #182).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
 - `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).
 - `getBudgetId()` is the one reader of `YNAB_BUDGET_ID`; never write the literal `'last-used'` elsewhere in `web/src` (`budget-id-coverage.test.ts`).

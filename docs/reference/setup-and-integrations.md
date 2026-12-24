@@ -1036,7 +1036,7 @@ problem, with the fix) and exits 1 on a problem. In order:
 7. The web build: the running app's stamp against the checkout, or `shouldRebuild` without one.
 8. Last, 1Password: one `op item list --vault <vault> --format json` for each vault the
    configuration names, plus one `op item get <item> --vault <vault> --format json` for each
-   existing login item, through `defaultExec` (bounded, SIGKILL) (DECISIONS #180, amending #149).
+   existing login item, through `defaultExec` (bounded, SIGKILL) (DECISIONS #181, amending #149).
    It proves `op` is on PATH, signed in and can reach the vaults, that the YNAB token and every
    login are there exactly once, and that every login has every field `planCredentialSources` will
    ask for (matching by field `id` or `label`). Because `op item get` returns the full item JSON on

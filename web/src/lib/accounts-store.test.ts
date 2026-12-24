@@ -222,10 +222,10 @@ describe('mutateAccountsConfig', () => {
     });
   });
 
-  it('removes a mapping while leaving other mappings and logins intact', async () => {
+  it('removes a mapping while leaving other mappings and remaining logins intact', async () => {
     writeRaw({
       mappings: [MAPPING_1, MAPPING_2],
-      logins: { Max: { vault: 'Finance' } },
+      logins: { Hapoalim: { vault: 'Finance' } },
     });
 
     const res = await mutateAccountsConfig(
@@ -235,13 +235,179 @@ describe('mutateAccountsConfig', () => {
     expect(res).toEqual({ ok: true, reloadNeeded: false });
     expect(readJson()).toEqual({
       mappings: [MAPPING_2],
+      logins: { Hapoalim: { vault: 'Finance' } },
+    });
+  });
+
+  it('refuses remove or edit that would orphan a logins entry, leaving the file unchanged', async () => {
+    writeRaw({
+      mappings: [MAPPING_1, MAPPING_2],
       logins: { Max: { vault: 'Finance' } },
     });
+    const before = readFileSync(accountsFile, 'utf8');
+
+    await expect(
+      mutateAccountsConfig(parseAccountsMutation({ action: 'remove', ynabAccountId: ID_1 }))
+    ).rejects.toThrow(/matches no account/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+
+    await expect(
+      mutateAccountsConfig(
+        parseAccountsMutation({
+          action: 'edit',
+          ynabAccountId: ID_1,
+          mapping: { ...MAPPING_1, itemName: 'Max-New' },
+        })
+      )
+    ).rejects.toThrow(/matches no account/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses setLogin for an unmapped itemName or invalid provider field, and refuses two providers sharing one itemName', async () => {
+    writeRaw({ mappings: [MAPPING_1] });
+    const before = readFileSync(accountsFile, 'utf8');
+
+    await expect(
+      mutateAccountsConfig(
+        parseAccountsMutation({
+          action: 'setLogin',
+          itemName: 'Unmapped',
+          login: { vault: 'Finance' },
+        })
+      )
+    ).rejects.toThrow(/matches no account/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+
+    await expect(
+      mutateAccountsConfig(
+        parseAccountsMutation({
+          action: 'setLogin',
+          itemName: 'Max',
+          login: { fields: { userCode: 'u' } },
+        })
+      )
+    ).rejects.toThrow(/max does not have/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+
+    await expect(
+      mutateAccountsConfig(
+        parseAccountsMutation({
+          action: 'add',
+          mapping: {
+            ynabAccountId: ID_2,
+            ynabAccountName: 'OneZero',
+            provider: 'oneZero',
+            itemName: 'Max',
+          },
+        })
+      )
+    ).rejects.toThrow(/used by two providers/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('preserves unknown keys on an edited mapping while removing omitted known fields', async () => {
+    const withNote = {
+      ynabAccountId: ID_1,
+      ynabAccountName: 'Max Alex',
+      provider: 'max',
+      note: 'hand-edited note',
+      providerAccountNumber: '7101',
+    };
+    writeRaw({ mappings: [withNote] });
+
+    const res = await mutateAccountsConfig(
+      parseAccountsMutation({
+        action: 'edit',
+        ynabAccountId: ID_1,
+        mapping: {
+          ynabAccountId: ID_1,
+          ynabAccountName: 'Max Renamed',
+          provider: 'max',
+        },
+      })
+    );
+
+    expect(res).toEqual({ ok: true, reloadNeeded: false });
+    const saved = (readJson().mappings as Array<Record<string, unknown>>)[0] ?? {};
+    expect(Object.keys(saved)).toEqual(['ynabAccountId', 'ynabAccountName', 'provider', 'note']);
+    expect(saved).toEqual({
+      ynabAccountId: ID_1,
+      ynabAccountName: 'Max Renamed',
+      provider: 'max',
+      note: 'hand-edited note',
+    });
+  });
+
+  it('reports reloadNeeded: true when edit changes the mapping provider or resolved itemName', async () => {
+    mocks.credentialStatus = { status: 'ready', bankItemNames: ['Alex', 'Max-2'] };
+    writeRaw({
+      mappings: [
+        {
+          ynabAccountId: ID_1,
+          ynabAccountName: 'Alex Bank',
+          provider: 'hapoalim',
+          itemName: 'Alex',
+        },
+      ],
+    });
+
+    const providerChanged = await mutateAccountsConfig(
+      parseAccountsMutation({
+        action: 'edit',
+        ynabAccountId: ID_1,
+        mapping: {
+          ynabAccountId: ID_1,
+          ynabAccountName: 'Alex Card',
+          provider: 'max',
+          itemName: 'Alex',
+        },
+      })
+    );
+    expect(providerChanged).toEqual({ ok: true, reloadNeeded: true });
+
+    const itemChanged = await mutateAccountsConfig(
+      parseAccountsMutation({
+        action: 'edit',
+        ynabAccountId: ID_1,
+        mapping: {
+          ynabAccountId: ID_1,
+          ynabAccountName: 'Alex Card',
+          provider: 'max',
+          itemName: 'Max-2',
+        },
+      })
+    );
+    expect(itemChanged).toEqual({ ok: true, reloadNeeded: true });
+  });
+
+  it('refuses if a job starts between the initial check and the write', async () => {
+    writeRaw({ mappings: [MAPPING_1] });
+    const before = readFileSync(accountsFile, 'utf8');
+
+    // First call (initial check) returns null; second call (pre-write check) returns 'sync'.
+    let calls = 0;
+    const orig = mocks.runningJob;
+    Object.defineProperty(mocks, 'runningJob', {
+      configurable: true,
+      get: () => (++calls === 1 ? null : 'sync'),
+    });
+    try {
+      await expect(
+        mutateAccountsConfig(parseAccountsMutation({ action: 'add', mapping: MAPPING_2 }))
+      ).rejects.toThrow(/sync is running/i);
+      expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+    } finally {
+      Object.defineProperty(mocks, 'runningJob', {
+        configurable: true,
+        writable: true,
+        value: orig,
+      });
+    }
   });
 
   it('sets and removes a logins entry and marks reloadNeeded: true', async () => {
     writeRaw({
-      mappings: [MAPPING_1],
+      mappings: [MAPPING_1, MAPPING_2],
       logins: { Hapoalim: { vault: 'Finance' } },
     });
 
@@ -254,7 +420,7 @@ describe('mutateAccountsConfig', () => {
     );
     expect(setRes).toEqual({ ok: true, reloadNeeded: true });
     expect(readJson()).toEqual({
-      mappings: [MAPPING_1],
+      mappings: [MAPPING_1, MAPPING_2],
       logins: {
         Hapoalim: { vault: 'Finance' },
         Max: { vault: 'Finance', item: 'Max-Alex', fields: { username: 'user' } },
@@ -266,7 +432,7 @@ describe('mutateAccountsConfig', () => {
     );
     expect(rmRes).toEqual({ ok: true, reloadNeeded: true });
     expect(readJson()).toEqual({
-      mappings: [MAPPING_1],
+      mappings: [MAPPING_1, MAPPING_2],
       logins: { Hapoalim: { vault: 'Finance' } },
     });
   });

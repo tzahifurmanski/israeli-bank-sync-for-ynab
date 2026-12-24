@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Added `POST /api/accounts` to add, edit, or remove account mappings and `logins` entries in
+  `config/accounts.json` under a lock, validated against the schema and credential plan.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

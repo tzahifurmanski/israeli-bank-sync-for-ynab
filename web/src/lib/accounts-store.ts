@@ -1,13 +1,19 @@
 /**
- * Locked, schema-validated writer for `config/accounts.json`.
+ * Locked, schema- and credential-plan-validated writer for `config/accounts.json`.
  *
- * `POST /api/accounts` is the app's ONLY writer of a config file: every other config file is
- * hand-edited or learned-only (`config/payee-aliases.json`). Writes serialize behind
+ * `POST /api/accounts` is the app's only writer of `config/accounts.json` (and of hand-edited
+ * configuration; the only other config file written by a route is `config/payee-aliases.json`,
+ * updated with learned payee renames during import). Writes serialize behind
  * `sharedWriteLock('accounts-config')`, refuse while a sync or check job is running, validate
- * the resulting document against `config/accounts.schema.json` via `@sync/config-files`, and
- * persist through `writeJsonAtomic` (mode 0600, atomic rename).
+ * the resulting document against `config/accounts.schema.json` via `@sync/config-files` and
+ * `planCredentialSources` via `@credentials/credential-plan`, and persist through
+ * `writeJsonAtomic` (mode 0600, atomic rename).
+ *
+ * For `edit`, omitted known fields on the mapping are removed, while unknown keys on the
+ * existing mapping (allowed as warnings by the loader) are preserved in their original order.
  */
 import path from 'node:path';
+import { planCredentialSources, type AccountsCredentialConfig } from '@credentials/credential-plan';
 import {
   checkConfigDocument,
   ConfigFileError,
@@ -220,18 +226,67 @@ function matchingMappingIndices(
   return indices;
 }
 
-function isLoginReloadNeeded(mutation: AccountsMutation): boolean {
+function isLoginReloadNeeded(
+  mutation: AccountsMutation,
+  previousMapping?: Record<string, unknown>
+): boolean {
   if (mutation.action === 'setLogin' || mutation.action === 'removeLogin') return true;
   if (mutation.action === 'remove') return false;
   const itemName = resolveCredentialItemName(mutation.mapping.provider, mutation.mapping.itemName);
+  if (mutation.action === 'edit' && previousMapping) {
+    const prevProvider = previousMapping.provider;
+    const prevItem =
+      typeof prevProvider === 'string' && isSyncProvider(prevProvider)
+        ? resolveCredentialItemName(
+            prevProvider,
+            typeof previousMapping.itemName === 'string' ? previousMapping.itemName : undefined
+          )
+        : undefined;
+    if (prevProvider !== mutation.mapping.provider || prevItem !== itemName) {
+      return true;
+    }
+  }
   const status = getCredentialStatus();
   return status.status !== 'ready' || !(status.bankItemNames ?? []).includes(itemName);
+}
+
+function mergeEditedMapping(
+  existing: Record<string, unknown>,
+  next: AccountMappingInput
+): Record<string, unknown> {
+  const nextEntries: Array<[string, unknown]> = [
+    ['ynabAccountId', next.ynabAccountId],
+    ['ynabAccountName', next.ynabAccountName],
+    ['provider', next.provider],
+  ];
+  if (next.itemName !== undefined) nextEntries.push(['itemName', next.itemName]);
+  if (next.providerAccountNumber !== undefined) {
+    nextEntries.push(['providerAccountNumber', next.providerAccountNumber]);
+  }
+  if (next.owner !== undefined) nextEntries.push(['owner', next.owner]);
+  if (next.kind !== undefined) nextEntries.push(['kind', next.kind]);
+  const nextMap = new Map<string, unknown>(nextEntries);
+
+  const merged: Record<string, unknown> = {};
+  for (const key of Object.keys(existing)) {
+    if (!MAPPING_KEYS.has(key)) {
+      merged[key] = existing[key];
+    } else if (nextMap.has(key)) {
+      merged[key] = nextMap.get(key);
+    }
+  }
+  for (const [key, value] of nextEntries) {
+    if (!Object.prototype.hasOwnProperty.call(merged, key)) {
+      merged[key] = value;
+    }
+  }
+  return merged;
 }
 
 function applyMutation(
   doc: Record<string, unknown>,
   mutation: AccountsMutation
-): Record<string, unknown> {
+): { nextDoc: Record<string, unknown>; previousMapping?: Record<string, unknown> } {
   const existingMappings = Array.isArray(doc.mappings)
     ? (doc.mappings as Array<Record<string, unknown>>)
     : [];
@@ -240,7 +295,7 @@ function applyMutation(
     if (matchingMappingIndices(existingMappings, mutation.mapping.ynabAccountId).length > 0) {
       throw new ApiError(409, 'An account mapping for this ynabAccountId already exists');
     }
-    return { ...doc, mappings: [...existingMappings, mutation.mapping] };
+    return { nextDoc: { ...doc, mappings: [...existingMappings, mutation.mapping] } };
   }
 
   if (mutation.action === 'edit') {
@@ -261,8 +316,10 @@ function applyMutation(
     ) {
       throw new ApiError(409, 'An account mapping for this ynabAccountId already exists');
     }
-    const nextMappings = existingMappings.map((m, i) => (i === idx ? mutation.mapping : m));
-    return { ...doc, mappings: nextMappings };
+    const previousMapping = existingMappings[idx] as Record<string, unknown>;
+    const merged = mergeEditedMapping(previousMapping, mutation.mapping);
+    const nextMappings = existingMappings.map((m, i) => (i === idx ? merged : m));
+    return { nextDoc: { ...doc, mappings: nextMappings }, previousMapping };
   }
 
   if (mutation.action === 'remove') {
@@ -276,13 +333,13 @@ function applyMutation(
     }
     const idx = matches[0] as number;
     const nextMappings = existingMappings.filter((_, i) => i !== idx);
-    return { ...doc, mappings: nextMappings };
+    return { nextDoc: { ...doc, mappings: nextMappings } };
   }
 
   const existingLogins = isPlainObject(doc.logins) ? doc.logins : {};
   if (mutation.action === 'setLogin') {
     const nextLogins = { ...existingLogins, [mutation.itemName]: mutation.login };
-    return { ...doc, logins: nextLogins };
+    return { nextDoc: { ...doc, logins: nextLogins } };
   }
 
   if (!Object.prototype.hasOwnProperty.call(existingLogins, mutation.itemName)) {
@@ -297,30 +354,32 @@ function applyMutation(
     for (const [key, value] of Object.entries(doc)) {
       if (key !== 'logins') nextDoc[key] = value;
     }
-    return nextDoc;
+    return { nextDoc };
   }
-  return { ...doc, logins: nextLogins };
+  return { nextDoc: { ...doc, logins: nextLogins } };
+}
+
+function assertNoRunningJob(): void {
+  const running = runningJobKind();
+  if (running === 'sync') {
+    throw new ApiError(409, 'Cannot change config/accounts.json while a sync is running');
+  }
+  if (running === 'check') {
+    throw new ApiError(409, 'Cannot change config/accounts.json while a balance check is running');
+  }
 }
 
 /**
  * Apply one validated mutation to `config/accounts.json` under the process-wide lock.
  * Refuses while a sync or check job is running, never overwrites a broken file, and validates
- * the resulting document with `config/accounts.schema.json` before writing atomically.
+ * the resulting document with `config/accounts.schema.json` and `planCredentialSources` before
+ * writing atomically.
  */
 export async function mutateAccountsConfig(
   mutation: AccountsMutation
 ): Promise<AccountsMutationResult> {
   return withAccountsLock(async () => {
-    const running = runningJobKind();
-    if (running === 'sync') {
-      throw new ApiError(409, 'Cannot change config/accounts.json while a sync is running');
-    }
-    if (running === 'check') {
-      throw new ApiError(
-        409,
-        'Cannot change config/accounts.json while a balance check is running'
-      );
-    }
+    assertNoRunningJob();
 
     const configDir = getConfigDir();
     let currentDoc: Record<string, unknown>;
@@ -342,22 +401,67 @@ export async function mutateAccountsConfig(
       }
     } catch (error) {
       if (isConfigFileError(error)) {
-        throw new ApiError(409, error.message);
+        throw new ApiError(
+          409,
+          error.message,
+          {},
+          {
+            logAs: 'config/accounts.json could not be read or validated',
+          }
+        );
       }
       throw error;
     }
 
-    const nextDoc = applyMutation(currentDoc, mutation);
+    const { nextDoc, previousMapping } = applyMutation(currentDoc, mutation);
     const { errors } = await checkConfigDocument('accounts', nextDoc);
     if (errors.length > 0) {
       const validationError = new ConfigFileError(
         'accounts',
         `does not match config/accounts.schema.json at ${summarizeIssues(errors)}`
       );
-      throw new ApiError(400, validationError.message);
+      throw new ApiError(
+        400,
+        validationError.message,
+        {},
+        {
+          logAs: 'config/accounts.json does not match its schema',
+        }
+      );
     }
 
+    try {
+      // The schema has accepted `nextDoc`, so `mappings` and `logins` match the plan's shape.
+      const credentialConfig: AccountsCredentialConfig = {
+        mappings: Array.isArray(nextDoc.mappings)
+          ? (nextDoc.mappings as AccountsCredentialConfig['mappings'])
+          : [],
+        logins: isPlainObject(nextDoc.logins)
+          ? (nextDoc.logins as AccountsCredentialConfig['logins'])
+          : undefined,
+      };
+      planCredentialSources(credentialConfig, {
+        vault: 'YNAB-Automation',
+        item: 'YNAB-Sync-Credentials',
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'CredentialConfigError') {
+        throw new ApiError(
+          400,
+          error.message,
+          {},
+          {
+            logAs: 'config/accounts.json has an invalid credential configuration',
+          }
+        );
+      }
+      throw error;
+    }
+
+    // Re-check after async read/validation in case a job started while this request waited.
+    assertNoRunningJob();
+
     await writeJsonAtomic(path.join(configDir, 'accounts.json'), nextDoc);
-    return { ok: true, reloadNeeded: isLoginReloadNeeded(mutation) };
+    return { ok: true, reloadNeeded: isLoginReloadNeeded(mutation, previousMapping) };
   });
 }

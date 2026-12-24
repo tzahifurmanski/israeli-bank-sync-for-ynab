@@ -185,7 +185,7 @@ describe('POST /api/accounts', () => {
         provider: 'max',
       },
     });
-    // Refusal: validator rejection
+    // Refusal: validator rejection on mapping
     await post({
       action: 'add',
       mapping: {
@@ -194,9 +194,21 @@ describe('POST /api/accounts', () => {
         provider: 'max',
       },
     });
+    // Refusal: validator rejection on logins (keyed by SECRET_ITEM)
+    await post({
+      action: 'setLogin',
+      itemName: SECRET_ITEM,
+      login: { vault: 'A&B' },
+    });
+    // Refusal: credential plan rejection (unmapped SECRET_ITEM)
+    await post({
+      action: 'setLogin',
+      itemName: 'Unmapped-Secret-Item',
+      login: { vault: SECRET_VAULT },
+    });
 
     const records = await log.records();
-    expect(records.length).toBe(4);
+    expect(records.length).toBe(6);
     const serialized = JSON.stringify(records);
     for (const secret of [
       ID_1,
@@ -205,6 +217,8 @@ describe('POST /api/accounts', () => {
       SECRET_ITEM,
       SECRET_VAULT,
       'bad-id-value',
+      'A&B',
+      'Unmapped-Secret-Item',
     ]) {
       expect(serialized).not.toContain(secret);
     }

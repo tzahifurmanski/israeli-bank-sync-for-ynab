@@ -23,7 +23,14 @@ import { bankRow } from './harness/fake-scraper';
 import { SEED_ACCOUNTS_JSON } from './harness/seeds';
 import { MAX_ACCOUNT } from './harness/run-sync';
 import { advanceMinutes } from './harness/clock';
-import { bulk, dashboard, importSession, listSessions, patchRow } from './harness/routes';
+import {
+  bulk,
+  closeSession,
+  dashboard,
+  importSession,
+  listSessions,
+  patchRow,
+} from './harness/routes';
 import { waitingSession } from '@sync/waiting-session';
 import type { DashAccount } from '@sync/dashboard-view';
 import type { SyncPlanItem } from '@sync/sync-plan';
@@ -203,18 +210,26 @@ describe('scenario: a newer session supersedes an older open one', () => {
     expect(secondSession.newTransactions.map((r) => r.provider.description)).toEqual(['WOLT TLV']);
     expect(secondSession.ignoredRows).toBeUndefined();
 
-    // Decisions ledger has no ignore entries.
+    // Decisions ledger has no ignore entries (ignores live in `ignored`, not `decisions`).
     const ledgerPath = join(s.dataDir, 'sync-decisions.json');
-    let hasIgnores: boolean;
-    try {
-      const raw = JSON.parse(await readFile(ledgerPath, 'utf-8')) as {
-        decisions?: Array<{ kind?: string }>;
-      };
-      hasIgnores = (raw.decisions ?? []).some((d) => d.kind === 'ignore');
-    } catch {
-      hasIgnores = false;
-    }
-    expect(hasIgnores).toBe(false);
+    const readIgnoredCount = async () => {
+      try {
+        const raw = JSON.parse(await readFile(ledgerPath, 'utf-8')) as {
+          ignored?: unknown[];
+        };
+        return (raw.ignored ?? []).length;
+      } catch {
+        return 0;
+      }
+    };
+    expect(await readIgnoredCount()).toBe(0);
+
+    // Even if `/close` is called again on the superseded session, its skipped rows still
+    // must not become ignores.
+    const closed = await closeSession<{ status: string }>(firstId ?? '');
+    expect(closed.status).toBe(200);
+    expect(closed.body.status).toBe('closed');
+    expect(await readIgnoredCount()).toBe(0);
   });
 
   it('refuses to import a session when YNAB_BUDGET_ID changed after the sync', async () => {

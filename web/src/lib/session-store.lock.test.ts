@@ -14,8 +14,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { session, candidateRow, splitLine } from '@sync/test-support';
+import { session, candidateRow, pendingRow, splitLine } from '@sync/test-support';
 import { writeJsonAtomic } from '@sync/write-json-atomic';
+import type { SyncDecisionStore } from '@sync/sync-decisions';
 import type { SyncSession } from '@sync/types';
 import { logCapture } from '@/lib/test-support/log-capture';
 import { ApiError } from './api-errors';
@@ -357,5 +358,43 @@ describe('closeSupersededSessionsFor', () => {
       (r) => r.event === 'session.superseded_close_failed' && r.sessionId === 'does-not-exist'
     );
     expect(missingRecord?.error?.code).toBe('SESSION_NOT_SAVED');
+  });
+
+  it('captures uncaptured reconciliation decisions when superseding a partially_imported session, without recording ignores', async () => {
+    await writeSession(
+      session({
+        id: 's-old-partial',
+        ynabAccountId: 'acct-1',
+        createdAt: '2026-05-01T10:00:00.000Z',
+        status: 'partially_imported',
+        ledgerCaptured: false,
+        newTransactions: [candidateRow({ rowId: 'new-1', reviewStatus: 'skipped' })],
+        pendingUpdates: [pendingRow({ rowId: 'pend-1', reviewStatus: 'imported' })],
+      })
+    );
+    await writeSession(
+      session({
+        id: 's-newer',
+        ynabAccountId: 'acct-1',
+        createdAt: '2026-05-02T10:00:00.000Z',
+        status: 'pending_review',
+      })
+    );
+
+    const closed = await closeSupersededSessionsFor(
+      's-newer',
+      Date.parse('2026-05-02T10:00:05.000Z')
+    );
+    expect(closed).toEqual(['s-old-partial']);
+
+    const after = await readSession('s-old-partial');
+    expect(after.status).toBe('closed');
+    expect(after.superseded).toBe(true);
+    expect(after.ledgerCaptured).toBe(true);
+
+    const ledgerPath = path.join(current.root, 'data', 'sync-decisions.json');
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf-8')) as SyncDecisionStore;
+    expect(ledger.decisions).toHaveLength(1);
+    expect(ledger.ignored ?? []).toEqual([]);
   });
 });

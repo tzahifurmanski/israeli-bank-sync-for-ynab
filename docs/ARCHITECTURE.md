@@ -860,8 +860,11 @@ is ignored by git.
   file whose name is not its id (`src/sync/session-retention.ts`). The server prunes at boot
   and after an import or a close, in the background. It logs how many it will remove first;
   each removal is then decided again, against the directory as it is, and done under that
-  session's lock, with any temp file a crash left beside it. A GET never prunes. Superseded open
-  sessions are not reached by this rule and stay on disk. [125][d125]
+  session's lock, with any temp file a crash left beside it. A GET never prunes. When a newer
+  sync writes a session for an account, older open sessions of that account are closed
+  (`superseded: true`, `finishedAt` set) and become eligible for retention; un-imported
+  superseded sessions do not count toward the three newest finished slots. [125][d125]
+  [180][d180]
 - Credentials are never on disk. They live in 1Password and in the server's memory.
 
 ## 11. Security model
@@ -1176,3 +1179,4 @@ account.
 [d176]: decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md
 [d177]: decisions/0177-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md
 [d178]: decisions/0178-a-sync-saves-the-balance-or-bill-that-a-reconcile-needs.md
+[d180]: decisions/0180-close-superseded-sessions-and-bind-each-session-to-its-budget.md

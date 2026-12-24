@@ -22,10 +22,13 @@ import {
 import { logEvent } from '@sync/log-file';
 import { PRODUCT_NAME } from '@sync/product';
 import { belongsToAccount } from '@sync/waiting-session';
+import { decisionsForSession } from '@sync/sync-decisions';
+import { providerKey, toMilliunits } from '@sync/matcher';
 import { isSessionDone, type SyncSession, type RowUpdate } from '@sync/types';
 import { getProjectRoot } from './project-root';
 import { ApiError } from './api-errors';
 import { applyRowPatch } from './row-patch';
+import { captureDecisions, type DecisionInput } from './sync-decisions-store';
 import { sharedWriteLock } from './write-lock';
 
 const VALID_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
@@ -222,7 +225,13 @@ function planRemovals(
   now: number,
   days: number
 ): { ids: string[]; strays: number; finishedDays: string[] } {
-  const entries = snapshot.entries.map((e) => ({ ...e.summary, fileId: e.fileId, entry: e }));
+  const entries = snapshot.entries.map((e) => ({
+    ...e.summary,
+    fileId: e.fileId,
+    ...(e.superseded ? { superseded: true } : {}),
+    ...(e.hasImportedRows ? { hasImportedRows: true } : {}),
+    entry: e,
+  }));
   const { candidates, strays } = retentionCandidates(entries);
   const due = candidates.filter((c) =>
     isPastRetention(finishedAtMs(c.entry, c.entry.mtimeMs), now, days)
@@ -440,17 +449,33 @@ export async function closeSupersededSessionsFor(
     if (entry.summary.createdAt.localeCompare(newer.createdAt) > 0) continue;
 
     try {
+      let draftsToCapture: DecisionInput[] = [];
       const didClose = await mutateSession(entry.fileId, (old, ctx) => {
         if (isSessionDone(old.status)) {
           ctx.skipWrite();
           return false;
+        }
+        if (old.status === 'partially_imported' && old.ledgerCaptured !== true) {
+          draftsToCapture = decisionsForSession(old, providerKey, toMilliunits);
         }
         old.status = 'closed';
         old.finishedAt = finishedAt;
         old.superseded = true;
         return true;
       });
-      if (didClose) closedIds.push(entry.fileId);
+      if (didClose) {
+        closedIds.push(entry.fileId);
+        if (draftsToCapture.length > 0) {
+          await captureDecisions(draftsToCapture, nowMs);
+          await mutateSession(entry.fileId, (old, ctx) => {
+            if (old.ledgerCaptured === true) {
+              ctx.skipWrite();
+              return;
+            }
+            old.ledgerCaptured = true;
+          });
+        }
+      }
     } catch (error) {
       logEvent('session.superseded_close_failed', {
         msg: `[sessions] failed to close superseded session ${entry.fileId}`,

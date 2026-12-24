@@ -1,7 +1,11 @@
 import {
+  appendMemoDetails,
   formatAmount,
   formatAmountForInput,
+  formatOriginalAmount,
   formatShekels,
+  formatTransactionDetails,
+  isShekelCurrency,
   parseAmountText,
   roundToAgora,
 } from './money-format.js';
@@ -177,5 +181,62 @@ describe('roundToAgora', () => {
 
   it('never returns a negative zero', () => {
     expect(Object.is(roundToAgora(-4), -0)).toBe(false);
+  });
+});
+
+describe('formatOriginalAmount and formatTransactionDetails', () => {
+  it('recognizes shekel currency variants', () => {
+    expect(isShekelCurrency('ILS')).toBe(true);
+    expect(isShekelCurrency('NIS')).toBe(true);
+    expect(isShekelCurrency('₪')).toBe(true);
+    expect(isShekelCurrency('ש"ח')).toBe(true);
+    expect(isShekelCurrency('USD')).toBe(false);
+    expect(isShekelCurrency('EUR')).toBe(false);
+  });
+
+  it('formats foreign currency with code and exact magnitude', () => {
+    expect(formatOriginalAmount(-40_000, 'USD')).toBe('USD 40.00');
+    expect(formatOriginalAmount(1_234_500, 'EUR')).toBe('EUR 1,234.50');
+  });
+
+  it('formats shekel currency with the shekel sign', () => {
+    expect(formatOriginalAmount(-1_200_000, 'ILS')).toBe('₪1,200.00');
+    expect(formatOriginalAmount(-50_000, 'NIS')).toBe('₪50.00');
+  });
+
+  it('returns null details for a regular ILS transaction matching charged amount', () => {
+    expect(
+      formatTransactionDetails({
+        amount: -55.5,
+        originalAmount: -55.5,
+        originalCurrency: 'ILS',
+      })
+    ).toEqual({
+      originalAmountText: null,
+      installmentText: null,
+      detailText: null,
+    });
+  });
+
+  it('returns both originalAmountText and installmentText when applicable', () => {
+    expect(
+      formatTransactionDetails({
+        amount: -146.8,
+        originalAmount: -40,
+        originalCurrency: 'USD',
+        installments: { number: 4, total: 12 },
+      })
+    ).toEqual({
+      originalAmountText: 'USD 40.00',
+      installmentText: '4 of 12',
+      detailText: 'USD 40.00 · 4 of 12',
+    });
+  });
+
+  it('appends details to memo without duplicating', () => {
+    expect(appendMemoDetails(null, 'USD 40.00')).toBe('USD 40.00');
+    expect(appendMemoDetails('Hotel', 'USD 40.00')).toBe('Hotel · USD 40.00');
+    expect(appendMemoDetails('Hotel · USD 40.00', 'USD 40.00')).toBe('Hotel · USD 40.00');
+    expect(appendMemoDetails('Hotel', null)).toBe('Hotel');
   });
 });

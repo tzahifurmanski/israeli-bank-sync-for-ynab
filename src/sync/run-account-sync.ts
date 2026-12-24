@@ -113,6 +113,8 @@ export interface AccountSyncDeps {
    */
   betweenWindows?: () => Promise<void>;
   /** Injected clock (ms epoch) — defaults to the wall clock in production. */
+  /** Put original currency/amount and instalment position into new row memos (off by default). */
+  includeDetailsInMemo?: boolean;
   now?: number;
   /**
    * This account's timing span (`sync-timings.ts`): the routine records its YNAB history read
@@ -452,6 +454,9 @@ async function syncAccountBody(
     skippedTransactions,
     ignores: deps.decisions,
     ...(deps.origin ? { origin: deps.origin } : {}),
+    ...(deps.includeDetailsInMemo !== undefined
+      ? { includeDetailsInMemo: deps.includeDetailsInMemo }
+      : {}),
     // Same injected clock the windowing/future-date logic above already uses — so the
     // session id is deterministic under a pinned/fake clock instead of a second,
     // uncontrolled `new Date()` read inside session creation.

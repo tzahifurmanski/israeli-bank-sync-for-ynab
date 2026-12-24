@@ -1,7 +1,8 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Search, ArrowUpDown, CheckCheck } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import {
@@ -49,7 +50,14 @@ export function ReviewToolbar({ counts }: ReviewToolbarProps) {
   const setSort = useSessionStore((s) => s.setSort);
   const setSearch = useSessionStore((s) => s.setSearch);
   const approveHighConfidenceReview = useSessionStore((s) => s.approveHighConfidenceReview);
+  const detailsInMemo = useSessionStore((s) => s.detailsInMemo);
+  const fetchPreferences = useSessionStore((s) => s.fetchPreferences);
+  const setDetailsInMemo = useSessionStore((s) => s.setDetailsInMemo);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void fetchPreferences();
+  }, [fetchPreferences]);
 
   return (
     <div className="border-b border-border">
@@ -91,6 +99,17 @@ export function ReviewToolbar({ counts }: ReviewToolbarProps) {
           <CheckCheck className="h-3.5 w-3.5" />
           Approve high-confidence
         </Button>
+
+        <label
+          className="ml-2 inline-flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer select-none"
+          title="Put foreign currency/amount and instalment position into new row memos"
+        >
+          <Checkbox
+            checked={detailsInMemo}
+            onCheckedChange={(checked) => void setDetailsInMemo(checked === true)}
+          />
+          <span>Details in memo</span>
+        </label>
 
         <div className="flex-1" />
 

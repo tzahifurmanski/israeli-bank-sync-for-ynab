@@ -16,6 +16,7 @@ import {
   UNCONFIRMED_NOTE,
   DUPLICATE_IMPORT_ID_NOTE,
 } from '@sync/review-table-view';
+import { normalizeProviderTransaction } from '@sync/matcher';
 import type {
   SyncSessionCandidate,
   SyncSessionCategory,
@@ -826,6 +827,85 @@ describe('TransactionRow', () => {
         <TransactionRow row={splitRow('imported')} openEditorKey="r1" {...PROPS} />
       );
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
+    });
+  });
+
+  describe('original currency/amount and instalments', () => {
+    it('shows both amounts inside dir="ltr" for a real foreign-currency scraper row shape', () => {
+      // Real max/isracard foreign-currency row shape with invented values:
+      const provider = normalizeProviderTransaction({
+        type: 'normal',
+        date: '2026-06-10T21:00:00.000Z',
+        processedDate: '2026-07-02T21:00:00.000Z',
+        originalAmount: -40,
+        originalCurrency: 'USD',
+        chargedAmount: -146.8,
+        chargedCurrency: 'ILS',
+        description: 'CLOUDFLARE',
+        status: 'completed',
+        identifier: '998877',
+      });
+      renderRow(<TransactionRow row={makeRow({ provider })} {...PROPS} />);
+      const charged = screen.getByText('−₪146.80');
+      const original = screen.getByText('USD 40.00');
+      expect(charged).toBeInTheDocument();
+      expect(original).toBeInTheDocument();
+      expect(original.closest('[dir="ltr"]')).not.toBeNull();
+    });
+
+    it('shows instalment position "4 of 12"', () => {
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            provider: {
+              ...makeRow().provider,
+              type: 'installments',
+              installments: { number: 4, total: 12 },
+            },
+          })}
+          {...PROPS}
+        />
+      );
+      expect(screen.getByText('4 of 12')).toBeInTheDocument();
+    });
+
+    it('does not show original amount when it matches the charged ILS amount', () => {
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            provider: {
+              ...makeRow().provider,
+              amount: -42.5,
+              originalAmount: -42.5,
+              originalCurrency: 'ILS',
+            },
+          })}
+          {...PROPS}
+        />
+      );
+      expect(screen.queryByText(/ILS/)).not.toBeInTheDocument();
+    });
+
+    it('offers a Details memo hint only when detailsInMemo is enabled', () => {
+      const row = makeRow({
+        provider: {
+          ...makeRow().provider,
+          amount: -146.8,
+          originalAmount: -40,
+          originalCurrency: 'USD',
+        },
+        memo: null,
+      });
+      const off = renderRow(<TransactionRow row={row} {...PROPS} />);
+      expect(screen.queryByLabelText('Use Details memo')).not.toBeInTheDocument();
+      off.unmount();
+
+      renderRow(<TransactionRow row={row} detailsInMemo {...PROPS} />);
+      expect(screen.getByLabelText('Use Details memo')).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Use Details memo'));
+      expect(mocks.store.updateTransaction).toHaveBeenCalledWith('s1', 'r1', {
+        memo: 'USD 40.00',
+      });
     });
   });
 });

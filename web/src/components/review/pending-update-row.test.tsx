@@ -633,5 +633,28 @@ describe('PendingUpdateRow', () => {
       expect(screen.getByPlaceholderText('Add memo...')).toBeInTheDocument();
       expect(screen.getByLabelText('Approve')).toBeInTheDocument();
     });
+
+    it('shows original currency/amount and instalment position on a pending update row', () => {
+      const base = makePending({ categoryId: 'c1', memo: 'YNAB note' });
+      renderRow(
+        <PendingUpdateRow
+          row={{
+            ...base,
+            provider: {
+              ...base.provider,
+              amount: -146.8,
+              originalAmount: -40,
+              originalCurrency: 'USD',
+              type: 'installments',
+              installments: { number: 4, total: 12 },
+            },
+          }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(screen.getByText('USD 40.00')).toBeInTheDocument();
+      expect(screen.getByText('4 of 12')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('YNAB note')).toBeInTheDocument();
+    });
   });
 });

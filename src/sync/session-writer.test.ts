@@ -2141,3 +2141,52 @@ describe("readSessionDirectory and its signature (the retention rule's view, DEC
     });
   });
 });
+
+describe('createSyncSession — includeDetailsInMemo', () => {
+  const foreignTx = providerTx({
+    amount: -146.8,
+    originalAmount: -40,
+    originalCurrency: 'USD',
+    type: 'installments',
+    installments: { number: 4, total: 12 },
+    description: 'Flight',
+  });
+
+  const ynabPending = ynabTx({
+    id: 'ynab-p1',
+    amount: -146_800,
+    memo: 'My YNAB note',
+    cleared: 'uncleared',
+  });
+
+  it('is off by default: leaves new row memo untouched', () => {
+    const base = makeBaseParams();
+    const session = createSyncSession({
+      ...base,
+      matchResult: makeMatchResult({ newTransactions: [foreignTx] }),
+    });
+    expect(session.newTransactions[0]!.memo).toBeNull();
+  });
+
+  it('when enabled, puts original currency/amount and instalment into a new row memo', () => {
+    const base = makeBaseParams();
+    const session = createSyncSession({
+      ...base,
+      includeDetailsInMemo: true,
+      matchResult: makeMatchResult({ newTransactions: [foreignTx] }),
+    });
+    expect(session.newTransactions[0]!.memo).toBe('USD 40.00 · 4 of 12');
+  });
+
+  it('when enabled, a pending update memo still starts from YNAB', () => {
+    const base = makeBaseParams();
+    const session = createSyncSession({
+      ...base,
+      includeDetailsInMemo: true,
+      matchResult: makeMatchResult({
+        pendingMatches: [{ provider: foreignTx, ynab: ynabPending }],
+      }),
+    });
+    expect(session.pendingUpdates[0]!.memo).toBe('My YNAB note');
+  });
+});

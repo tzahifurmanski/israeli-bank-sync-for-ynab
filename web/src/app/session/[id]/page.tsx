@@ -6,7 +6,7 @@ import { useSessionStore } from '@/stores/session-store';
 import { rowIsApprovable } from '@sync/matcher';
 import { isSessionDone } from '@sync/types';
 import { rowIsReadOnly } from '@sync/review-table-view';
-import { getSessionView } from '@sync/review-merge';
+import { getSessionView, reviewSections } from '@sync/review-merge';
 import { useKeyboardNav } from '@/hooks/use-keyboard-nav';
 import { useRefreshOnFocus } from '@/hooks/use-refresh-on-focus';
 import { useCategoryPropagation } from '@/hooks/use-category-propagation';
@@ -30,6 +30,7 @@ export default function SessionPage() {
   const fetchSession = useSessionStore((s) => s.fetchSession);
   const refreshLoadedSessions = useSessionStore((s) => s.refreshLoadedSessions);
   const filter = useSessionStore((s) => s.filter);
+  const collapsed = useSessionStore((s) => s.collapsedSections);
   const sort = useSessionStore((s) => s.sort);
   const search = useSessionStore((s) => s.search);
   const [importOpen, setImportOpen] = useState(false);
@@ -50,8 +51,11 @@ export default function SessionPage() {
   );
 
   const rowIds = useMemo(
-    () => [...newTransactions.map((t) => t.rowId), ...pendingUpdates.map((t) => t.rowId)],
-    [newTransactions, pendingUpdates]
+    () =>
+      reviewSections(newTransactions, pendingUpdates, sort)
+        .filter((section) => !collapsed.has(section.title))
+        .flatMap((section) => section.rows.map((row) => row.rowId)),
+    [newTransactions, pendingUpdates, sort, collapsed]
   );
 
   const updateTransaction = useSessionStore((s) => s.updateTransaction);

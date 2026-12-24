@@ -13,6 +13,8 @@ import {
 } from '@/components/ui/select';
 import { useSessionStore, type FilterState, type SortState } from '@/stores/session-store';
 
+import { ReviewFilters } from './review-filters';
+
 const SORT_OPTIONS: { value: SortState['field']; label: string }[] = [
   { value: 'date', label: 'Date' },
   { value: 'amount', label: 'Amount' },
@@ -111,7 +113,7 @@ export function ReviewToolbar({ counts }: ReviewToolbarProps) {
         <Select
           value={sort.field}
           onValueChange={(value) =>
-            setSort({ field: value as SortState['field'], direction: sort.direction })
+            setSort({ ...sort, field: value as SortState['field'], direction: sort.direction })
           }
         >
           <SelectTrigger className="w-24 h-8 text-sm">
@@ -130,7 +132,11 @@ export function ReviewToolbar({ counts }: ReviewToolbarProps) {
           variant="ghost"
           size="icon-xs"
           onClick={() =>
-            setSort({ field: sort.field, direction: sort.direction === 'asc' ? 'desc' : 'asc' })
+            setSort({
+              ...sort,
+              field: sort.field,
+              direction: sort.direction === 'asc' ? 'desc' : 'asc',
+            })
           }
           aria-label={sort.direction === 'asc' ? 'Sort ascending' : 'Sort descending'}
           title={sort.direction === 'asc' ? 'Ascending' : 'Descending'}
@@ -138,6 +144,7 @@ export function ReviewToolbar({ counts }: ReviewToolbarProps) {
           <ArrowUpDown className="h-3.5 w-3.5" />
         </Button>
       </div>
+      <ReviewFilters merged />
     </div>
   );
 }

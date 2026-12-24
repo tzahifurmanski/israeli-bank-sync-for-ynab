@@ -58,6 +58,22 @@ beforeEach(() => {
   mocks.throwOnMutate = undefined;
 });
 
+it.each(['approve-categorized', 'approve-auto-categorized'])(
+  'limits %s to the visible ids',
+  async (action) => {
+    mocks.session = makeSession({
+      newTransactions: ['visible', 'hidden'].map((rowId) =>
+        newRow({ rowId, categoryId: 'cat-1', categorySuggestion: HIGH_PAYEE_HISTORY })
+      ),
+    });
+    expect((await callBulk(action, ['visible'])).status).toBe(200);
+    expect(mocks.saved?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'approved',
+      'pending',
+    ]);
+  }
+);
+
 describe('PATCH /api/sessions/[id]/transaction/bulk — approve-auto-categorized (isAutoApprovable)', () => {
   it('does NOT approve a high-confidence payee_history row whose categoryId is null', async () => {
     mocks.session = makeSession({

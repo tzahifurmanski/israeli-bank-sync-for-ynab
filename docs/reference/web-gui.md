@@ -725,6 +725,14 @@ No message ever repeats a value from a config file.
 `tabPredicate`, `searchMatcher` and `compareRows` it shares with the single-session
 `getFilteredTransactions`.
 
+Both review screens search the displayed bank amount (an unsigned number finds either sign),
+filter by inclusive bank dates and category id (including No category), and can group both row
+types by payee. Each tab keeps search, filters and sort in session storage per review (on
+`/review`, per set of requested accounts). Selection actions intersect checked rows with the
+current view at click time. Approve All and Approve high-confidence use the visible selection,
+judged over the whole table, when present and otherwise the visible rows. A narrowed sweep sends
+`rowIds` so the bulk route applies its own approval checks within that scope.
+
 **Rows are keyed by `gid`.** rowIds (`new-1`) are session-local, not globally unique, so the
 multi-account path keys everything by `gid = ${sessionId}::${rowId}` (an optional `gid?` prop on
 the shared rows; the single-session view omits it).

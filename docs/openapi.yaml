@@ -2393,7 +2393,7 @@ components:
             - skip-selected
         rowIds:
           type: array
-          description: Required for `approve-selected` and `skip-selected`; ignored otherwise.
+          description: Required for `approve-selected` and `skip-selected`; optional for other actions to restrict them to the listed rows.
           maxItems: 5000
           items:
             type: string

@@ -187,13 +187,13 @@ const nextConfig: NextConfig = {
       ),
       // matcher.ts is a re-export of the modules below (DECISIONS #133), all PURE, so every one
       // of them reaches client bundles through it.
-      [path.resolve(__dirname, '../src/sync/milliunits.js')]: path.resolve(
-        __dirname,
-        '../src/sync/milliunits.ts'
-      ),
       [path.resolve(__dirname, '../src/sync/money-format.js')]: path.resolve(
         __dirname,
         '../src/sync/money-format.ts'
+      ),
+      [path.resolve(__dirname, '../src/sync/milliunits.js')]: path.resolve(
+        __dirname,
+        '../src/sync/milliunits.ts'
       ),
       [path.resolve(__dirname, '../src/sync/match-criteria.js')]: path.resolve(
         __dirname,

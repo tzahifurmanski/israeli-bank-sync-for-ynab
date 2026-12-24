@@ -136,7 +136,7 @@ test('the demo: sync all, review, import, re-sync, then check, un-clear and reco
   // Categorise one toy-shop row; approving it fills the other.
   const toys = row(page, 'צעצועי ירח');
   await toys.first().getByText('Select category...').click();
-  await page.getByRole('option', { name: '🎲 Kids & Toys' }).click();
+  await page.getByRole('dialog').getByRole('option', { name: '🎲 Kids & Toys' }).click();
   await toys.first().getByRole('button', { name: 'Approve' }).click();
   await expect(toys.getByText('🎲 Kids & Toys')).toHaveCount(2);
 

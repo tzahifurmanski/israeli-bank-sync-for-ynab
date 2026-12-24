@@ -233,7 +233,126 @@ describe('selectAllVisibleReview', () => {
 
 // ── bulk variants: group by session, one PATCH per session ────────────────────
 
+it('restores this review’s filters on reload without carrying the selection over', async () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  });
+  try {
+    stubFetch(twoSessions([candidate()], [candidate()]));
+    const accounts = ['acct-A', 'acct-B'];
+    await store().fetchSessionsForReview(accounts);
+    store().setSearch('250');
+    store().setFilter({ from: '2026-03-01', to: '2026-03-31', categoryId: null, tab: 'approved' });
+    store().setAccountFilter('acct-B');
+    store().setSort({ ...store().sort, groupByPayee: true });
+    useSessionStore.setState(RESET);
+    await store().fetchSessionsForReview(accounts);
+    expect(store().search).toBe('250');
+    expect(store().filter).toMatchObject({
+      from: '2026-03-01',
+      to: '2026-03-31',
+      categoryId: null,
+      tab: 'approved',
+    });
+    expect(store().accountFilter).toBe('acct-B');
+    expect(store().sort.groupByPayee).toBe(true);
+    await store().fetchSession('s1');
+    expect(store().search).toBe('');
+    expect(store().filter).toEqual(RESET.filter);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps search and filters when a reload finds one account with nothing waiting', async () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+  });
+  try {
+    const sessions = twoSessions([candidate()], [candidate()]);
+    stubFetch(sessions);
+    await store().fetchSessionsForReview(['acct-A', 'acct-B']);
+    store().setSearch('250');
+    store().setFilter({ tab: 'approved' });
+    useSessionStore.setState(RESET);
+    stubFetch(sessions.map((s) => (s.id === 's2' ? { ...s, status: 'imported' } : s)));
+    // The same accounts, however the address orders or repeats them.
+    await store().fetchSessionsForReview(['acct-B', 'acct-A', 'acct-B']);
+    expect(store().activeSessions.map((s) => s.id)).toEqual(['s1']);
+    expect(store().search).toBe('250');
+    expect(store().filter.tab).toBe('approved');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('excludes hidden accounts from Set category and Skip with colliding row ids', async () => {
+  const harness = stubFetch([]);
+  useSessionStore.setState({
+    activeSessions: twoSessions([candidate()], [candidate()]),
+    selectedRows: new Set(['s1::new-1', 's2::new-1']),
+    accountFilter: 'acct-A',
+  });
+  const outcome = await store().bulkSetCategorySelectedReview('cat-groceries', 'Groceries');
+  expect(outcome.applied).toEqual([{ sessionId: 's1', rowId: 'new-1' }]);
+  await store().bulkSkipSelectedReview();
+  expect(harness.patches.map((p) => p.url)).toEqual([
+    '/api/sessions/s1/transaction/new-1',
+    '/api/sessions/s1/transaction/bulk',
+  ]);
+  expect(store().activeSessions[1]?.newTransactions[0]).toMatchObject({
+    reviewStatus: 'pending',
+    categoryId: null,
+  });
+});
+
 describe('bulkApproveSelectedReview', () => {
+  it('leaves checked rows in a collapsed payee group alone', async () => {
+    const harness = stubFetch([]);
+    useSessionStore.setState({
+      activeSessions: twoSessions(
+        [
+          candidate({ rowId: 'a', categoryId: 'cat-1', payeeName: 'Shop' }),
+          candidate({ rowId: 'b', categoryId: 'cat-1', payeeName: 'Cafe' }),
+        ],
+        []
+      ),
+      selectedRows: new Set(['s1::a', 's1::b']),
+      sort: { ...RESET.sort, groupByPayee: true },
+    });
+    store().toggleSection('Shop');
+    await store().bulkApproveSelectedReview();
+    expect(harness.patches.map((p) => p.body.rowIds)).toEqual([['b']]);
+    store().toggleSection('Shop');
+  });
+
+  it('excludes selected rows hidden by search from both approval and the PATCH', async () => {
+    const harness = stubFetch([]);
+    useSessionStore.setState({
+      activeSessions: twoSessions(
+        [
+          candidate({ rowId: 'a', categoryId: 'c1', payeeName: 'Cafe' }),
+          candidate({ rowId: 'b', categoryId: 'c1', payeeName: 'Shop' }),
+        ],
+        []
+      ),
+      selectedRows: new Set(['s1::a', 's1::b']),
+    });
+    store().setSearch('Cafe');
+    await store().bulkApproveSelectedReview();
+    expect(store().activeSessions[0]?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'approved',
+      'pending',
+    ]);
+    expect(harness.patches.map((p) => p.body)).toEqual([
+      { action: 'approve-selected', rowIds: ['a'] },
+    ]);
+  });
+
   it('groups selected gids by session and fires one approve-selected PATCH per session with bare rowIds', async () => {
     const harness = stubFetch([]);
     useSessionStore.setState({
@@ -323,6 +442,92 @@ describe('bulkSkipSelectedReview', () => {
 });
 
 describe('approveHighConfidenceReview', () => {
+  const trusted = (rowId: string, payeeName: string) =>
+    candidate({
+      rowId,
+      payeeName,
+      categoryId: 'food',
+      categorySuggestion: {
+        categoryId: 'food',
+        categoryName: 'food',
+        source: 'payee_history',
+        confidence: 'high',
+        reason: 'history',
+      },
+    });
+
+  it('falls back to the visible rows when every account’s checked rows are hidden', async () => {
+    const harness = stubFetch([]);
+    useSessionStore.setState({
+      activeSessions: twoSessions(
+        [trusted('a', 'Cafe'), trusted('b', 'Shop')],
+        [trusted('a', 'Cafe'), trusted('b', 'Shop')]
+      ),
+      selectedRows: new Set(['s1::b', 's2::b']),
+      search: 'Cafe',
+    });
+    await store().approveHighConfidenceReview();
+    expect(harness.patches.map((p) => p.body)).toEqual([
+      { action: 'approve-auto-categorized', rowIds: ['a'] },
+      { action: 'approve-auto-categorized', rowIds: ['a'] },
+    ]);
+    expect(store().activeSessions.map((s) => s.newTransactions.map((r) => r.reviewStatus))).toEqual(
+      [
+        ['approved', 'pending'],
+        ['approved', 'pending'],
+      ]
+    );
+  });
+
+  it('approves nothing in an account without a checked row when another has a visible one', async () => {
+    const harness = stubFetch([]);
+    useSessionStore.setState({
+      activeSessions: twoSessions(
+        [trusted('a', 'Cafe'), trusted('b', 'Shop')],
+        [trusted('a', 'Cafe'), trusted('b', 'Shop')]
+      ),
+      selectedRows: new Set(['s1::a', 's2::b']),
+      search: 'Cafe',
+    });
+    await store().approveHighConfidenceReview();
+    expect(harness.patches.map((p) => [p.url, p.body.rowIds])).toEqual([
+      ['/api/sessions/s1/transaction/bulk', ['a']],
+    ]);
+    expect(store().activeSessions[1]?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'pending',
+      'pending',
+    ]);
+  });
+
+  it('sends only the matching category to the high-confidence sweep', async () => {
+    const harness = stubFetch([]);
+    const rows = ['food', 'fuel'].map((categoryId) =>
+      candidate({
+        rowId: categoryId,
+        categoryId,
+        categorySuggestion: {
+          categoryId,
+          categoryName: categoryId,
+          source: 'payee_history',
+          confidence: 'high',
+          reason: 'history',
+        },
+      })
+    );
+    useSessionStore.setState({
+      activeSessions: twoSessions(rows, []),
+      filter: { ...RESET.filter, categoryId: 'food' },
+    });
+    await store().approveHighConfidenceReview();
+    expect(store().activeSessions[0]?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'approved',
+      'pending',
+    ]);
+    expect(harness.patches.map((p) => p.body)).toEqual([
+      { action: 'approve-auto-categorized', rowIds: ['food'] },
+    ]);
+  });
+
   it('fires approve-auto-categorized per in-scope session, respecting the account filter', async () => {
     const harness = stubFetch([]);
     const hi = {

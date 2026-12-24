@@ -19,6 +19,8 @@
  */
 
 import { toProviderKey, deriveKind, type ProviderKey } from './dashboard-view.js';
+import { matchesAmount } from './money-format.js';
+import { toMilliunits } from './milliunits.js';
 import { isTrustedSuggestion } from './agent-proposal.js';
 import {
   isSessionDone,
@@ -34,7 +36,7 @@ export type ReviewRow = SyncSessionCandidate | SyncSessionPendingUpdate;
  * Review tabs. NOTE `'new'` here means "pending AND uncategorized" (the stats-bar chip), NOT
  * "a new-transaction row as opposed to a pending update" — that is `ReviewType`'s `'new'`.
  * Renaming this member is a web-wide change — `stats-bar.tsx` (the chip, whose label is
- * literally "New"), the store's hand-duplicated `FilterState.tab` literal in
+ * literally "New"), the store's `FilterState.tab` alias in
  * `web/src/stores/session-store.ts`, and `session-store.single.test.ts`'s tab cases — deferred
  * to its own ticket; `tabPredicate`'s test pins the meaning meanwhile.
  */
@@ -45,10 +47,15 @@ export type SortDirection = 'asc' | 'desc';
 export interface ReviewSort {
   field: SortField;
   direction: SortDirection;
+  groupByPayee?: boolean;
 }
 export interface ReviewFilter {
   tab: ReviewTab;
   type: ReviewType;
+  from?: string;
+  to?: string;
+  /** Omitted for all categories, null for rows without one. */
+  categoryId?: string | null | undefined;
 }
 
 /**
@@ -138,13 +145,28 @@ export function searchMatcher(row: ReviewRow, query: string): boolean {
     row.provider.description.toLowerCase().includes(q) ||
     (row.categoryName ?? '').toLowerCase().includes(q) ||
     (row.memo ?? '').toLowerCase().includes(q) ||
-    (row.provider.memo ?? '').toLowerCase().includes(q)
+    (row.provider.memo ?? '').toLowerCase().includes(q) ||
+    matchesAmount(toMilliunits(row.provider.amount), q)
+  );
+}
+
+function matchesReview(row: ReviewRow, filter: ReviewFilter, search: string): boolean {
+  return (
+    (!filter.from || row.provider.date >= filter.from) &&
+    (!filter.to || row.provider.date <= filter.to) &&
+    (filter.categoryId === undefined || row.categoryId === filter.categoryId) &&
+    tabPredicate(row, filter.tab) &&
+    searchMatcher(row, search)
   );
 }
 
 /** Stable-key comparator (date / amount / payee / status), direction-aware. */
 export function compareRows(a: ReviewRow, b: ReviewRow, sort: ReviewSort): number {
   const dir = sort.direction === 'asc' ? 1 : -1;
+  if (sort.groupByPayee && sort.field !== 'payee') {
+    const byPayee = a.payeeName.localeCompare(b.payeeName);
+    if (byPayee) return byPayee;
+  }
   switch (sort.field) {
     case 'date':
       return dir * a.provider.date.localeCompare(b.provider.date);
@@ -157,6 +179,36 @@ export function compareRows(a: ReviewRow, b: ReviewRow, sort: ReviewSort): numbe
     default:
       return 0;
   }
+}
+
+export function sectionTitle(row: ReviewRow, sort: ReviewSort): string {
+  if (sort.groupByPayee) return row.payeeName.trim() || 'No payee';
+  return 'ynabTransaction' in row ? 'Pending Updates' : 'New Transactions';
+}
+
+/** Both the tables and keyboard navigation walk these sections in display order. */
+export function reviewSections<A extends ReviewRow, B extends ReviewRow>(
+  newTransactions: A[],
+  pendingUpdates: B[],
+  sort: ReviewSort
+): Array<{ title: string; rows: (A | B)[] }> {
+  if (!sort.groupByPayee) {
+    return [
+      { title: 'New Transactions', rows: newTransactions },
+      { title: 'Pending Updates', rows: pendingUpdates },
+    ].filter((section) => section.rows.length > 0);
+  }
+
+  const groups = new Map<string, (A | B)[]>();
+  for (const row of [...newTransactions, ...pendingUpdates].sort((a, b) =>
+    compareRows(a, b, sort)
+  )) {
+    const payee = sectionTitle(row, sort);
+    const group = groups.get(payee);
+    if (group) group.push(row);
+    else groups.set(payee, [row]);
+  }
+  return [...groups].map(([payee, rows]) => ({ title: payee, rows }));
 }
 
 /**
@@ -223,13 +275,8 @@ export function getMergedView(args: MergedViewArgs): MergedTransactions {
   if (filter.type === 'new') pendingUpdates = [];
   else if (filter.type === 'update') newTransactions = [];
 
-  newTransactions = newTransactions.filter((r) => tabPredicate(r, filter.tab));
-  pendingUpdates = pendingUpdates.filter((r) => tabPredicate(r, filter.tab));
-
-  if (search.trim()) {
-    newTransactions = newTransactions.filter((r) => searchMatcher(r, search));
-    pendingUpdates = pendingUpdates.filter((r) => searchMatcher(r, search));
-  }
+  newTransactions = newTransactions.filter((r) => matchesReview(r, filter, search));
+  pendingUpdates = pendingUpdates.filter((r) => matchesReview(r, filter, search));
 
   newTransactions.sort((a, b) => compareTagged(a, b, sort));
   pendingUpdates.sort((a, b) => compareTagged(a, b, sort));
@@ -264,13 +311,8 @@ export function getSessionView(
   if (filter.type === 'new') pendingTxs = [];
   else if (filter.type === 'update') newTxs = [];
 
-  newTxs = newTxs.filter((r) => tabPredicate(r, filter.tab));
-  pendingTxs = pendingTxs.filter((r) => tabPredicate(r, filter.tab));
-
-  if (search.trim()) {
-    newTxs = newTxs.filter((r) => searchMatcher(r, search));
-    pendingTxs = pendingTxs.filter((r) => searchMatcher(r, search));
-  }
+  newTxs = newTxs.filter((r) => matchesReview(r, filter, search));
+  pendingTxs = pendingTxs.filter((r) => matchesReview(r, filter, search));
 
   newTxs.sort((a, b) => compareRows(a, b, sort));
   pendingTxs.sort((a, b) => compareRows(a, b, sort));

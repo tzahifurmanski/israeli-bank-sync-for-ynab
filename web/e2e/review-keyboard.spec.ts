@@ -63,6 +63,7 @@ test('categorises and approves ten rows with the keyboard only (AC-1)', async ({
   await seedSession(SESSION_ID, makeTenRowSession());
   await page.goto(`/review?accounts=${ACCT}`);
   await expect(page.getByText('Merchant 1', { exact: true })).toBeVisible();
+  await page.locator('body').click({ position: { x: 0, y: 0 } });
 
   for (let i = 0; i < 10; i++) {
     await page.keyboard.press('j');
@@ -108,6 +109,7 @@ test('rowIsReadOnly rows ignore every editing shortcut (AC-2)', async ({ page })
   await seedSession(SESSION_ID, withReadOnly);
   await page.goto(`/session/${SESSION_ID}`);
   await expect(page.getByText('Imported Merchant', { exact: true })).toBeVisible();
+  await page.locator('body').click({ position: { x: 0, y: 0 } });
 
   // Focus the imported row and press every editing shortcut.
   await page.keyboard.press('j');
@@ -127,6 +129,7 @@ test('shortcuts list is reachable by keyboard and closes on Esc with focus resto
   await seedSession(SESSION_ID, makeTenRowSession());
   await page.goto(`/review?accounts=${ACCT}`);
   await expect(page.getByText('Merchant 1', { exact: true })).toBeVisible();
+  await page.locator('body').click({ position: { x: 0, y: 0 } });
 
   // Open from a focused row with `?`, close on Esc, focus returns to the row.
   await page.keyboard.press('j');

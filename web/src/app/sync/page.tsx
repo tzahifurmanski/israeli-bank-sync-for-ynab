@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { SyncProgress, type SyncPlanItem } from '@/components/dashboard/sync-progress';
@@ -69,24 +69,41 @@ function SyncScreen() {
   // change elsewhere can never recreate the runner and cancel the in-flight job.
   const launchMonths = useJourneyStore((s) => s.launchMonths);
 
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [launchJobIds, setLaunchJobIds] = useState<Set<string>>(() => new Set());
+  const [liveRunning, setLiveRunning] = useState(false);
   const [attached, setAttached] = useState<{
     jobId: string;
     kind: JobKind;
+    months?: number | undefined;
     plan: SyncPlanItem[];
   } | null>(null);
 
-  const matchesLiveLaunch = Boolean(attachJobId && plan.length > 0 && activeJobId === attachJobId);
+  const matchesLiveLaunch = Boolean(
+    attachJobId && plan.length > 0 && launchJobIds.has(attachJobId)
+  );
+  // Ignore a stale notification for an older job while the live launch is still running, so
+  // clicking it does not unmount SyncProgress and cancel the active job.
+  const ignoreStaleNotification = Boolean(
+    attachJobId && !matchesLiveLaunch && plan.length > 0 && liveRunning
+  );
+  const effectiveAttachJobId = ignoreStaleNotification ? undefined : attachJobId;
 
   useEffect(() => {
-    if (!attachJobId || matchesLiveLaunch) {
-      if (!attachJobId) setAttached(null);
+    if (!ignoreStaleNotification) return;
+    router.replace(queryKind === 'check' ? '/sync?kind=check' : '/sync');
+  }, [ignoreStaleNotification, queryKind, router]);
+
+  useEffect(() => {
+    if (!effectiveAttachJobId || matchesLiveLaunch) {
+      if (!effectiveAttachJobId) setAttached(null);
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
-        const res = await apiFetch(`/api/sync/status?job=${encodeURIComponent(attachJobId)}`);
+        const res = await apiFetch(
+          `/api/sync/status?job=${encodeURIComponent(effectiveAttachJobId)}`
+        );
         if (!res.ok) {
           if (!cancelled) router.replace('/');
           return;
@@ -94,8 +111,9 @@ function SyncScreen() {
         const job = (await res.json()) as JobState;
         if (!cancelled) {
           setAttached({
-            jobId: attachJobId,
+            jobId: effectiveAttachJobId,
             kind: job.kind === 'check' ? 'check' : queryKind,
+            months: job.months,
             plan: planItemsFromJobState(job),
           });
         }
@@ -107,11 +125,31 @@ function SyncScreen() {
     return () => {
       cancelled = true;
     };
-  }, [attachJobId, matchesLiveLaunch, queryKind, router]);
+  }, [effectiveAttachJobId, matchesLiveLaunch, queryKind, router]);
 
-  const isAttaching = Boolean(attachJobId && !matchesLiveLaunch);
+  const isAttaching = Boolean(effectiveAttachJobId && !matchesLiveLaunch);
   const activeKind: JobKind = isAttaching ? (attached?.kind ?? queryKind) : queryKind;
   const activePlan = isAttaching ? attached?.plan : plan;
+
+  const handleJobId = useCallback(
+    (jobId: string) => {
+      if (isAttaching) return;
+      setLaunchJobIds((prev) => {
+        if (prev.has(jobId)) return prev;
+        const next = new Set(prev);
+        next.add(jobId);
+        return next;
+      });
+    },
+    [isAttaching]
+  );
+
+  const handleRunningChange = useCallback(
+    (running: boolean) => {
+      if (!isAttaching) setLiveRunning(running);
+    },
+    [isAttaching]
+  );
 
   // Memoize launch and attach runners separately so switching to ?job=<current> keeps the
   // launch runner instance stable and never triggers SyncProgress's unmount cancel.
@@ -125,27 +163,28 @@ function SyncScreen() {
 
   const attachRunner = useMemo(
     () =>
-      isAttaching && attachJobId
-        ? createRealSyncRunner({ attachJobId, kind: activeKind })
+      isAttaching && effectiveAttachJobId
+        ? createRealSyncRunner({ attachJobId: effectiveAttachJobId, kind: activeKind })
         : undefined,
-    [isAttaching, attachJobId, activeKind]
+    [isAttaching, effectiveAttachJobId, activeKind]
   );
 
   const realRunner = isAttaching ? attachRunner : launchRunner;
 
+  const retryMonths = attached?.months ?? launchMonths;
   const retryRunner = useMemo(
     () =>
-      isAttaching ? createRealSyncRunner({ months: launchMonths, kind: activeKind }) : undefined,
-    [isAttaching, launchMonths, activeKind]
+      isAttaching ? createRealSyncRunner({ months: retryMonths, kind: activeKind }) : undefined,
+    [isAttaching, retryMonths, activeKind]
   );
 
   // Mount-only guard for normal launches (no `?job=`): if the store has no plan, go home.
   useEffect(() => {
-    if (!attachJobId && useJourneyStore.getState().plan.length === 0) router.replace('/');
-  }, [attachJobId, router]);
+    if (!effectiveAttachJobId && useJourneyStore.getState().plan.length === 0) router.replace('/');
+  }, [effectiveAttachJobId, router]);
 
   if (isAttaching) {
-    if (attached?.jobId !== attachJobId) return null;
+    if (attached?.jobId !== effectiveAttachJobId) return null;
   } else if (plan.length === 0) {
     return null;
   }
@@ -173,7 +212,7 @@ function SyncScreen() {
     void outcome.then((how) => announceCancel(activeKind, how));
   };
 
-  const progressKey = matchesLiveLaunch ? 'launch' : (attachJobId ?? 'launch');
+  const progressKey = matchesLiveLaunch ? 'launch' : (effectiveAttachJobId ?? 'launch');
 
   return (
     <SyncProgress
@@ -183,7 +222,8 @@ function SyncScreen() {
       onCancel={handleCancel}
       runner={realRunner}
       rerunRunner={retryRunner}
-      onJobId={setActiveJobId}
+      onJobId={handleJobId}
+      onRunningChange={handleRunningChange}
       kind={activeKind}
     />
   );

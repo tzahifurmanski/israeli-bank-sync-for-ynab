@@ -3169,6 +3169,9 @@ components:
         kind:
           $ref: '#/components/schemas/JobKind'
           description: Absent on a sync job; `check` on a balance check.
+        months:
+          type: integer
+          description: Lookback window in months for a sync job; absent on a balance check.
         status:
           type: string
           description: >-

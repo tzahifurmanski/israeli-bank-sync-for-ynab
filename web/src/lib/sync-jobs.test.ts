@@ -170,7 +170,7 @@ function finishJob(child: FakeChild, accountIds: string[]) {
  */
 async function startJobWithFakeChild(
   mappings: SyncAccountMapping[],
-  opts: { pid?: number; months?: number } = {}
+  opts: { pid?: number; months?: number; kind?: 'sync' | 'check' } = {}
 ) {
   mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings });
   mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
@@ -185,7 +185,10 @@ async function startJobWithFakeChild(
   mocks.spawn.mockReturnValue(child);
   const { jobId } = await startSyncJob(
     mappings.map((m) => m.ynabAccountId),
-    opts.months === undefined ? {} : { months: opts.months }
+    {
+      ...(opts.months === undefined ? {} : { months: opts.months }),
+      ...(opts.kind === undefined ? {} : { kind: opts.kind }),
+    }
   );
   return { child, jobId };
 }
@@ -3353,5 +3356,19 @@ describe('sync notifications integration', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  it('records months on JobState for sync jobs and omits it for check jobs', async () => {
+    const { jobId: syncId, child: syncChild } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      months: 3,
+    });
+    expect(getJob(syncId)?.months).toBe(3);
+    finishJob(syncChild, ['acct-1']);
+
+    const { jobId: checkId, child: checkChild } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      kind: 'check',
+    });
+    expect(getJob(checkId)?.months).toBeUndefined();
+    finishJob(checkChild, ['acct-1']);
   });
 });

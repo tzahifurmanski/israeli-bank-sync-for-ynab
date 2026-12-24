@@ -503,7 +503,7 @@ takes one of those names must really tell.
 | `route.completed` | info | An API route did what it was asked to. Only for a request that changes something. | `method`, `route`, `status` |
 | `route.refused` | warn | An API route refused a request on purpose (a 4xx); the error says why. | `method`, `route`, `status`, `reason` |
 | `route.failed` | error | An API route could not do what it was asked to (a 5xx). | `method`, `route`, `status`, `reason` |
-| `notification.failed` | warn | A macOS notification could not be posted via osascript. | `kind` |
+| `notification.failed` | warn | A notification could not be posted (to a browser tab or via osascript). | `kind` |
 
 ## Error codes
 

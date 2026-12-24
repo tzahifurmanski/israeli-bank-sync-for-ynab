@@ -868,8 +868,13 @@ export async function startSyncJob(
   const running = findRunningJob();
   if (running) throw new SyncAlreadyRunningError(running.state.jobId, running.state.kind ?? 'sync');
   const isCheck = opts.kind === 'check';
+  let jobMonths: number | undefined;
   // A sync's state carries no kind (absent means a sync), so a sync start is unchanged.
-  const withKind = (state: JobState): JobState => (isCheck ? { ...state, kind: 'check' } : state);
+  const withKind = (state: JobState): JobState => ({
+    ...state,
+    ...(isCheck ? { kind: 'check' as const } : {}),
+    ...(!isCheck && jobMonths !== undefined ? { months: jobMonths } : {}),
+  });
 
   // Reserve the slot NOW — before the first await — so a second request arriving while
   // accounts/credentials resolve sees this job as running. Checking and then registering
@@ -894,6 +899,7 @@ export async function startSyncJob(
       ? SYNC_MONTHS_MAX
       : (opts.months ??
         envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX }));
+    if (!isCheck) jobMonths = months;
     const loaded = await loadSyncAccounts();
     if (abandoned()) return { jobId };
     if (!loaded.ok) {

@@ -535,7 +535,7 @@ function sharedSignIns(): {
  * How long an interactive login may stay open without LOGIN_SUCCESS before the worker
  * emits `sign-in-waiting` so the user knows the browser window likely needs them.
  */
-export const SIGN_IN_WAIT_THRESHOLD_MS = 10_000;
+export const SIGN_IN_WAIT_THRESHOLD_MS = 20_000;
 
 const LOGIN_SETTLED_MARKS = new Set([
   'LOGIN_SUCCESS',

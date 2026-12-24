@@ -196,6 +196,7 @@ export function SyncProgress({
   runner,
   rerunRunner,
   onJobId,
+  onRunningChange,
   kind = 'sync',
 }: {
   plan: SyncPlanItem[];
@@ -210,6 +211,8 @@ export function SyncProgress({
   rerunRunner?: SyncRunner | undefined;
   /** Called with the server's jobId once the runner receives a snapshot carrying it. */
   onJobId?: (jobId: string) => void;
+  /** Called with `true` when a run starts and `false` when it finishes or fails. */
+  onRunningChange?: (running: boolean) => void;
   /** A balance check reads each balance and writes nothing; it reviews and imports nothing. */
   kind?: JobKind;
 }) {
@@ -221,6 +224,8 @@ export function SyncProgress({
   const activeRunner = useMemo(() => runner ?? createSimulatedRunner(), [runner]);
   const onJobIdRef = useRef(onJobId);
   onJobIdRef.current = onJobId;
+  const onRunningChangeRef = useRef(onRunningChange);
+  onRunningChangeRef.current = onRunningChange;
   const [snapshot, setSnapshot] = useState<SyncSnapshot>(() => ({
     statuses: plan.map(() => QUEUED),
     overall: 0,
@@ -273,10 +278,17 @@ export function SyncProgress({
         setSnapshot(sub);
       }
     };
+    onRunningChangeRef.current?.(true);
     const stop = effectiveRunner.start(rerun ? rerun.map((r) => r.item) : plan, {
       onProgress: handleProgress,
-      onDone: () => setAllDone(true),
-      onError: setFailure,
+      onDone: () => {
+        onRunningChangeRef.current?.(false);
+        setAllDone(true);
+      },
+      onError: (msg) => {
+        onRunningChangeRef.current?.(false);
+        setFailure(msg);
+      },
     });
     stopRef.current = stop;
     return () => void stop(); // React's cleanup: a plain cancel, no options

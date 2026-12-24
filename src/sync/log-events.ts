@@ -549,7 +549,7 @@ export const LOG_EVENTS = {
   },
   'notification.failed': {
     level: 'warn',
-    meaning: 'A macOS notification could not be posted via osascript.',
+    meaning: 'A notification could not be posted (to a browser tab or via osascript).',
     attrs: { kind: 'text' },
   },
 } as const satisfies Record<string, EventInfo>;

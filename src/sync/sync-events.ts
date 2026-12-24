@@ -158,6 +158,8 @@ export interface JobState {
   jobId: string;
   /** What the job does; absent means a sync. */
   kind?: 'sync' | 'check';
+  /** Lookback window in months for a sync job (omitted for a check). */
+  months?: number;
   status: 'running' | 'done' | 'cancelled' | 'error';
   accounts: AccountProgress[];
   /**

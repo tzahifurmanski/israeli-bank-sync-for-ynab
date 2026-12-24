@@ -13,6 +13,22 @@ vi.mock('next/link', () => import('@/test-support/next-link-stub'));
 describe('dashboard setup', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('shows a retry message without exposing a failed setup request’s details', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/setup') throw new Error('Private request details');
+        return { ok: true, json: async () => ({ accounts: [], plan: [] }) };
+      })
+    );
+    render(<Home />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t load setup checks. Reload this page to try again.'
+    );
+    expect(document.body).not.toHaveTextContent('Private request details');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('shows doctor results with no mappings and checks 1Password only on a click', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const clicked = new Headers(init?.headers).get('X-Check-1Password') === '1';

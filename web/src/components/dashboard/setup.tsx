@@ -11,16 +11,22 @@ const statusColor = {
   problem: 'font-semibold text-[color:var(--neg-ink)]',
 };
 
+class SetupError extends Error {}
+
+function setupFailure(failure: unknown): string {
+  return failure instanceof SetupError ? failure.message : 'Couldn’t load setup checks.';
+}
+
 async function loadChecks(passwordOnly: boolean, signal?: AbortSignal): Promise<NamedResult[]> {
   const response = await apiFetch('/api/setup', {
     cache: 'no-store',
     ...(signal ? { signal } : {}),
     headers: passwordOnly ? { 'X-Check-1Password': '1' } : {},
   });
-  if (!response.ok) throw new Error(failureText(response, null, 'Couldn’t load setup checks'));
+  if (!response.ok) throw new SetupError(failureText(response, null, 'Couldn’t load setup checks'));
   const { results } = (await response.json()) as { results: NamedResult[] };
   if (!Array.isArray(results) || results.length === 0) {
-    throw new Error(failureText(response, null, 'No setup checks returned'));
+    throw new SetupError(failureText(response, null, 'No setup checks returned'));
   }
   return results;
 }
@@ -44,8 +50,9 @@ export function Setup({
       (results) => {
         if (!controller.signal.aborted) setChecks(results);
       },
-      (failure: Error) => {
-        if (!controller.signal.aborted) setError(failure.message);
+      (failure: unknown) => {
+        // silent-ok: cleanup aborted this request because its Setup view was dismissed or remounted.
+        if (!controller.signal.aborted) setError(setupFailure(failure));
       }
     );
     return () => controller.abort();
@@ -60,7 +67,7 @@ export function Setup({
         setChecks((rows) => rows.map((row) => (row.name === password.name ? password : row)));
       }
     } catch (failure) {
-      setError((failure as Error).message);
+      setError(setupFailure(failure));
     } finally {
       setCheckingPassword(false);
     }

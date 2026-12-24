@@ -327,7 +327,10 @@ export class YnabClient {
         return await fetch(url, init);
       } catch (error) {
         report({ outcome: isTimeout(error) ? 'timeout' : 'network', error });
-        throw branded(error);
+        if (isTimeout(error)) throw branded(error);
+        // Named as YNAB's: Node's own "fetch failed" reads like the bank's (DECISIONS #180).
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(`YNAB API could not be reached: ${why}`, { cause: error });
       }
     };
 

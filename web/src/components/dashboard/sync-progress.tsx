@@ -39,6 +39,8 @@ import {
 } from '@/lib/sync-runner';
 import type { SyncPlanItem } from '@sync/sync-plan';
 import { INTERACTIVE_PROVIDERS, offersManualRetry, type SyncErrorType } from '@sync/sync-events';
+import { ERROR_CODES, type ErrorCode, type ErrorCodeInfo } from '@sync/error-codes';
+import { accountFailureCode } from '@sync/failure-code';
 import { formatElapsed } from '@sync/sync-timings';
 import { useNow } from '@/hooks/use-now';
 import { useDemoMode } from '@/lib/demo-context';
@@ -71,12 +73,10 @@ function secondsLeft(s: AccountStatus, now: number): number | undefined {
 const waitLabel = (left: number | undefined): string =>
   left === undefined ? 'Waiting' : left === 0 ? 'Starting…' : `Waiting ${left} s`;
 
-/** Short chip text for error types whose raw message is too long or too technical to
- * show inline; the full message stays in the chip's `title`. */
+/** The row's chip text for the types worth naming at a glance; the full message is under it. */
 const ERROR_CHIP_LABEL: Partial<Record<SyncErrorType, string>> = {
   tokenExpired: 'OneZero needs a new code',
   blocked: 'Blocked or rate-limited',
-  // The full text (which file, what is wrong, the fix) is in the configuration panel.
   config: 'Configuration error',
 };
 
@@ -511,6 +511,7 @@ export function SyncProgress({
           />
           <p className="text-sm leading-relaxed text-[color:var(--neg-ink)]">
             <span className="font-semibold">{copy.jobFailed}</span> {jobFailure}
+            <NextStep code="JOB_FAILED" jobId={snapshot.jobId} subject="this job" />
           </p>
         </div>
       )}
@@ -541,6 +542,9 @@ export function SyncProgress({
                 </li>
               ))}
             </ul>
+            {snapshot.jobError?.type === 'config' && (
+              <NextStep code="JOB_FAILED" jobId={snapshot.jobId} subject="this job" />
+            )}
           </div>
         </div>
       )}
@@ -577,142 +581,153 @@ export function SyncProgress({
       <div className="rounded-2xl border border-border bg-surface p-2 shadow-[var(--sh-1)]">
         {plan.map((p, i) => {
           const s = statuses[i] ?? QUEUED;
+          // A failure of the whole run is said once, in its banner, not under every row.
+          const wholeRun = snapshot.jobError?.message ?? failure;
+          const failed = s.phase === 'error' && (wholeRun === null || s.error !== wholeRun);
           return (
-            <div
-              key={p.acct}
-              className={cn(
-                'flex items-center justify-between px-4 py-3.5',
-                i && 'border-t border-border'
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div
-                  className={cn(
-                    'mono-tile shrink-0 transition-opacity',
-                    PROVIDERS[p.provider].cls,
-                    (s.phase === 'queued' || s.phase === 'waiting') && 'opacity-45'
-                  )}
-                  style={{ width: 42, height: 42, fontSize: 15 }}
-                >
-                  {PROVIDERS[p.provider].mono}
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[14.5px] font-bold">{p.name}</span>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-                    {steps.map((step, j) => {
-                      const done = s.stepIdx > j || s.phase === 'done';
-                      const active = s.stepIdx === j && s.phase !== 'done';
-                      return (
-                        <span
-                          key={step.key}
-                          className={cn(
-                            'flex items-center gap-1',
-                            active
-                              ? 'font-bold text-primary'
-                              : done
-                                ? 'text-text-muted'
-                                : 'text-text-muted/60'
-                          )}
-                        >
-                          {j > 0 && <span className="text-text-muted/50">›</span>}
-                          {step.label}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-              <div className="flex min-w-[150px] items-center justify-end gap-3">
-                {s.phase === 'queued' && <span className="text-sm text-text-muted">Queued</span>}
-                {s.phase === 'waiting' && (
-                  <span
-                    className="text-sm text-text-secondary"
-                    title="The app waits between two sign-ins to one bank, so the bank does not block it"
+            <div key={p.acct} className={cn('px-4 py-3.5', i && 'border-t border-border')}>
+              <div className="flex items-center justify-between">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div
+                    className={cn(
+                      'mono-tile shrink-0 transition-opacity',
+                      PROVIDERS[p.provider].cls,
+                      (s.phase === 'queued' || s.phase === 'waiting') && 'opacity-45'
+                    )}
+                    style={{ width: 42, height: 42, fontSize: 15 }}
                   >
-                    {waitLabel(secondsLeft(s, now))}
-                  </span>
-                )}
-                {isActive(s) && (
-                  <span className="flex items-center gap-1.5 text-sm text-text-secondary">
-                    {s.fetched > 0 && <span className="font-mono tabular-nums">{s.fetched}</span>}
-                    <RefreshCw className="size-4 animate-spin text-primary" />
-                  </span>
-                )}
-                {s.phase === 'error' && (
-                  <div className="flex items-center gap-2">
-                    {retryable.some((r) => r.index === i) && (
-                      <button
-                        onClick={() => rerunRows([{ index: i, item: p }])}
-                        aria-label={`Retry ${p.name}`}
-                        className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
-                      >
-                        <RotateCw className="size-3" strokeWidth={2.6} /> Retry
-                      </button>
-                    )}
-                    {s.errorType === 'tokenExpired' && (
-                      <button
-                        onClick={() => setTokenDialogOpen(true)}
-                        className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
-                      >
-                        Refresh token
-                      </button>
-                    )}
+                    {PROVIDERS[p.provider].mono}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[14.5px] font-bold">{p.name}</span>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs">
+                      {steps.map((step, j) => {
+                        const done = s.stepIdx > j || s.phase === 'done';
+                        const active = s.stepIdx === j && s.phase !== 'done';
+                        return (
+                          <span
+                            key={step.key}
+                            className={cn(
+                              'flex items-center gap-1',
+                              active
+                                ? 'font-bold text-primary'
+                                : done
+                                  ? 'text-text-muted'
+                                  : 'text-text-muted/60'
+                            )}
+                          >
+                            {j > 0 && <span className="text-text-muted/50">›</span>}
+                            {step.label}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex min-w-[150px] items-center justify-end gap-3">
+                  {s.phase === 'queued' && <span className="text-sm text-text-muted">Queued</span>}
+                  {s.phase === 'waiting' && (
                     <span
-                      className="max-w-[260px] truncate rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]"
-                      title={s.error ?? copy.rowFailed}
+                      className="text-sm text-text-secondary"
+                      title="The app waits between two sign-ins to one bank, so the bank does not block it"
                     >
-                      {(s.errorType && ERROR_CHIP_LABEL[s.errorType]) ?? s.error ?? copy.rowFailed}
+                      {waitLabel(secondsLeft(s, now))}
                     </span>
-                    <AccountDuration ms={s.durationMs} />
-                    <span className="grid size-5 place-items-center rounded-full bg-error text-white">
-                      <X className="size-3" strokeWidth={3.2} />
+                  )}
+                  {isActive(s) && (
+                    <span className="flex items-center gap-1.5 text-sm text-text-secondary">
+                      {s.fetched > 0 && <span className="font-mono tabular-nums">{s.fetched}</span>}
+                      <RefreshCw className="size-4 animate-spin text-primary" />
                     </span>
-                  </div>
-                )}
-                {s.phase === 'done' && isCheck && (
-                  <div className="flex items-center gap-2">
-                    <Link
-                      href={`/reconcile/${encodeURIComponent(p.acct)}`}
-                      className="inline-flex items-center gap-1 rounded-full bg-primary-soft-2 px-2.5 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)] transition hover:brightness-95"
-                    >
-                      Details <ArrowRight className="size-3" strokeWidth={2.6} />
-                    </Link>
-                    <AccountDuration ms={s.durationMs} />
-                    <span className="grid size-5 place-items-center rounded-full bg-success text-white">
-                      <Check className="size-3" strokeWidth={3.2} />
-                    </span>
-                  </div>
-                )}
-                {s.phase === 'done' &&
-                  !isCheck &&
-                  (() => {
-                    const neu = s.neu ?? p.neu;
-                    const pending = s.pending ?? p.pending;
-                    return (
-                      <div className="flex items-center gap-2">
-                        {neu > 0 && (
-                          <span className="rounded-full bg-primary-soft-2 px-2 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)]">
-                            {neu} new
-                          </span>
-                        )}
-                        {pending > 0 && (
-                          <span className="rounded-full bg-info/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--info-ink)]">
-                            {pending} upd
-                          </span>
-                        )}
-                        {neu === 0 && pending === 0 && (
-                          <span className="rounded-full bg-success/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--pos-ink)]">
-                            All matched
-                          </span>
-                        )}
-                        <AccountDuration ms={s.durationMs} />
-                        <span className="grid size-5 place-items-center rounded-full bg-success text-white">
-                          <Check className="size-3" strokeWidth={3.2} />
+                  )}
+                  {s.phase === 'error' && (
+                    <div className="flex items-center gap-2">
+                      {s.errorType && ERROR_CHIP_LABEL[s.errorType] && (
+                        <span className="rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]">
+                          {ERROR_CHIP_LABEL[s.errorType]}
                         </span>
-                      </div>
-                    );
-                  })()}
+                      )}
+                      <AccountDuration ms={s.durationMs} />
+                      <span className="grid size-5 place-items-center rounded-full bg-error text-white">
+                        <X className="size-3" strokeWidth={3.2} />
+                      </span>
+                    </div>
+                  )}
+                  {s.phase === 'done' && isCheck && (
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/reconcile/${encodeURIComponent(p.acct)}`}
+                        className="inline-flex items-center gap-1 rounded-full bg-primary-soft-2 px-2.5 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)] transition hover:brightness-95"
+                      >
+                        Details <ArrowRight className="size-3" strokeWidth={2.6} />
+                      </Link>
+                      <AccountDuration ms={s.durationMs} />
+                      <span className="grid size-5 place-items-center rounded-full bg-success text-white">
+                        <Check className="size-3" strokeWidth={3.2} />
+                      </span>
+                    </div>
+                  )}
+                  {s.phase === 'done' &&
+                    !isCheck &&
+                    (() => {
+                      const neu = s.neu ?? p.neu;
+                      const pending = s.pending ?? p.pending;
+                      return (
+                        <div className="flex items-center gap-2">
+                          {neu > 0 && (
+                            <span className="rounded-full bg-primary-soft-2 px-2 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)]">
+                              {neu} new
+                            </span>
+                          )}
+                          {pending > 0 && (
+                            <span className="rounded-full bg-info/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--info-ink)]">
+                              {pending} upd
+                            </span>
+                          )}
+                          {neu === 0 && pending === 0 && (
+                            <span className="rounded-full bg-success/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--pos-ink)]">
+                              All matched
+                            </span>
+                          )}
+                          <AccountDuration ms={s.durationMs} />
+                          <span className="grid size-5 place-items-center rounded-full bg-success text-white">
+                            <Check className="size-3" strokeWidth={3.2} />
+                          </span>
+                        </div>
+                      );
+                    })()}
+                </div>
               </div>
+              {failed && (
+                <FailureDetails
+                  name={p.name}
+                  message={s.error ?? copy.rowFailed}
+                  code={accountFailureCode({
+                    type: s.errorType,
+                    message: s.error ?? '',
+                    provider: p.provider,
+                  })}
+                  jobId={s.jobId}
+                >
+                  {retryable.some((r) => r.index === i) && (
+                    <button
+                      onClick={() => rerunRows([{ index: i, item: p }])}
+                      aria-label={`Retry ${p.name}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                    >
+                      <RotateCw className="size-3" strokeWidth={2.6} /> Retry
+                    </button>
+                  )}
+                  {s.errorType === 'tokenExpired' && (
+                    <button
+                      onClick={() => setTokenDialogOpen(true)}
+                      className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                    >
+                      Refresh token
+                    </button>
+                  )}
+                </FailureDetails>
+              )}
             </div>
           );
         })}
@@ -798,6 +813,88 @@ export function SyncProgress({
         onSyncAgain={allDone && !failure ? syncExpiredAgain : undefined}
       />
     </div>
+  );
+}
+
+/**
+ * A failed account's full message, its next step, and what to quote (DECISIONS #180). A focusable
+ * group, so it is reached by keyboard and read under the account's name.
+ */
+function FailureDetails({
+  name,
+  message,
+  code,
+  jobId,
+  children,
+}: {
+  name: string;
+  message: string;
+  code: ErrorCode;
+  jobId: string | undefined;
+  /** The row's actions, beside the message. */
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`What went wrong with ${name}`}
+      tabIndex={0}
+      className="mt-2 flex items-start justify-between gap-3 rounded-xl bg-error/12 px-3 py-2.5 text-sm leading-relaxed text-[color:var(--neg-ink)]"
+    >
+      <div className="min-w-0 break-words">
+        <p>{message}</p>
+        <NextStep code={code} jobId={jobId} subject={name} />
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+/** The code's "What to do" line, then the code and the job's reference with a copy control. */
+function NextStep({
+  code,
+  jobId,
+  subject,
+}: {
+  code: ErrorCode;
+  jobId: string | undefined;
+  subject: string;
+}) {
+  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
+  const info: ErrorCodeInfo = ERROR_CODES[code];
+  const quote = jobId ? `${code}, reference ${jobId}` : code;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(quote);
+      setCopied('yes');
+    } catch {
+      // silent-ok: the screen says the copy failed, and the text is there to select.
+      setCopied('failed');
+    }
+  };
+  return (
+    <span className="mt-1 block">
+      {info.todo && (
+        <span className="block">
+          <span className="font-semibold">What to do:</span> {info.todo}
+        </span>
+      )}
+      <span className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+        <code className="break-all font-mono">{quote}</code>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          aria-label={`Copy code and reference for ${subject}`}
+          className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 font-semibold text-primary transition hover:bg-primary-soft-2"
+        >
+          Copy
+        </button>
+        <span role="status">
+          {copied === 'yes' && 'Copied'}
+          {copied === 'failed' && 'Copy failed: select the text instead'}
+        </span>
+      </span>
+    </span>
   );
 }
 

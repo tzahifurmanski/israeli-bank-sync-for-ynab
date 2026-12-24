@@ -40,7 +40,7 @@ function job(overrides: Partial<JobState> = {}): JobState {
 
 describe('notifications server store and dispatch', () => {
   beforeEach(() => {
-    rootState.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ynab-sync-notify-'));
+    rootState.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'israeli-bank-sync-notify-'));
     __resetNotificationSubscribersForTests();
     logMock.logEvent.mockReset();
   });

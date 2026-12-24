@@ -1,4 +1,4 @@
-# 183. Only the review MCP server ships as an npm package
+# 1081. Only the review MCP server ships as an npm package
 
 - **Status:** Active
 - **Date:** 2026-12-24

@@ -1,10 +1,10 @@
 # 141. Packages, MCP servers and schema ids carry the product name
 
-- **Status:** Amended by [#183](0183-only-the-review-mcp-server-ships-as-an-npm-package.md)
+- **Status:** Amended by [#1081](1081-only-the-review-mcp-server-ships-as-an-npm-package.md)
 - **Date:** 2026-11-29
 - **Area:** Product and architecture
 - **Amends:** [#137](0137-the-product-is-named-israeli-bank-sync-for-ynab.md)
-- **Since then:** The review package and bin now use the name the MCP server reports. See [#183](0183-only-the-review-mcp-server-ships-as-an-npm-package.md).
+- **Since then:** The review package and bin now use the name the MCP server reports. See [#1081](1081-only-the-review-mcp-server-ships-as-an-npm-package.md).
 
 **Context.** Decision 137 named the product and left the identifiers for the cut-over. Those identifiers are what a stranger sees first: the package names in `npm ls`, the server names an MCP client lists, the `$id` of a config schema. Two of them broke YNAB's rule for names: the YNAB server reported `ynab-mcp-server`, and the review server `ynab-sync-review-mcp-server`. The repository's public address is fixed (`israeli-bank-sync-for-ynab`), so there was nothing left to wait for.
 

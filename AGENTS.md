@@ -338,7 +338,7 @@ codes and how to investigate.
 
 ## Docs, decisions and CI
 
-- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), named after its whole title; `docs-guards.test.ts` prints its index row.
+- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), numbered 1000 plus its ticket's number, never the next free one (DECISIONS #183), and named after its whole title; `docs-guards.test.ts` prints its index row.
 - A decision that replaces or changes one says so in `Supersedes` or `Amends`, and the earlier file's `Status` and `Since then` change to match; never rewrite an old body.
 - The docs guard holds the module map equal to the source files and the architecture route table equal to the routes; a route or method change also updates `docs/openapi.yaml` (`openapi-guard.test.ts`, DECISIONS #127).
 - `docs/STATUS.md` is a current-state page, never a log: no dated entry, to-do, pull request or ticket (DECISIONS #116).

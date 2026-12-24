@@ -33,7 +33,6 @@ async function saveCategoryRule(payload: {
     const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
     toast.error(failureText(res, body?.error, 'Failed to save category rule'));
   } catch {
-    // silent-ok: the user sees the error toast below.
     toast.error('Failed to save category rule');
   }
 }

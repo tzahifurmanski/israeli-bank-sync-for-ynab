@@ -3,6 +3,7 @@ import { isFakeCredentialsMode } from '@/lib/credentials';
 import { observeRoute } from '@/lib/observed-route';
 import { requireSameOrigin } from '@/lib/origin-guard';
 import { getCodeRoot, getProjectRoot } from '@/lib/project-root';
+import { launchChromeForSetup } from '@/lib/setup-chrome';
 import {
   doctorChecks,
   doctorOnePasswordCheck,
@@ -40,7 +41,10 @@ export async function GET(request: Request) {
     const skipOp = !clicked || isFakeCredentialsMode();
     const checks = clicked
       ? [doctorOnePasswordCheck(deps, skipOp)]
-      : doctorChecks(deps, { skipOp: true });
+      : doctorChecks(
+          { ...deps, launchChrome: () => launchChromeForSetup(() => deps.launchChrome()) },
+          { skipOp: true }
+        );
     const { results } = await runDoctor(checks, () => undefined);
     return NextResponse.json(
       { results: skipOp ? results : results.map(publicPasswordResult) },

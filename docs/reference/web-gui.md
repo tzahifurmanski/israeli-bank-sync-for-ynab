@@ -703,7 +703,8 @@ them.
 - With no mapped accounts the dashboard shows Setup, also available below mapped accounts.
   It keeps the sessions link and the reason and fix for an invalid accounts file. A failed
   startup credential read also offers Setup while the rest of the app stays behind the gate.
-  `GET /api/setup` runs the doctor's `--no-op` checks. Only the Check 1Password button sends
+  `GET /api/setup` runs the doctor's `--no-op` checks, with one Chrome launch at a time that counts
+  for a minute when it worked (`setup-chrome.ts`, DECISIONS #1075). Only the Check 1Password button sends
   `X-Check-1Password: 1`, which runs that check alone. Before the click, Setup explains that the
   CLI reads each login item in full to check field names. The doctor discards field values during
   parsing. The route keeps vault, login, item and field names off the page.

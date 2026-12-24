@@ -71,10 +71,11 @@ describes.
 | [137](decisions/0137-the-product-is-named-israeli-bank-sync-for-ynab.md) | The product is named Israeli Bank Sync for YNAB | 2026-11-28 | Amended by [#141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) |
 | [140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) | The launcher says when the running app or install lags the checkout | 2026-11-29 | Active |
 | [141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) | Packages, MCP servers and schema ids carry the product name | 2026-11-29 | Active |
-| [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Amended by [#181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) |
+| [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Amended by [#181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md), [#1075](decisions/1075-setup-starts-chrome-in-the-web-server-one-at-a-time.md) |
 | [158](decisions/0158-show-ynab-s-third-party-notice-once-before-any-ynab-call.md) | Show YNAB's third-party notice once, before any YNAB call | 2026-12-19 | Active |
 | [181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) | Doctor checks login field names via op item get | 2026-12-24 | Active |
 | [182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md) | A launchd agent starts the app at login | 2026-12-24 | Active |
+| [1075](decisions/1075-setup-starts-chrome-in-the-web-server-one-at-a-time.md) | Setup starts Chrome in the web server, one at a time | 2026-12-24 | Active |
 
 ### Sync and matching
 

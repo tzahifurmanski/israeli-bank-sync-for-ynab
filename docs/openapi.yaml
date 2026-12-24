@@ -257,6 +257,7 @@ paths:
       summary: Check what a real sync needs on this machine
       description: >-
         Runs the checks from `npm run doctor -- --no-op`, including a headless Chrome launch.
+        Requests that overlap share one launch, and one that worked counts for a minute.
         Only the Check 1Password button sends the opt-in header. That request runs just the
         1Password check, which can prompt for approval to list item titles and read each login
         item in full. The doctor discards field values during parsing and checks field IDs and

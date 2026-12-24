@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { __resetSetupChromeForTests } from '@/lib/setup-chrome';
 import { routeRequest } from '@/lib/test-support/route-request';
 import * as doctor from '../../../../../src/launcher/doctor-deps';
 import { runDoctor } from '../../../../../src/launcher/doctor';
 import { GET } from './route';
 
 afterEach(() => {
+  __resetSetupChromeForTests();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
@@ -40,7 +42,12 @@ it('returns the CLI checks by default and checks login fields only for the expli
     readInstall: () => ({ lockfile: { kind: 'unknown' }, unpatched: [] }),
   };
   vi.spyOn(doctor, 'nodeDoctorDeps').mockReturnValue(deps);
-  const response = await GET(routeRequest('/api/setup?op=1'));
+  const [response] = await Promise.all([
+    GET(routeRequest('/api/setup?op=1')),
+    GET(routeRequest('/api/setup')),
+  ]);
+  // Two screens that load together start one Chrome.
+  expect(deps.launchChrome).toHaveBeenCalledTimes(1);
   const expected = await runDoctor(doctor.doctorChecks(deps, { skipOp: true }), vi.fn());
   const report = await response.json();
   expect(report).toEqual({ results: expected.results });

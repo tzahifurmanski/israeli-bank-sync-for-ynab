@@ -23,6 +23,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- The Sessions page with no sessions says to run a bank sync from the dashboard, and links to it.
+  It used to say to run one from the CLI.
 - "Cancel sync" says "Sync cancelled" only once the app has confirmed it. When the sync was already
   over, or the app did not answer, the message says that instead.
 - When a sync cannot read the app's own files (the list of ignored rows, the learned payees, the

@@ -1,9 +1,9 @@
 # 109. License the project AGPL-3.0-only; the scraper patch stays MIT
 
-- **Status:** Amended by [#139](0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md), [#180](0180-only-the-review-mcp-server-ships-as-an-npm-package.md)
+- **Status:** Amended by [#139](0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md), [#182](0182-only-the-review-mcp-server-ships-as-an-npm-package.md)
 - **Date:** 2026-11-27
 - **Area:** CI and process
-- **Since then:** The licence is unchanged, but the owner is now named as copyright holder (README, a root `NOTICE`, `author` in every manifest), the manifests carry the public repository's address, a commercial licence is offered on request beside AGPL-3.0-only, and `THIRD_PARTY_NOTICES.md` names the dependency licences that are not permissive ([#139](0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md)). The review workspace can now be published with the project licence and notices. See [#180](0180-only-the-review-mcp-server-ships-as-an-npm-package.md).
+- **Since then:** The licence is unchanged, but the owner is now named as copyright holder (README, a root `NOTICE`, `author` in every manifest), the manifests carry the public repository's address, a commercial licence is offered on request beside AGPL-3.0-only, and `THIRD_PARTY_NOTICES.md` names the dependency licences that are not permissive ([#139](0139-name-the-copyright-holder-and-offer-a-commercial-licence-beside-agpl-3-0-only.md)). The review workspace can now be published with the project licence and notices. See [#182](0182-only-the-review-mcp-server-ships-as-an-npm-package.md).
 
 **Context.** The repository is private and carried "Private - All rights reserved". It is being prepared for publication (YNA-180), so it needs a licence before anyone can lawfully use or build on it. The owner wants reuse of the code to stay open and wants commercial reuse deterred. The project is not public yet.
 

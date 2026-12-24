@@ -1035,11 +1035,15 @@ problem, with the fix) and exits 1 on a problem. In order:
 6. Port 3141 (the launcher's probe: free, or this app, is ok).
 7. The web build: the running app's stamp against the checkout, or `shouldRebuild` without one.
 8. Last, 1Password: one `op item list --vault <vault> --format json` for each vault the
-   configuration names, through `defaultExec` (bounded, SIGKILL). It proves `op` is on PATH, signed
-   in and can reach the vaults, and that the YNAB token and every login are there exactly once,
-   without reading any item's fields, so a wrong field name shows only when the app starts. A
-   missing token item is not a problem. It prints names from your own configuration and counts,
-   never `op`'s output or error text, and says before it runs that 1Password may ask. `--no-op`
+   configuration names, plus one `op item get <item> --vault <vault> --format json` for each
+   existing login item, through `defaultExec` (bounded, SIGKILL) (DECISIONS #180, amending #149).
+   It proves `op` is on PATH, signed in and can reach the vaults, that the YNAB token and every
+   login are there exactly once, and that every login has every field `planCredentialSources` will
+   ask for (matching by field `id` or `label`). Because `op item get` returns the full item JSON on
+   stdout, `parseItemFieldNames` parses it through a reviver that drops every `value` before
+   retaining only `id` and `label`; no field value is kept, printed or logged. A missing token item
+   is not a problem. It prints names from your own configuration and counts, never `op`'s output or
+   error text, and says before it runs what commands it will run so 1Password may ask. `--no-op`
    skips it, and under `YNAB_SYNC_DEMO=1` it is refused before any runner is called. `op whoami`
    is not used: it proves only that a session exists, not that the items are reachable.
 

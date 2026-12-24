@@ -384,8 +384,17 @@ running app's HTTP routes (OpenAPI 3.1; loopback and same-origin only, no authen
 `npm run demo -- --no-open` is a sandbox an agent can drive end to end without touching a bank
 or a budget, and [docs/agents.md](docs/agents.md) walks through it with the review agent.
 
-Two optional MCP servers run from this clone after `npm run build`. They are not published as
-npm packages or listed in an MCP registry.
+The optional `review` server runs as `israeli-bank-sync-review` with Node 22 or newer.
+Until its first npm release, install it from this clone after `npm install`:
+
+```bash
+npm pack --workspace=mcp-servers/review
+npm install --global ./israeli-bank-sync-review-*.tgz
+```
+
+After publication, use `npm install --global israeli-bank-sync-review`. The app still runs
+locally. The optional `israeli-banks` server needs this clone and `npm run build` for its
+patched scraper. Remove its entry from the example if you only want review.
 
 | Server (the name it reports) | What it does | What it needs |
 |---|---|---|
@@ -403,7 +412,7 @@ agent with a shell can do whatever you can there; [docs/agents.md](docs/agents.m
 shows how to give a Claude Code session or Claude Desktop only the review tools, and how to
 check it. Each
 server's README lists its tools and safety notes:
-[banks](mcp-servers/israeli-banks/README.md), [review](mcp-servers/review/README.md). Restart the client's MCP connection after a rebuild.
+[banks](mcp-servers/israeli-banks/README.md), [review](mcp-servers/review/README.md). Restart the client's MCP connection after an upgrade.
 
 <details>
 <summary>Claude Code</summary>
@@ -422,8 +431,8 @@ from the repository root. It asks you to approve a project's servers before it s
       }
     },
     "review": {
-      "command": "node",
-      "args": ["mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": {
         "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141"
       }

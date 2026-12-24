@@ -316,7 +316,7 @@ describe('PATCH /api/sessions/[id]/transaction/[rowId] — body parsed, not cast
     const res = await callPatch({ memo: 'm', categoryLocked: true, splitSuggestion: {} });
 
     expect(res.status).toBe(200);
-    expect(updateTransaction).toHaveBeenCalledWith('s1', 'new-1', { memo: 'm' });
+    expect(updateTransaction).toHaveBeenCalledWith('s1', 'new-1', { memo: 'm' }, undefined);
   });
 });
 

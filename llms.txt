@@ -2,7 +2,7 @@
 
 > A local web app for someone in Israel who budgets in YNAB, keeps their logins in 1Password, uses a Mac, and wants to approve every row before it reaches the budget. It signs in to Israeli bank and credit card accounts, matches each transaction against what YNAB already holds, suggests a payee and a category deterministically (YNAB history, payee renames learned from the user, the user's own rules), imports only the rows a person approves, and lets a person reconcile an account when its balance check matches. There is no AI in the money path.
 
-It is not for someone who wants rows to arrive with no review, wants a spreadsheet or another budgeting app, or is on Windows. It runs on the user's own machine, from a clone: there is no hosted service, no published npm package and no MCP registry listing. Real syncs run on macOS; Linux runs the demo and the tests; Windows is not supported.
+It is not for someone who wants rows to arrive with no review, wants a spreadsheet or another budgeting app, or is on Windows. It runs on the user's own machine, from a clone. Real syncs run on macOS; Linux runs the demo and the tests; Windows is not supported.
 
 To try it with no bank, no YNAB account and no 1Password: `npm install`, then `npm run demo -- --no-open`. It runs the real app on invented data at http://localhost:3151 (or a free port, which it prints), with no connection off the machine from its launcher, server or sync worker. Ctrl-C stops it and removes its temporary files.
 
@@ -19,7 +19,7 @@ Every link below is relative to this file, the root of the repository.
 For the YNAB budget itself, use YNAB's own MCP server (https://api.ynab.com/mcp), connected read-only for any agent that also reads review rows; this project has no YNAB server of its own.
 
 - [israeli-bank-sync-banks](mcp-servers/israeli-banks/README.md): fetches transactions from one bank or card company. Every call is a real sign-in. Reads the login from the user's own 1Password item; never writes to a bank or to YNAB
-- [israeli-bank-sync-review](mcp-servers/review/README.md): reads the rows waiting for review in the running app and proposes a payee, a category and a memo on pending rows, and reads each account's balance-check state (no rows). It cannot approve, skip, import, close or sync, and holds no credentials: it talks only to the app on this machine
+- [israeli-bank-sync-review](mcp-servers/review/README.md): install the review tarball with npm and run `israeli-bank-sync-review` (see the agent quickstart). It reads the rows waiting for review in the running app and proposes a payee, a category and a memo on pending rows, and reads each account's balance-check state (no rows). It cannot approve, skip, import, close or sync, and holds no credentials: it talks only to the app on this machine
 
 ## API and security
 

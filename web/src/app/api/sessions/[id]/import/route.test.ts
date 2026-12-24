@@ -2618,7 +2618,8 @@ describe('POST /api/sessions/[id]/import — what an import leaves behind (DECIS
 
       const res = await callImport();
       expect(res.status).toBe(409);
-      const body = (await res.json()) as { error: string };
+      const body = (await res.json()) as { error: string; reason?: string };
+      expect(body.reason).toBe('budgetMismatch');
       expect(body.error).toMatch(/budget-old/);
       expect(body.error).toMatch(/budget-new/);
       expect(mocks.createTransactions).not.toHaveBeenCalled();
@@ -2660,5 +2661,23 @@ describe('POST /api/sessions/[id]/import — what an import leaves behind (DECIS
       if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
       else process.env.YNAB_BUDGET_ID = prevBudget;
     }
+  });
+
+  it('returns reason alreadyImported vs superseded on 409 for finished sessions', async () => {
+    mocks.session = makeSession({ status: 'imported' });
+    const resImported = await callImport();
+    expect(resImported.status).toBe(409);
+    expect(await resImported.json()).toEqual({
+      error: 'Session has already been imported',
+      reason: 'alreadyImported',
+    });
+
+    mocks.session = makeSession({ status: 'closed', superseded: true });
+    const resSuperseded = await callImport();
+    expect(resSuperseded.status).toBe(409);
+    expect(await resSuperseded.json()).toEqual({
+      error: 'Session was superseded by a newer sync',
+      reason: 'superseded',
+    });
   });
 });

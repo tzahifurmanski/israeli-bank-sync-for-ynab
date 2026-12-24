@@ -51,14 +51,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         outcome = await mutateSession(id, async (session) => {
           if (isSessionDone(session.status)) {
             // No skipWrite() — a thrown callback never writes (see mutateSession's doc comment).
-            throw new ApiError(409, 'Session has already been imported');
+            if (session.superseded) {
+              throw new ApiError(409, 'Session was superseded by a newer sync', {
+                reason: 'superseded',
+              });
+            }
+            throw new ApiError(409, 'Session has already been imported', {
+              reason: 'alreadyImported',
+            });
           }
           const currentBudgetId = getBudgetId();
           if (session.budgetId !== undefined && session.budgetId !== currentBudgetId) {
             throw new ApiError(
               409,
               `Session was synced against a different YNAB budget (${session.budgetId}) than the current budget (${currentBudgetId}). Re-sync the account or switch YNAB_BUDGET_ID back to import it.`,
-              {},
+              { reason: 'budgetMismatch' },
               { logAs: 'Session was synced against a different YNAB budget' }
             );
           }

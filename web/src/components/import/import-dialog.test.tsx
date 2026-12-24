@@ -120,7 +120,10 @@ describe('ImportDialog — set-mode (cross-account)', () => {
     ];
     stubImport({
       sA: { status: 200, body: { created: 1, updated: 0, errors: [], duplicateImportIds: [] } },
-      sB: { status: 409, body: { error: 'Session has already been imported' } },
+      sB: {
+        status: 409,
+        body: { error: 'Session has already been imported', reason: 'alreadyImported' },
+      },
     });
 
     render(<ImportDialog sessionIds={['sA', 'sB']} open onOpenChange={vi.fn()} />);
@@ -128,6 +131,52 @@ describe('ImportDialog — set-mode (cross-account)', () => {
 
     await screen.findByText('All set!');
     expect(screen.getByText('All set!').closest('div')).toHaveTextContent('1 already imported');
+  });
+
+  it('treats a 409 budget-mismatch refusal in set-mode as an error, not already imported', async () => {
+    const onImported = vi.fn();
+    mocks.store.activeSessions = [sess('sA', 'Visa A', [approved('new-1')])];
+    stubImport({
+      sA: {
+        status: 409,
+        body: {
+          error:
+            'Session was synced against a different YNAB budget (budget-a) than the current budget (budget-b). Re-sync the account or switch YNAB_BUDGET_ID back to import it.',
+          reason: 'budgetMismatch',
+        },
+      },
+    });
+
+    render(
+      <ImportDialog sessionIds={['sA']} open onOpenChange={vi.fn()} onImported={onImported} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Import 1 Transaction/ }));
+
+    await screen.findByText('Import Failed');
+    expect(screen.queryByText('All set!')).not.toBeInTheDocument();
+    expect(screen.getByText(/different YNAB budget \(budget-a\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back to Review/ }));
+    expect(onImported).not.toHaveBeenCalled();
+  });
+
+  it('treats a 409 superseded refusal in set-mode as an error, not already imported', async () => {
+    mocks.store.activeSessions = [sess('sA', 'Visa A', [approved('new-1')])];
+    stubImport({
+      sA: {
+        status: 409,
+        body: {
+          error: 'Session was superseded by a newer sync',
+          reason: 'superseded',
+        },
+      },
+    });
+
+    render(<ImportDialog sessionIds={['sA']} open onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Import 1 Transaction/ }));
+
+    await screen.findByText('Import Failed');
+    expect(screen.queryByText('All set!')).not.toBeInTheDocument();
+    expect(screen.getByText(/superseded by a newer sync/)).toBeInTheDocument();
   });
 
   it('surfaces a per-account partial failure while still importing the others', async () => {

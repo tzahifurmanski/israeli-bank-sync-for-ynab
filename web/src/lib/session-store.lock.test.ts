@@ -397,4 +397,47 @@ describe('closeSupersededSessionsFor', () => {
     expect(ledger.decisions).toHaveLength(1);
     expect(ledger.ignored ?? []).toEqual([]);
   });
+
+  it('logs store.capture_failed / STORE_CAPTURE_FAILED via captureWithNotices when ledger capture fails, and still closes the superseded session with ledgerCaptured: false', async () => {
+    await writeSession(
+      session({
+        id: 's-old-partial',
+        ynabAccountId: 'acct-1',
+        createdAt: '2026-05-01T10:00:00.000Z',
+        status: 'partially_imported',
+        ledgerCaptured: false,
+        pendingUpdates: [pendingRow({ rowId: 'pend-1', reviewStatus: 'imported' })],
+      })
+    );
+    await writeSession(
+      session({
+        id: 's-newer',
+        ynabAccountId: 'acct-1',
+        createdAt: '2026-05-02T10:00:00.000Z',
+        status: 'pending_review',
+      })
+    );
+
+    // Make the ledger path a directory so updateDecisionStore fails with EISDIR.
+    const ledgerPath = path.join(current.root, 'data', 'sync-decisions.json');
+    await mkdir(ledgerPath, { recursive: true });
+
+    const closed = await closeSupersededSessionsFor(
+      's-newer',
+      Date.parse('2026-05-02T10:00:05.000Z')
+    );
+    expect(closed).toEqual(['s-old-partial']);
+
+    const after = await readSession('s-old-partial');
+    expect(after.status).toBe('closed');
+    expect(after.superseded).toBe(true);
+    expect(after.ledgerCaptured).toBe(false);
+
+    const records = await log.records();
+    const captureRecord = records.find(
+      (r) => r.event === 'store.capture_failed' && r.sessionId === 's-old-partial'
+    );
+    expect(captureRecord?.error?.code).toBe('STORE_CAPTURE_FAILED');
+    expect(records.some((r) => r.event === 'session.superseded_close_failed')).toBe(false);
+  });
 });

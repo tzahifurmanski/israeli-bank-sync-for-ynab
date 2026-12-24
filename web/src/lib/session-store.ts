@@ -24,11 +24,12 @@ import { PRODUCT_NAME } from '@sync/product';
 import { belongsToAccount } from '@sync/waiting-session';
 import { decisionsForSession } from '@sync/sync-decisions';
 import { providerKey, toMilliunits } from '@sync/matcher';
-import { isSessionDone, type SyncSession, type RowUpdate } from '@sync/types';
+import { isSessionDone, type SyncSession, type RowUpdate, type StoreNotice } from '@sync/types';
 import { getProjectRoot } from './project-root';
 import { ApiError } from './api-errors';
 import { applyRowPatch } from './row-patch';
-import { captureDecisions, type DecisionInput } from './sync-decisions-store';
+import { captureWithNotices } from './store-notices';
+import { captureDecisions } from './sync-decisions-store';
 import { sharedWriteLock } from './write-lock';
 
 const VALID_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
@@ -450,33 +451,33 @@ export async function closeSupersededSessionsFor(
     if (entry.summary.createdAt.localeCompare(newer.createdAt) > 0) continue;
 
     try {
-      let draftsToCapture: DecisionInput[] = [];
-      const didClose = await mutateSession(entry.fileId, (old, ctx) => {
+      const didClose = await mutateSession(entry.fileId, async (old, ctx) => {
         if (isSessionDone(old.status)) {
           ctx.skipWrite();
           return false;
         }
         if (old.status === 'partially_imported' && old.ledgerCaptured !== true) {
-          draftsToCapture = decisionsForSession(old, providerKey, toMilliunits);
+          const drafts = decisionsForSession(old, providerKey, toMilliunits);
+          if (drafts.length > 0) {
+            const notices: StoreNotice[] = [];
+            const captured = await captureWithNotices(
+              'ledger',
+              notices,
+              {
+                msg: '[sessions] capturing decisions for superseded session failed (non-fatal)',
+                sessionId: old.id,
+              },
+              (onKept) => captureDecisions(drafts, nowMs, onKept)
+            );
+            old.ledgerCaptured = captured !== undefined;
+          }
         }
         old.status = 'closed';
         old.finishedAt = finishedAt;
         old.superseded = true;
         return true;
       });
-      if (didClose) {
-        closedIds.push(entry.fileId);
-        if (draftsToCapture.length > 0) {
-          await captureDecisions(draftsToCapture, nowMs);
-          await mutateSession(entry.fileId, (old, ctx) => {
-            if (old.ledgerCaptured === true) {
-              ctx.skipWrite();
-              return;
-            }
-            old.ledgerCaptured = true;
-          });
-        }
-      }
+      if (didClose) closedIds.push(entry.fileId);
     } catch (error) {
       logEvent('session.superseded_close_failed', {
         msg: `[sessions] failed to close superseded session ${entry.fileId}`,

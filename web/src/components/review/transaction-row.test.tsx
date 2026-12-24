@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { screen, cleanup, fireEvent } from '@testing-library/react';
+import { screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderInTable as renderRow } from '@/test-support/render-in-table';
 import {
@@ -339,6 +339,22 @@ describe('TransactionRow', () => {
     });
   });
 
+  it.each(['category', 'payee'] as const)(
+    'keeps focus in a memo clicked outside the %s picker',
+    async (kind) => {
+      renderRow(<TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind }} {...PROPS} />);
+      await screen.findByRole('dialog');
+      const memo = screen.getByPlaceholderText('Add memo...');
+      fireEvent.pointerDown(memo);
+      memo.focus();
+      fireEvent.click(memo);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // Radix dispatches close autofocus on the next tick after unmount.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(memo).toHaveFocus();
+    }
+  );
+
   // The split editor integration. `row.provider.amount` is -42.5 (makeRow's default),
   // i.e. -42500 milliunits — every split below sums to exactly that.
   describe('splits', () => {
@@ -465,34 +481,39 @@ describe('TransactionRow', () => {
       expect(rows[1]?.querySelector('td')).toHaveAttribute('colspan', '9');
     });
 
-    it('openEditorKey opens the editor for the matching row without a click', () => {
+    it('Enter opens the editor for an existing split', () => {
       const { container } = renderRow(
         <TransactionRow
           row={makeRow({ splitLines: balancedLines, categoryId: null, categoryName: null })}
           {...PROPS}
-          openEditorKey="r1"
+          editorRequest={{ key: 'r1', kind: 'category' }}
         />
       );
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(2);
     });
 
-    it('calls onEditorConsumed once the matching openEditorKey has opened the editor', () => {
-      const onEditorConsumed = vi.fn();
+    it('consumes the matching editor request once', () => {
+      const onEditorRequestConsumed = vi.fn();
       renderRow(
         <TransactionRow
           row={makeRow({ splitLines: balancedLines, categoryId: null, categoryName: null })}
           {...PROPS}
-          openEditorKey="r1"
-          onEditorConsumed={onEditorConsumed}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          onEditorRequestConsumed={onEditorRequestConsumed}
         />
       );
-      expect(onEditorConsumed).toHaveBeenCalledTimes(1);
+      expect(onEditorRequestConsumed).toHaveBeenCalledTimes(1);
     });
 
-    it('leaves a plain row untouched by openEditorKey (Enter stays a no-op for non-split rows)', () => {
+    it('opens the category picker without a split editor on a plain row', async () => {
       const { container } = renderRow(
-        <TransactionRow row={makeRow()} {...PROPS} openEditorKey="r1" />
+        <TransactionRow
+          row={makeRow()}
+          {...PROPS}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+        />
       );
+      expect(await screen.findByPlaceholderText('Search categories...')).toHaveFocus();
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
     });
 
@@ -817,13 +838,21 @@ describe('TransactionRow', () => {
         });
       // The same seam opens the editor on an open row (a second <tr>)…
       const open = renderRow(
-        <TransactionRow row={splitRow('pending')} openEditorKey="r1" {...PROPS} />
+        <TransactionRow
+          row={splitRow('pending')}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          {...PROPS}
+        />
       );
       expect(open.container.querySelectorAll('tbody > tr')).toHaveLength(2);
       open.unmount();
       // …and not on an imported one.
       const { container } = renderRow(
-        <TransactionRow row={splitRow('imported')} openEditorKey="r1" {...PROPS} />
+        <TransactionRow
+          row={splitRow('imported')}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          {...PROPS}
+        />
       );
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
     });
@@ -864,7 +893,11 @@ describe('TransactionRow', () => {
       const split = renderRow(
         <TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind: 'split' }} {...PROPS} />
       );
-      expect(split.container.querySelectorAll('tbody > tr')).toHaveLength(2);
+      const editor = screen.getByRole('group', { name: /^Split / });
+      expect(editor).toHaveFocus();
+      fireEvent.keyDown(editor, { key: 'Escape' });
+      expect(editor).not.toBeInTheDocument();
+      expect(screen.getByRole('row')).toHaveFocus();
       split.unmount();
 
       for (const kind of ['category', 'payee', 'transfer', 'memo', 'split'] as const) {

@@ -117,6 +117,23 @@ describe('useKeyboardNav', () => {
     expect(onToggleApprove).not.toHaveBeenCalled();
   });
 
+  it('moves focus from a toolbar button to the row before Space approves it', () => {
+    const button = document.createElement('button');
+    const row = document.createElement('div');
+    row.dataset.rowId = 'r1';
+    row.tabIndex = -1;
+    document.body.append(button, row);
+    const onToggleApprove = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onToggleApprove }));
+    button.focus();
+    act(() => {
+      pressKey('j', { target: button });
+    });
+    pressKey(' ', { target: document.activeElement ?? document.body });
+    expect(onToggleApprove).toHaveBeenCalledExactlyOnceWith('r1');
+    expect(row).toHaveFocus();
+  });
+
   it('x calls onToggleSkip for the focused row', () => {
     const onToggleSkip = vi.fn();
     renderHook(() => useKeyboardNav(ROW_IDS, { onToggleSkip }));

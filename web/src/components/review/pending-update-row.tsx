@@ -13,7 +13,6 @@ import { MemoInput } from './memo-input';
 import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
-import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
 import { useRowEditorRequest, type RowEditorRequest } from '@/hooks/use-row-editor-request';
 import { RowAccountTile } from './row-account-tile';
 import {
@@ -71,11 +70,6 @@ interface PendingUpdateRowProps {
   /** This row's own YNAB account id — excluded from the transfer picker (no self-transfer).
    *  Omitted on the single-session path → falls back to `activeSession.ynabAccountId`. */
   currentAccountId?: string | undefined;
-  /** See `TransactionRow`'s doc — same keyboard-`Enter` seam, gated by
-   *  `PENDING_SPLIT_CONVERSION_SUPPORTED` (via `allowSplitConversion`) same as everything else
-   *  split-related on a pending row. */
-  openEditorKey?: string | null | undefined;
-  onEditorConsumed?: (() => void) | undefined;
   editorRequest?: RowEditorRequest | null | undefined;
   onEditorRequestConsumed?: (() => void) | undefined;
   /** Whether converting this EXISTING pending transaction into a split via the update API is
@@ -84,8 +78,6 @@ interface PendingUpdateRowProps {
    *  `toYnabUpdateTransactions`'s `allowSplitConversion` option is: both the allowed and
    *  disallowed UI are unit-testable without mocking a module. */
   allowSplitConversion?: boolean | undefined;
-  onOpenCategoryPicker?: ((rowId: string) => void) | undefined;
-  onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
   /** A category was picked on this row and saved: the screen spreads it to the other rows of
@@ -107,8 +99,6 @@ export function PendingUpdateRow({
   existingPayees: existingPayeesProp,
   payeeCategoryMap: payeeCategoryMapProp,
   currentAccountId: currentAccountIdProp,
-  openEditorKey,
-  onEditorConsumed,
   editorRequest,
   onEditorRequestConsumed,
   allowSplitConversion,
@@ -181,16 +171,6 @@ export function PendingUpdateRow({
     memo: row.memo,
     bankMemo: row.bankMemo,
     ynabMemo: row.ynabTransaction.memo,
-  });
-
-  // The keyboard `Enter` seam, as on `TransactionRow`: a split decision or suggestion is only
-  // offered while conversion is supported (`splitLines`/`splitSuggestion` above).
-  useSplitEditorRequest({
-    requestedKey: openEditorKey,
-    rowKey: key,
-    canOpen: !frozen && (!!splitLines?.length || !!splitSuggestion),
-    open: () => setExpanded('split'),
-    onConsumed: onEditorConsumed,
   });
 
   const {

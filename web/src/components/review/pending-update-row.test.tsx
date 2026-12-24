@@ -536,7 +536,7 @@ describe('PendingUpdateRow', () => {
         expect(rows[1]?.querySelector('td')).toHaveAttribute('colspan', '9');
       });
 
-      it('openEditorKey does not open anything for a split-suggestion row when unsupported', () => {
+      it('s cannot open the editor for a split suggestion when conversion is unsupported', () => {
         const { container } = renderRow(
           <PendingUpdateRow
             row={makePending({
@@ -553,7 +553,7 @@ describe('PendingUpdateRow', () => {
             })}
             {...PROPS_DATA}
             allowSplitConversion={false}
-            openEditorKey="p1"
+            editorRequest={{ key: 'p1', kind: 'split' }}
           />
         );
         expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);

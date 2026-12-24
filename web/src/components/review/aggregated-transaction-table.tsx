@@ -31,13 +31,8 @@ interface AggregatedTransactionTableProps {
   newTransactions: TaggedCandidate[];
   pendingUpdates: TaggedPendingUpdate[];
   focusedGid: string | null;
-  /** See `TransactionTable`'s doc — same keyboard `Enter` seam, gid-keyed. */
-  openEditorKey?: string | null | undefined;
-  onEditorConsumed?: (() => void) | undefined;
   editorRequest?: RowEditorRequest | null | undefined;
   onEditorRequestConsumed?: (() => void) | undefined;
-  onOpenCategoryPicker?: ((gid: string) => void) | undefined;
-  onEditPayee?: ((gid: string) => void) | undefined;
   onToggleApprove?: ((gid: string) => void) | undefined;
   onToggleSkip?: ((gid: string) => void) | undefined;
   /** See `TransactionRow`'s `onCategoryPicked`. */
@@ -48,12 +43,8 @@ export function AggregatedTransactionTable({
   newTransactions,
   pendingUpdates,
   focusedGid,
-  openEditorKey,
-  onEditorConsumed,
   editorRequest,
   onEditorRequestConsumed,
-  onOpenCategoryPicker,
-  onEditPayee,
   onToggleApprove,
   onToggleSkip,
   onCategoryPicked,
@@ -201,12 +192,8 @@ export function AggregatedTransactionTable({
                         existingPayees={session?.existingPayees}
                         payeeCategoryMap={session?.payeeCategoryMap}
                         currentAccountId={session?.ynabAccountId}
-                        openEditorKey={openEditorKey}
-                        onEditorConsumed={onEditorConsumed}
                         editorRequest={editorRequest}
                         onEditorRequestConsumed={onEditorRequestConsumed}
-                        onOpenCategoryPicker={onOpenCategoryPicker}
-                        onEditPayee={onEditPayee}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
                         onCategoryPicked={onCategoryPicked}
@@ -242,12 +229,8 @@ export function AggregatedTransactionTable({
                         existingPayees={session?.existingPayees}
                         payeeCategoryMap={session?.payeeCategoryMap}
                         currentAccountId={session?.ynabAccountId}
-                        openEditorKey={openEditorKey}
-                        onEditorConsumed={onEditorConsumed}
                         editorRequest={editorRequest}
                         onEditorRequestConsumed={onEditorRequestConsumed}
-                        onOpenCategoryPicker={onOpenCategoryPicker}
-                        onEditPayee={onEditPayee}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
                         onCategoryPicked={onCategoryPicked}

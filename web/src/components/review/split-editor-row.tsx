@@ -44,6 +44,10 @@ const ROW_NAV_KEYS = new Set([
   'ArrowDown',
 ]);
 
+function focusEditor(container: HTMLDivElement | null) {
+  container?.focus();
+}
+
 /** Sign of the parent total; treats a (degenerate) zero total as positive. */
 function parentSignOf(totalMilli: number): 1 | -1 {
   return totalMilli < 0 ? -1 : 1;
@@ -171,7 +175,13 @@ export function SplitEditorRow({
         className="bg-surface-raised px-6 py-4"
         onKeyDown={handleContainerKeyDown}
       >
-        <div role="group" aria-labelledby={headingId} className="flex flex-col gap-3">
+        <div
+          ref={focusEditor}
+          tabIndex={-1}
+          role="group"
+          aria-labelledby={headingId}
+          className="flex flex-col gap-3"
+        >
           <h4 id={headingId} className="text-sm font-medium text-text-primary">
             Split {formatShekels(totalMilli)} across categories
           </h4>

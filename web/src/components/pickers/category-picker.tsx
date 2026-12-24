@@ -28,7 +28,7 @@ interface CategoryPickerProps {
   /** Controlled open state (used by keyboard `Enter`). */
   open?: boolean | undefined;
   onOpenChange?: ((open: boolean) => void) | undefined;
-  /** Called when the popover closes so the caller can return focus to the row. */
+  /** Return focus to the row after selection or Escape. */
   onRestoreFocus?: (() => void) | undefined;
   /** Replaces the default trigger (the row's category text) — the review's bulk "Set category"
    *  button opens this same picker. Must be one element that forwards its ref and props. */
@@ -51,6 +51,7 @@ export function CategoryPicker({
   trigger,
 }: CategoryPickerProps) {
   const [internalOpen, setInternalOpen] = useState(false);
+  const interactedOutside = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const isOpen = openProp ?? internalOpen;
 
@@ -101,11 +102,15 @@ export function CategoryPicker({
         className="w-80 p-0"
         align="start"
         onOpenAutoFocus={(e) => {
+          interactedOutside.current = false;
           e.preventDefault();
           inputRef.current?.focus();
         }}
+        onInteractOutside={() => {
+          interactedOutside.current = true;
+        }}
         onCloseAutoFocus={(e) => {
-          if (onRestoreFocus) {
+          if (onRestoreFocus && !interactedOutside.current) {
             e.preventDefault();
             onRestoreFocus();
           }

@@ -12,7 +12,6 @@ import { MemoInput } from './memo-input';
 import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
-import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
 import { useRowEditorRequest, type RowEditorRequest } from '@/hooks/use-row-editor-request';
 import { RowAccountTile } from './row-account-tile';
 import { rowIsApprovable, expectedTotalMilliunits, generateImportId } from '@sync/matcher';
@@ -81,18 +80,8 @@ interface TransactionRowProps {
   /** This row's own YNAB account id — excluded from the transfer picker (no self-transfer).
    *  Omitted on the single-session path → falls back to `activeSession.ynabAccountId`. */
   currentAccountId?: string | undefined;
-  /**
-   * When this equals the row's own key (`gid ?? row.rowId`), the split editor opens for THIS
-   * row (if it's a split or carries a `splitSuggestion`) — the keyboard `Enter` action's only
-   * effect for a split-shaped row; a no-op for every other row. The page/table thread this
-   * through from a single piece of state and clear it via `onEditorConsumed` once opened.
-   */
-  openEditorKey?: string | null | undefined;
-  onEditorConsumed?: (() => void) | undefined;
   editorRequest?: RowEditorRequest | null | undefined;
   onEditorRequestConsumed?: (() => void) | undefined;
-  onOpenCategoryPicker?: ((rowId: string) => void) | undefined;
-  onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
   /** A category was picked on this row and saved: the screen spreads it to the other rows of
@@ -117,8 +106,6 @@ export function TransactionRow({
   existingPayees: existingPayeesProp,
   payeeCategoryMap: payeeCategoryMapProp,
   currentAccountId: currentAccountIdProp,
-  openEditorKey,
-  onEditorConsumed,
   editorRequest,
   onEditorRequestConsumed,
   onToggleApprove,
@@ -157,18 +144,6 @@ export function TransactionRow({
   // refuses every edit but its review status. Show its fields as text, not as editors. A frozen
   // row's fields are text too.
   const locked = frozen || (!!row.createOutcomeUnknown && row.reviewStatus !== 'imported');
-
-  // Keyboard `Enter` seam: opens the editor only for a row that is a split or carries a
-  // suggestion; every other row's `openEditorKey` match is ignored (no-op), exactly as the
-  // picker-focused Enter behavior always was for a plain row. A row that takes no edits never
-  // opens an editor (see `locked` above).
-  useSplitEditorRequest({
-    requestedKey: openEditorKey,
-    rowKey: key,
-    canOpen: !locked && (!!splitLines?.length || !!splitSuggestion),
-    open: () => setExpanded('split'),
-    onConsumed: onEditorConsumed,
-  });
 
   // Source row data from props, falling back to the active session so
   // the single-session screen renders identically.

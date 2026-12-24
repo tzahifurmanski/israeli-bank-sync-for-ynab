@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- On Review, press Enter to choose a category or edit an existing split. Press `e` to edit
+  the payee, `m` to edit the memo, `t` to choose a transfer account or `s` to open the split
+  editor. Press `?` or use the toolbar’s `?` button to see all shortcuts.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The
@@ -23,8 +29,6 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- After navigating review rows with j or k, you can tab to the keyboard shortcuts button and
-  press Enter or Space to open help without opening the category picker or changing approval.
 - The Sessions page with no sessions says to run a bank sync from the dashboard, and links to it.
   It used to say to run one from the CLI.
 - "Cancel sync" says "Sync cancelled" only once the app has confirmed it. When the sync was already

@@ -33,6 +33,17 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
   );
 
   useEffect(() => {
+    // Several navigation keys can arrive before React installs the next listener.
+    let index = focusedIndex;
+
+    function navigateTo(next: number) {
+      const id = rowIds[next];
+      if (id === undefined) return;
+      index = next;
+      setFocusedIndex(next);
+      document.querySelector<HTMLElement>(`[data-row-id="${id}"]`)?.focus({ preventScroll: true });
+    }
+
     function handleKeyDown(e: KeyboardEvent) {
       // Don't intercept if user is typing in an input/textarea/contentEditable
       const target = e.target as HTMLElement | null;
@@ -67,19 +78,19 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
       }
 
       // The focused row's id, or undefined when nothing in the list is focused.
-      const focused = rowIds[focusedIndex];
+      const focused = rowIds[index];
 
       switch (e.key) {
         case 'j':
         case 'ArrowDown':
           e.preventDefault();
-          setFocusedIndex((prev) => (prev < rowIds.length - 1 ? prev + 1 : prev));
+          navigateTo(Math.min(index + 1, rowIds.length - 1));
           break;
 
         case 'k':
         case 'ArrowUp':
           e.preventDefault();
-          setFocusedIndex((prev) => (prev > 0 ? prev - 1 : prev));
+          if (index >= 0) navigateTo(Math.max(index - 1, 0));
           break;
 
         case 'Enter':
@@ -146,20 +157,15 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [focusedIndex, rowIds, actions]);
 
-  // Scroll focused row into view and keep DOM focus on the row when navigating
+  // A list refresh can change the highlighted row while a field has focus.
   useEffect(() => {
-    const focused = rowIds[focusedIndex];
-    if (focused !== undefined) {
-      const el = document.querySelector(`[data-row-id="${focused}"]`);
-      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      if (el instanceof HTMLElement && el.tabIndex >= -1) {
-        const active = document.activeElement;
-        if (!active || active === document.body || active.hasAttribute('data-row-id')) {
-          el.focus({ preventScroll: true });
-        }
-      }
+    if (focusedRowId !== null) {
+      document.querySelector(`[data-row-id="${focusedRowId}"]`)?.scrollIntoView({
+        block: 'nearest',
+        behavior: 'smooth',
+      });
     }
-  }, [focusedIndex, rowIds]);
+  }, [focusedRowId]);
 
   return {
     focusedIndex,

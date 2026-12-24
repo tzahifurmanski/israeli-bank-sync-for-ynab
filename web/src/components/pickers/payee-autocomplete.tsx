@@ -58,7 +58,7 @@ interface PayeeAutocompleteProps {
   onOpenChange?: ((open: boolean) => void) | undefined;
   /** `'transfer'` restricts the list to transfer target accounts (keyboard `t`). */
   mode?: 'all' | 'transfer' | undefined;
-  /** Called when the popover closes so the caller can return focus to the row. */
+  /** Return focus to the row after selection or Escape. */
   onRestoreFocus?: (() => void) | undefined;
 }
 
@@ -80,6 +80,7 @@ export function PayeeAutocomplete({
 }: PayeeAutocompleteProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const interactedOutside = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const wasOpen = useRef(false);
   const isOpen = openProp ?? internalOpen;
@@ -195,11 +196,15 @@ export function PayeeAutocomplete({
           className="w-72 p-0"
           align="start"
           onOpenAutoFocus={(e) => {
+            interactedOutside.current = false;
             e.preventDefault();
             inputRef.current?.focus();
           }}
+          onInteractOutside={() => {
+            interactedOutside.current = true;
+          }}
           onCloseAutoFocus={(e) => {
-            if (onRestoreFocus) {
+            if (onRestoreFocus && !interactedOutside.current) {
               e.preventDefault();
               onRestoreFocus();
             }

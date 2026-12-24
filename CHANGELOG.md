@@ -8,6 +8,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- A sync or a balance check now keeps running when you leave its screen, close the tab or reload.
+  Only "Cancel sync" or stopping the app ends it. While it runs, a header on the other pages links
+  back to its progress, and starting another one shows the running one instead.
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The
   single `YNAB-Sync-Credentials` note is no longer read, and `npm run setup:credentials`, which
   built it, is gone. If you kept the items the note was built from, they are read as they are.

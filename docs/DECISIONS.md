@@ -152,7 +152,7 @@ describes.
 | [19](decisions/0019-production-builds-default-to-the-real-sync-runner.md) | Production builds default to the real sync runner | 2026-07-25 | Active |
 | [37](decisions/0037-revert-failed-bulk-actions-per-row-and-report-them-as-notifications.md) | Revert failed bulk actions per row and report them as notifications | 2026-09-04 | Active |
 | [47](decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md) | Skip means ignore: skipped rows are recorded, hidden, and restorable | 2026-09-30 | Amended by [#128](decisions/0128-hold-back-unanswered-creates-without-an-import-id-ignore-duplicate-ids.md), [#134](decisions/0134-review-shows-failed-captures-and-closes-finished-sessions-open-read-only.md) |
-| [52](decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md) | Add a confirmed Cancel sync button; defer pre-start cancel only on request | 2026-10-03 | Active |
+| [52](decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md) | Add a confirmed Cancel sync button; defer pre-start cancel only on request | 2026-10-03 | Amended by [#180](decisions/0180-a-sync-runs-until-cancel-or-the-app-stops.md) |
 | [53](decisions/0053-confirm-sync-all-only-when-the-lookback-exceeds-one-month.md) | Confirm Sync all only when the lookback exceeds one month | 2026-10-03 | Active |
 | [58](decisions/0058-a-closed-status-ends-a-review-finished-means-imported-or-closed.md) | A closed status ends a review; finished means imported or closed | 2026-07-25 | Amended by [#47](decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md) |
 | [59](decisions/0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md) | Propagate a category within the review only, with no persisted store | 2026-07-25 | Amended by [#152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) |
@@ -166,6 +166,7 @@ describes.
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
 | [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 | [154](decisions/0154-a-failed-account-can-be-retried-from-the-sync-screen.md) | A failed account can be retried from the sync screen | 2026-12-16 | Active |
+| [180](decisions/0180-a-sync-runs-until-cancel-or-the-app-stops.md) | A sync runs until Cancel or the app stops | 2026-12-24 | Active |
 
 ### Worker and jobs
 

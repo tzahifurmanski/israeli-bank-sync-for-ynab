@@ -63,6 +63,7 @@ vi.mock('@sync/redact', () => ({
 import {
   startSyncJob,
   getJob,
+  getRunningJob,
   cancelJob,
   buildJobCredentials,
   orderAccountsForSync,
@@ -1226,6 +1227,14 @@ describe('startSyncJob — one job at a time', () => {
     expect((err as SyncAlreadyRunningError).message).toBe('A sync is already running');
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
     expect(mocks.loadSyncAccounts).toHaveBeenCalledTimes(1); // the guard runs before any I/O
+  });
+
+  it('getRunningJob names the running job and its window, and nothing once it ended', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+
+    expect(getRunningJob()).toMatchObject({ job: { jobId, status: 'running' }, months: 1 });
+    finishJob(child, ['acct-1']);
+    expect(getRunningJob()).toBeNull();
   });
 
   it('allows a new start once the running job has ended', async () => {

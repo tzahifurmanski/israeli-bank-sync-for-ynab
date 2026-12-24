@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { useJourneyStore } from '@/stores/journey-store';
 import Home from './page';
 import { reconcileCheck } from '@sync/test-support';
@@ -389,5 +389,67 @@ describe('dashboard page — balance checks', () => {
     render(<Home />);
     expect(await screen.findByRole('button', { name: 'Check balances' })).toBeInTheDocument();
     expect(screen.queryByText('Matches')).toBeNull();
+  });
+});
+
+describe('dashboard page — a sync already running', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useJourneyStore.getState().setRunning(null);
+    useJourneyStore.getState().clearSync();
+  });
+
+  it('Sync all shows the running job and launches no other', async () => {
+    const account = { id: 'a', name: 'Acct A', provider: 'max', kind: 'card', owner: 'Alex' };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            accounts: [{ ...account, state: 'stale', pending: 0, lastSync: 'never' }],
+            plan: [],
+            budgetName: 'YNAB',
+          }),
+      }))
+    );
+    useJourneyStore.getState().setRunning({
+      job: {
+        jobId: 'j1',
+        status: 'running',
+        accounts: [{ accountId: 'b', provider: 'max', phase: 'fetch', fetched: 0 }],
+      },
+    });
+    render(<Home />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /sync all accounts/i }));
+
+    expect(nav.push).toHaveBeenCalledWith('/sync');
+    expect(useJourneyStore.getState().job).toMatchObject({ id: 'j1' });
+  });
+});
+
+describe('dashboard page — a job that ends while it is open', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useJourneyStore.getState().setRunning(null);
+  });
+
+  it('reads the dashboard again', async () => {
+    const fetcher = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: () => Promise.resolve({ accounts: [], plan: [], budgetName: 'YNAB' }),
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    const reads = () => fetcher.mock.calls.filter(([url]) => url === '/api/dashboard').length;
+    useJourneyStore
+      .getState()
+      .setRunning({ job: { jobId: 'j1', status: 'running', accounts: [] } });
+    render(<Home />);
+    await waitFor(() => expect(reads()).toBe(1));
+
+    act(() => useJourneyStore.getState().setRunning(null));
+
+    await waitFor(() => expect(reads()).toBe(2));
   });
 });

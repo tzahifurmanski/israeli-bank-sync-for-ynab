@@ -1,6 +1,7 @@
 # 52. Add a confirmed Cancel sync button; defer pre-start cancel only on request
 
-- **Status:** Active
+- **Status:** Amended by [#180](0180-a-sync-runs-until-cancel-or-the-app-stops.md)
+- **Since then:** [#180](0180-a-sync-runs-until-cancel-or-the-app-stops.md): the plain `cancel()` sends nothing at any time, so leaving the screen no longer cancels.
 - **Date:** 2026-10-03
 - **Area:** Web app and review
 - **Original title:** Cancel a running sync with a confirmed button; a pre-start cancel is deferred only when the user asked (2026-10-03)

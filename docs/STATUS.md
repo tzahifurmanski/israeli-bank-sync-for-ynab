@@ -221,8 +221,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   the server for several minutes.
 - The app reads 1Password only when it starts. A password changed there, or an account added to
   `config/accounts.json`, needs a restart.
-- `npm run doctor` checks that each login's item exists, not the names of its fields. A wrong field
-  name shows when the app starts.
+- `npm run doctor` checks that each login's item exists and has every field
+  `planCredentialSources` will ask for, without reading or printing any field value.
 - The review MCP server needs the app running and as new as itself: rebuild and restart the app
   after pulling a change to it. It refuses an older app before writing anything.
 

@@ -3,7 +3,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { toast } from 'sonner';
 import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
 import { ReviewNotices } from '@/components/review/review-notices';
@@ -14,7 +13,7 @@ import { loadReconcile } from '@/lib/reconcile-client';
 import type { ConfigFileReport, ConfigFileStatus } from '@sync/config-files';
 import { planItemFor, type SyncPlanItem } from '@sync/sync-plan';
 import { useJourneyStore } from '@/stores/journey-store';
-import { syncHref } from '@/lib/running-job';
+import { useShowRunning } from '@/components/running-sync-bar';
 
 interface DashboardData {
   accounts: DashAccount[];
@@ -145,19 +144,7 @@ export default function Home() {
     [router]
   );
 
-  // One job at a time: while one runs, a launch shows that one instead.
-  const showRunning = useCallback((): boolean => {
-    const { running, adoptJob } = useJourneyStore.getState();
-    if (!running) return false;
-    adoptJob(running);
-    toast(
-      running.job.kind === 'check'
-        ? 'A balance check is already running'
-        : 'A sync is already running'
-    );
-    router.push(syncHref(running.job.kind));
-    return true;
-  }, [router]);
+  const showRunning = useShowRunning();
 
   // Stash the (scoped) sync plan in the journey store, then navigate to /sync,
   // which animates it and routes to /review for accounts with work.

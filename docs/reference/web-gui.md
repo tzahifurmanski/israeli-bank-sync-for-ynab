@@ -488,6 +488,8 @@ the job running (`web/e2e/sync-cancel.realsync.spec.ts`).
   `/sync` builds its rows from the job's accounts (`planFromJob`).
 - `RunningSyncBar`, in the root layout, asks that route every 3 s and shows "A sync is running"
   (or a balance check) with "View progress" on every page but `/sync`.
+- A launch while a job runs (the dashboard, or a reconcile page's check) starts nothing and shows
+  that job instead (`useShowRunning`).
 
 ### One job at a time
 

@@ -1868,6 +1868,23 @@ describe('startSyncJob — a previous worker that is still shutting down', () =>
 });
 
 describe('startSyncJob — a worker that goes silent', () => {
+  it('by default, stops a stuck worker after 40 minutes of silence, not before', async () => {
+    vi.useFakeTimers();
+    try {
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const { jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 769 });
+
+      await vi.advanceTimersByTimeAsync(40 * 60_000 - 1);
+      expect(getJob(jobId)?.status).toBe('running');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(killSpy).toHaveBeenCalledWith(-769, 'SIGTERM');
+      expect(getJob(jobId)?.status).toBe('error');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a worker silent from birth (the initial arm) is killed after the bound', async () => {
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
     __setLifecycleTimingsForTests({ workerSilenceLimitMs: 200 });

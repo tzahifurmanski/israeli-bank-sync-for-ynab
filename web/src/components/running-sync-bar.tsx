@@ -1,14 +1,35 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { fetchRunningJob, syncHref } from '@/lib/running-job';
 import { useJourneyStore } from '@/stores/journey-store';
 
 /** How often the header asks whether a job runs. */
 export const RUNNING_POLL_MS = 3000;
+
+/**
+ * One job at a time: a launch made while one runs shows that one instead. Returns a function
+ * for a launch site to call first; true means it did so, and nothing is to be launched.
+ */
+export function useShowRunning(): () => boolean {
+  const router = useRouter();
+  return useCallback(() => {
+    const { running, adoptJob } = useJourneyStore.getState();
+    if (!running) return false;
+    adoptJob(running);
+    toast(
+      running.job.kind === 'check'
+        ? 'A balance check is already running'
+        : 'A sync is already running'
+    );
+    router.push(syncHref(running.job.kind));
+    return true;
+  }, [router]);
+}
 
 /**
  * The header's "a sync is running", on every page but the sync screen itself, with the way back

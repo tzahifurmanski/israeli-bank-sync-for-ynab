@@ -33,8 +33,8 @@ checkout, tells a reviewer what verdict to give.
 8. **Failures.** A new way to fail has a code, a log record and a test that reads the record. A
    `catch` acts on the error or says why it is quiet.
 9. **Documents.** A design decision has a record in `docs/decisions/`. A changed route is in
-   `docs/openapi.yaml`. A new or changed rule is in `AGENTS.md`. A change a user can see is in
-   `CHANGELOG.md`.
+   `docs/openapi.yaml`. A new or changed rule is in `AGENTS.md`. A change a user can see has an
+   entry in `changelog.d/`.
 
 ## Changes the maintainer must look at
 

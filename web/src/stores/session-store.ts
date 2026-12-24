@@ -566,18 +566,21 @@ function approveSummary(ready: number, notReady: number): string {
 
 // A slow confirmation for an earlier click must not replace the latest confirmed action.
 let statusOrder = 0;
-const STATUS_TOAST = 'review-status';
+/** An id of its own for each action: sonner drops a new message that reuses the id of one that was
+ *  just dismissed and is still leaving the screen. */
+const statusToast = ({ order }: StatusAction): string => `review-status-${order}`;
 
 function offerStatusUndo(action: StatusAction, notReady = 0): void {
   const { lastStatus, undoLastStatus } = useSessionStore.getState();
   const first = action.touches[0];
   if (!first || (lastStatus && lastStatus.order > action.order)) return;
+  if (lastStatus) toast.dismiss(statusToast(lastStatus));
   useSessionStore.setState({ lastStatus: action });
   const count = action.touches.length;
   const description =
     first.after.reviewStatus === 'approved' ? approveSummary(count, notReady) : `Ignored ${count}`;
   toast.success(description, {
-    id: STATUS_TOAST,
+    id: statusToast(action),
     action: {
       label: 'Undo',
       onClick: () => {
@@ -973,7 +976,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const action = get().lastStatus;
     if (!action) return;
     set({ lastStatus: null });
-    toast.dismiss(STATUS_TOAST);
+    toast.dismiss(statusToast(action));
     let restored = 0;
     let changed = 0;
     let failed = 0;

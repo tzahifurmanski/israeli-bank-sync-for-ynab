@@ -14,6 +14,11 @@ it('returns the CLI checks by default and lists items only for the explicit head
   const exec = vi.fn(() => '[]');
   const deps: doctor.DoctorDeps = {
     ...doctor.nodeDoctorDeps(process.cwd()),
+    // npm runs Vitest in web/, whose manifest and install differ from the CLI's checkout.
+    nodeVersion: 'v22.0.0',
+    nodeRequirement: () => ({ engines: '>=22.0.0', nvmrc: '26' }),
+    installed: () => true,
+    buildIdMtimeMs: () => null,
     demo: false,
     exec,
     appVault: () => 'PrivateVault',
@@ -31,7 +36,13 @@ it('returns the CLI checks by default and lists items only for the explicit head
   vi.spyOn(doctor, 'nodeDoctorDeps').mockReturnValue(deps);
   const response = await GET(routeRequest('/api/setup?op=1'));
   const expected = await runDoctor(doctor.doctorChecks(deps, { skipOp: true }), vi.fn());
-  expect(await response.json()).toEqual({ results: expected.results });
+  const report = await response.json();
+  expect(report).toEqual({ results: expected.results });
+  expect(report.results).toContainEqual({
+    name: 'Node.js',
+    status: 'ok',
+    detail: 'Node 22.0.0, and package.json engines asks for >=22.0.0.',
+  });
   expect(response.headers.has('x-trace-id')).toBe(true);
   expect(exec).not.toHaveBeenCalled();
   vi.stubEnv('YNAB_SYNC_FAKE_CREDENTIALS', '1');

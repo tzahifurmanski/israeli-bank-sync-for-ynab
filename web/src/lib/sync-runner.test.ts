@@ -346,8 +346,10 @@ describe('mapJobStateToSnapshot — a job-level error (DECISIONS #122)', () => {
       fetched: 0,
       error: ERROR.message,
       errorType: 'config',
+      jobId: job().jobId,
     };
     expect(snap.statuses).toEqual([row, row]);
+    expect(snap.jobId).toBe(job().jobId);
     expect(snap.overall).toBe(100);
     expect(snap.jobError).toEqual(ERROR);
   });

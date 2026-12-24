@@ -13,6 +13,7 @@ it('packs a runnable review server with the project version, licence and notices
       {
         cwd: workspace,
         encoding: 'utf8',
+        env: { ...process.env, npm_config_cache: path.join(destination, '.npm-cache') },
       }
     );
     const [pack] = JSON.parse(report) as { files: { path: string }[] }[];

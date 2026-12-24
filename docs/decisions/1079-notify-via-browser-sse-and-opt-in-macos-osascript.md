@@ -1,4 +1,4 @@
-# 183. Notify via browser SSE and opt-in macOS osascript
+# 1079. Notify via browser SSE and opt-in macOS osascript
 
 - **Status:** Active
 - **Date:** 2026-12-24

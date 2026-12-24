@@ -229,10 +229,10 @@ export default tseslint.config(
     ],
     rules: { 'no-restricted-imports': restrictedImports({ childProcess: false, fsWrite: true }) },
   },
-  // writeFile: nothing but the atomic JSON writer itself, and the demo root's one non-JSON file
-  // (its throwaway OneZero PEM, DECISIONS #129).
+  // writeFile: nothing but the atomic JSON writer itself, the demo root's one non-JSON file
+  // (its throwaway OneZero PEM, DECISIONS #129), and the release step that writes CHANGELOG.md.
   {
-    files: ['src/sync/write-json-atomic.ts', 'src/demo/demo-root.ts'],
+    files: ['src/sync/write-json-atomic.ts', 'src/demo/demo-root.ts', 'scripts/changelog.ts'],
     rules: { 'no-restricted-imports': restrictedImports({ childProcess: true, fsWrite: false }) },
   },
   // writeFile: the launchd agent file, XML and not a store (DECISIONS #182). It is written to a

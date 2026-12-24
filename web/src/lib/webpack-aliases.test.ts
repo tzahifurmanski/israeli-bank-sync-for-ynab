@@ -86,30 +86,37 @@ function webAliases(): Record<string, string> {
   return hook({ plugins: [] }, { isServer: false, webpack: {} }).resolve.alias;
 }
 
+/** The test compiles over 150 files: 4 to 6 seconds in CI, where the default limit is 5. */
+const COMPILE_LIMIT_MS = 30_000;
+
 describe('web/next.config.ts aliases', () => {
-  it('cover every .js import in the src/sync modules the web app bundles', () => {
-    const queue = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
-      // `scenarios/` is the test harness: it drives the worker, which the app does not bundle.
-      .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|^scenarios\//.test(name))
-      .flatMap((name) => runtimeImports(path.join(WEB_SRC, name)))
-      .filter((from) => from.startsWith('@sync/'))
-      .map((from) => path.join(SYNC, `${from.slice('@sync/'.length)}.ts`));
-    const aliases = webAliases();
-    const seen = new Set<string>();
-    const missing = new Set<string>();
+  it(
+    'cover every .js import in the src/sync modules the web app bundles',
+    () => {
+      const queue = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
+        // `scenarios/` is the test harness: it drives the worker, which the app does not bundle.
+        .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|^scenarios\//.test(name))
+        .flatMap((name) => runtimeImports(path.join(WEB_SRC, name)))
+        .filter((from) => from.startsWith('@sync/'))
+        .map((from) => path.join(SYNC, `${from.slice('@sync/'.length)}.ts`));
+      const aliases = webAliases();
+      const seen = new Set<string>();
+      const missing = new Set<string>();
 
-    for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
-      if (seen.has(file) || !existsSync(file)) continue;
-      seen.add(file);
-      for (const from of runtimeImports(file)) {
-        if (!from.startsWith('.') || !from.endsWith('.js')) continue;
-        const asWritten = path.resolve(path.dirname(file), from);
-        if (!(asWritten in aliases)) missing.add(path.relative(SYNC, asWritten));
-        queue.push(asWritten.replace(/\.js$/, '.ts'));
+      for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
+        if (seen.has(file) || !existsSync(file)) continue;
+        seen.add(file);
+        for (const from of runtimeImports(file)) {
+          if (!from.startsWith('.') || !from.endsWith('.js')) continue;
+          const asWritten = path.resolve(path.dirname(file), from);
+          if (!(asWritten in aliases)) missing.add(path.relative(SYNC, asWritten));
+          queue.push(asWritten.replace(/\.js$/, '.ts'));
+        }
       }
-    }
 
-    expect(seen.size).toBeGreaterThan(20);
-    expect([...missing]).toEqual([]);
-  });
+      expect(seen.size).toBeGreaterThan(20);
+      expect([...missing]).toEqual([]);
+    },
+    COMPILE_LIMIT_MS
+  );
 });

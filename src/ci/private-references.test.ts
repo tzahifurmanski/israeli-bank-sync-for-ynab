@@ -38,10 +38,7 @@ const ALLOWED_PATHS: ReadonlyMap<string, string> = new Map([
     'docs/decisions/',
     'decision records are dated history: each cites the change that made it, and its body is never rewritten',
   ],
-  [
-    'docs/DECISIONS.md',
-    "the decision index: its rows render the records' headers, and its preamble says where the citations point",
-  ],
+  ['docs/DECISIONS.md', 'its preamble says where the citations in the records point'],
 ]);
 
 /** The upstream scraper's pull requests the tree cites (eshaham/israeli-bank-scrapers), public. */

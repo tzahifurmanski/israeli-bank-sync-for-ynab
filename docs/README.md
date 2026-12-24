@@ -14,7 +14,7 @@ them ([process.md](process.md#what-is-private)).
 | If you want to know | Read |
 |---|---|
 | How the system is built | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| Why it is built that way | [DECISIONS.md](DECISIONS.md), the index of the [decision records](decisions/) |
+| Why it is built that way | The [decision records](decisions/); [DECISIONS.md](DECISIONS.md) says how to read them |
 | Where a module lives | [reference/module-map.md](reference/module-map.md) |
 | How to call the running app's HTTP routes, as a client or an agent | [openapi.yaml](openapi.yaml) |
 | How to register the MCP servers, and try the review agent on the demo | [agents.md](agents.md), with the per-client snippets in the [README](../README.md#for-ai-agents) and a project map for agents in [../llms.txt](../llms.txt) |
@@ -25,7 +25,7 @@ them ([process.md](process.md#what-is-private)).
 | The rules to follow when changing code | [../AGENTS.md](../AGENTS.md), for every coding agent ([../CLAUDE.md](../CLAUDE.md) imports it for Claude Code) |
 | Why a sync or an import failed, or where a row went | [reference/observability.md](reference/observability.md#how-to-investigate), with `npm run logs` |
 | How a pull request is reviewed, by a person or a model | [../REVIEW.md](../REVIEW.md) |
-| What changed in each release | [../CHANGELOG.md](../CHANGELOG.md) |
+| What changed in each release | [../CHANGELOG.md](../CHANGELOG.md), and [../changelog.d/](../changelog.d/README.md) for what is not released yet |
 | How to contribute, and the terms a contribution is under | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
 | Where to ask a question or report a problem | [../SUPPORT.md](../SUPPORT.md) |
 | The standard of conduct for the project's spaces | [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) |
@@ -40,7 +40,7 @@ should change it in the same pull request.
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The system: processes, the sync pipeline, review and import, state models, routes, data at rest, the security model and its known gaps |
 | [openapi.yaml](openapi.yaml) | The app's HTTP API in OpenAPI 3.1: every route under `web/src/app/api`, its parameters, bodies and responses, and the rules a caller must know (loopback and same-origin only, no authentication, a person approves every row) |
-| [DECISIONS.md](DECISIONS.md) | The index of decisions, grouped by area, with the status of each |
+| [DECISIONS.md](DECISIONS.md) | How to read, cite and add a decision. `npm run decisions` prints the index, grouped by area, with the status of each |
 | [decisions/](decisions/) | One file per decision: context, the decision, what follows from it. [TEMPLATE.md](decisions/TEMPLATE.md) is the form for a new one |
 | [process.md](process.md) | How changes are made and checked: agents write, a person approves, guards, CI and review check, and what stays private |
 | [agents.md](agents.md) | The two MCP servers and YNAB's own, notes on registering them per client, and a walkthrough of the demo with the review agent proposing and a person approving. `src/ci/agent-docs.test.ts` holds it, the README's snippets and `../llms.txt` to the code |

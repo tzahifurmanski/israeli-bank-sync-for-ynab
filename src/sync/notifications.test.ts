@@ -5,27 +5,8 @@ import {
   providerLabel,
   type SyncNotification,
 } from './notifications.js';
-import type { AccountProgress, JobState } from './sync-events.js';
-
-function account(overrides: Partial<AccountProgress> = {}): AccountProgress {
-  return {
-    accountId: 'acc-1',
-    name: 'Alex Checking 12-345-67890',
-    provider: 'hapoalim',
-    phase: 'queued',
-    fetched: 0,
-    ...overrides,
-  };
-}
-
-function job(overrides: Partial<JobState> = {}): JobState {
-  return {
-    jobId: 'job-1',
-    status: 'running',
-    accounts: [account()],
-    ...overrides,
-  };
-}
+import { accountProgress as account, jobState as job } from './test-support/index.js';
+import type { JobState } from './sync-events.js';
 
 describe('providerLabel & formatProviderNames', () => {
   it('maps raw provider strings to human labels and deduplicates', () => {
@@ -91,6 +72,34 @@ describe('collectSyncNotifications', () => {
       expect(notes).toHaveLength(1);
       expect(notes[0]?.body).toBe('Isracard is waiting for you in the browser window.');
       expect(notes[0]?.href).toBe('/sync?kind=check&job=job-1');
+    });
+
+    it('emits a second sign-in-waiting notification when a second window stalls after the first settles', () => {
+      const s0 = job({
+        accounts: [account({ accountId: 'a1', provider: 'isracard', phase: 'fetch' })],
+      });
+      const s1 = job({
+        accounts: [
+          account({ accountId: 'a1', provider: 'isracard', phase: 'fetch', signInWaiting: true }),
+        ],
+      });
+      expect(collectSyncNotifications(s0, s1)).toHaveLength(1);
+
+      // First sign-in settles (e.g. LOGIN_SUCCESS or waiting pause before next window).
+      const s2 = job({
+        accounts: [account({ accountId: 'a1', provider: 'isracard', phase: 'waiting' })],
+      });
+      expect(collectSyncNotifications(s1, s2)).toEqual([]);
+
+      // Second window stalls in sign-in.
+      const s3 = job({
+        accounts: [
+          account({ accountId: 'a1', provider: 'isracard', phase: 'fetch', signInWaiting: true }),
+        ],
+      });
+      const secondNotes = collectSyncNotifications(s2, s3);
+      expect(secondNotes).toHaveLength(1);
+      expect(secondNotes[0]?.body).toBe('Isracard is waiting for you in the browser window.');
     });
   });
 

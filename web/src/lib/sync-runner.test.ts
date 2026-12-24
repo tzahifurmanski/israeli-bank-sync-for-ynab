@@ -620,6 +620,47 @@ describe('createRealSyncRunner', () => {
       expect(fetcher.mock.calls.map(([u]) => u)).toEqual(['/api/sync/status?job=job-42']);
     });
 
+    it('observer cleanup on unmount stops polling without cancelling the job, while explicit cancel POSTs cancel', async () => {
+      const cancelSchedule = vi.fn();
+      const fetcher = vi.fn(async (u: string): Promise<Response> => {
+        if (u === '/api/sync/status?job=job-42') {
+          return jsonRes(job({ jobId: 'job-42', status: 'running' }));
+        }
+        if (u === '/api/sync/cancel?job=job-42') {
+          return jsonRes({ cancelled: true });
+        }
+        return jsonRes({}, false);
+      });
+      const runner = createRealSyncRunner({
+        fetcher,
+        schedule: () => cancelSchedule,
+        pollMs: 500,
+        attachJobId: 'job-42',
+      });
+      const stop = runner.start([item({ acct: 'a' })], NOOP_HANDLERS);
+      await flush();
+
+      const outcome = await stop();
+      expect(outcome).toBe('cancelled');
+      expect(cancelSchedule).toHaveBeenCalledTimes(1);
+      expect(fetcher.mock.calls.some(([u]) => String(u).includes('/api/sync/cancel'))).toBe(false);
+
+      // Explicit user stop on an attached runner still cancels the job on the server.
+      const runner2 = createRealSyncRunner({
+        fetcher,
+        schedule: () => () => {},
+        pollMs: 500,
+        attachJobId: 'job-42',
+      });
+      const stop2 = runner2.start([item({ acct: 'a' })], NOOP_HANDLERS);
+      await flush();
+      const explicitOutcome = await stop2({ evenBeforeStart: true });
+      expect(explicitOutcome).toBe('cancelled');
+      expect(fetcher.mock.calls.filter(([u]) => u === '/api/sync/cancel?job=job-42')).toHaveLength(
+        1
+      );
+    });
+
     it('a check runner attaches to a running check', async () => {
       const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {
         if (u === '/api/reconcile/check' && init?.method === 'POST')

@@ -194,6 +194,8 @@ export function SyncProgress({
   onComplete,
   onCancel,
   runner,
+  rerunRunner,
+  onJobId,
   kind = 'sync',
 }: {
   plan: SyncPlanItem[];
@@ -204,6 +206,10 @@ export function SyncProgress({
    */
   onCancel: (outcome: Promise<CancelOutcome>) => void;
   runner?: SyncRunner | undefined;
+  /** Runner used when retrying or re-syncing failed rows from an attached view. */
+  rerunRunner?: SyncRunner | undefined;
+  /** Called with the server's jobId once the runner receives a snapshot carrying it. */
+  onJobId?: (jobId: string) => void;
   /** A balance check reads each balance and writes nothing; it reviews and imports nothing. */
   kind?: JobKind;
 }) {
@@ -213,6 +219,8 @@ export function SyncProgress({
   const steps = isCheck ? CHECK_STEPS : SYNC_STEPS;
   // Default to the simulated runner; memoize so the effect doesn't restart each render.
   const activeRunner = useMemo(() => runner ?? createSimulatedRunner(), [runner]);
+  const onJobIdRef = useRef(onJobId);
+  onJobIdRef.current = onJobId;
   const [snapshot, setSnapshot] = useState<SyncSnapshot>(() => ({
     statuses: plan.map(() => QUEUED),
     overall: 0,
@@ -239,34 +247,40 @@ export function SyncProgress({
   // The in-flight run's cancel — the same fn the effect cleanup calls, so the "Stop sync"
   // button and the unmount that follows it cancel once (the fn is idempotent).
   const stopRef = useRef<CancelSync | null>(null);
+  const effectiveRunner = rerun && rerunRunner ? rerunRunner : activeRunner;
 
   useEffect(() => {
-    const stop = activeRunner.start(rerun ? rerun.map((r) => r.item) : plan, {
-      onProgress: rerun
-        ? (sub) =>
-            setSnapshot((prev) => {
-              const statuses = [...prev.statuses];
-              rerun.forEach(({ index }, k) => {
-                const next = sub.statuses[k];
-                if (next) statuses[index] = next;
-              });
-              // Every account outside the re-run already finished its first run.
-              const others = plan.length - rerun.length;
-              // The re-run's own snapshot (its start and elapsed time included), with the
-              // other accounts' first-run rows put back.
-              return {
-                ...sub,
-                statuses,
-                overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
-              };
-            })
-        : setSnapshot,
+    const handleProgress = (sub: SyncSnapshot) => {
+      if (sub.jobId) onJobIdRef.current?.(sub.jobId);
+      if (rerun) {
+        setSnapshot((prev) => {
+          const statuses = [...prev.statuses];
+          rerun.forEach(({ index }, k) => {
+            const next = sub.statuses[k];
+            if (next) statuses[index] = next;
+          });
+          // Every account outside the re-run already finished its first run.
+          const others = plan.length - rerun.length;
+          // The re-run's own snapshot (its start and elapsed time included), with the
+          // other accounts' first-run rows put back.
+          return {
+            ...sub,
+            statuses,
+            overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
+          };
+        });
+      } else {
+        setSnapshot(sub);
+      }
+    };
+    const stop = effectiveRunner.start(rerun ? rerun.map((r) => r.item) : plan, {
+      onProgress: handleProgress,
       onDone: () => setAllDone(true),
       onError: setFailure,
     });
     stopRef.current = stop;
     return () => void stop(); // React's cleanup: a plain cancel, no options
-  }, [activeRunner, plan, rerun]);
+  }, [effectiveRunner, plan, rerun]);
 
   const stopSync = () => {
     // evenBeforeStart: a click before the start POST returned must still cancel that job.

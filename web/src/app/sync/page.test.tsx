@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { useJourneyStore } from '@/stores/journey-store';
-import type { CancelOutcome, SyncRunner } from '@/lib/sync-runner';
+import type { CancelOutcome, RealRunnerDeps, SyncRunner } from '@/lib/sync-runner';
 import SyncPage from './page';
 
 const nav = vi.hoisted(() => ({
@@ -189,6 +189,148 @@ describe('/sync page', () => {
       expect(String(url)).toContain('/api/sync/status?job=check-7');
       expect((init as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
     }
+    vi.unstubAllGlobals();
+  });
+
+  it('clicking a sign-in alert for the currently running job keeps the runner mounted and never cancels it', async () => {
+    const actualRunner =
+      await vi.importActual<typeof import('@/lib/sync-runner')>('@/lib/sync-runner');
+    const fetcher = vi.fn<RealRunnerDeps['fetcher']>(async (url, init) => {
+      if (url === '/api/sync' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ jobId: 'job-42' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === '/api/sync/status?job=job-42') {
+        return new Response(
+          JSON.stringify({
+            jobId: 'job-42',
+            status: 'running',
+            accounts: [
+              {
+                accountId: 'a',
+                name: 'Acct A',
+                provider: 'hapoalim',
+                phase: 'fetch',
+                fetched: 0,
+                signInWaiting: true,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url.startsWith('/api/sync/cancel')) {
+        return new Response(JSON.stringify({ cancelled: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    nav.createRunner.mockImplementation((opts: { attachJobId?: string; kind?: 'sync' | 'check' }) =>
+      actualRunner.createRealSyncRunner({
+        ...opts,
+        fetcher,
+        pollMs: 60_000,
+        schedule: () => () => {},
+      })
+    );
+
+    const { rerender } = render(<SyncPage />);
+    await waitFor(() => {
+      expect(screen.getByText(/Fetching from Acct A/)).toBeInTheDocument();
+    });
+
+    // Simulate clicking the sign-in notification, which navigates to /sync?job=job-42.
+    nav.params = new URLSearchParams('job=job-42');
+    rerender(<SyncPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Acct A')).toBeInTheDocument();
+    });
+    expect(vi.mocked(fetcher).mock.calls.some(([u]) => u.includes('/api/sync/cancel'))).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('retrying a failed job opened from a notification starts a fresh job instead of re-polling the old one', async () => {
+    useJourneyStore.getState().clearSync();
+    nav.params = new URLSearchParams('job=job-42');
+    const actualRunner =
+      await vi.importActual<typeof import('@/lib/sync-runner')>('@/lib/sync-runner');
+    const fetcher = vi.fn<RealRunnerDeps['fetcher']>(async (url, init) => {
+      if (url === '/api/sync/status?job=job-42') {
+        return new Response(
+          JSON.stringify({
+            jobId: 'job-42',
+            status: 'done',
+            accounts: [
+              {
+                accountId: 'acc-1',
+                name: 'Hapoalim Checking',
+                provider: 'hapoalim',
+                phase: 'error',
+                fetched: 0,
+                error: { type: 'network', message: 'Timed out' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === '/api/sync' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ jobId: 'job-43' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === '/api/sync/status?job=job-43') {
+        return new Response(
+          JSON.stringify({
+            jobId: 'job-43',
+            status: 'done',
+            accounts: [
+              {
+                accountId: 'acc-1',
+                name: 'Hapoalim Checking',
+                provider: 'hapoalim',
+                phase: 'done',
+                fetched: 2,
+                matched: 2,
+                neu: 0,
+                pending: 0,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    nav.createRunner.mockImplementation((opts: { attachJobId?: string; kind?: 'sync' | 'check' }) =>
+      actualRunner.createRealSyncRunner({
+        ...opts,
+        fetcher,
+        pollMs: 0,
+        schedule: (cb) => {
+          cb();
+          return () => {};
+        },
+      })
+    );
+
+    render(<SyncPage />);
+    const retryBtn = await screen.findByRole('button', { name: /retry/i });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(fetcher).mock.calls.some(([u, i]) => u === '/api/sync' && i?.method === 'POST')
+      ).toBe(true);
+    });
     vi.unstubAllGlobals();
   });
 });

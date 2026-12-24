@@ -1,11 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, failureText } from '@/lib/api-fetch';
 import { Button } from '@/components/ui/button';
-import { NOTIFICATION_PERMISSION_EVENT } from '@/components/sync-notifications';
+import {
+  NOTIFICATION_PERMISSION_CHANNEL,
+  NOTIFICATION_PERMISSION_EVENT,
+} from '@/components/sync-notifications';
 import { cn } from '@/lib/utils';
 
 type BrowserPermissionState = NotificationPermission | 'unsupported';
@@ -17,28 +20,68 @@ type BrowserPermissionState = NotificationPermission | 'unsupported';
  */
 export function NotificationSettings() {
   const [permission, setPermission] = useState<BrowserPermissionState>('unsupported');
-  const [macOsEnabled, setMacOsEnabled] = useState(false);
+  const [macOsEnabled, setMacOsEnabled] = useState<boolean | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const mutationSeqRef = useRef(0);
 
   useEffect(() => {
-    if (typeof Notification !== 'undefined') {
-      setPermission(Notification.permission);
+    const syncPermission = () => {
+      if (typeof Notification !== 'undefined') {
+        setPermission(Notification.permission);
+      }
+    };
+    syncPermission();
+    window.addEventListener('focus', syncPermission);
+    document.addEventListener('visibilitychange', syncPermission);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(NOTIFICATION_PERMISSION_CHANNEL);
+      channel.addEventListener(
+        'message',
+        (event: MessageEvent<{ permission?: NotificationPermission }>) => {
+          if (event.data?.permission) {
+            setPermission(event.data.permission);
+          } else {
+            syncPermission();
+          }
+        }
+      );
     }
+
     let cancelled = false;
     void (async () => {
       try {
         const res = await apiFetch('/api/notifications/settings');
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (!cancelled) {
+            setLoadError(failureText(res, null, 'Could not load notification setting'));
+          }
+          return;
+        }
         const json = (await res.json()) as { macOsNotifications?: unknown };
-        if (!cancelled && typeof json.macOsNotifications === 'boolean') {
+        if (
+          !cancelled &&
+          mutationSeqRef.current === 0 &&
+          typeof json.macOsNotifications === 'boolean'
+        ) {
           setMacOsEnabled(json.macOsNotifications);
+          setLoadError(null);
         }
       } catch {
-        /* silent-ok: defaults to false when settings cannot load */
+        if (!cancelled) {
+          setLoadError('Could not reach the server to load notification setting');
+        }
       }
     })();
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', syncPermission);
+      document.removeEventListener('visibilitychange', syncPermission);
+      if (channel) {
+        channel.close();
+      }
     };
   }, []);
 
@@ -48,14 +91,20 @@ export function NotificationSettings() {
       const next = await Notification.requestPermission();
       setPermission(next);
       window.dispatchEvent(new Event(NOTIFICATION_PERMISSION_EVENT));
+      if (typeof BroadcastChannel !== 'undefined') {
+        const channel = new BroadcastChannel(NOTIFICATION_PERMISSION_CHANNEL);
+        channel.postMessage({ type: 'permission-changed', permission: next });
+        channel.close();
+      }
     } catch {
       /* silent-ok: browser refused or closed the permission prompt */
     }
   };
 
   const toggleMacOs = async () => {
-    if (saving) return;
+    if (saving || macOsEnabled === null) return;
     const target = !macOsEnabled;
+    mutationSeqRef.current += 1;
     setSaving(true);
     try {
       const res = await apiFetch('/api/notifications/settings', {
@@ -97,28 +146,35 @@ export function NotificationSettings() {
         {permission === 'unsupported' && <span>Browser notifications unavailable</span>}
       </div>
 
-      <label className="flex cursor-pointer items-center gap-2.5">
-        <span>macOS notifications when no tab is open</span>
-        <button
-          type="button"
-          role="switch"
-          aria-label="macOS notifications when no tab is open"
-          aria-checked={macOsEnabled}
-          disabled={saving}
-          onClick={() => void toggleMacOs()}
-          className={cn(
-            'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50',
-            macOsEnabled ? 'bg-primary' : 'bg-surface-raised'
-          )}
-        >
-          <span
+      <div className="flex flex-wrap items-center gap-3">
+        {loadError && (
+          <span role="alert" className="text-[color:var(--neg-ink)]">
+            {loadError}
+          </span>
+        )}
+        <label className="flex cursor-pointer items-center gap-2.5">
+          <span>macOS notifications when no tab is open</span>
+          <button
+            type="button"
+            role="switch"
+            aria-label="macOS notifications when no tab is open"
+            aria-checked={macOsEnabled ?? false}
+            disabled={saving || macOsEnabled === null}
+            onClick={() => void toggleMacOs()}
             className={cn(
-              'inline-block size-3.5 rounded-full bg-white shadow-sm transition-transform',
-              macOsEnabled ? 'translate-x-4' : 'translate-x-0.5'
+              'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50',
+              macOsEnabled ? 'bg-primary' : 'bg-surface-raised'
             )}
-          />
-        </button>
-      </label>
+          >
+            <span
+              className={cn(
+                'inline-block size-3.5 rounded-full bg-white shadow-sm transition-transform',
+                macOsEnabled ? 'translate-x-4' : 'translate-x-0.5'
+              )}
+            />
+          </button>
+        </label>
+      </div>
     </div>
   );
 }

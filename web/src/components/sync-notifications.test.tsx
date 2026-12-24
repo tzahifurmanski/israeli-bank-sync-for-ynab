@@ -186,4 +186,114 @@ describe('SyncNotifications', () => {
     unmount();
     expect(es.current?.close).toHaveBeenCalled();
   });
+
+  it('synchronizes permission across tabs and takes over the stream when the granting tab closes', async () => {
+    const opened: FakeEventSource[] = [];
+    class MultiMockEventSource {
+      url: string;
+      private listeners = new Map<string, Array<(event: MessageEvent) => void>>();
+      close = vi.fn();
+      constructor(url: string) {
+        this.url = url;
+        opened.push(this);
+      }
+      addEventListener(type: string, cb: (event: MessageEvent) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      }
+      emit(type: string, data: unknown) {
+        const event = new MessageEvent(type, { data: JSON.stringify(data) });
+        for (const cb of this.listeners.get(type) ?? []) cb(event);
+      }
+    }
+    vi.stubGlobal('EventSource', MultiMockEventSource);
+
+    // Simple in-memory Web Locks + BroadcastChannel fakes shared by the two mounted clients.
+    let held = false;
+    const waiters: Array<() => void> = [];
+    const request = vi.fn(
+      (_name: string, opts: { signal?: AbortSignal }, cb: () => Promise<void>) => {
+        const acquire = () => {
+          if (opts.signal?.aborted) return Promise.resolve();
+          held = true;
+          return Promise.resolve(cb()).finally(() => {
+            held = false;
+            const next = waiters.shift();
+            next?.();
+          });
+        };
+        if (!held) return acquire();
+        return new Promise<void>((resolve) => {
+          waiters.push(() => {
+            void acquire().then(resolve);
+          });
+        });
+      }
+    );
+    vi.stubGlobal('navigator', { locks: { request } });
+
+    const channels = new Set<FakeBroadcastChannel>();
+    class FakeBroadcastChannel {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      private listeners = new Set<(ev: MessageEvent) => void>();
+      constructor(public name: string) {
+        channels.add(this);
+      }
+      addEventListener(_type: string, cb: (ev: MessageEvent) => void) {
+        this.listeners.add(cb);
+      }
+      removeEventListener(_type: string, cb: (ev: MessageEvent) => void) {
+        this.listeners.delete(cb);
+      }
+      postMessage(data: unknown) {
+        for (const ch of channels) {
+          if (ch === this) continue;
+          const ev = new MessageEvent('message', { data });
+          ch.onmessage?.(ev);
+          for (const cb of ch.listeners) cb(ev);
+        }
+      }
+      close() {
+        channels.delete(this);
+      }
+    }
+    vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
+
+    class MockNotification {
+      static permission: NotificationPermission = 'default';
+    }
+    vi.stubGlobal('Notification', MockNotification);
+
+    const tab1 = render(<SyncNotifications />);
+    const tab2 = render(<SyncNotifications />);
+    expect(opened).toHaveLength(0);
+
+    // Tab 1 grants permission; both tabs learn of it, Tab 1 holds the lock, Tab 2 queues.
+    MockNotification.permission = 'granted';
+    await act(async () => {
+      window.dispatchEvent(new Event(NOTIFICATION_PERMISSION_EVENT));
+      await Promise.resolve();
+    });
+    expect(opened).toHaveLength(1);
+
+    // Tab 1 closes: its stream closes, its lock is released, and Tab 2 takes over the stream.
+    await act(async () => {
+      tab1.unmount();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(opened[0]?.close).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveLength(2);
+
+    // Permission is revoked in browser settings and Tab 2 regains focus: stream closes.
+    MockNotification.permission = 'denied';
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+    });
+    expect(opened[1]?.close).toHaveBeenCalledTimes(1);
+
+    tab2.unmount();
+  });
 });

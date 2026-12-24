@@ -97,6 +97,8 @@ export interface SyncEvent {
    * two sign-ins, while the other banks keep syncing (DECISIONS #102, #103).
    */
   waitMs?: number;
+  /** On `sign-in-waiting`: `true` (or omitted) when waiting, `false` once the sign-in settles. */
+  signInWaiting?: boolean;
 }
 
 /**

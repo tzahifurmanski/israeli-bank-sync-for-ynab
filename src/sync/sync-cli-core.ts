@@ -551,6 +551,7 @@ const LOGIN_SETTLED_MARKS = new Set([
 
 export interface SignInWaitWatch {
   onWaiting: () => void;
+  onSettled?: () => void;
   thresholdMs?: number;
 }
 
@@ -624,22 +625,31 @@ async function fetchWindowDetailVia(
   let rows: number | undefined;
   let loginAttrs: SpanAttrs = {};
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
+  let emittedWaiting = false;
   const clearWaitTimer = (): void => {
     if (waitTimer !== undefined) {
       clearTimeout(waitTimer);
       waitTimer = undefined;
     }
   };
+  const settleWaiting = (): void => {
+    clearWaitTimer();
+    if (emittedWaiting) {
+      emittedWaiting = false;
+      signInWait?.onSettled?.();
+    }
+  };
   if (interactive && signInWait) {
     waitTimer = setTimeout(() => {
       waitTimer = undefined;
+      emittedWaiting = true;
       signInWait.onWaiting();
     }, signInWait.thresholdMs ?? SIGN_IN_WAIT_THRESHOLD_MS);
     if (typeof waitTimer.unref === 'function') waitTimer.unref();
   }
   const onProgress = (type: string): void => {
     marks.onProgress(type);
-    if (LOGIN_SETTLED_MARKS.has(type)) clearWaitTimer();
+    if (LOGIN_SETTLED_MARKS.has(type)) settleWaiting();
   };
   try {
     const result = await scraper.fetchTransactions(
@@ -657,7 +667,7 @@ async function fetchWindowDetailVia(
     rows = window.rows.length;
     return window;
   } finally {
-    clearWaitTimer();
+    settleWaiting();
     for (const phase of scraperPhaseSpans(startedAt, span.now(), marks.marks(), interactive)) {
       span.add(
         phase.name,
@@ -1552,7 +1562,19 @@ export async function runInLanes(
             staggerMs: spec.staggerMs,
             signInWait: {
               onWaiting: () =>
-                accountEmit({ v: 1, accountId: input.ynabAccountId, type: 'sign-in-waiting' }),
+                accountEmit({
+                  v: 1,
+                  accountId: input.ynabAccountId,
+                  type: 'sign-in-waiting',
+                  signInWaiting: true,
+                }),
+              onSettled: () =>
+                accountEmit({
+                  v: 1,
+                  accountId: input.ynabAccountId,
+                  type: 'sign-in-waiting',
+                  signInWaiting: false,
+                }),
             },
           },
           deps,

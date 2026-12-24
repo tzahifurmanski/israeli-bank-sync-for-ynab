@@ -70,17 +70,22 @@ function updateAccount(
     case 'phase':
       if (event.phase) {
         next.phase = event.phase;
-        if (event.phase === 'match' || event.phase === 'categorize') {
+        if (event.phase === 'connect' || event.phase === 'match' || event.phase === 'categorize') {
           delete next.signInWaiting;
         }
       }
       break;
     case 'sign-in-waiting':
-      next.signInWaiting = true;
+      if (event.signInWaiting === false) {
+        delete next.signInWaiting;
+      } else {
+        next.signInWaiting = true;
+      }
       break;
     case 'waiting':
       // Its bank's pause before its sign-in; its first `phase` event moves it on (DECISIONS #103).
       next.phase = 'waiting';
+      delete next.signInWaiting;
       // The worker writes the line right before it sleeps, so the pause ends `waitMs` after the
       // server read it: /sync counts down to this (DECISIONS #105). The line is parsed JSON, cast
       // unchecked, so only a real, non-negative length is stamped; anything else clears an

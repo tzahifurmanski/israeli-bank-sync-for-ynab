@@ -64,6 +64,8 @@ export interface AccountStatus {
 }
 
 export interface SyncSnapshot {
+  /** Server job id when driven by the real runner. */
+  jobId?: string;
   statuses: AccountStatus[];
   /** overall progress 0..100 for the hero bar + percent */
   overall: number;
@@ -295,6 +297,7 @@ export function mapJobStateToSnapshot(plan: SyncPlanItem[], job: JobState): Sync
   // start alone drives the live "Running for" line, so live and final share one origin.
   const ended = job.startedAt !== undefined && job.finishedAt !== undefined;
   return {
+    ...(job.jobId ? { jobId: job.jobId } : {}),
     statuses,
     overall,
     ...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
@@ -563,6 +566,12 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
         if (cancelling) return cancelling;
         cancelled = true;
         cancelSchedule();
+        // Unmounting an attached observer stops polling only; server cancellation is reserved
+        // for an explicit user cancel (`evenBeforeStart` from "Stop sync").
+        if (deps.attachJobId && !opts?.evenBeforeStart) {
+          cancelling = Promise.resolve(outcome === 'done' ? 'finished' : 'cancelled');
+          return cancelling;
+        }
         // A terminal job has nothing left to cancel (and the server would refuse anyway —
         // cancelJob guards on status). A job we merely lost contact with may still be
         // running, so the best-effort cancel is still sent for it.

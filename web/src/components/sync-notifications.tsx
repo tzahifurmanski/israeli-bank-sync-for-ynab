@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import type { SyncNotification } from '@sync/notifications';
 
 export const NOTIFICATION_PERMISSION_EVENT = 'ynab-sync:notification-permission-changed';
+export const NOTIFICATION_PERMISSION_CHANNEL = 'ynab-sync-notifications';
 const STREAM_LOCK_NAME = 'ynab-sync-notifications-stream';
 
 function parseNotification(raw: string): SyncNotification | null {
@@ -45,8 +46,40 @@ export function SyncNotifications() {
     const syncPermission = () => setPermitted(hasGrantedPermission());
     syncPermission();
     window.addEventListener(NOTIFICATION_PERMISSION_EVENT, syncPermission);
+    window.addEventListener('focus', syncPermission);
+    document.addEventListener('visibilitychange', syncPermission);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(NOTIFICATION_PERMISSION_CHANNEL);
+      channel.addEventListener('message', syncPermission);
+    }
+
+    let permStatus: PermissionStatus | null = null;
+    let active = true;
+    if (typeof navigator !== 'undefined' && typeof navigator.permissions?.query === 'function') {
+      void navigator.permissions
+        .query({ name: 'notifications' })
+        .then((status) => {
+          if (!active) return;
+          permStatus = status;
+          status.addEventListener('change', syncPermission);
+        })
+        .catch(() => {
+          /* silent-ok: Permissions API may not support 'notifications' in all browsers */
+        });
+    }
+
     return () => {
+      active = false;
       window.removeEventListener(NOTIFICATION_PERMISSION_EVENT, syncPermission);
+      window.removeEventListener('focus', syncPermission);
+      document.removeEventListener('visibilitychange', syncPermission);
+      if (channel) {
+        channel.removeEventListener('message', syncPermission);
+        channel.close();
+      }
+      permStatus?.removeEventListener('change', syncPermission);
     };
   }, []);
 

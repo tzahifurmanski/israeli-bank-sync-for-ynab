@@ -58,6 +58,9 @@ describe('NotificationSettings', () => {
     const toggle = await screen.findByRole('switch', {
       name: 'macOS notifications when no tab is open',
     });
+    await waitFor(() => {
+      expect(toggle).toBeEnabled();
+    });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(toggle);
@@ -73,5 +76,63 @@ describe('NotificationSettings', () => {
         body: JSON.stringify({ macOsNotifications: true }),
       })
     );
+  });
+
+  it('keeps the switch unavailable and shows the failure with its reference when GET fails', async () => {
+    vi.stubGlobal('Notification', { permission: 'granted', requestPermission: vi.fn() });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: 'Settings store unreadable' }), {
+            status: 500,
+            headers: { 'content-type': 'application/json', 'x-request-id': 'req-4042' },
+          })
+      )
+    );
+
+    render(<NotificationSettings />);
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'macOS notifications when no tab is open',
+    });
+    expect(toggle).toBeDisabled();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Could not load notification setting.*reference [0-9a-f]+/i);
+    expect(toggle).toBeDisabled();
+  });
+
+  it('stays disabled while GET is pending and updates to true when a delayed GET resolves', async () => {
+    vi.stubGlobal('Notification', { permission: 'granted', requestPermission: vi.fn() });
+    let resolveGet!: (res: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveGet = resolve;
+          })
+      )
+    );
+
+    render(<NotificationSettings />);
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'macOS notifications when no tab is open',
+    });
+    expect(toggle).toBeDisabled();
+
+    resolveGet(
+      new Response(JSON.stringify({ macOsNotifications: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    await waitFor(() => {
+      expect(toggle).toBeEnabled();
+      expect(toggle).toHaveAttribute('aria-checked', 'true');
+    });
   });
 });

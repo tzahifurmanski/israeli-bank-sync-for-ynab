@@ -69,15 +69,18 @@ function SyncScreen() {
   // change elsewhere can never recreate the runner and cancel the in-flight job.
   const launchMonths = useJourneyStore((s) => s.launchMonths);
 
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [attached, setAttached] = useState<{
     jobId: string;
     kind: JobKind;
     plan: SyncPlanItem[];
   } | null>(null);
 
+  const matchesLiveLaunch = Boolean(attachJobId && plan.length > 0 && activeJobId === attachJobId);
+
   useEffect(() => {
-    if (!attachJobId) {
-      setAttached(null);
+    if (!attachJobId || matchesLiveLaunch) {
+      if (!attachJobId) setAttached(null);
       return;
     }
     let cancelled = false;
@@ -103,27 +106,44 @@ function SyncScreen() {
     return () => {
       cancelled = true;
     };
-  }, [attachJobId, queryKind, router]);
+  }, [attachJobId, matchesLiveLaunch, queryKind, router]);
 
-  const activeKind: JobKind = attachJobId ? (attached?.kind ?? queryKind) : queryKind;
-  const activePlan = attachJobId ? attached?.plan : plan;
+  const isAttaching = Boolean(attachJobId && !matchesLiveLaunch);
+  const activeKind: JobKind = isAttaching ? (attached?.kind ?? queryKind) : queryKind;
+  const activePlan = isAttaching ? attached?.plan : plan;
 
-  // Memoize so the SyncProgress effect doesn't restart each render.
-  const realRunner = useMemo(() => {
-    if (attachJobId) {
-      return createRealSyncRunner({ attachJobId, kind: activeKind });
-    }
-    return process.env.NEXT_PUBLIC_REAL_SYNC === '1'
-      ? createRealSyncRunner({ months: launchMonths, kind: queryKind })
-      : undefined;
-  }, [attachJobId, activeKind, launchMonths, queryKind]);
+  // Memoize launch and attach runners separately so switching to ?job=<current> keeps the
+  // launch runner instance stable and never triggers SyncProgress's unmount cancel.
+  const launchRunner = useMemo(
+    () =>
+      process.env.NEXT_PUBLIC_REAL_SYNC === '1'
+        ? createRealSyncRunner({ months: launchMonths, kind: queryKind })
+        : undefined,
+    [launchMonths, queryKind]
+  );
+
+  const attachRunner = useMemo(
+    () =>
+      isAttaching && attachJobId
+        ? createRealSyncRunner({ attachJobId, kind: activeKind })
+        : undefined,
+    [isAttaching, attachJobId, activeKind]
+  );
+
+  const realRunner = isAttaching ? attachRunner : launchRunner;
+
+  const retryRunner = useMemo(
+    () =>
+      isAttaching ? createRealSyncRunner({ months: launchMonths, kind: activeKind }) : undefined,
+    [isAttaching, launchMonths, activeKind]
+  );
 
   // Mount-only guard for normal launches (no `?job=`): if the store has no plan, go home.
   useEffect(() => {
     if (!attachJobId && useJourneyStore.getState().plan.length === 0) router.replace('/');
   }, [attachJobId, router]);
 
-  if (attachJobId) {
+  if (isAttaching) {
     if (attached?.jobId !== attachJobId) return null;
   } else if (plan.length === 0) {
     return null;
@@ -152,13 +172,17 @@ function SyncScreen() {
     void outcome.then((how) => announceCancel(activeKind, how));
   };
 
+  const progressKey = matchesLiveLaunch ? 'launch' : (attachJobId ?? 'launch');
+
   return (
     <SyncProgress
-      key={attachJobId ?? 'launch'}
+      key={progressKey}
       plan={effectivePlan}
       onComplete={handleComplete}
       onCancel={handleCancel}
       runner={realRunner}
+      rerunRunner={retryRunner}
+      onJobId={setActiveJobId}
       kind={activeKind}
     />
   );

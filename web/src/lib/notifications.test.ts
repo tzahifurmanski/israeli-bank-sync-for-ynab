@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { JobState } from '@sync/sync-events';
+import { accountProgress as account, jobState as job } from '@sync/test-support';
 
 const logMock = vi.hoisted(() => ({ logEvent: vi.fn() }));
 vi.mock('@sync/log-file', () => ({ logEvent: logMock.logEvent }));
@@ -20,23 +20,6 @@ import {
   saveNotificationSettings,
   subscribeNotifications,
 } from './notifications';
-
-function job(overrides: Partial<JobState> = {}): JobState {
-  return {
-    jobId: 'job-1',
-    status: 'running',
-    accounts: [
-      {
-        accountId: 'acc-1',
-        name: 'Alex Checking 12-345-67890',
-        provider: 'hapoalim',
-        phase: 'queued',
-        fetched: 0,
-      },
-    ],
-    ...overrides,
-  };
-}
 
 describe('notifications server store and dispatch', () => {
   beforeEach(() => {
@@ -57,16 +40,7 @@ describe('notifications server store and dispatch', () => {
     const prev = job({ status: 'running' });
     const next = job({
       status: 'done',
-      accounts: [
-        {
-          accountId: 'acc-1',
-          name: 'Alex Checking 12-345-67890',
-          provider: 'hapoalim',
-          phase: 'done',
-          fetched: 5,
-          pending: 3,
-        },
-      ],
+      accounts: [account({ phase: 'done', fetched: 5, pending: 3 })],
     });
 
     dispatchSyncNotifications(prev, next, {

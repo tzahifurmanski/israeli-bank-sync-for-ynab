@@ -11,7 +11,8 @@ All notable changes to this project are recorded here. The format follows
 - Browser notifications (asked for on a click from the dashboard) while an app tab is open, and an
   opt-in macOS notification setting (off by default) when no tab is open, for three sync events:
   rows waiting for review, a sync failure, and an interactive sign-in waiting for a person. Text
-  carries counts and provider names only, and clicking opens the review or sync screen.
+  carries counts and provider names only, and clicking a browser notification opens the review or
+  sync screen (macOS `osascript` banners do not open a URL on click).
 
 ### Changed
 

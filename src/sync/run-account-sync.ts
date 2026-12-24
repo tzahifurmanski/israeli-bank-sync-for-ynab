@@ -112,9 +112,9 @@ export interface AccountSyncDeps {
    * `account-error` path, so no further window is fetched.
    */
   betweenWindows?: () => Promise<void>;
-  /** Injected clock (ms epoch) — defaults to the wall clock in production. */
   /** Put original currency/amount and instalment position into new row memos (off by default). */
   includeDetailsInMemo?: boolean;
+  /** Injected clock (ms epoch) — defaults to the wall clock in production. */
   now?: number;
   /**
    * This account's timing span (`sync-timings.ts`): the routine records its YNAB history read

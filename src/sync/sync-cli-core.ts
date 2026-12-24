@@ -755,6 +755,7 @@ function scrapedWindow(
         ...(t.category !== undefined ? { category: t.category } : {}),
         ...(t.originalAmount !== undefined ? { originalAmount: t.originalAmount } : {}),
         ...(t.originalCurrency !== undefined ? { originalCurrency: t.originalCurrency } : {}),
+        ...(t.chargedCurrency !== undefined ? { chargedCurrency: t.chargedCurrency } : {}),
         ...(t.installments !== undefined ? { installments: t.installments } : {}),
       });
       read.push({ row, hasBillingDay: t.processedDate !== undefined });

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { logEvent } from './log-file.js';
 import { writeJsonAtomic } from './write-json-atomic.js';
 
 export interface UserPreferences {
@@ -18,26 +19,55 @@ function preferencesPath(dataDir?: string): string {
 }
 
 /**
- * Load user preferences from `data/preferences.json`. Missing, unreadable or invalid files fall
- * back to `DEFAULT_PREFERENCES` (`detailsInMemo: false`) without throwing.
+ * Load user preferences from `data/preferences.json`. Missing (`ENOENT`) files fall back to
+ * `DEFAULT_PREFERENCES` (`detailsInMemo: false`) quietly; any other read failure or invalid file
+ * logs `store.file_unusable` and falls back to the default.
  */
 export async function loadPreferences(dataDir?: string): Promise<UserPreferences> {
+  let raw: string;
   try {
-    const raw = await readFile(preferencesPath(dataDir), 'utf8');
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      !Array.isArray(parsed) &&
-      typeof (parsed as Record<string, unknown>).detailsInMemo === 'boolean'
-    ) {
-      return { detailsInMemo: (parsed as Record<string, unknown>).detailsInMemo as boolean };
+    raw = await readFile(preferencesPath(dataDir), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { ...DEFAULT_PREFERENCES };
     }
-    return { ...DEFAULT_PREFERENCES };
-  } catch {
-    // silent-ok: missing or malformed preferences file falls back to defaults.
+    logEvent('store.file_unusable', {
+      msg: `[store] could not read ${PREFERENCES_FILE}. Using default preferences. The file is left as it is.`,
+      error,
+      code: 'STORE_FILE_UNUSABLE',
+      attrs: { file: PREFERENCES_FILE, problem: 'unreadable' },
+    });
     return { ...DEFAULT_PREFERENCES };
   }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    logEvent('store.file_unusable', {
+      msg: `[store] ${PREFERENCES_FILE} cannot be used: invalid JSON. Using default preferences. The file is left as it is.`,
+      error,
+      code: 'STORE_FILE_UNUSABLE',
+      attrs: { file: PREFERENCES_FILE, problem: 'unusable' },
+    });
+    return { ...DEFAULT_PREFERENCES };
+  }
+
+  if (
+    typeof parsed === 'object' &&
+    parsed !== null &&
+    !Array.isArray(parsed) &&
+    typeof (parsed as Record<string, unknown>).detailsInMemo === 'boolean'
+  ) {
+    return { detailsInMemo: (parsed as Record<string, unknown>).detailsInMemo as boolean };
+  }
+
+  logEvent('store.file_unusable', {
+    msg: `[store] ${PREFERENCES_FILE} cannot be used: invalid shape. Using default preferences. The file is left as it is.`,
+    code: 'STORE_FILE_UNUSABLE',
+    attrs: { file: PREFERENCES_FILE, problem: 'unusable' },
+  });
+  return { ...DEFAULT_PREFERENCES };
 }
 
 /** Persist user preferences atomically to `data/preferences.json`. */

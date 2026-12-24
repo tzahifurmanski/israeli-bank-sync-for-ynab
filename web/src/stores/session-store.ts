@@ -755,13 +755,17 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   fetchPreferences: async () => {
     try {
       const res = await apiFetch('/api/preferences');
-      if (!res.ok) return;
+      if (!res.ok) {
+        notify(set, failureText(res, null, 'Could not load memo preference'), FAILURE_NOTICE_MS);
+        return;
+      }
       const prefs = (await res.json()) as { detailsInMemo?: unknown };
       if (typeof prefs.detailsInMemo === 'boolean') {
         set({ detailsInMemo: prefs.detailsInMemo });
       }
-    } catch {
-      // silent-ok: preference defaults to false until loaded.
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(set, `Could not load memo preference (${message})`, FAILURE_NOTICE_MS);
     }
   },
 

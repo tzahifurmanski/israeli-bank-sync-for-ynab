@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Review rows now show the original foreign currency and amount (e.g., `USD 40.00`) beside the
+  charged shekel amount and the instalment position (e.g., `4 of 12`) when the bank reports
+  them.
+- Added an off-by-default "Details in memo" preference (`data/preferences.json`, toggled on the
+  review screen) that seeds new row memos during sync and offers a one-click memo hint in review.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

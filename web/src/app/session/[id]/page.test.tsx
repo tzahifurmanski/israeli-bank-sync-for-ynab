@@ -137,4 +137,35 @@ describe('/session/[id] — a finished review is read-only', () => {
       'Put this row back into review'
     );
   });
+
+  it('loads the memo preference and lets the user toggle Details in memo', async () => {
+    const patchCalls: Array<{ url: string; body: string }> = [];
+    global.fetch = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/preferences' && init?.method === 'PATCH') {
+        patchCalls.push({ url, body: typeof init.body === 'string' ? init.body : '' });
+        return { ok: true, status: 200, json: async () => ({ detailsInMemo: false }) } as Response;
+      }
+      if (url === '/api/preferences') {
+        return { ok: true, status: 200, json: async () => ({ detailsInMemo: true }) } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => makeSession('partially_imported'),
+      } as Response;
+    });
+
+    render(<SessionPage />);
+    await screen.findByText('Corner Bakery');
+
+    const toggle = screen.getByRole('checkbox', { name: 'Details in memo' });
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(patchCalls).toEqual([
+      { url: '/api/preferences', body: JSON.stringify({ detailsInMemo: false }) },
+    ]);
+  });
 });

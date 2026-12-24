@@ -930,7 +930,42 @@ describe('restoreIgnoredRow', () => {
   });
 });
 
-// ── setDetailsInMemo ──────────────────────────────────────────────────────────
+// ── fetchPreferences & setDetailsInMemo ──────────────────────────────────────
+
+describe('fetchPreferences', () => {
+  it('loads detailsInMemo when GET /api/preferences succeeds', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ detailsInMemo: true }),
+    })) as unknown as typeof fetch;
+
+    await store().fetchPreferences();
+
+    expect(store().detailsInMemo).toBe(true);
+    expect(store().notification).toBeNull();
+  });
+
+  it('notifies when GET /api/preferences returns non-ok', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 500 })) as unknown as typeof fetch;
+
+    await store().fetchPreferences();
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toContain('Could not load memo preference');
+  });
+
+  it('notifies when GET /api/preferences rejects', async () => {
+    global.fetch = vi.fn(async () => {
+      throw new Error('network down');
+    });
+
+    await store().fetchPreferences();
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toBe('Could not load memo preference (network down)');
+  });
+});
 
 describe('setDetailsInMemo', () => {
   it('updates detailsInMemo optimistically and keeps it when PATCH succeeds', async () => {

@@ -21,8 +21,8 @@ Our scenario tests verify that:
   ids, and both `cleared` rows and rows sent with no `cleared` value (`uncleared`) — match by
   date and amount and are **not** offered as new. Because moneyman's `uncleared` rows still
   carry an `import_id`, they match and stay `uncleared` in YNAB rather than receiving a pending
-  update. Once the bank has posted them, they can make the balance check show a difference until
-  you mark them cleared (in YNAB or from the reconcile page).
+  update. They can make the balance check show a difference until you mark them cleared (in YNAB
+  or from the reconcile page).
 
 ## Cases that do not match
 
@@ -73,8 +73,7 @@ what the bank or card company reports. Note two limits:
 
 ## When to stop the other tool
 
-Stop every scheduled or manual run of the other tool **before** you import your first review
-session here (ideally right after your last run of the old tool, before you switch). If both
-tools write to the same YNAB budget, a row written by the other tool between your sync and your
-import — or after you begin importing here — can leave you with two copies (one with the other
-tool's `import_id` and one with `ys:...`) or extra unmatched rows to clean up.
+Stop every scheduled and manual run of the other tool **before your first sync** here, right after
+its last run. A row it writes to the same YNAB budget after that sync, before or after you import,
+can leave you with two copies (one with the other tool's `import_id` and one with `ys:...`) or extra
+unmatched rows to clean up.

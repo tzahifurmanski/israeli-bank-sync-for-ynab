@@ -1,4 +1,4 @@
-# 180. A sync runs until Cancel or the app stops
+# 1089. A sync runs until Cancel or the app stops
 
 - **Status:** Active
 - **Date:** 2026-12-24

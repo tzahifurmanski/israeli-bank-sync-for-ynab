@@ -2879,7 +2879,7 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
       `server job=${jobId} info job.started: [sync] job started: 2 account(s) (hapoalim, oneZero)`
     );
     expect(text).toContain(
-      `server job=${jobId} warn job.account_failed [JOB_ACCOUNT_FAILED]: [sync] account acct-2 (oneZero) failed [blocked]: Sign-in failed — the bank refused the request`
+      `server job=${jobId} warn job.account_failed [BANK_BLOCKED]: [sync] account acct-2 (oneZero) failed [blocked]: Sign-in failed — the bank refused the request`
     );
     expect(text).toContain(
       `server job=${jobId} info job.completed: [sync] job done: 1 account(s) synced, 1 failed`

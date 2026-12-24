@@ -114,7 +114,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - `npm run doctor` says, before a first real sync, what one still needs on the machine (Node,
   the install and its patch, a Chrome that starts, the config files, the OneZero certificate,
   port 3141, the web build, and the 1Password CLI with each login in its vault), one line each
-  with what to do. It never reads a credential or contacts a bank or YNAB.
+  with what to do. It never keeps, prints or logs a credential (it discards field values from
+  `op item get` immediately, keeping only field IDs and labels) and never contacts a bank or YNAB.
 - Diagnostics, from the server and from each sync, are kept in `data/logs/events.jsonl`, so a
   failed sync can be explained after its terminal is closed. An error the app catches is recorded
   or has its reason to be quiet in the code. `npm run logs` reads them back, by
@@ -220,8 +221,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   the server for several minutes.
 - The app reads 1Password only when it starts. A password changed there, or an account added to
   `config/accounts.json`, needs a restart.
-- `npm run doctor` checks that each login's item exists, not the names of its fields. A wrong field
-  name shows when the app starts.
+- `npm run doctor` checks that each login's item exists and has every field
+  `planCredentialSources` will ask for (`op item get` returns item JSON to the process; the parser
+  drops every `value` and keeps only field IDs and labels, never printing or logging values).
 - The review MCP server needs the app running and as new as itself: rebuild and restart the app
   after pulling a change to it. It refuses an older app before writing anything.
 
@@ -253,9 +255,11 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   ([patches/UPSTREAM.md](patches/UPSTREAM.md)).
 - **A review on every push:** have the automated review read each new push of a pull request,
   not only the first.
-- **Packaging the MCP servers:** publish them as npm packages and list them in the MCP registry.
+- **MCP distribution:** publish `israeli-bank-sync-review` to npm and list its four tools and
+  annotations in the MCP registry. The bank server stays private until the maintainer decides
+  how to ship the patch to `israeli-bank-scrapers`.
 
 ## Changelog
 
 The dated development log lives in the project's private history. Public changes are recorded
-in `CHANGELOG.md` from the first release.
+in `CHANGELOG.md` from the first release, and those after the last one in `changelog.d/`.

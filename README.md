@@ -7,20 +7,12 @@
 
 ![A recording of the demo on invented data: Sync all fetches eight demo accounts at once, the review screen suggests a category for most rows, a person picks one for a toy shop and approves rows, the import writes 21 transactions to the demo's stand-in budget, and the dashboard then shows how each account's balance compares](docs/images/demo.gif)
 
-- **From your Israeli bank and card accounts to [YNAB](https://www.ynab.com).** It signs in to
-  Bank Hapoalim, Visa Cal, Isracard, Max and OneZero with your own credentials, and matches every
-  transaction against your budget before it offers anything as new.
-- **Deterministic, with no AI in the money path.** Payees and categories come from your YNAB
-  history, payee renames you taught it and rules you wrote. With no evidence, a row gets no
-  category.
-- **A person approves every row.** Nothing is written to YNAB until you approve it on the review
-  screen.
-- **Local only.** It runs on your own machine and listens on `127.0.0.1`, and your credentials
-  stay in 1Password. There is no hosted service. Real syncs run on macOS.
-- **Optional MCP servers for AI agents.** An agent can fetch bank transactions, propose a
-  payee, a category and a memo on rows waiting for review, and read whether each account's
-  balance matches; for the budget itself it uses YNAB's own MCP server. The app does not need
-  them ([For AI agents](#for-ai-agents)).
+## Is this for you?
+
+- **For:** someone in Israel who budgets in [YNAB](https://www.ynab.com), has their logins in
+  1Password, uses a Mac, and wants to approve what reaches the budget.
+- **Not for:** someone who wants rows to arrive with no review, wants a spreadsheet or another
+  budgeting app, or is on Windows.
 
 ## Try it in four commands
 
@@ -46,10 +38,10 @@ connection.
 ## Contents
 
 - [Why this exists](#why-this-exists)
+- [Related projects](#related-projects)
 - [What it does](#what-it-does)
 - [The demo](#the-demo)
 - [Real setup](#real-setup)
-- [Related projects](#related-projects)
 - [For AI agents](#for-ai-agents)
 - [How it is built](#how-it-is-built)
 - [Security](#security)
@@ -68,6 +60,28 @@ built on it export the transactions automatically. This one stops before your bu
 row is matched against what YNAB already holds, payees and categories are suggested
 deterministically (your YNAB history, payee renames you taught it, rules you wrote), there is
 no AI in the money path, and nothing is imported until a person approves it.
+
+Tools that write straight to the budget rely on an import id to know a row they already sent, so
+a change in how that id is built can bring rows in a second time. This app puts a review step
+in front: it matches each bank row against what YNAB already holds, a person approves every row,
+and a person can reconcile an account when its balance check matches.
+
+## Related projects
+
+Two well-known open-source projects build on the same
+[israeli-bank-scrapers](https://github.com/eshaham/israeli-bank-scrapers) library. As their
+READMEs describe them (November 2026):
+
+| | This project | [Caspion](https://github.com/brafdlog/caspion) | [moneyman](https://github.com/daniel-hauser/moneyman) |
+|---|---|---|---|
+| Sends transactions to | YNAB | Google Sheets, YNAB, Excel (CSV) or a JSON file | YNAB, Actual Budget, Google Sheets, Buxfer, Azure Data Explorer, PostgreSQL, Telegram, a web address, local JSON files |
+| How it runs | A local web app; you start each sync | A desktop app, with a command-line mode for scheduled runs | On a schedule in GitHub Actions, or in a self-hosted Docker container |
+| A person approves each row before it is written | Yes, on the review screen | Not described in its README | Not described in its README |
+| Balance check and reconcile | Yes: when an account's balance check matches, you click Reconcile | — | — |
+
+If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
+another budgeting app, one of those fits better. If you are switching to this app from Caspion
+or moneyman, see [Coming from Caspion or moneyman](docs/coming-from-caspion-or-moneyman.md).
 
 ## What it does
 
@@ -195,8 +209,10 @@ and `scripts/demo-screenshots.ts` regenerate them from a running demo.
    and its patch, Chrome, each file in `config/`, the OneZero certificate when you map a OneZero
    account, port 3141, the web build, and each login in its 1Password vault), each ok, warning or
    problem with what to do, and exits 1 when something is a problem. It changes nothing and never
-   signs in to a bank or to YNAB. Its 1Password check lists the titles in each vault you use, never
-   an item's content, so 1Password may ask you to approve it; `npm run doctor -- --no-op` skips that check.
+   signs in to a bank or to YNAB. Its 1Password check lists the titles in each vault you use and
+   reads each login item's JSON via `op item get` (keeping only field IDs and labels; values are
+   discarded and never printed or logged), so 1Password may ask you to approve it;
+   `npm run doctor -- --no-op` skips that check.
 6. **Run:** `npm run app`. It builds the web app when the build is stale, starts it on
    http://localhost:3141, and opens your browser. 1Password asks once, at start. The first
    time, the app shows the notice YNAB's terms ask every program using its API to show (it is
@@ -302,6 +318,7 @@ Everything the app stores is a file in the checkout you run it from, and git ign
 | `data/sync-decisions.json` | The ledger: rows already reconciled, and rows you ignored |
 | `data/logs/` | `events.jsonl`, one JSON record per line, rotated, credentials redacted, readable only by you |
 | `data/sync-timings/` | A timing report per sync |
+| `data/service/` | The login service's links to `node` and `op`, if you installed it |
 | `config/backups/`, `data/backups/` | Daily snapshots of the ledger and the learned renames |
 | `data/ynab-acknowledgement.json` | When you acknowledged YNAB's notice, and for which text; remove it to see the notice again |
 
@@ -311,7 +328,39 @@ ones. Back up the ledger and the
 learned renames yourself: they cannot be rebuilt from YNAB. Your bank and YNAB credentials
 are not among these files: they stay in 1Password and in the app's memory.
 
+### Start at login (macOS)
+
+To have the app always there, without a terminal, install it as a launchd agent for your user.
+Build first (`npm run build`): the service never builds.
+
+```bash
+npm run service -- install     # shows the file, asks, then writes it
+npm run service -- status      # installed, loaded, answering?
+npm run service -- uninstall   # stops it and removes every file install made
+```
+
+- `install` writes one file outside the checkout,
+  `~/Library/LaunchAgents/local.israeli-bank-sync-for-ynab.plist`, and links `node` and `op` into
+  `data/service/bin`. Run it again after you move the checkout or change where either is installed
+  (uninstall before moving).
+- The app starts at your **next login**, on http://localhost:3141, this machine only. No browser
+  opens. 1Password asks once, as with `npm run app`; if it is locked or not running yet, the app
+  shows its credentials screen with a Retry button.
+- launchd restarts it after a crash, at most once a minute, and each restart reads 1Password again.
+- It never fights an app you started by hand: when port 3141 is taken it does not start, and it
+  does not try again until your next login. While it runs, `npm run app` only opens the browser.
+- It does not see your shell's variables (`YNAB_SYNC_OP_VAULT`, `YNAB_BUDGET_ID` and the like).
+  `install` names the ones you have set; put them in `web/.env.local`.
+- Its terminal output goes to `data/logs/service.log`; the app's log stays
+  `data/logs/events.jsonl`.
+- macOS can refuse a background process access to `~/Documents`, `~/Desktop` and `~/Downloads`.
+  If `service.log` says so, keep the checkout elsewhere.
+
 ### Updating
+
+With the login service installed, run steps 2 to 4 as `git pull`, `npm install`,
+`npm run build`, then restart it:
+`launchctl kickstart -k gui/$(id -u)/local.israeli-bank-sync-for-ynab`. Otherwise:
 
 1. Stop the running app: Ctrl-C in the terminal where `npm run app` runs.
 2. `git pull`
@@ -327,21 +376,6 @@ build without committing them are not detected while the commit is the same. Bef
 it says when `node_modules` does not match `package-lock.json` or lacks a patch, and when your
 Node is older than `engines` asks. It never runs `npm install` itself.
 
-## Related projects
-
-Two well-known open-source projects build on the same
-[israeli-bank-scrapers](https://github.com/eshaham/israeli-bank-scrapers) library. As their
-READMEs describe them (November 2026):
-
-| | This project | [Caspion](https://github.com/brafdlog/caspion) | [moneyman](https://github.com/daniel-hauser/moneyman) |
-|---|---|---|---|
-| Sends transactions to | YNAB | Google Sheets, YNAB, Excel (CSV) or a JSON file | YNAB, Actual Budget, Google Sheets, Buxfer, Azure Data Explorer, PostgreSQL, Telegram, a web address, local JSON files |
-| How it runs | A local web app; you start each sync | A desktop app, with a command-line mode for scheduled runs | On a schedule in GitHub Actions, or in a self-hosted Docker container |
-| A person approves each row before it is written | Yes, on the review screen | Not described in its README | Not described in its README |
-
-If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
-another budgeting app, one of those fits better.
-
 ## For AI agents
 
 [llms.txt](llms.txt) is a short map of the project for an agent, and [AGENTS.md](AGENTS.md) the
@@ -350,8 +384,17 @@ running app's HTTP routes (OpenAPI 3.1; loopback and same-origin only, no authen
 `npm run demo -- --no-open` is a sandbox an agent can drive end to end without touching a bank
 or a budget, and [docs/agents.md](docs/agents.md) walks through it with the review agent.
 
-Two optional MCP servers run from this clone after `npm run build`. They are not published as
-npm packages or listed in an MCP registry.
+The optional `review` server runs as `israeli-bank-sync-review` with Node 22 or newer.
+Until its first npm release, install it from this clone after `npm install`:
+
+```bash
+npm pack --workspace=mcp-servers/review
+npm install --global ./israeli-bank-sync-review-*.tgz
+```
+
+After publication, use `npm install --global israeli-bank-sync-review`. The app still runs
+locally. The optional `israeli-banks` server needs this clone and `npm run build` for its
+patched scraper. Remove its entry from the example if you only want review.
 
 | Server (the name it reports) | What it does | What it needs |
 |---|---|---|
@@ -369,7 +412,7 @@ agent with a shell can do whatever you can there; [docs/agents.md](docs/agents.m
 shows how to give a Claude Code session or Claude Desktop only the review tools, and how to
 check it. Each
 server's README lists its tools and safety notes:
-[banks](mcp-servers/israeli-banks/README.md), [review](mcp-servers/review/README.md). Restart the client's MCP connection after a rebuild.
+[banks](mcp-servers/israeli-banks/README.md), [review](mcp-servers/review/README.md). Restart the client's MCP connection after an upgrade.
 
 <details>
 <summary>Claude Code</summary>
@@ -388,8 +431,8 @@ from the repository root. It asks you to approve a project's servers before it s
       }
     },
     "review": {
-      "command": "node",
-      "args": ["mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": {
         "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141"
       }
@@ -492,7 +535,7 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 
 | Symptom | What to do |
 |---|---|
-| You are not sure what is missing, before a first sync or after a change | Run `npm run doctor`. It checks what a real sync needs on this machine, one line each, ok, warning or problem with what to do, and changes nothing. `npm run doctor -- --no-op` skips the one check that can bring up a 1Password prompt. |
+| You are not sure what is missing, before a first sync or after a change | Open **Setup** on the dashboard. It shows what to fix and checks 1Password only when you click. In a terminal, run `npm run doctor -- --no-op` for the same checks or `npm run doctor` to include 1Password. |
 | A blocking credentials screen at start | The 1Password prompt was missed or 1Password is locked. Unlock it and click **Unlock 1Password & Retry**; no restart needed. |
 | The start screen names a login: no item, more than one item, or no such field | Correct that login under [`logins`](#where-each-login-is) in `config/accounts.json`, or its item in 1Password, then click the button. An item moved to another vault gets a new ID. |
 | A sign-in fails after you changed the password at the bank | Update the login in 1Password, then restart the app: it reads 1Password only when it starts. |

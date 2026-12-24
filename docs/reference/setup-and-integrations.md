@@ -73,7 +73,7 @@ the layout alone does not say:
   one field, with the value on stdin only.
 - `scripts/sync-cli.ts` is the spawned sync worker, a thin shell over
   `src/sync/sync-cli-core.ts` (ports, `parseJobSpec`, `runSyncJob`). It is the only session
-  creator and the only place `ScraperClient` and Puppeteer run.
+  creator, the only place `ScraperClient` runs, and the only place a sync runs Puppeteer.
 - `scripts/app.ts` (`npm run app`) and `scripts/doctor.ts` (`npm run doctor`) are thin shells over
   `src/launcher/`.
 - `scripts/fetch-hapoalim.ts` (Hapoalim with browser 2FA) and `scripts/onezero-get-token.ts`
@@ -493,7 +493,7 @@ imports, closes or syncs, and has no tool that could.
   the browser extension and web-reaching connectors off in the review chat) to the review
   server, and in Claude Desktop a read-only connection to YNAB's server.
 - It is registered like the others (`.mcp.json.example`, or the README's per-client snippets).
-  After pulling a change, rebuild the server AND the app (`npm run app -- --build`).
+  After pulling a change, repack and reinstall the server and rebuild the app (`npm run app -- --build`).
 
 ### Developing a server
 
@@ -504,10 +504,12 @@ imports, closes or syncs, and has no tool that could.
   server's `src/tools.ts`, testable without a stdio transport. `index.ts` is a thin bootstrap: it
   builds the client, wires `ListTools`→`TOOLS` and `CallTool`→`handleToolCall`, and connects the
   stdio transport. To add a tool, add its schema and a branch to `handleToolCall`, then rebuild.
-- **After changing server code, run `npm run build` and restart the MCP connection** before the
-  client picks up the change.
-- **Registering.** A client runs each server as `command: node`, `args: [".../dist/index.js"]`,
-  with `ISRAELI_BANKS_VAULT` or `YNAB_SYNC_APP_URL` in its environment.
+- After changing the bank server, run `npm run build --workspace=mcp-servers/israeli-banks`.
+  For review, repack and reinstall. Restart the MCP connection after either change.
+- **Registering.** The review command is `israeli-bank-sync-review`, installed from
+  [the npm tarball](../agents.md#install-the-review-server), with `YNAB_SYNC_APP_URL` in its
+  environment. The bank server uses `node mcp-servers/israeli-banks/dist/index.js` and
+  `ISRAELI_BANKS_VAULT`.
 - Claude Code reads a project's `.mcp.json` (copy `.mcp.json.example`) or what `claude mcp add`
   writes; it does not read `mcpServers` from a `settings.json` or `settings.local.json`
   (DECISIONS #143). The README's "For AI agents" section has the same servers for Claude Code,
@@ -682,12 +684,11 @@ the example and never reads a file in part. It goes through `src/sync/config-fil
 checks the live file against `config/accounts.schema.json` (Ajv, compiled once, a runtime
 dependency of the root and of `web/`).
 
-- An absent `accounts.json` is an EMPTY configuration with status `missing`. The dashboard's
-  `<h1>` is "No accounts configured yet", naming the example to copy, and the "Sync sessions"
-  link stays (the credentials-gate and sessions-empty e2e specs assume both).
+- An absent `accounts.json` is an EMPTY configuration with status `missing`. With no mapped
+  accounts the dashboard shows Setup, including the doctor's checks and a "Sync sessions" link.
 - A file that cannot be read (EACCES and EIO included), is not JSON or breaks the schema is an
   EMPTY configuration with status `invalid` and a reason (`GET /api/dashboard`'s `configStatus`
-  and `configReason`); the page's `<h1>` is "config/accounts.json cannot be used".
+  and `configReason`). Setup shows the reason and the fix in an alert.
 - A key the schema does not know is a warning, never a failure.
 - Every message names the file, at most five JSON-pointer paths (or a line and column for a
   syntax error) and the fix, never a value from the file.
@@ -1033,11 +1034,15 @@ problem, with the fix) and exits 1 on a problem. In order:
 6. Port 3141 (the launcher's probe: free, or this app, is ok).
 7. The web build: the running app's stamp against the checkout, or `shouldRebuild` without one.
 8. Last, 1Password: one `op item list --vault <vault> --format json` for each vault the
-   configuration names, through `defaultExec` (bounded, SIGKILL). It proves `op` is on PATH, signed
-   in and can reach the vaults, and that the YNAB token and every login are there exactly once,
-   without reading any item's fields, so a wrong field name shows only when the app starts. A
-   missing token item is not a problem. It prints names from your own configuration and counts,
-   never `op`'s output or error text, and says before it runs that 1Password may ask. `--no-op`
+   configuration names, plus one `op item get <item> --vault <vault> --format json` for each
+   existing login item, through `defaultExec` (bounded, SIGKILL) (DECISIONS #181, amending #149).
+   It proves `op` is on PATH, signed in and can reach the vaults, that the YNAB token and every
+   login are there exactly once, and that every login has every field `planCredentialSources` will
+   ask for (matching by field `id` or `label`). Because `op item get` returns the full item JSON on
+   stdout, `parseItemFieldNames` parses it through a reviver that drops every `value` before
+   retaining only `id` and `label`; no field value is kept, printed or logged. A missing token item
+   is not a problem. It prints names from your own configuration and counts, never `op`'s output or
+   error text, and says before it runs what commands it will run so 1Password may ask. `--no-op`
    skips it, and under `YNAB_SYNC_DEMO=1` it is refused before any runner is called. `op whoami`
    is not used: it proves only that a session exists, not that the items are reachable.
 

@@ -97,7 +97,7 @@ test('approving a categorized row fills the other rows for the same expense', as
 
   // Categorize ONE row…
   await page.locator(row('n3')).getByText('Select category...').click();
-  await page.getByRole('option', { name: GROCERIES }).click();
+  await page.getByRole('dialog').getByRole('option', { name: GROCERIES }).click();
   await expect(page.locator(row('n3')).getByText(GROCERIES)).toBeVisible();
 
   // …and approve it.
@@ -137,24 +137,44 @@ test('approving a categorized row fills the other rows for the same expense', as
   }
 });
 
+test('the toast and keyboard restore review statuses on disk', async ({ page }) => {
+  await page.goto(`/session/${FIXTURE_ID}`);
+  const source = page.locator(row('n4'));
+  await source.getByRole('button', { name: 'Ignore', exact: true }).click();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText('Restored 1', { exact: true })).toBeVisible();
+  expect((await diskRow('n4')).reviewStatus).toBe('pending');
+
+  await source.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText('Approved 1', { exact: true })).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await diskRow('n4')).reviewStatus).toBe('pending');
+});
+
 test('the toast undoes the whole propagation', async ({ page }) => {
   await page.goto(`/session/${FIXTURE_ID}`);
   await expect(page.locator(row('n3'))).toBeVisible({ timeout: 30_000 });
 
   await page.locator(row('n3')).getByText('Select category...').click();
-  await page.getByRole('option', { name: GROCERIES }).click();
+  await page.getByRole('dialog').getByRole('option', { name: GROCERIES }).click();
   await page.locator(`${row('n3')} button[aria-label="Approve"]`).click();
 
   const toast = page.getByText(`Applied ${GROCERIES} to 2 more transactions`);
   await expect(toast).toBeVisible();
 
-  await page.getByRole('button', { name: 'Undo' }).click();
+  // Approval has its own Undo. Exercise the propagation action specifically.
+  await page
+    .locator('[data-sonner-toast]')
+    .filter({ has: toast })
+    .getByRole('button', { name: 'Undo' })
+    .click();
 
   for (const id of ['n1', 'n2']) {
     await expect(page.locator(row(id)).getByText('Select category...')).toBeVisible();
   }
   // The row the user actually categorized keeps its category.
   await expect(page.locator(row('n3')).getByText(GROCERIES)).toBeVisible();
+  expect((await diskRow('n3')).reviewStatus).toBe('approved');
 
   // Undo's writes are not awaited: wait for both, so none lands after this file is removed.
   for (const id of ['n1', 'n2']) {
@@ -212,7 +232,7 @@ test.describe('multi-account review', () => {
     await expect(page.locator(inB)).toBeVisible();
 
     await page.locator(inA).getByText('Select category...').click();
-    await page.getByRole('option', { name: GROCERIES }).click();
+    await page.getByRole('dialog').getByRole('option', { name: GROCERIES }).click();
     await page.locator(`${inA} button[aria-label="Approve"]`).click();
 
     // The other ACCOUNT's row is filled, and stays pending.

@@ -21,3 +21,18 @@ describe('GET /api/sync/current', () => {
     expect(await res.json()).toEqual({ job, months: 3 });
   });
 });
+
+describe('GET /api/sync/current, error texts', () => {
+  it("takes out what a log record would, as the status route does: YNAB's own text", async () => {
+    const job = {
+      jobId: 'j1',
+      status: 'running',
+      accounts: [],
+      error: { type: 'unknown', message: 'YNAB API error (400): payee Corner Shop' },
+    };
+    jobs.getRunningJob.mockReturnValue({ job, months: 1 });
+    const res = GET(routeRequest('/api/sync/current'));
+    const body = (await res.json()) as { job: { error: { message: string } } };
+    expect(body.job.error.message).toBe("YNAB API error (400): [YNAB's text left out]");
+  });
+});

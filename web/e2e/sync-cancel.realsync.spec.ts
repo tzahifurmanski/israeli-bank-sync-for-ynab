@@ -3,7 +3,7 @@ import { seedRealSyncAccounts, installOneZeroSafetyNet, launchSyncAll } from './
 
 /**
  * Only the "Cancel sync" button → "Stop sync" confirm cancels a job (the last two
- * tests). Leaving `/sync` never does (DECISIONS #180): in-app, where the screen's
+ * tests). Leaving `/sync` never does (DECISIONS #1089): in-app, where the screen's
  * cleanup runs (`page.goBack()`, the first test), and by a full-document navigation,
  * where it does not (`page.goto('/')`, the second). Both find the job again through
  * `GET /api/sync/current`.

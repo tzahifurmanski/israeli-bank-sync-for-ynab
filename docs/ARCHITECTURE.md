@@ -111,6 +111,10 @@ Three processes, each started by the one before it.
    1Password can prompt in the same terminal. Forward Ctrl-C to it. [68][d68]
 4. Open the browser once the server answers.
 
+On macOS, `npm run service -- install` adds a launchd agent that starts the same server at
+login, through `scripts/service-start.ts`: no build, no browser, and nothing when the port is held
+([decision 182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md)).
+
 The launcher never calls `op` itself. `npm run app` runs it as `node --import tsx`, so the
 process a signal reaches is the launcher itself, the one that forwards it to the server. Under
 the `tsx` CLI it was a supervisor that SIGKILLs a script slow to answer a signal, which left
@@ -351,7 +355,7 @@ worker's process group, and SIGKILL five seconds later. The worker gives the cur
 seconds and then exits. It also watches its parent process, and stops when the server dies.
 [36][d36] [52][d52] The screen says "Sync cancelled" only once the server has confirmed it. Leaving
 the screen, closing the tab or reloading does not cancel: the header shows the running job, found
-through `GET /api/sync/current`, and the sync screen re-attaches to it. [180][d180]
+through `GET /api/sync/current`, and the sync screen re-attaches to it. [1089][d1089]
 
 A finished worker ends itself once its stdout and stderr have flushed. It does not wait for its
 event loop to drain, because the scraper library leaves timers armed after a sign-in (120 s
@@ -745,6 +749,7 @@ has both. [68][d68]
 | GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
+| GET | `/api/setup` | The doctor's checks with 1Password skipped, or just 1Password on an explicit click (`X-Check-1Password: 1`) | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |
 | PATCH | `/api/sessions/[id]/transaction/[rowId]` | Edits one row; with `agentProposal`, an agent's proposal on a pending row only | session file |
@@ -1117,7 +1122,7 @@ account.
 [d47]: decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md
 [d48]: decisions/0048-match-bank-rows-that-ynab-merged-into-a-scheduled.md
 [d52]: decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md
-[d180]: decisions/0180-a-sync-runs-until-cancel-or-the-app-stops.md
+[d1089]: decisions/1089-a-sync-runs-until-cancel-or-the-app-stops.md
 [d54]: decisions/0054-treat-a-refused-login-page-as-blocked-all-failed-sync-is-a-failure.md
 [d55]: decisions/0055-keep-every-credential-in-one-1password-note-read-once-at-boot.md
 [d56]: decisions/0056-guard-every-mutating-route-with-a-same-origin-check.md

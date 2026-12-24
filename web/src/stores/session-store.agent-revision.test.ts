@@ -18,6 +18,8 @@ import { candidateRow, policyCategories, session as sess } from '@sync/test-supp
 import { STALE_ROW_MESSAGE } from '@sync/agent-proposal';
 import type { SyncSession, SyncSessionCandidate } from '@sync/types';
 
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), dismiss: vi.fn(), error: vi.fn() } }));
+
 const GROCERIES = 'Variable Expenses / 🍎 Groceries';
 const categorized = (over: Partial<SyncSessionCandidate> = {}) =>
   candidateRow({ categoryId: 'groceries', categoryName: GROCERIES, ...over });

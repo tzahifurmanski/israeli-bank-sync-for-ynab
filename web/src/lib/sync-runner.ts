@@ -1,4 +1,5 @@
 import type { SyncPlanItem } from '@sync/sync-plan';
+import { toProviderKey } from '@sync/dashboard-view';
 import type { JobState, SyncErrorType } from '@sync/sync-events';
 import { apiFetch, withReference } from './api-fetch';
 import { withTimeout } from './with-timeout';
@@ -303,6 +304,19 @@ export function mapJobStateToSnapshot(plan: SyncPlanItem[], job: JobState): Sync
   };
 }
 
+/** Derive a `SyncPlanItem[]` from a server `JobState` when attaching without a local plan. */
+export function planItemsFromJobState(job: JobState): SyncPlanItem[] {
+  return job.accounts.map((a) => ({
+    acct: a.accountId,
+    name: a.name ?? a.accountId,
+    provider: toProviderKey(a.provider) ?? 'hapoalim',
+    fetched: a.fetched,
+    matched: a.matched ?? 0,
+    neu: a.neu ?? 0,
+    pending: a.pending ?? 0,
+  }));
+}
+
 export function isJobTerminal(job: JobState): boolean {
   return job.status === 'done' || job.status === 'cancelled' || job.status === 'error';
 }
@@ -320,6 +334,8 @@ export interface RealRunnerDeps {
   months?: number;
   /** What the job does: a sync (default) or a balance check, which starts at its own route. */
   kind?: JobKind;
+  /** Attach read-only to an existing job id by polling status, never POSTing a new job. */
+  attachJobId?: string;
   /** Per-request bounds (default the exported constants); a request that outlives its bound is aborted. */
   pollTimeoutMs?: number;
   startTimeoutMs?: number;
@@ -511,7 +527,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
         fail(words !== null && res.status < 500 ? text : withReference(text, res));
       };
 
-      // Paint "queued" immediately, then start the job and begin polling.
+      // Paint "queued" immediately, then attach to an existing job or start a new one.
       onProgress({
         statuses: plan.map(() => ({ phase: 'queued', stepIdx: -1, fetched: 0 })),
         overall: 0,
@@ -536,7 +552,12 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
         }
       };
 
-      void startJob();
+      if (deps.attachJobId) {
+        jobId = deps.attachJobId;
+        void poll();
+      } else {
+        void startJob();
+      }
 
       return (opts) => {
         if (cancelling) return cancelling;

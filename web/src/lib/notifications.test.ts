@@ -165,7 +165,15 @@ describe('notifications server store and dispatch', () => {
       accounts: [{ accountId: 'acc-1', provider: 'hapoalim', phase: 'queued', fetched: 0 }],
     });
     const next = job({
-      accounts: [{ accountId: 'acc-1', provider: 'hapoalim', phase: 'connect', fetched: 0 }],
+      accounts: [
+        {
+          accountId: 'acc-1',
+          provider: 'hapoalim',
+          phase: 'fetch',
+          fetched: 0,
+          signInWaiting: true,
+        },
+      ],
     });
 
     dispatchSyncNotifications(prev, next, {
@@ -207,5 +215,28 @@ describe('notifications server store and dispatch', () => {
         attrs: { kind: 'sync-failed' },
       })
     );
+  });
+
+  it('logs TAB_NOTIFICATION_FAILED when a tab subscriber throws', () => {
+    const unsubscribe = subscribeNotifications(() => {
+      throw new Error('stream closed');
+    });
+    const prev = job({ status: 'running' });
+    const next = job({
+      status: 'error',
+      accounts: [{ accountId: 'acc-1', provider: 'max', phase: 'error', fetched: 0 }],
+    });
+
+    dispatchSyncNotifications(prev, next, { root: rootState.dir });
+
+    expect(logMock.logEvent).toHaveBeenCalledWith(
+      'notification.failed',
+      expect.objectContaining({
+        code: 'TAB_NOTIFICATION_FAILED',
+        attrs: { kind: 'sync-failed' },
+      })
+    );
+    expect(hasOpenTab()).toBe(false);
+    unsubscribe();
   });
 });

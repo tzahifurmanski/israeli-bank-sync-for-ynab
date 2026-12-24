@@ -5,6 +5,7 @@ import { Bell } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, failureText } from '@/lib/api-fetch';
 import { Button } from '@/components/ui/button';
+import { NOTIFICATION_PERMISSION_EVENT } from '@/components/sync-notifications';
 import { cn } from '@/lib/utils';
 
 type BrowserPermissionState = NotificationPermission | 'unsupported';
@@ -46,6 +47,7 @@ export function NotificationSettings() {
     try {
       const next = await Notification.requestPermission();
       setPermission(next);
+      window.dispatchEvent(new Event(NOTIFICATION_PERMISSION_EVENT));
     } catch {
       /* silent-ok: browser refused or closed the permission prompt */
     }

@@ -42,9 +42,17 @@ describe('providerLabel & formatProviderNames', () => {
 
 describe('collectSyncNotifications', () => {
   describe('sign-in waiting for a person', () => {
-    it('emits sign-in-waiting when an interactive provider enters connect', () => {
+    it('does not emit when an interactive provider only enters connect', () => {
       const prev = job({ accounts: [account({ provider: 'hapoalim', phase: 'queued' })] });
       const next = job({ accounts: [account({ provider: 'hapoalim', phase: 'connect' })] });
+      expect(collectSyncNotifications(prev, next)).toEqual([]);
+    });
+
+    it('emits sign-in-waiting when an interactive provider marks signInWaiting', () => {
+      const prev = job({ accounts: [account({ provider: 'hapoalim', phase: 'fetch' })] });
+      const next = job({
+        accounts: [account({ provider: 'hapoalim', phase: 'fetch', signInWaiting: true })],
+      });
 
       expect(collectSyncNotifications(prev, next)).toEqual([
         {
@@ -52,54 +60,50 @@ describe('collectSyncNotifications', () => {
           kind: 'sign-in-waiting',
           title: 'Sign-in waiting',
           body: 'Bank Hapoalim is waiting for you in the browser window.',
-          href: '/sync',
+          href: '/sync?job=job-1',
         },
       ]);
     });
 
-    it('emits for isracard and amex, but not for headless providers or repeat connect ticks', () => {
+    it('emits for isracard and amex, includes kind=check on checks, and ignores headless or repeat ticks', () => {
       const prev = job({
+        kind: 'check',
         accounts: [
-          account({ accountId: 'a1', provider: 'isracard', phase: 'waiting' }),
-          account({ accountId: 'a2', provider: 'amex', phase: 'connect' }),
-          account({ accountId: 'a3', provider: 'max', phase: 'queued' }),
-          account({ accountId: 'a4', provider: 'visaCal', phase: 'queued' }),
-          account({ accountId: 'a5', provider: 'oneZero', phase: 'queued' }),
+          account({ accountId: 'a1', provider: 'isracard', phase: 'fetch' }),
+          account({ accountId: 'a2', provider: 'amex', phase: 'fetch', signInWaiting: true }),
+          account({ accountId: 'a3', provider: 'max', phase: 'fetch' }),
+          account({ accountId: 'a4', provider: 'visaCal', phase: 'fetch' }),
+          account({ accountId: 'a5', provider: 'oneZero', phase: 'fetch' }),
         ],
       });
       const next = job({
+        kind: 'check',
         accounts: [
-          account({ accountId: 'a1', provider: 'isracard', phase: 'connect' }),
-          account({ accountId: 'a2', provider: 'amex', phase: 'connect' }),
-          account({ accountId: 'a3', provider: 'max', phase: 'connect' }),
-          account({ accountId: 'a4', provider: 'visaCal', phase: 'connect' }),
-          account({ accountId: 'a5', provider: 'oneZero', phase: 'connect' }),
+          account({ accountId: 'a1', provider: 'isracard', phase: 'fetch', signInWaiting: true }),
+          account({ accountId: 'a2', provider: 'amex', phase: 'fetch', signInWaiting: true }),
+          account({ accountId: 'a3', provider: 'max', phase: 'fetch', signInWaiting: true }),
+          account({ accountId: 'a4', provider: 'visaCal', phase: 'fetch', signInWaiting: true }),
+          account({ accountId: 'a5', provider: 'oneZero', phase: 'fetch', signInWaiting: true }),
         ],
       });
 
       const notes = collectSyncNotifications(prev, next);
       expect(notes).toHaveLength(1);
       expect(notes[0]?.body).toBe('Isracard is waiting for you in the browser window.');
-      expect(notes[0]?.href).toBe('/sync');
+      expect(notes[0]?.href).toBe('/sync?kind=check&job=job-1');
     });
   });
 
   describe('sync finished with N rows to review', () => {
-    it('emits review-waiting with total pending count, provider names, and /review link', () => {
+    it('emits review-waiting counting new rows when pending is 0', () => {
       const prev = job({
         status: 'running',
-        accounts: [
-          account({ accountId: 'a1', provider: 'hapoalim', phase: 'categorize' }),
-          account({ accountId: 'a2', provider: 'max', phase: 'categorize' }),
-          account({ accountId: 'a3', provider: 'visaCal', phase: 'done', pending: 0 }),
-        ],
+        accounts: [account({ accountId: 'a1', provider: 'hapoalim', phase: 'categorize' })],
       });
       const next = job({
         status: 'done',
         accounts: [
-          account({ accountId: 'a1', provider: 'hapoalim', phase: 'done', pending: 3 }),
-          account({ accountId: 'a2', provider: 'max', phase: 'done', pending: 2 }),
-          account({ accountId: 'a3', provider: 'visaCal', phase: 'done', pending: 0 }),
+          account({ accountId: 'a1', provider: 'hapoalim', phase: 'done', neu: 10, pending: 0 }),
         ],
       });
 
@@ -108,7 +112,36 @@ describe('collectSyncNotifications', () => {
           id: 'job-1:review',
           kind: 'review-waiting',
           title: 'Sync finished',
-          body: '5 transactions waiting to review (Bank Hapoalim, Max).',
+          body: '10 transactions waiting to review (Bank Hapoalim).',
+          href: '/review?accounts=a1',
+        },
+      ]);
+    });
+
+    it('emits review-waiting with combined neu + pending count, provider names, and /review link', () => {
+      const prev = job({
+        status: 'running',
+        accounts: [
+          account({ accountId: 'a1', provider: 'hapoalim', phase: 'categorize' }),
+          account({ accountId: 'a2', provider: 'max', phase: 'categorize' }),
+          account({ accountId: 'a3', provider: 'visaCal', phase: 'done', neu: 0, pending: 0 }),
+        ],
+      });
+      const next = job({
+        status: 'done',
+        accounts: [
+          account({ accountId: 'a1', provider: 'hapoalim', phase: 'done', neu: 10, pending: 2 }),
+          account({ accountId: 'a2', provider: 'max', phase: 'done', neu: 0, pending: 3 }),
+          account({ accountId: 'a3', provider: 'visaCal', phase: 'done', neu: 0, pending: 0 }),
+        ],
+      });
+
+      expect(collectSyncNotifications(prev, next)).toEqual([
+        {
+          id: 'job-1:review',
+          kind: 'review-waiting',
+          title: 'Sync finished',
+          body: '15 transactions waiting to review (Bank Hapoalim, Max).',
           href: '/review?accounts=a1,a2',
         },
       ]);
@@ -118,18 +151,20 @@ describe('collectSyncNotifications', () => {
       const prev = job({ status: 'running', accounts: [account({ phase: 'categorize' })] });
       const next = job({
         status: 'done',
-        accounts: [account({ accountId: 'a1', provider: 'max', phase: 'done', pending: 1 })],
+        accounts: [
+          account({ accountId: 'a1', provider: 'max', phase: 'done', neu: 1, pending: 0 }),
+        ],
       });
       const notes = collectSyncNotifications(prev, next);
       expect(notes[0]?.body).toBe('1 transaction waiting to review (Max).');
     });
 
-    it('emits nothing when pending is 0, for balance checks, or when cancelled', () => {
+    it('emits nothing when neu and pending are 0, for balance checks, or when cancelled', () => {
       const running = job({ status: 'running', accounts: [account({ phase: 'match' })] });
       expect(
         collectSyncNotifications(
           running,
-          job({ status: 'done', accounts: [account({ phase: 'done', pending: 0 })] })
+          job({ status: 'done', accounts: [account({ phase: 'done', neu: 0, pending: 0 })] })
         )
       ).toEqual([]);
       expect(
@@ -138,7 +173,7 @@ describe('collectSyncNotifications', () => {
           job({
             kind: 'check',
             status: 'done',
-            accounts: [account({ phase: 'done', pending: 4 })],
+            accounts: [account({ phase: 'done', neu: 3, pending: 4 })],
           })
         )
       ).toEqual([]);
@@ -152,7 +187,7 @@ describe('collectSyncNotifications', () => {
   });
 
   describe('sync failed', () => {
-    it('emits sync-failed when accounts error, pointing to /sync', () => {
+    it('emits sync-failed when accounts error, pointing to /sync?job=...', () => {
       const prev = job({
         status: 'running',
         accounts: [account({ accountId: 'a1', provider: 'visaCal', phase: 'fetch' })],
@@ -175,7 +210,7 @@ describe('collectSyncNotifications', () => {
           kind: 'sync-failed',
           title: 'Sync failed',
           body: '1 account failed (Visa Cal).',
-          href: '/sync',
+          href: '/sync?job=job-1',
         },
       ]);
     });
@@ -194,7 +229,7 @@ describe('collectSyncNotifications', () => {
           kind: 'sync-failed',
           title: 'Sync failed',
           body: 'Sync could not finish.',
-          href: '/sync',
+          href: '/sync?job=job-1',
         },
       ]);
     });
@@ -232,7 +267,8 @@ describe('collectSyncNotifications', () => {
                 accountId: '12-345-67890',
                 name: 'Alex Checking 12-345-67890',
                 provider: 'hapoalim',
-                phase: 'connect',
+                phase: 'fetch',
+                signInWaiting: true,
               }),
             ],
           }),
@@ -257,7 +293,8 @@ describe('collectSyncNotifications', () => {
                 name: 'Alex Checking 12-345-67890',
                 provider: 'max',
                 phase: 'done',
-                pending: 7,
+                neu: 5,
+                pending: 2,
               }),
             ],
           }),

@@ -73,6 +73,7 @@ export interface SyncEvent {
     | 'all-done'
     | 'cancelled'
     | 'waiting'
+    | 'sign-in-waiting'
     // The whole job failed before any account ran (e.g. a rules file it cannot use): carries
     // `errorType` + `message`, and nothing follows it (DECISIONS #122).
     | 'job-error';
@@ -146,6 +147,8 @@ export interface AccountProgress {
   waitMs?: number;
   /** While `waiting`: the server clock (ms) when the pause ends, stamped on receipt (DECISIONS #105). */
   waitUntil?: number;
+  /** True while an interactive sign-in has been waiting past the threshold without LOGIN_SUCCESS. */
+  signInWaiting?: boolean;
 }
 
 /** The full job snapshot returned by `GET /api/sync/status`. */

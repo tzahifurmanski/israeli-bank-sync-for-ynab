@@ -599,6 +599,27 @@ describe('createRealSyncRunner', () => {
       );
     });
 
+    it('attachJobId polls status directly and never POSTs /api/sync or /api/reconcile/check', async () => {
+      const fetcher = vi.fn(async (u: string): Promise<Response> => {
+        if (u === '/api/sync/status?job=job-42') {
+          return jsonRes(job({ jobId: 'job-42', status: 'done' }));
+        }
+        return jsonRes({}, false);
+      });
+      const done = vi.fn();
+      const runner = createRealSyncRunner({
+        fetcher,
+        schedule: () => () => {},
+        pollMs: 0,
+        attachJobId: 'job-42',
+      });
+      runner.start([item({ acct: 'a' })], { ...NOOP_HANDLERS, onDone: done });
+      await flush();
+      expect(done).toHaveBeenCalledTimes(1);
+      expect(startPosts(fetcher.mock.calls)).toEqual([]);
+      expect(fetcher.mock.calls.map(([u]) => u)).toEqual(['/api/sync/status?job=job-42']);
+    });
+
     it('a check runner attaches to a running check', async () => {
       const fetcher = vi.fn(async (u: string, init?: RequestInit): Promise<Response> => {
         if (u === '/api/reconcile/check' && init?.method === 'POST')

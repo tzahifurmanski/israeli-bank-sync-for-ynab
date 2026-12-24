@@ -1,11 +1,18 @@
 'use client';
 
-import { Suspense, useEffect, useMemo } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
-import { SyncProgress } from '@/components/dashboard/sync-progress';
-import { createRealSyncRunner, type CancelOutcome, type JobKind } from '@/lib/sync-runner';
+import { SyncProgress, type SyncPlanItem } from '@/components/dashboard/sync-progress';
+import { apiFetch } from '@/lib/api-fetch';
+import {
+  createRealSyncRunner,
+  planItemsFromJobState,
+  type CancelOutcome,
+  type JobKind,
+} from '@/lib/sync-runner';
 import { useJourneyStore } from '@/stores/journey-store';
+import type { JobState } from '@sync/sync-events';
 
 /** What the dashboard says about a cancel, once the server has answered it. */
 function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
@@ -52,36 +59,84 @@ function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
  */
 function SyncScreen() {
   const router = useRouter();
-  const kind = useSearchParams().get('kind') === 'check' ? 'check' : 'sync';
+  const searchParams = useSearchParams();
+  const rawJob = searchParams.get('job')?.trim();
+  const attachJobId = rawJob && rawJob.length > 0 ? rawJob : undefined;
+  const queryKind: JobKind = searchParams.get('kind') === 'check' ? 'check' : 'sync';
   const plan = useJourneyStore((s) => s.plan);
   // The lookback snapshotted by setSyncPlan at launch time — stable for the life
   // of this screen (only the dashboard's launch gesture writes it), so a dropdown
   // change elsewhere can never recreate the runner and cancel the in-flight job.
   const launchMonths = useJourneyStore((s) => s.launchMonths);
 
-  // Memoize so the SyncProgress effect doesn't restart each render.
-  const realRunner = useMemo(
-    () =>
-      process.env.NEXT_PUBLIC_REAL_SYNC === '1'
-        ? createRealSyncRunner({ months: launchMonths, kind })
-        : undefined,
-    [launchMonths, kind]
-  );
+  const [attached, setAttached] = useState<{
+    jobId: string;
+    kind: JobKind;
+    plan: SyncPlanItem[];
+  } | null>(null);
 
-  // Mount-only guard. Reading via getState() (not the `plan` dep) means clearing
-  // the plan on completion below does NOT re-fire this and stomp the navigation.
   useEffect(() => {
-    if (useJourneyStore.getState().plan.length === 0) router.replace('/');
-  }, [router]);
+    if (!attachJobId) {
+      setAttached(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await apiFetch(`/api/sync/status?job=${encodeURIComponent(attachJobId)}`);
+        if (!res.ok) {
+          if (!cancelled) router.replace('/');
+          return;
+        }
+        const job = (await res.json()) as JobState;
+        if (!cancelled) {
+          setAttached({
+            jobId: attachJobId,
+            kind: job.kind === 'check' ? 'check' : queryKind,
+            plan: planItemsFromJobState(job),
+          });
+        }
+      } catch {
+        if (!cancelled) router.replace('/');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [attachJobId, queryKind, router]);
 
-  if (plan.length === 0) return null;
+  const activeKind: JobKind = attachJobId ? (attached?.kind ?? queryKind) : queryKind;
+  const activePlan = attachJobId ? attached?.plan : plan;
+
+  // Memoize so the SyncProgress effect doesn't restart each render.
+  const realRunner = useMemo(() => {
+    if (attachJobId) {
+      return createRealSyncRunner({ attachJobId, kind: activeKind });
+    }
+    return process.env.NEXT_PUBLIC_REAL_SYNC === '1'
+      ? createRealSyncRunner({ months: launchMonths, kind: queryKind })
+      : undefined;
+  }, [attachJobId, activeKind, launchMonths, queryKind]);
+
+  // Mount-only guard for normal launches (no `?job=`): if the store has no plan, go home.
+  useEffect(() => {
+    if (!attachJobId && useJourneyStore.getState().plan.length === 0) router.replace('/');
+  }, [attachJobId, router]);
+
+  if (attachJobId) {
+    if (attached?.jobId !== attachJobId) return null;
+  } else if (plan.length === 0) {
+    return null;
+  }
+
+  const effectivePlan = activePlan ?? [];
 
   // `accountsWithWork` is computed inside <SyncProgress> from the live snapshot
   // (real runner) or the plan seeds (simulated) — so this navigates to exactly the
   // accounts that actually produced reviewable transactions.
   const handleComplete = (accountsWithWork: string[]) => {
     const { clearSync } = useJourneyStore.getState();
-    if (kind === 'check' || accountsWithWork.length === 0) {
+    if (activeKind === 'check' || accountsWithWork.length === 0) {
       router.replace('/'); // nothing to triage — calm dashboard
     } else {
       router.replace(`/review?accounts=${accountsWithWork.map(encodeURIComponent).join(',')}`);
@@ -94,16 +149,17 @@ function SyncScreen() {
   const handleCancel = (outcome: Promise<CancelOutcome>) => {
     router.replace('/');
     useJourneyStore.getState().clearSync();
-    void outcome.then((how) => announceCancel(kind, how));
+    void outcome.then((how) => announceCancel(activeKind, how));
   };
 
   return (
     <SyncProgress
-      plan={plan}
+      key={attachJobId ?? 'launch'}
+      plan={effectivePlan}
       onComplete={handleComplete}
       onCancel={handleCancel}
       runner={realRunner}
-      kind={kind}
+      kind={activeKind}
     />
   );
 }

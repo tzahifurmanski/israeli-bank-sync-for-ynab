@@ -537,6 +537,24 @@ function sharedSignIns(): {
 }
 
 /**
+ * How long an interactive login may stay open without LOGIN_SUCCESS before the worker
+ * emits `sign-in-waiting` so the user knows the browser window likely needs them.
+ */
+export const SIGN_IN_WAIT_THRESHOLD_MS = 10_000;
+
+const LOGIN_SETTLED_MARKS = new Set([
+  'LOGIN_SUCCESS',
+  'LOGIN_FAILED',
+  'TERMINATING',
+  'END_SCRAPING',
+]);
+
+export interface SignInWaitWatch {
+  onWaiting: () => void;
+  thresholdMs?: number;
+}
+
+/**
  * Real fetch adapter: scrape one window → normalize → ProviderTransaction[]. Throws on failure.
  *
  * The scrape is recorded as a `fetch` span under `parent`, split into its login steps by the
@@ -552,10 +570,22 @@ export async function fetchWindowVia(
   start: string,
   end: string,
   parent: SpanHandle = NO_SPAN,
-  retry = false
+  retry = false,
+  signInWait?: SignInWaitWatch
 ): Promise<ProviderTransaction[]> {
-  return (await fetchWindowDetailVia(scraper, input, start, end, parent, retry, NO_WORKER_LOG))
-    .rows;
+  return (
+    await fetchWindowDetailVia(
+      scraper,
+      input,
+      start,
+      end,
+      parent,
+      retry,
+      NO_WORKER_LOG,
+      undefined,
+      signInWait
+    )
+  ).rows;
 }
 
 /** `fetchWindowVia`, with the picked card's balance beside its rows (for a balance check). */
@@ -567,7 +597,8 @@ async function fetchWindowDetailVia(
   parent: SpanHandle,
   retry: boolean,
   log: WorkerLog,
-  options?: FetchOptions
+  options?: FetchOptions,
+  signInWait?: SignInWaitWatch
 ): Promise<ScrapedWindow> {
   if (!canSignIn(input.provider)) {
     // The mapping names a provider the schema accepts but the app cannot sign in to.
@@ -592,13 +623,31 @@ async function fetchWindowDetailVia(
   let outcome: SpanOutcome = 'error';
   let rows: number | undefined;
   let loginAttrs: SpanAttrs = {};
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearWaitTimer = (): void => {
+    if (waitTimer !== undefined) {
+      clearTimeout(waitTimer);
+      waitTimer = undefined;
+    }
+  };
+  if (interactive && signInWait) {
+    waitTimer = setTimeout(() => {
+      waitTimer = undefined;
+      signInWait.onWaiting();
+    }, signInWait.thresholdMs ?? SIGN_IN_WAIT_THRESHOLD_MS);
+    if (typeof waitTimer.unref === 'function') waitTimer.unref();
+  }
+  const onProgress = (type: string): void => {
+    marks.onProgress(type);
+    if (LOGIN_SETTLED_MARKS.has(type)) clearWaitTimer();
+  };
   try {
     const result = await scraper.fetchTransactions(
       input.provider as ProviderType,
       toDate(start, false),
       toDate(end, true),
       input.itemName,
-      marks.onProgress,
+      onProgress,
       // Passed only when set, so every other fetch's call is exactly what it was.
       ...(options?.keepAllRows === true ? [options] : [])
     );
@@ -608,6 +657,7 @@ async function fetchWindowDetailVia(
     rows = window.rows.length;
     return window;
   } finally {
+    clearWaitTimer();
     for (const phase of scraperPhaseSpans(startedAt, span.now(), marks.marks(), interactive)) {
       span.add(
         phase.name,
@@ -825,6 +875,7 @@ async function fetchWindowWithRetry(
     span: SpanHandle;
     loginOutcomes: Map<string, SpanOutcome>;
     staggerMs: number;
+    signInWait?: SignInWaitWatch;
   },
   deps: Pick<SyncJobDeps, 'sleep' | 'isCancelled' | 'logDiag' | 'log'>,
   options?: FetchOptions
@@ -840,7 +891,8 @@ async function fetchWindowWithRetry(
         job.span,
         retry,
         deps.log ?? NO_WORKER_LOG,
-        options
+        options,
+        job.signInWait
       );
       if (login !== undefined) job.loginOutcomes.set(login, 'ok');
       return window;
@@ -1498,6 +1550,10 @@ export async function runInLanes(
             span: accountSpan,
             loginOutcomes,
             staggerMs: spec.staggerMs,
+            signInWait: {
+              onWaiting: () =>
+                accountEmit({ v: 1, accountId: input.ynabAccountId, type: 'sign-in-waiting' }),
+            },
           },
           deps,
           options

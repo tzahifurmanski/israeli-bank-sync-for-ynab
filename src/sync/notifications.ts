@@ -65,13 +65,17 @@ export function collectSyncNotifications(
   next: JobState
 ): SyncNotification[] {
   const notifications: SyncNotification[] = [];
-  const syncHref = next.kind === 'check' ? '/sync?kind=check' : '/sync';
+  const encodedJob = encodeURIComponent(next.jobId);
+  const syncHref =
+    next.kind === 'check' ? `/sync?kind=check&job=${encodedJob}` : `/sync?job=${encodedJob}`;
 
-  // 1. A sign-in is waiting for a person (interactive provider entering `connect`).
+  // 1. A sign-in is waiting for a person (interactive provider stalled in login past threshold).
   if (next.status === 'running') {
-    const prevPhases = new Map(previous?.accounts.map((a) => [a.accountId, a.phase]));
+    const prevWaiting = new Map(
+      previous?.accounts.map((a) => [a.accountId, a.signInWaiting === true])
+    );
     for (const account of next.accounts) {
-      if (account.phase !== 'connect' || prevPhases.get(account.accountId) === 'connect') continue;
+      if (account.signInWaiting !== true || prevWaiting.get(account.accountId) === true) continue;
       if (!account.provider || !INTERACTIVE_PROVIDERS.has(account.provider)) continue;
       notifications.push({
         id: `${next.jobId}:sign-in:${account.accountId}`,
@@ -108,18 +112,20 @@ export function collectSyncNotifications(
     });
   }
 
-  // 3. A sync finished with N rows to review.
+  // 3. A sync finished with N rows to review (both new rows and pending updates).
   if (next.kind !== 'check') {
-    const withPending = next.accounts.filter((a) => a.phase === 'done' && (a.pending ?? 0) > 0);
-    const pendingTotal = withPending.reduce((sum, a) => sum + (a.pending ?? 0), 0);
-    if (pendingTotal > 0) {
-      const providersText = formatProviderNames(withPending.map((a) => a.provider));
+    const reviewCount = (a: (typeof next.accounts)[number]): number =>
+      (a.neu ?? 0) + (a.pending ?? 0);
+    const withReview = next.accounts.filter((a) => a.phase === 'done' && reviewCount(a) > 0);
+    const reviewTotal = withReview.reduce((sum, a) => sum + reviewCount(a), 0);
+    if (reviewTotal > 0) {
+      const providersText = formatProviderNames(withReview.map((a) => a.provider));
       notifications.push({
         id: `${next.jobId}:review`,
         kind: 'review-waiting',
         title: 'Sync finished',
-        body: `${plural(pendingTotal, 'transaction')} waiting to review${providersText ? ` (${providersText})` : ''}.`,
-        href: `/review?accounts=${withPending.map((a) => encodeURIComponent(a.accountId)).join(',')}`,
+        body: `${plural(reviewTotal, 'transaction')} waiting to review${providersText ? ` (${providersText})` : ''}.`,
+        href: `/review?accounts=${withReview.map((a) => encodeURIComponent(a.accountId)).join(',')}`,
       });
     }
   }

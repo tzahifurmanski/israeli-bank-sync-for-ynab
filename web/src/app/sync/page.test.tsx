@@ -110,4 +110,85 @@ describe('/sync page', () => {
     expect(screen.queryByText('Checking balances')).toBeNull();
     expect(nav.createRunner).toHaveBeenCalledWith(expect.objectContaining({ kind: 'sync' }));
   });
+
+  it('with ?job= attaches read-only without a local plan and never redirects or POSTs a start', async () => {
+    useJourneyStore.getState().clearSync();
+    nav.replace.mockClear();
+    nav.params = new URLSearchParams('job=job-42');
+    const fetchSpy = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            jobId: 'job-42',
+            status: 'error',
+            accounts: [
+              {
+                accountId: 'acc-1',
+                name: 'Hapoalim Checking',
+                provider: 'hapoalim',
+                phase: 'error',
+                fetched: 0,
+                error: { type: 'auth', message: 'Invalid credentials' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      )
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+
+    render(<SyncPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Hapoalim Checking')).toBeInTheDocument();
+    });
+    expect(nav.replace).not.toHaveBeenCalled();
+    expect(nav.createRunner).toHaveBeenCalledWith({ attachJobId: 'job-42', kind: 'sync' });
+    for (const [url, init] of fetchSpy.mock.calls) {
+      expect(String(url)).toContain('/api/sync/status?job=job-42');
+      expect((init as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it('with ?kind=check&job= attaches even with a leftover plan, without starting a new job', async () => {
+    nav.replace.mockClear();
+    nav.params = new URLSearchParams('kind=check&job=check-7');
+    const fetchSpy = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            jobId: 'check-7',
+            kind: 'check',
+            status: 'done',
+            accounts: [
+              {
+                accountId: 'acc-2',
+                name: 'Max Card',
+                provider: 'max',
+                phase: 'done',
+                fetched: 3,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      )
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+
+    render(<SyncPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Max Card')).toBeInTheDocument();
+    });
+    expect(nav.replace).not.toHaveBeenCalled();
+    expect(nav.createRunner).toHaveBeenCalledWith({ attachJobId: 'check-7', kind: 'check' });
+    for (const [url, init] of fetchSpy.mock.calls) {
+      expect(String(url)).toContain('/api/sync/status?job=check-7');
+      expect((init as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
+    }
+    vi.unstubAllGlobals();
+  });
 });

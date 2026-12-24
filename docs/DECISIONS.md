@@ -166,6 +166,7 @@ describes.
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
 | [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 | [154](decisions/0154-a-failed-account-can-be-retried-from-the-sync-screen.md) | A failed account can be retried from the sync screen | 2026-12-16 | Active |
+| [180](decisions/0180-notify-via-browser-sse-and-opt-in-macos-osascript.md) | Notify via browser SSE and opt-in macOS osascript | 2026-12-24 | Active |
 
 ### Worker and jobs
 

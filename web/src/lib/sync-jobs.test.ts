@@ -87,6 +87,8 @@ import {
   oneZeroTokenState,
   __resetOneZeroTokenFreshnessForTests,
 } from './onezero-token-freshness';
+import { subscribeNotifications, __resetNotificationSubscribersForTests } from './notifications';
+import type { SyncNotification } from '@sync/notifications';
 
 interface FakeChild extends EventEmitter {
   /** An EventEmitter so a test can raise the stream's 'error' event, plus the `end` spy the spec assertions read. */
@@ -3313,5 +3315,43 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     await second;
     expect(mocks.spawn).toHaveBeenCalledTimes(2);
     expect(tracker.maxLive()).toBe(1);
+  });
+});
+
+describe('sync notifications integration', () => {
+  afterEach(() => {
+    __resetNotificationSubscribersForTests();
+  });
+
+  it('dispatches sign-in-waiting and review-waiting notifications from worker stdout events', async () => {
+    const received: SyncNotification[] = [];
+    const unsubscribe = subscribeNotifications((n) => received.push(n));
+    try {
+      const { jobId, child } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+      const send = (ev: SyncEvent) => child.stdout.emit('data', `${JSON.stringify(ev)}\n`);
+
+      send({ v: 1, accountId: 'acct-1', type: 'phase', phase: 'connect' });
+      send({ v: 1, accountId: 'acct-1', type: 'phase', phase: 'fetch' });
+      expect(received).toEqual([]);
+
+      send({ v: 1, accountId: 'acct-1', type: 'sign-in-waiting' });
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({
+        kind: 'sign-in-waiting',
+        href: `/sync?job=${encodeURIComponent(jobId)}`,
+      });
+
+      send({ v: 1, accountId: 'acct-1', type: 'account-done', fetched: 5, neu: 4, pending: 1 });
+      send({ v: 1, accountId: '', type: 'all-done' });
+
+      expect(received).toHaveLength(2);
+      expect(received[1]).toMatchObject({
+        kind: 'review-waiting',
+        body: '5 transactions waiting to review (Bank Hapoalim).',
+        href: '/review?accounts=acct-1',
+      });
+    } finally {
+      unsubscribe();
+    }
   });
 });

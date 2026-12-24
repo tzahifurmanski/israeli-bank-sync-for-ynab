@@ -155,7 +155,7 @@ export function dispatchSyncNotifications(
           logEvent('notification.failed', {
             msg: '[notifications] failed to deliver to a browser tab',
             error,
-            code: 'MACOS_NOTIFICATION_FAILED',
+            code: 'TAB_NOTIFICATION_FAILED',
             attrs: { kind: notification.kind },
           });
         }

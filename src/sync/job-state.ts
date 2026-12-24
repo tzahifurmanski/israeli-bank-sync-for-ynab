@@ -68,7 +68,15 @@ function updateAccount(
 
   switch (event.type) {
     case 'phase':
-      if (event.phase) next.phase = event.phase;
+      if (event.phase) {
+        next.phase = event.phase;
+        if (event.phase === 'match' || event.phase === 'categorize') {
+          delete next.signInWaiting;
+        }
+      }
+      break;
+    case 'sign-in-waiting':
+      next.signInWaiting = true;
       break;
     case 'waiting':
       // Its bank's pause before its sign-in; its first `phase` event moves it on (DECISIONS #103).
@@ -85,10 +93,12 @@ function updateAccount(
       break;
     case 'account-error':
       next.phase = 'error';
+      delete next.signInWaiting;
       next.error = { type: event.errorType ?? 'unknown', message: event.message ?? '' };
       break;
     case 'account-done':
       next.phase = 'done';
+      delete next.signInWaiting;
       break;
     default:
       break; // 'counts' / 'session' only merge the fields above

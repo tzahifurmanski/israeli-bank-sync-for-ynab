@@ -162,7 +162,10 @@ test('the toast undoes the whole propagation', async ({ page }) => {
   const toast = page.getByText(`Applied ${GROCERIES} to 2 more transactions`);
   await expect(toast).toBeVisible();
 
-  // Approval has its own Undo. Exercise the propagation action specifically.
+  // Approval has its own Undo. Exercise the propagation action specifically. The two notices come
+  // in either order and the later one covers the other: wait for both, then fan the stack out.
+  await expect(page.getByText('Approved 1', { exact: true })).toBeVisible();
+  await page.locator('[data-sonner-toast][data-front="true"]').hover();
   await page
     .locator('[data-sonner-toast]')
     .filter({ has: toast })

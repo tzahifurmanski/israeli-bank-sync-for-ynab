@@ -154,3 +154,32 @@ describe('CategoryPicker — income-only categories are gated by the row amount'
     expect(onUpdate).not.toHaveBeenCalled();
   });
 });
+
+describe('CategoryPicker — controlled open for keyboard shortcut', () => {
+  it('opens with search focused when open={true} and closes via onOpenChange on selection', async () => {
+    const onOpenChange = vi.fn();
+    const onUpdate = vi.fn();
+    render(
+      <CategoryPicker
+        sessionId="s1"
+        rowId="r1"
+        value={null}
+        valueName={null}
+        categories={categories}
+        amount={-100}
+        suggestion={null}
+        open={true}
+        onOpenChange={onOpenChange}
+        onUpdate={onUpdate}
+      />
+    );
+    const input = await screen.findByPlaceholderText('Search categories...');
+    expect(input).toHaveFocus();
+    fireEvent.click(screen.getByText('Everyday Expenses / Groceries'));
+    expect(onUpdate).toHaveBeenCalledWith({
+      categoryId: 'c1',
+      categoryName: 'Everyday Expenses / Groceries',
+    });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});

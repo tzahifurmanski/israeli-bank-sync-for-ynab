@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Check, Sparkles } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
@@ -25,6 +25,11 @@ interface CategoryPickerProps {
   amount: number;
   suggestion?: CategorySuggestion | null;
   onUpdate: (updates: { categoryId: string; categoryName: string }) => void;
+  /** Controlled open state (used by keyboard `Enter`). */
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  /** Return focus to the row after selection or Escape. */
+  onRestoreFocus?: (() => void) | undefined;
   /** Replaces the default trigger (the row's category text) — the review's bulk "Set category"
    *  button opens this same picker. Must be one element that forwards its ref and props. */
   trigger?: ReactElement | undefined;
@@ -40,9 +45,24 @@ export function CategoryPicker({
   amount,
   suggestion,
   onUpdate,
+  open: openProp,
+  onOpenChange,
+  onRestoreFocus,
   trigger,
 }: CategoryPickerProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const interactedOutside = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const isOpen = openProp ?? internalOpen;
+
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
+
+  useEffect(() => {
+    if (isOpen) inputRef.current?.focus();
+  }, [isOpen]);
 
   // Unassignable internals are dropped outright; income-only ones stay VISIBLE but disabled on an
   // outflow, so it's clear why "Inflow: Ready to Assign" can't be used here rather than it simply
@@ -56,7 +76,7 @@ export function CategoryPicker({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={isOpen} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {trigger ?? (
           <button
@@ -78,9 +98,26 @@ export function CategoryPicker({
           </button>
         )}
       </PopoverTrigger>
-      <PopoverContent className="w-80 p-0" align="start">
+      <PopoverContent
+        className="w-80 p-0"
+        align="start"
+        onOpenAutoFocus={(e) => {
+          interactedOutside.current = false;
+          e.preventDefault();
+          inputRef.current?.focus();
+        }}
+        onInteractOutside={() => {
+          interactedOutside.current = true;
+        }}
+        onCloseAutoFocus={(e) => {
+          if (onRestoreFocus && !interactedOutside.current) {
+            e.preventDefault();
+            onRestoreFocus();
+          }
+        }}
+      >
         <Command>
-          <CommandInput placeholder="Search categories..." />
+          <CommandInput ref={inputRef} placeholder="Search categories..." />
           <CommandList>
             <CommandEmpty>No category found.</CommandEmpty>
 

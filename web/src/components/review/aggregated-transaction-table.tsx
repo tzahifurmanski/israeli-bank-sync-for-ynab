@@ -11,6 +11,7 @@ import { SectionHeader } from './section-header';
 import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
 import { gid as toGid, reviewSections } from '@sync/review-merge';
+import type { RowEditorRequest } from '@/hooks/use-row-editor-request';
 import type { TaggedCandidate, TaggedPendingUpdate } from '@sync/review-merge';
 import type { SyncSession } from '@sync/types';
 
@@ -30,11 +31,8 @@ interface AggregatedTransactionTableProps {
   newTransactions: TaggedCandidate[];
   pendingUpdates: TaggedPendingUpdate[];
   focusedGid: string | null;
-  /** See `TransactionTable`'s doc — same keyboard `Enter` seam, gid-keyed. */
-  openEditorKey?: string | null | undefined;
-  onEditorConsumed?: (() => void) | undefined;
-  onOpenCategoryPicker?: ((gid: string) => void) | undefined;
-  onEditPayee?: ((gid: string) => void) | undefined;
+  editorRequest?: RowEditorRequest | null | undefined;
+  onEditorRequestConsumed?: (() => void) | undefined;
   onToggleApprove?: ((gid: string) => void) | undefined;
   onToggleSkip?: ((gid: string) => void) | undefined;
   /** See `TransactionRow`'s `onCategoryPicked`. */
@@ -45,10 +43,8 @@ export function AggregatedTransactionTable({
   newTransactions,
   pendingUpdates,
   focusedGid,
-  openEditorKey,
-  onEditorConsumed,
-  onOpenCategoryPicker,
-  onEditPayee,
+  editorRequest,
+  onEditorRequestConsumed,
   onToggleApprove,
   onToggleSkip,
   onCategoryPicked,
@@ -211,10 +207,8 @@ export function AggregatedTransactionTable({
                         existingPayees={session?.existingPayees}
                         payeeCategoryMap={session?.payeeCategoryMap}
                         currentAccountId={session?.ynabAccountId}
-                        openEditorKey={openEditorKey}
-                        onEditorConsumed={onEditorConsumed}
-                        onOpenCategoryPicker={onOpenCategoryPicker}
-                        onEditPayee={onEditPayee}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
                         onCategoryPicked={onCategoryPicked}
@@ -232,10 +226,8 @@ export function AggregatedTransactionTable({
                         existingPayees={session?.existingPayees}
                         payeeCategoryMap={session?.payeeCategoryMap}
                         currentAccountId={session?.ynabAccountId}
-                        openEditorKey={openEditorKey}
-                        onEditorConsumed={onEditorConsumed}
-                        onOpenCategoryPicker={onOpenCategoryPicker}
-                        onEditPayee={onEditPayee}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
                         onCategoryPicked={onCategoryPicked}

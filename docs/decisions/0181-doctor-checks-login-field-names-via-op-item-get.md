@@ -33,5 +33,3 @@ skips every `op` call.
   drops them; users approving 1Password access are told this upfront in the notice and docs.
 - Tests with a stub `op` (run by absolute path) verify that no field value reaches either output
   or log records.
-- Merged as 180, minutes after another decision with that number
-  ([#180](0180-a-failed-account-shows-its-message-next-step-and-code.md)). Renumbered to 181.

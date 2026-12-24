@@ -90,6 +90,7 @@ npx playwright test --config web/playwright.config.ts   # e2e; E2E_PORT, E2E_REA
 npm run lint && npm run typecheck && npm run format:check
 npm run dev:web                                # the web app in dev mode, :3141
 npm run app                                    # the app (--build forces a rebuild)
+npm run service -- status                      # the macOS login service (install, uninstall, status)
 npm run demo                                   # the real app on invented data, offline once built (:3151)
 npm run logs -- failures                       # the last failures, what each means and what to check (read only)
 npm run doctor -- --no-op                      # what a real sync still needs, one line per check; without --no-op it runs one `op item list` per vault and `op item get` per login
@@ -279,6 +280,7 @@ codes and how to investigate.
 - A toast that says something was done waits for the server to confirm it (DECISIONS #172).
 - Error screens show fixed text and a reference (Next's `digest`, or that of the page's own report once the server has it), never a message.
 - For an out-of-date running app or install, `npm run app` only prints what to run: it never stops or rebuilds a running app and never runs `npm install` (DECISIONS #140).
+- The macOS login service (`npm run service`) writes one file outside the checkout, its launchd agent, and only after showing it and asking. What the agent runs goes through `node --import`, binds loopback, never builds, and never starts on a port that is held (`src/launcher/service*.test.ts`, `loopback-bind.test.ts`, DECISIONS #182).
 - `NEXT_PUBLIC_REAL_SYNC` is inlined at build time.
 - `getYnabToken()` and `startSyncJob()` refuse (428, `requireYnabAcknowledged`) until YNAB's third-party notice is acknowledged; `YNAB_THIRD_PARTY_ACKNOWLEDGEMENT` is YNAB's text word for word, and demo mode skips it (DECISIONS #158).
 - `getBudgetId()` is the one reader of `YNAB_BUDGET_ID`; never write the literal `'last-used'` elsewhere in `web/src` (`budget-id-coverage.test.ts`).
@@ -336,12 +338,12 @@ codes and how to investigate.
 
 ## Docs, decisions and CI
 
-- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), named `gh-<ticket>-<whole title>.md` and cited as `DECISIONS #gh-<ticket>`. It takes no next number and adds no index row, which put every open pull request in conflict (`docs-guards.test.ts`, DECISIONS #gh-122).
+- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), numbered 1000 plus its ticket's number, never the next free one (DECISIONS #183), and named after its whole title. It adds no index row (`docs-guards.test.ts`, DECISIONS #1122).
 - A decision that replaces or changes one says so in `Supersedes` or `Amends`, and the earlier file's `Status` and `Since then` change to match; never rewrite an old body.
 - The docs guard holds the module map equal to the source files and the architecture route table equal to the routes; a route or method change also updates `docs/openapi.yaml` (`openapi-guard.test.ts`, DECISIONS #127).
 - `docs/STATUS.md` is a current-state page, never a log: no dated entry, to-do, pull request or ticket (DECISIONS #116).
 - `REVIEW.md` says how a pull request is reviewed and holds no rule of its own: a rule goes here, and a change to a rule that `REVIEW.md` repeats changes it there in the same diff (DECISIONS #179).
-- A user-visible change gets an entry in a file of its own, `changelog.d/<ticket>.<kind>.md` ([format](changelog.d/README.md)); only a release edits `CHANGELOG.md`, with `npm run changelog -- --release <version>` (`changelog-entries.test.ts`, DECISIONS #gh-122).
+- A user-visible change gets an entry in a file of its own, `changelog.d/<ticket>.<kind>.md` ([format](changelog.d/README.md)); only a release edits `CHANGELOG.md`, with `npm run changelog -- --release <version>` (`changelog-entries.test.ts`, DECISIONS #1122).
 - One version: every manifest, the lock file's entries, each MCP server's reported version and `docs/openapi.yaml`'s `info.version` equal the changelog's topmost `## [x.y.z]` (`release-version.test.ts`, DECISIONS #144). A release changes them all at once.
 - The README opens on `docs/images/demo.gif`, made only by `scripts/demo-recording.ts` from a fresh `npm run demo` (it imports to the stand-in, so one demo per take); the stills come from `scripts/demo-screenshots.ts`. Neither is ever made by hand.
 - A change to a screen the recording or the stills pass through makes them due again; never download a browser for them (`DEMO_SCREENSHOTS_CHROMIUM` names one). `readme-assets.test.ts` holds the recording to the first screen, alt text, a looping GIF and 5 MB (DECISIONS #144).

@@ -11,7 +11,7 @@ import {
 } from './changelog-entries.js';
 
 /**
- * Changelog entry guard (DECISIONS #gh-122). Every pull request used to add its line at the top of
+ * Changelog entry guard (DECISIONS #1122). Every pull request used to add its line at the top of
  * the same section of `CHANGELOG.md`, so any two open ones were in conflict. An entry is a file of
  * its own now, and this suite refuses a line that goes back into the shared document.
  *

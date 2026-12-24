@@ -1,6 +1,6 @@
 /**
  * scripts/changelog.ts: `npm run changelog`. Prints what changed since the last release, collected
- * from `changelog.d/` (DECISIONS #gh-122).
+ * from `changelog.d/` (DECISIONS #1122).
  *
  *   npm run changelog -- --release 1.1.0
  *

@@ -1,5 +1,5 @@
 /**
- * Changelog entries, one file per change (DECISIONS #gh-122): the pure half of
+ * Changelog entries, one file per change (DECISIONS #1122): the pure half of
  * `scripts/changelog.ts`, shared with its guard, `changelog-entries.test.ts`.
  *
  * A change adds `changelog.d/<ticket>.<kind>.md` instead of a line in `CHANGELOG.md`, so two pull

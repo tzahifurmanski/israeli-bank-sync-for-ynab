@@ -1,3 +1,8 @@
+- macOS: `npm run service -- install` starts the app when you log in and keeps it running in the
+  background, on this machine only. It shows the launchd agent file and asks before writing it.
+  `uninstall` removes it and `status` says how it is doing.
+- Undo the last Approve or Ignore in review, including a bulk action, from its toast or with
+  Cmd/Ctrl+Z. Undo reports how many rows it restored and how many it skipped after later edits.
 - `logins` in `config/accounts.json` says where each login is in 1Password: its vault, its item and
   its field names, each optional. Logins can be in different vaults, and an item you already have
   works as it is. The bank MCP server and the fallback scripts follow it too.

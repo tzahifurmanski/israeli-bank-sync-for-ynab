@@ -151,6 +151,9 @@ lifecycle and the doctor's effects.
 | `open-browser.ts` | Opens the browser at an address (`open` on macOS, `xdg-open` on Linux, none elsewhere) with an injected runner, or prints the address | none (injected) |
 | `probe.ts` | Classifies what is listening on the port, and the server's exit | none |
 | `running-app.ts` | `npm run app`'s first step: probe the port, and when this app answers, compare its build stamp with the checkout, print the out-of-date notice and the restart line, and open the browser (DECISIONS #140) | network (loopback), injected |
+| `service.ts` | The macOS login service, the pure part: the launchd agent file, the server command it ends in (loopback) and `npm run service`'s arguments (DECISIONS #182) | none |
+| `service-command.ts` | `install` (show the file, ask, write it, link `node` and `op` into the checkout), `uninstall` and `status` | writes the agent file and, under the git-ignored data folder, its links; `launchctl` injected |
+| `service-run.ts` | What the agent runs: leave a held port alone, never build, empty a large output file, start the server | reads files, truncates the service's output file |
 | `server-args.ts` | The arguments the launcher starts the server with: the port, and the loopback interface only | none |
 | `update-notice.ts` | The launcher's version messages: `judgeRunningApp` (no stamp, another commit that changed a watched path, files changed since a build without a commit, dev), the restart command, the install lines, the failed-build hint and the Node warning (DECISIONS #140) | none |
 
@@ -188,6 +191,8 @@ Run with `npx tsx`. Only the first three are part of the app. No suite measures 
 | Script | What it does | Touches |
 |---|---|---|
 | `app.ts` | The launcher behind `npm run app`: warn about an old Node, probe the port (and say when the app already running is out of date, DECISIONS #140), say when `node_modules` is behind, build if stale, start the server, open the browser. Run as `node --import tsx`, never under the `tsx` CLI (DECISIONS #83) | starts processes |
+| `service.ts` | `npm run service -- install \| uninstall \| status` (logic in `src/launcher/service-command.ts`; DECISIONS #182). A one-shot `tsx` script | runs `launchctl`, probes 3141 |
+| `service-start.ts` | What the login agent runs, as `node --import tsx` (logic in `src/launcher/service-run.ts`) | starts the server |
 | `demo.ts` | The launcher behind `npm run demo`: the real effects for `src/launcher/demo-launcher.ts` (the shared build, `next start` on 127.0.0.1, `ps`, the browser). Same `node --import tsx` rule (DECISIONS #129) | starts processes, a loopback stand-in |
 | `demo-thread-guard.ts` | Preloaded into a worker thread a demo launcher or worker starts: installs the network guard in the thread before its first line (DECISIONS #129) | patches the thread's network modules |
 | `demo-screenshots.ts` | Regenerates the README's screenshots: drives an already running demo (it refuses any server that is not one) with Playwright at 1440x900, device scale 2, light theme, and writes `docs/images/demo-*.png`, palette-quantised through `sharp` when it is installed. Stops at the import dialog. Starts nothing; run as `node --import tsx`. `src/ci/readme-assets.test.ts` holds the README's images to a size cap | a running demo on loopback, files under `docs/images/` |
@@ -202,8 +207,8 @@ Run with `npx tsx`. Only the first three are part of the app. No suite measures 
 | `git-guard.ts` | The entry point of the opt-in local git hooks (`.githooks/pre-push`, `.githooks/commit-msg`): refuses a push to `main`, scans outgoing commits and messages with gitleaks and the private denylist (logic in `src/ci/git-guard.ts`; DECISIONS #113) | git, gitleaks (reads) |
 | `audit-accepted.ts` | Maintainer's hand check, never CI: runs `npm audit --json` and compares it with the advisories accepted in DECISIONS #120 (logic in `src/ci/audit-accepted.ts`); exit 1 on a new high or critical one | `npm audit` (registry), one JSON file |
 | `check-coverage-drift.ts` | CI step: fails when a suite's coverage thresholds are more than 2 points below what it measures (logic in `src/ci/coverage-drift.ts`) | coverage summaries, the four configs |
-| `changelog.ts` | `npm run changelog`: prints what changed since the last release, from `changelog.d/`; with `--release <version>` it moves those entries into `CHANGELOG.md` (logic in `src/ci/changelog-entries.ts`; DECISIONS #gh-122) | `CHANGELOG.md` and `changelog.d/`, on a release |
-| `decisions.ts` | `npm run decisions`: prints the index of the decision records from their headers (logic in `src/ci/decision-records.ts`; DECISIONS #gh-122) | none |
+| `changelog.ts` | `npm run changelog`: prints what changed since the last release, from `changelog.d/`; with `--release <version>` it moves those entries into `CHANGELOG.md` (logic in `src/ci/changelog-entries.ts`; DECISIONS #1122) | `CHANGELOG.md` and `changelog.d/`, on a release |
+| `decisions.ts` | `npm run decisions`: prints the index of the decision records from their headers (logic in `src/ci/decision-records.ts`; DECISIONS #1122) | none |
 | `check-provider-rule-targets.ts` | Read-only preflight: reports whether each provider-rule transfer target resolves against the open YNAB accounts (`--run`; exit 1 on a missing or ambiguous target) | YNAB read, `op` |
 | `probe-onezero-login.ts` | Investigation probe: one login with the stored token (`--run`), or one phone call then two `/sessions/token` mints from one `idToken` (`--otp`). Prints no values | OneZero API |
 | `probe-payee-map.ts` | Read-only probe of YNAB payee history | YNAB reads |

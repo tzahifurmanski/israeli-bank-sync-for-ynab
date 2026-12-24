@@ -4,19 +4,7 @@ import path from 'node:path';
 /**
  * The decision records under `docs/decisions/`, read from disk: what `docs-guards.test.ts` holds
  * the documents to, and what `npm run decisions` prints as an index.
- *
- * The first records are numbered 1 to {@link LAST_NUMBER}. That needed one counter, and pull
- * requests that were open together all took the next number, so each merge put the others in
- * conflict. A record is now named after its ticket, which nobody else has (DECISIONS #gh-122).
  */
-
-export const DECISIONS_DIR = 'docs/decisions';
-
-/** The last decision that was given a number. A later one has the id `gh-<ticket>`. */
-export const LAST_NUMBER = 181;
-
-/** An id as it is written after a `#`: `40`, `gh-82`, or `gh-82b` for a ticket's second record. */
-export const ID = '(?:gh-\\d+[a-z]?|\\d+)';
 
 /**
  * The areas a decision can belong to, in the order their sections appear in the index (the
@@ -53,7 +41,7 @@ export const NON_DECISION_FILES = new Set(['TEMPLATE.md']);
 
 export interface Decision {
   file: string;
-  id: string;
+  number: number;
   title: string;
   status: string;
   date: string;
@@ -63,21 +51,16 @@ export interface Decision {
   sinceThen: string;
 }
 
-/** What a decision's file name starts with: `0040-` or `gh-82-`. */
-export function filePrefix(id: string): string {
-  return `${id.padStart(/^\d/.test(id) ? 4 : 0, '0')}-`;
-}
-
 /**
- * Parses one decision file's header: the `# <id>. Title` line, a blank line, then a contiguous
+ * Parses one decision file's header: the `# N. Title` line, a blank line, then a contiguous
  * block of `- **Key:** value` lines. Throws a readable error naming the file, so a malformed
  * header fails the test that asked for it and not the whole suite at load time.
  */
-export function parseDecision(file: string, text: string): Decision {
+function parseDecision(file: string, text: string): Decision {
   const lines = text.split('\n');
-  const heading = new RegExp(`^# (${ID})\\. (.+)$`).exec(lines[0] ?? '');
+  const heading = /^# (\d+)\. (.+)$/.exec(lines[0] ?? '');
   if (!heading?.[1] || !heading[2] || lines[1] !== '') {
-    throw new Error(`${file}: must start with "# gh-<ticket>. Title" and a blank line`);
+    throw new Error(`${file}: must start with "# N. Title" and a blank line`);
   }
   const fields = new Map<string, string>();
   for (const line of lines.slice(2)) {
@@ -99,7 +82,7 @@ export function parseDecision(file: string, text: string): Decision {
   };
   return {
     file,
-    id: heading[1],
+    number: Number(heading[1]),
     title: heading[2].trim(),
     status: required('Status'),
     date: required('Date'),
@@ -112,7 +95,7 @@ export function parseDecision(file: string, text: string): Decision {
 
 /** Every decision under `root`, in file-name order. */
 export function readDecisions(root: string): Decision[] {
-  const dir = path.join(root, DECISIONS_DIR);
+  const dir = path.join(root, 'docs', 'decisions');
   return fs
     .readdirSync(dir)
     .filter((name) => name.endsWith('.md') && !NON_DECISION_FILES.has(name))
@@ -120,47 +103,18 @@ export function readDecisions(root: string): Decision[] {
     .map((name) => parseDecision(name, fs.readFileSync(path.join(dir, name), 'utf8')));
 }
 
-/** What is wrong with the ids of the records, one line each. */
-export function idProblems(decisions: readonly Pick<Decision, 'file' | 'id'>[]): string[] {
-  const seen = new Set<string>();
-  const problems = decisions.flatMap(({ file, id }) => {
-    const isRepeated = seen.has(id);
-    seen.add(id);
-    if (/^\d/.test(id) && Number(id) > LAST_NUMBER) {
-      return [
-        `${file}: decisions are not numbered any more. Name it gh-<ticket>-<title>.md, with the ` +
-          'number of its issue, and start it with "# gh-<ticket>. <title>"',
-      ];
-    }
-    if (isRepeated) {
-      return [`${file}: there is another decision ${id}. A record that is new is gh-<ticket>`];
-    }
-    return file.startsWith(filePrefix(id)) ? [] : [`${file}: says it is decision ${id}`];
-  });
-  const missing = Array.from({ length: LAST_NUMBER }, (_, index) => String(index + 1)).filter(
-    (id) => !seen.has(id)
-  );
-  return [...problems, ...missing.map((id) => `decision ${id} is gone: a record is never deleted`)];
-}
-
-/** The numbered ones first, then by ticket. */
-function byId(a: Decision, b: Decision): number {
-  const isNumbered = ({ id }: Decision): number => (/^\d/.test(id) ? 0 : 1);
-  return isNumbered(a) - isNumbered(b) || a.id.localeCompare(b.id, 'en', { numeric: true });
-}
-
 /**
- * The index of the records: one section per area in `AREAS` order. It is printed and not kept in
- * a file, because every new record would add a row to it. Links are relative to `docs/`.
+ * The index of the records: one section per area in `AREAS` order, rows in number order. It is
+ * printed and not kept in a file. Links are relative to `docs/`.
  */
-export function renderIndex(decisions: readonly Decision[]): string {
+export function renderIndex(decisions: Decision[]): string {
   const sections = AREAS.flatMap((area) => {
     const rows = decisions
       .filter((decision) => decision.area === area)
-      .sort(byId)
+      .sort((a, b) => a.number - b.number)
       .map(
         (d) =>
-          `| [${d.id}](decisions/${d.file}) | ${d.title} | ${d.date} | ` +
+          `| [${d.number}](decisions/${d.file}) | ${d.title} | ${d.date} | ` +
           `${d.status.replaceAll('](', '](decisions/')} |`
       );
     if (rows.length === 0) return [];

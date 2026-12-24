@@ -53,6 +53,24 @@ afterEach(async () => {
   await rm(current.root, { recursive: true, force: true });
 });
 
+it('checks the Undo snapshot under the session lock, including edits that kept the status', async () => {
+  const approved = candidateRow({ rowId: 'new-1', reviewStatus: 'approved' });
+  await seed(makeSession({ newTransactions: [approved] }));
+  const before = await bytes();
+  const malformed = await callPatch({ reviewStatus: 'pending', undoIfUnchanged: null });
+  expect(malformed.status).toBe(400);
+  expect(await bytes()).toBe(before);
+  const stale = await callPatch({
+    reviewStatus: 'pending',
+    undoIfUnchanged: { ...approved, memo: 'earlier' },
+  });
+  expect(stale.status).toBe(409);
+  expect(await bytes()).toBe(before);
+  const restored = await callPatch({ reviewStatus: 'pending', undoIfUnchanged: approved });
+  expect(restored.status).toBe(200);
+  expect(await restored.json()).toEqual({ ...approved, reviewStatus: 'pending' });
+});
+
 describe('row PATCH — a finished session is immutable', () => {
   it.each(['imported', 'closed'] as const)('a %s session: 409, file untouched', async (status) => {
     await seed(

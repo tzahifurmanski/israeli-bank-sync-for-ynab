@@ -31,9 +31,8 @@ merged. Decisions 1 to 7 carried no date; theirs is the day the log was first co
 ## References from elsewhere
 
 "DECISIONS #N" in a code comment, a workflow file, a reference document or `CLAUDE.md` means
-the decision whose file name starts with that number. Decisions 1 to 181 are numbered. A later one
-has the number of its GitHub issue or pull request, as in "DECISIONS #gh-122". No id is ever reused,
-so those references stay valid.
+decision N, the file whose name starts with that number. Numbers are never reused, so those
+references stay valid.
 
 Older records cite entries of "the status log" (`docs/STATUS.md`) by title and date, often in a
 **Sources** line. That file was a dated log of everything that shipped; it is now a short
@@ -49,12 +48,13 @@ public. They are kept because they tie a decision to the change that made it.
 
 ## How to add a decision
 
-1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to `decisions/gh-<ticket>-<title>.md`, with
-   the number of its issue, or of its pull request when there is no issue.
+1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to a file with the number 1000 plus the
+   number of its ticket, so ticket 89 gives `1089-short-title.md`. Without a ticket, use the number
+   of the pull request. Never take the next free number: another open pull request may have it too.
 2. If it replaces or changes an earlier decision, say so in its `Supersedes` or `Amends` line,
    and change the earlier file's `Status` and `Since then` lines to match.
 3. Run `npm run test:sync -- src/ci/docs-guards.test.ts`. It checks the header and both ends of the
    relation.
 
-Add no row here and take no next number: both put every other open pull request in conflict
-([#gh-122](decisions/gh-122-give-every-pull-request-its-own-changelog-entry-and-decision-id.md)).
+Add no row here: that put every other open pull request with a decision in conflict
+([#1122](decisions/1122-keep-each-changelog-entry-in-its-own-file-and-print-the-decision-index.md)).

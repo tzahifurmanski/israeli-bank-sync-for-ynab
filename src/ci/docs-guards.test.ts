@@ -6,10 +6,6 @@ import { apiRoutes } from './api-routes.js';
 import {
   AREAS,
   type Decision,
-  filePrefix,
-  ID,
-  idProblems,
-  LAST_NUMBER,
   NON_DECISION_FILES,
   readDecisions,
   renderIndex,
@@ -26,8 +22,8 @@ import {
  * with its SOURCE for equality, in both directions, so a stale line fails as loudly as a missing
  * one:
  *
- *   1. Decision records: one file per decision under `docs/decisions/`, the old ones numbered with
- *      no gap and each later one named after its ticket (DECISIONS #gh-122), each with a
+ *   1. Decision records: one file per decision under `docs/decisions/`, each with its own number
+ *      (the old log without a gap, later ones 1000 plus their ticket, DECISIONS #183), a
  *      well-formed header and no unknown header keys, and each named after its title in whole
  *      words (DECISIONS #118).
  *   2. Relations hold from both ends. A decision that is superseded or amended names the later
@@ -35,7 +31,7 @@ import {
  *      names it back in `Supersedes` / `Amends`. So a new decision that replaces an old one
  *      cannot leave the old one reading as current.
  *   3. The index of the records is printed from their headers (`npm run decisions`) and is not
- *      copied into `docs/DECISIONS.md`, where every new record changed the same lines.
+ *      kept in `docs/DECISIONS.md`, where every new record edited the same lines (DECISIONS #1122).
  *   4. The architecture docs name only repository paths that exist.
  *   5. The module map's table for each mapped directory lists exactly that directory's source
  *      files, and every source directory is either mapped or deliberately left out by name. A
@@ -73,6 +69,11 @@ const STATUS_MAX_LINES = 400;
 /** So the suite can't pass vacuously against an empty or half-migrated directory: the log held
  *  54 entries when it was split (2026-10-05), and decisions are never deleted. */
 const MIN_DECISIONS = 54;
+
+/** The last decision that got the next free number. Later ones take theirs from their ticket, so
+ *  that two pull requests that are open at the same time cannot take the same (DECISIONS #183). */
+const LAST_SEQUENTIAL = 183;
+const TICKET_OFFSET = 1000;
 
 /**
  * Words a shortened decision file name may not end on (DECISIONS #118). The log's split cut names
@@ -179,9 +180,9 @@ function captures(text: string, pattern: RegExp): string[] {
   return [...text.matchAll(pattern)].flatMap((match) => match[1] ?? []);
 }
 
-/** The decisions a header value refers to: `[#40](0040-x.md), [#gh-82](…)` → `['40', 'gh-82']`. */
-function idsIn(value: string): string[] {
-  return captures(value, new RegExp(`#(${ID})\\b`, 'g'));
+/** The decision numbers a header value refers to: `[#40](0040-x.md), [#43](…)` → `[40, 43]`. */
+function numbersIn(value: string): number[] {
+  return captures(value, /#(\d+)/g).map(Number);
 }
 
 /** `[#40](0040-x.md)` → `#40`, to read a status as plain words. */
@@ -195,6 +196,28 @@ let decisionCache: Decision[] | undefined;
 function allDecisions(): Decision[] {
   decisionCache ??= readDecisions(ROOT);
   return decisionCache;
+}
+
+/** What is wrong with the numbers of the log, one line for each problem. */
+function numberingProblems(decisions: readonly Pick<Decision, 'file' | 'number'>[]): string[] {
+  const problems: string[] = [];
+  const fileOf = new Map<number, string>();
+  for (const { file, number } of decisions) {
+    const prefix = String(number).padStart(4, '0');
+    const taken = fileOf.get(number);
+    if (!new RegExp(`^${prefix}-[a-z0-9-]+\\.md$`).test(file)) {
+      problems.push(`${file}: says it is decision ${number}`);
+    } else if (taken !== undefined) {
+      problems.push(`${file}: ${number} is the number of ${taken} already`);
+    } else if (number > LAST_SEQUENTIAL && number <= TICKET_OFFSET) {
+      problems.push(`${file}: a new decision has the number 1000 plus the number of its ticket`);
+    }
+    fileOf.set(number, taken ?? file);
+  }
+  for (let number = 1; number <= LAST_SEQUENTIAL; number++) {
+    if (!fileOf.has(number)) problems.push(`no decision has the number ${number}`);
+  }
+  return problems;
 }
 
 /** One title word as a file name spells it: lower case, every other character a hyphen. An
@@ -243,13 +266,9 @@ function titleSlugs(title: string): Map<string, { lastWord: string; whole: boole
 
 /** What is wrong with a decision's file name, or null: it must be its title's first whole words,
  *  and a shortened one must not end on a dangling word. */
-function fileNameProblem({
-  file,
-  id,
-  title,
-}: Pick<Decision, 'file' | 'id' | 'title'>): string | null {
-  const slug = file.slice(filePrefix(id).length).replace(/\.md$/, '');
-  const expected = `${filePrefix(id)}${titleSlug(title)}.md`;
+function fileNameProblem({ file, title }: Pick<Decision, 'file' | 'title'>): string | null {
+  const slug = file.replace(/^\d{4}-/, '').replace(/\.md$/, '');
+  const expected = `${file.slice(0, 5)}${titleSlug(title)}.md`;
   const allowed = titleSlugs(title).get(slug);
   if (allowed === undefined) {
     return `${file}: not the first whole words of its title; name it ${expected}`;
@@ -264,8 +283,8 @@ function fileNameProblem({
 function statusKind(decision: Decision): 'active' | 'superseded' | 'amended' | 'invalid' {
   const status = stripLinks(decision.status);
   if (status === 'Active') return 'active';
-  if (new RegExp(`^Superseded by #${ID}$`).test(status)) return 'superseded';
-  if (new RegExp(`^Amended by #${ID}(, #${ID})*$`).test(status)) return 'amended';
+  if (/^Superseded by #\d+$/.test(status)) return 'superseded';
+  if (/^Amended by #\d+(, #\d+)*$/.test(status)) return 'amended';
   return 'invalid';
 }
 
@@ -400,23 +419,43 @@ function relativeLinks(text: string): string[] {
 }
 
 describe('decision records (docs/decisions)', () => {
-  it('has one file per decision, each with an id of its own that its name starts with', () => {
-    expect(allDecisions().length).toBeGreaterThanOrEqual(MIN_DECISIONS);
-    expect(idProblems(allDecisions())).toEqual([]);
+  it('has one file per decision, each with its own number and named after it', () => {
+    const decisions = allDecisions();
+    expect(decisions.length).toBeGreaterThanOrEqual(MIN_DECISIONS);
+    expect(numberingProblems(decisions)).toEqual([]);
   });
 
-  it('refuses another number, a second record with an id, and a record that is gone', () => {
-    const numbered = Array.from({ length: LAST_NUMBER }, (_, index) => {
-      const id = String(index + 1);
-      return { file: `${filePrefix(id)}x.md`, id };
-    });
-    const added = (file: string, id: string): string[] => idProblems([...numbered, { file, id }]);
-    expect(added('gh-82-x.md', 'gh-82')).toEqual([]);
-    expect(added('gh-82b-x.md', 'gh-82b')).toEqual([]);
-    expect(added('0182-x.md', '182')).toEqual([expect.stringMatching(/not numbered any more/)]);
-    expect(added('0181-y.md', '181')).toEqual([expect.stringMatching(/another decision 181/)]);
-    expect(added('gh-83-x.md', 'gh-82')).toEqual([expect.stringMatching(/says it is decision/)]);
-    expect(idProblems(numbered.slice(1))).toEqual([expect.stringMatching(/decision 1 is gone/)]);
+  it('refuses a shared number, a gap in the old log and a new number that is no ticket', () => {
+    // The rule itself, on made-up logs, so a loosened rule fails here while the real log passes.
+    const log = (...extra: { file: string; number: number }[]) => [
+      ...Array.from({ length: LAST_SEQUENTIAL }, (_, index) => ({
+        file: `${String(index + 1).padStart(4, '0')}-x.md`,
+        number: index + 1,
+      })),
+      ...extra,
+    ];
+    const next = LAST_SEQUENTIAL + 1;
+    expect(numberingProblems(log())).toEqual([]);
+    // Two tickets that were worked on at the same time, merged in any order.
+    expect(
+      numberingProblems(
+        log({ file: '1089-x.md', number: 1089 }, { file: '1090-x.md', number: 1090 })
+      )
+    ).toEqual([]);
+    expect(
+      numberingProblems(
+        log({ file: '1089-x.md', number: 1089 }, { file: '1089-y.md', number: 1089 })
+      )
+    ).toEqual([expect.stringMatching(/1089-y\.md: 1089 is the number of 1089-x\.md/)]);
+    expect(numberingProblems(log({ file: `0${next}-x.md`, number: next }))).toEqual([
+      expect.stringMatching(/1000 plus the number of its ticket/),
+    ]);
+    expect(numberingProblems(log().filter(({ number }) => number !== 40))).toEqual([
+      'no decision has the number 40',
+    ]);
+    expect(numberingProblems(log({ file: '1089-x.md', number: 1090 }))).toEqual([
+      expect.stringMatching(/says it is decision 1090/),
+    ]);
   });
 
   it('names each file after its title, in whole words, never cut off after a function word', () => {
@@ -428,10 +467,7 @@ describe('decision records (docs/decisions)', () => {
   it('accepts a whole title or a clean shortening, and refuses a cut mid-phrase or mid-word', () => {
     // The rule itself, on titles of the shapes the log holds, so a loosened rule fails here even
     // while every real file name passes.
-    const named = (file: string, title: string): string | null => {
-      const [, id = ''] = /^0*(gh-\d+|\d+)-/.exec(file) ?? [];
-      return fileNameProblem({ file, id, title });
-    };
+    const named = (file: string, title: string): string | null => fileNameProblem({ file, title });
     const title = "Present OneZero's rotated certificate, Android TLS fingerprint and User-Agent";
     expect(
       named(
@@ -451,7 +487,6 @@ describe('decision records (docs/decisions)', () => {
     );
     // A whole title may end on a function word: "an open one" is the end of the phrase.
     expect(named('0001-never-reuse-an-open-one.md', 'Never reuse an open one')).toBeNull();
-    expect(named('gh-82-never-reuse-an-open-one.md', 'Never reuse an open one')).toBeNull();
   });
 
   it('gives every decision a valid status, a real date, a known area and an index-safe title', () => {
@@ -475,11 +510,11 @@ describe('decision records (docs/decisions)', () => {
 
   it('links every decision a header refers to, to that decision and never to itself', () => {
     const decisions = allDecisions();
-    const fileOf = new Map(decisions.map((decision) => [decision.id, decision.file]));
+    const fileOf = new Map(decisions.map((decision) => [decision.number, decision.file]));
 
     const references = decisions.flatMap((decision) =>
       [decision.status, decision.supersedes, decision.amends, decision.sinceThen].flatMap((value) =>
-        idsIn(value).map((target) => ({ decision, value, target }))
+        numbersIn(value).map((target) => ({ decision, value, target }))
       )
     );
     // The log was split with replaced decisions already in it (the import id format, the time-zone
@@ -489,7 +524,7 @@ describe('decision records (docs/decisions)', () => {
     const broken = references
       .filter(
         ({ decision, value, target }) =>
-          target === decision.id ||
+          target === decision.number ||
           !fileOf.has(target) ||
           !value.includes(`[#${target}](${fileOf.get(target)})`)
       )
@@ -502,44 +537,47 @@ describe('decision records (docs/decisions)', () => {
 
   it('keeps supersedes and amends true from both ends', () => {
     const decisions = allDecisions();
-    const byId = new Map(decisions.map((decision) => [decision.id, decision]));
+    const byNumber = new Map(decisions.map((decision) => [decision.number, decision]));
     const problems: string[] = [];
 
     for (const earlier of decisions) {
       const kind = statusKind(earlier);
       if (kind !== 'superseded' && kind !== 'amended') continue;
       const field = kind === 'superseded' ? 'supersedes' : 'amends';
-      for (const laterId of idsIn(earlier.status)) {
-        const later = byId.get(laterId);
-        if (later && !idsIn(later[field]).includes(earlier.id)) {
+      for (const laterNumber of numbersIn(earlier.status)) {
+        const later = byNumber.get(laterNumber);
+        if (later && !numbersIn(later[field]).includes(earlier.number)) {
           problems.push(
-            `${later.file}: its header must list #${earlier.id} under ${field}, as ${earlier.file} says`
+            `${later.file}: its header must list #${earlier.number} under ${field}, as ${earlier.file} says`
           );
         }
       }
     }
     for (const later of decisions) {
-      for (const earlierId of idsIn(later.supersedes)) {
-        const earlier = byId.get(earlierId);
+      for (const earlierNumber of numbersIn(later.supersedes)) {
+        const earlier = byNumber.get(earlierNumber);
         if (
           earlier &&
-          !(statusKind(earlier) === 'superseded' && idsIn(earlier.status).includes(later.id))
+          !(
+            statusKind(earlier) === 'superseded' && numbersIn(earlier.status).includes(later.number)
+          )
         ) {
           problems.push(
-            `${earlier.file}: status must be "Superseded by #${later.id}", as ${later.file} says`
+            `${earlier.file}: status must be "Superseded by #${later.number}", as ${later.file} says`
           );
         }
       }
-      for (const earlierId of idsIn(later.amends)) {
-        const earlier = byId.get(earlierId);
+      for (const earlierNumber of numbersIn(later.amends)) {
+        const earlier = byNumber.get(earlierNumber);
         // A decision amended by one and later superseded by another keeps only the stronger status.
         const acknowledged =
           earlier !== undefined &&
           (statusKind(earlier) === 'superseded' ||
-            (statusKind(earlier) === 'amended' && idsIn(earlier.status).includes(later.id)));
+            (statusKind(earlier) === 'amended' &&
+              numbersIn(earlier.status).includes(later.number)));
         if (earlier && !acknowledged) {
           problems.push(
-            `${earlier.file}: status must say "Amended by #${later.id}", as ${later.file} says`
+            `${earlier.file}: status must say "Amended by #${later.number}", as ${later.file} says`
           );
         }
       }
@@ -551,8 +589,8 @@ describe('decision records (docs/decisions)', () => {
     const silent = allDecisions()
       .filter((decision) => statusKind(decision) !== 'active')
       .filter((decision) => {
-        const explained = idsIn(decision.sinceThen);
-        return !idsIn(decision.status).every((id) => explained.includes(id));
+        const explained = numbersIn(decision.sinceThen);
+        return !numbersIn(decision.status).every((number) => explained.includes(number));
       })
       .map(
         (decision) => `${decision.file}: "Since then" must mention every decision its status names`
@@ -563,9 +601,9 @@ describe('decision records (docs/decisions)', () => {
 
 describe('decision index', () => {
   it('has a row for every decision, and is not copied into docs/DECISIONS.md', () => {
-    const rows = captures(renderIndex(allDecisions()), new RegExp(`^\\| \\[(${ID})\\]\\(`, 'gm'));
-    const ids = allDecisions().map((decision) => decision.id);
-    expect(rows.sort()).toEqual(ids.sort());
+    const rows = captures(renderIndex(allDecisions()), /^\| \[(\d+)\]\(/gm).map(Number);
+    const numbers = allDecisions().map(({ number }) => number);
+    expect(rows.sort((a, b) => a - b)).toEqual(numbers.sort((a, b) => a - b));
     // A row there is what put any two pull requests with a new record in conflict.
     expect(read(INDEX_FILE)).not.toMatch(/^\|/m);
     expect(read(INDEX_FILE)).toContain('`npm run decisions`');
@@ -622,23 +660,19 @@ describe('architecture docs', () => {
 
   it('defines every decision link label it uses, each pointing at its own decision', () => {
     const doc = read(ARCHITECTURE_FILE);
-    const used = [...new Set(captures(doc, new RegExp(`\\[${ID}\\]\\[(d${ID})\\]`, 'g')))].sort();
-    const defined = captures(doc, new RegExp(`^\\[(d${ID})\\]: `, 'gm')).sort();
+    const used = [...new Set(captures(doc, /\[\d+\]\[(d\d+)\]/g))].sort();
+    const defined = captures(doc, /^\[(d\d+)\]: /gm).sort();
     expect(used.length).toBeGreaterThan(20);
     expect(defined).toEqual(used);
 
-    const mislabelled = captures(doc, new RegExp(`^(\\[d${ID}\\]: \\S+)$`, 'gm')).filter(
-      (definition) => {
-        const [, label, target] = new RegExp(`^\\[d(${ID})\\]: (\\S+)$`).exec(definition) ?? [];
-        return !target?.startsWith(`decisions/${filePrefix(label ?? '')}`);
-      }
-    );
+    const mislabelled = captures(doc, /^(\[d\d+\]: \S+)$/gm).filter((definition) => {
+      const [, label, target] = /^\[d(\d+)\]: (\S+)$/.exec(definition) ?? [];
+      return !target?.startsWith(`decisions/${(label ?? '').padStart(4, '0')}-`);
+    });
     expect(mislabelled).toEqual([]);
     // And the visible number is the label's number: `[17][d17]`, never `[17][d71]`.
     expect(
-      captures(doc, new RegExp(`(\\[${ID}\\]\\[d${ID}\\])`, 'g')).filter(
-        (use) => !/^\[([^\]]+)\]\[d\1\]$/.test(use)
-      )
+      captures(doc, /(\[\d+\]\[d\d+\])/g).filter((use) => !/^\[(\d+)\]\[d\1\]$/.test(use))
     ).toEqual([]);
   });
 });
@@ -657,19 +691,19 @@ describe('doc links', () => {
   });
 
   it('points every "DECISIONS #N" reference in the repository at a decision that exists', () => {
-    const known = new Set(allDecisions().map((decision) => decision.id));
+    const known = new Set(allDecisions().map(({ number }) => number));
     const references = filesUnder('.', /\.(md|ts|tsx|mjs|js|json|yml|yaml)$/).flatMap((file) =>
-      captures(read(file), new RegExp(`DECISIONS(?:\\.md)?\\s+#(${ID})\\b`, 'g')).map((id) => ({
+      captures(read(file), /DECISIONS(?:\.md)?\s+#(\d+)/g).map((number) => ({
         file,
-        id,
+        number: Number(number),
       }))
     );
     // Code comments, workflow files, AGENTS.md and the reference docs all cite decisions this way.
     expect(references.length).toBeGreaterThan(50);
 
     const dangling = references
-      .filter(({ id }) => !known.has(id))
-      .map(({ file, id }) => `${file}: DECISIONS #${id}`);
+      .filter(({ number }) => !known.has(number))
+      .map(({ file, number }) => `${file}: DECISIONS #${number}`);
     expect(dangling).toEqual([]);
   });
 });

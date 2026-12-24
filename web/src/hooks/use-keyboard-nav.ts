@@ -57,6 +57,15 @@ export function useKeyboardNav(rowIds: string[], actions: KeyboardNavActions) {
 
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+      // Tabbing away from a row leaves its index selected. Let the focused control activate.
+      if (
+        (e.key === 'Enter' || e.key === ' ') &&
+        target instanceof Element &&
+        target.closest('button, a[href]')
+      ) {
+        return;
+      }
+
       // The focused row's id, or undefined when nothing in the list is focused.
       const focused = rowIds[focusedIndex];
 

@@ -100,6 +100,23 @@ describe('useKeyboardNav', () => {
     expect(onToggleApprove).toHaveBeenCalledExactlyOnceWith('r1');
   });
 
+  it.each(['Enter', ' '])('leaves %j to the toolbar button after navigating rows', (key) => {
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    const onOpenCategoryPicker = vi.fn();
+    const onToggleApprove = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenCategoryPicker, onToggleApprove }));
+    act(() => {
+      pressKey('j');
+    });
+    button.focus();
+    const event = pressKey(key, { target: button });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(onOpenCategoryPicker).not.toHaveBeenCalled();
+    expect(onToggleApprove).not.toHaveBeenCalled();
+  });
+
   it('x calls onToggleSkip for the focused row', () => {
     const onToggleSkip = vi.fn();
     renderHook(() => useKeyboardNav(ROW_IDS, { onToggleSkip }));

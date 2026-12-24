@@ -23,6 +23,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- After navigating review rows with j or k, you can tab to the keyboard shortcuts button and
+  press Enter or Space to open help without opening the category picker or changing approval.
 - The Sessions page with no sessions says to run a bank sync from the dashboard, and links to it.
   It used to say to run one from the CLI.
 - "Cancel sync" says "Sync cancelled" only once the app has confirmed it. When the sync was already

@@ -14,8 +14,7 @@
      every file's state, missing ones included ("Not present — no category
      conventions"), for whoever wants to look.
 
-   A missing config/accounts.json is not either of these: the page's own empty
-   state covers it.
+   Setup covers a missing config/accounts.json.
    ============================================================ */
 
 import { useState } from 'react';

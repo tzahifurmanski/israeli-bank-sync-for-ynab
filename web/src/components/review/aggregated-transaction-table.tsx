@@ -10,7 +10,7 @@ import { PendingUpdateRow } from './pending-update-row';
 import { SectionHeader } from './section-header';
 import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
-import { gid as toGid } from '@sync/review-merge';
+import { gid as toGid, reviewSections } from '@sync/review-merge';
 import type { RowEditorRequest } from '@/hooks/use-row-editor-request';
 import type { TaggedCandidate, TaggedPendingUpdate } from '@sync/review-merge';
 import type { SyncSession } from '@sync/types';
@@ -49,6 +49,9 @@ export function AggregatedTransactionTable({
   onToggleSkip,
   onCategoryPicked,
 }: AggregatedTransactionTableProps) {
+  const collapsed = useSessionStore((s) => s.collapsedSections);
+  const toggleSection = useSessionStore((s) => s.toggleSection);
+  const sort = useSessionStore((s) => s.sort);
   const activeSessions = useSessionStore((s) => s.activeSessions);
   const selectedRows = useSessionStore((s) => s.selectedRows);
   const selectAllVisibleReview = useSessionStore((s) => s.selectAllVisibleReview);
@@ -65,21 +68,28 @@ export function AggregatedTransactionTable({
     return m;
   }, [activeSessions]);
 
+  const sections = useMemo(
+    () => reviewSections(newTransactions, pendingUpdates, sort),
+    [newTransactions, pendingUpdates, sort]
+  );
+  const visible = useMemo(
+    () => sections.flatMap((section) => (collapsed.has(section.title) ? [] : section.rows)),
+    [sections, collapsed]
+  );
   // For the bulk "Set category" picker: the first selected row's session supplies the category
   // list, and one selected outflow greys out income-only categories.
   const bulkPicker = useMemo(() => {
-    if (selectedRows.size === 0) return { categories: undefined, amount: -1 };
+    let count = 0;
     let categories: SyncSession['categories'] | undefined;
     let anyOutflow = false;
-    for (const s of activeSessions) {
-      for (const r of [...s.newTransactions, ...s.pendingUpdates]) {
-        if (!selectedRows.has(toGid(s.id, r.rowId))) continue;
-        categories ??= s.categories;
-        if (r.provider.amount < 0) anyOutflow = true;
-      }
+    for (const row of visible) {
+      if (!selectedRows.has(toGid(row.__sessionId, row.rowId))) continue;
+      count++;
+      categories ??= sessionsById.get(row.__sessionId)?.categories;
+      if (row.provider.amount < 0) anyOutflow = true;
     }
-    return { categories, amount: anyOutflow ? -1 : 1 };
-  }, [activeSessions, selectedRows]);
+    return { count, categories, amount: anyOutflow ? -1 : 1 };
+  }, [visible, sessionsById, selectedRows]);
 
   const hasNew = newTransactions.length > 0;
   const hasPending = pendingUpdates.length > 0;
@@ -92,18 +102,17 @@ export function AggregatedTransactionTable({
     );
   }
 
-  const allVisibleGids = [
-    ...newTransactions.map((t) => toGid(t.__sessionId, t.rowId)),
-    ...pendingUpdates.map((t) => toGid(t.__sessionId, t.rowId)),
-  ];
+  const allVisibleGids = visible.map((row) => toGid(row.__sessionId, row.rowId));
   const allSelected = allVisibleGids.length > 0 && allVisibleGids.every((g) => selectedRows.has(g));
   const someSelected = allVisibleGids.some((g) => selectedRows.has(g));
 
   const th = 'p-2 text-xs font-medium uppercase tracking-wider text-text-secondary';
+  const firstExpanded = sections.find((section) => !collapsed.has(section.title));
   const headerCells = (
     <tr className="border-b border-border">
       <th className={th}>
         <Checkbox
+          aria-label="Select all visible transactions"
           checked={allSelected ? true : someSelected ? 'indeterminate' : false}
           onCheckedChange={() => selectAllVisibleReview()}
         />
@@ -127,10 +136,10 @@ export function AggregatedTransactionTable({
     <TooltipProvider>
       <div className={`${REVIEW_MAX_WIDTH} mx-auto px-6 pb-8`}>
         {/* Bulk action toolbar (gid-aware review variants) */}
-        {selectedRows.size > 0 && (
+        {bulkPicker.count > 0 && (
           <div className="sticky top-14 z-30 flex items-center gap-3 px-4 py-2 mb-2 rounded-lg bg-surface-raised border border-border shadow-sm">
             <span className="text-sm text-text-secondary font-medium">
-              {selectedRows.size} selected
+              {bulkPicker.count} selected
             </span>
             <button
               onClick={() => bulkApproveSelectedReview()}
@@ -169,17 +178,42 @@ export function AggregatedTransactionTable({
           </div>
         )}
 
-        {hasNew && (
-          <SectionHeader title="New Transactions" count={newTransactions.length}>
+        {sections.map(({ title, rows }) => (
+          <SectionHeader
+            key={title}
+            expanded={!collapsed.has(title)}
+            onToggle={() => toggleSection(title)}
+            title={title}
+            count={rows.length}
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-sm table-fixed conf-edge">
                 <ReviewColGroup />
-                <thead>{headerCells}</thead>
+                {title === firstExpanded?.title && <thead>{headerCells}</thead>}
                 <tbody>
-                  {newTransactions.map((row) => {
+                  {rows.map((row) => {
                     const g = toGid(row.__sessionId, row.rowId);
                     const session = sessionsById.get(row.__sessionId);
-                    return (
+                    return 'ynabTransaction' in row ? (
+                      <PendingUpdateRow
+                        key={g}
+                        row={row}
+                        gid={g}
+                        focused={focusedGid === g}
+                        sessionId={row.__sessionId}
+                        provider={session?.provider}
+                        accountName={session?.ynabAccountName}
+                        categories={session?.categories}
+                        existingPayees={session?.existingPayees}
+                        payeeCategoryMap={session?.payeeCategoryMap}
+                        currentAccountId={session?.ynabAccountId}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
+                        onToggleApprove={onToggleApprove}
+                        onToggleSkip={onToggleSkip}
+                        onCategoryPicked={onCategoryPicked}
+                      />
+                    ) : (
                       <TransactionRow
                         key={g}
                         row={row}
@@ -204,44 +238,7 @@ export function AggregatedTransactionTable({
               </table>
             </div>
           </SectionHeader>
-        )}
-
-        {hasPending && (
-          <SectionHeader title="Pending Updates" count={pendingUpdates.length}>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm table-fixed conf-edge">
-                <ReviewColGroup />
-                {!hasNew && <thead>{headerCells}</thead>}
-                <tbody>
-                  {pendingUpdates.map((row) => {
-                    const g = toGid(row.__sessionId, row.rowId);
-                    const session = sessionsById.get(row.__sessionId);
-                    return (
-                      <PendingUpdateRow
-                        key={g}
-                        row={row}
-                        gid={g}
-                        focused={focusedGid === g}
-                        sessionId={row.__sessionId}
-                        provider={session?.provider}
-                        accountName={session?.ynabAccountName}
-                        categories={session?.categories}
-                        existingPayees={session?.existingPayees}
-                        payeeCategoryMap={session?.payeeCategoryMap}
-                        currentAccountId={session?.ynabAccountId}
-                        editorRequest={editorRequest}
-                        onEditorRequestConsumed={onEditorRequestConsumed}
-                        onToggleApprove={onToggleApprove}
-                        onToggleSkip={onToggleSkip}
-                        onCategoryPicked={onCategoryPicked}
-                      />
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </SectionHeader>
-        )}
+        ))}
       </div>
     </TooltipProvider>
   );

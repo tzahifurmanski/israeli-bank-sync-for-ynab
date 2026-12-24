@@ -10,7 +10,7 @@ import { PendingUpdateRow } from './pending-update-row';
 import { SectionHeader } from './section-header';
 import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
-import { getSessionView } from '@sync/review-merge';
+import { getSessionView, reviewSections } from '@sync/review-merge';
 import type { RowEditorRequest } from '@/hooks/use-row-editor-request';
 import type { SyncSessionCategory, PayeeCategoryMapping } from '@sync/types';
 
@@ -49,6 +49,8 @@ export function TransactionTable({
 }: TransactionTableProps) {
   const activeSession = useSessionStore((s) => s.activeSession);
   const filter = useSessionStore((s) => s.filter);
+  const collapsed = useSessionStore((s) => s.collapsedSections);
+  const toggleSection = useSessionStore((s) => s.toggleSection);
   const sort = useSessionStore((s) => s.sort);
   const search = useSessionStore((s) => s.search);
   const selectedRows = useSessionStore((s) => s.selectedRows);
@@ -64,6 +66,14 @@ export function TransactionTable({
     [activeSession, filter, sort, search]
   );
 
+  const sections = useMemo(
+    () => reviewSections(newTransactions, pendingUpdates, sort),
+    [newTransactions, pendingUpdates, sort]
+  );
+  const visible = useMemo(
+    () => sections.flatMap((section) => (collapsed.has(section.title) ? [] : section.rows)),
+    [sections, collapsed]
+  );
   if (!activeSession) return null;
 
   const hasNew = newTransactions.length > 0;
@@ -77,18 +87,18 @@ export function TransactionTable({
     );
   }
 
-  const allVisibleIds = [
-    ...newTransactions.map((t) => t.rowId),
-    ...pendingUpdates.map((t) => t.rowId),
-  ];
+  const allVisibleIds = visible.map((row) => row.rowId);
+  const visibleSelectedCount = allVisibleIds.filter((id) => selectedRows.has(id)).length;
   const allSelected = allVisibleIds.length > 0 && allVisibleIds.every((id) => selectedRows.has(id));
   const someSelected = allVisibleIds.some((id) => selectedRows.has(id));
 
   const th = 'p-2 text-xs font-medium uppercase tracking-wider text-text-secondary';
+  const firstExpanded = sections.find((section) => !collapsed.has(section.title));
   const headerCells = (
     <tr className="border-b border-border">
       <th className={th}>
         <Checkbox
+          aria-label="Select all visible transactions"
           checked={allSelected ? true : someSelected ? 'indeterminate' : false}
           disabled={readOnly}
           onCheckedChange={() => selectAllVisible()}
@@ -113,10 +123,10 @@ export function TransactionTable({
     <TooltipProvider>
       <div className={`${REVIEW_MAX_WIDTH} mx-auto px-6 pb-8`}>
         {/* Bulk action toolbar — never on a finished review, whose rows the server keeps */}
-        {selectedRows.size > 0 && !readOnly && (
+        {visibleSelectedCount > 0 && !readOnly && (
           <div className="sticky top-14 z-30 flex items-center gap-3 px-4 py-2 mb-2 rounded-lg bg-surface-raised border border-border shadow-sm">
             <span className="text-sm text-text-secondary font-medium">
-              {selectedRows.size} selected
+              {visibleSelectedCount} selected
             </span>
             <button
               onClick={() => bulkApproveSelected(activeSession.id)}
@@ -128,11 +138,7 @@ export function TransactionTable({
             <BulkCategoryButton
               categories={activeSession.categories}
               amount={
-                [...activeSession.newTransactions, ...activeSession.pendingUpdates].some(
-                  (r) => selectedRows.has(r.rowId) && r.provider.amount < 0
-                )
-                  ? -1
-                  : 1
+                visible.some((r) => selectedRows.has(r.rowId) && r.provider.amount < 0) ? -1 : 1
               }
               onPick={(categoryId, categoryName) =>
                 bulkSetCategorySelected(activeSession.id, categoryId, categoryName)
@@ -157,69 +163,63 @@ export function TransactionTable({
           </div>
         )}
 
-        {hasNew && (
-          <SectionHeader title="New Transactions" count={newTransactions.length}>
+        {sections.map(({ title, rows }) => (
+          <SectionHeader
+            key={title}
+            expanded={!collapsed.has(title)}
+            onToggle={() => toggleSection(title)}
+            title={title}
+            count={rows.length}
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-sm table-fixed conf-edge">
                 <ReviewColGroup />
-                <thead>{headerCells}</thead>
+                {title === firstExpanded?.title && <thead>{headerCells}</thead>}
                 <tbody>
-                  {newTransactions.map((row) => (
-                    <TransactionRow
-                      key={row.rowId}
-                      row={row}
-                      focused={focusedRowId === row.rowId}
-                      sessionId={activeSession.id}
-                      provider={activeSession.provider}
-                      accountName={activeSession.ynabAccountName}
-                      categories={categories}
-                      existingPayees={existingPayees}
-                      payeeCategoryMap={payeeCategoryMap}
-                      editorRequest={editorRequest}
-                      onEditorRequestConsumed={onEditorRequestConsumed}
-                      onToggleApprove={onToggleApprove}
-                      onToggleSkip={onToggleSkip}
-                      onCategoryPicked={onCategoryPicked}
-                      readOnly={readOnly}
-                    />
-                  ))}
+                  {rows.map((row) => {
+                    return 'ynabTransaction' in row ? (
+                      <PendingUpdateRow
+                        key={row.rowId}
+                        row={row}
+                        focused={focusedRowId === row.rowId}
+                        sessionId={activeSession.id}
+                        provider={activeSession.provider}
+                        accountName={activeSession.ynabAccountName}
+                        categories={categories}
+                        existingPayees={existingPayees}
+                        payeeCategoryMap={payeeCategoryMap}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
+                        onToggleApprove={onToggleApprove}
+                        onToggleSkip={onToggleSkip}
+                        onCategoryPicked={onCategoryPicked}
+                        readOnly={readOnly}
+                      />
+                    ) : (
+                      <TransactionRow
+                        key={row.rowId}
+                        row={row}
+                        focused={focusedRowId === row.rowId}
+                        sessionId={activeSession.id}
+                        provider={activeSession.provider}
+                        accountName={activeSession.ynabAccountName}
+                        categories={categories}
+                        existingPayees={existingPayees}
+                        payeeCategoryMap={payeeCategoryMap}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
+                        onToggleApprove={onToggleApprove}
+                        onToggleSkip={onToggleSkip}
+                        onCategoryPicked={onCategoryPicked}
+                        readOnly={readOnly}
+                      />
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </SectionHeader>
-        )}
-
-        {hasPending && (
-          <SectionHeader title="Pending Updates" count={pendingUpdates.length}>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm table-fixed conf-edge">
-                <ReviewColGroup />
-                {!hasNew && <thead>{headerCells}</thead>}
-                <tbody>
-                  {pendingUpdates.map((row) => (
-                    <PendingUpdateRow
-                      key={row.rowId}
-                      row={row}
-                      focused={focusedRowId === row.rowId}
-                      sessionId={activeSession.id}
-                      provider={activeSession.provider}
-                      accountName={activeSession.ynabAccountName}
-                      categories={categories}
-                      existingPayees={existingPayees}
-                      payeeCategoryMap={payeeCategoryMap}
-                      editorRequest={editorRequest}
-                      onEditorRequestConsumed={onEditorRequestConsumed}
-                      onToggleApprove={onToggleApprove}
-                      onToggleSkip={onToggleSkip}
-                      onCategoryPicked={onCategoryPicked}
-                      readOnly={readOnly}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </SectionHeader>
-        )}
+        ))}
       </div>
     </TooltipProvider>
   );

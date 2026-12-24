@@ -175,6 +175,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A repeat close re-runs the capture only when `ledgerCaptured !== true`.
 - Propagation fills a picked or approved row's category into same-payee or same-description pending rows that are uncategorised or still hold an untouched fill (`holdsPropagatedFill`), at `medium`, never persisted, never onto expenses for an income-only category (DECISIONS #59, #152).
 - The bulk "Set category" sets a category only on the selected rows `bulkCategoryFor` accepts, one row PATCH each, keeps them pending and selected, and never propagates (DECISIONS #152).
+- A bulk action acts only on visible rows (a collapsed group is hidden): Approve All and Approve high-confidence take the visible selection, else the visible rows, and send `rowIds` for any narrowed scope (DECISIONS #1077).
 - `waitingSession` is the one rule for which session waits per account, and every sync writes its own session (DECISIONS #72, #101).
 - `closeSessions` never throws; show each failure it returns (DECISIONS #134).
 
@@ -288,7 +289,8 @@ codes and how to investigate.
 
 ## The sync worker
 
-- `POST /api/sync` spawns `scripts/sync-cli.ts`, the only place Puppeteer runs and the only session creator, through `workerCommand` (`node --import` with tsx's loader), never the `tsx` CLI. Any long-running entry point that handles signals does the same (`launcher-signals.test.ts`, DECISIONS #81, #83).
+- `POST /api/sync` spawns `scripts/sync-cli.ts`, the only place a sync runs Puppeteer and the only session creator, through `workerCommand` (`node --import` with tsx's loader), never the `tsx` CLI. Any long-running entry point that handles signals does the same (`launcher-signals.test.ts`, DECISIONS #81, #83).
+- The web server starts Chrome only for Setup's check, through `launchChromeForSetup`: one at a time, closed at once, no page opened (DECISIONS #1075).
 - One job at a time, counted by processes: busy until the child has closed, and every lifecycle test asserts at most one live child on real timers.
 - A worker silent on stdout for 40 minutes is stopped (`WORKER_SILENCE_LIMIT_MS`).
 - A plain cleanup `cancel()` before the start POST returns sends nothing (a Strict-Mode remount re-attaches); only `cancel({ evenBeforeStart: true })` does.

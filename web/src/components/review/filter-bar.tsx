@@ -15,6 +15,8 @@ import { Progress } from '@/components/ui/progress';
 import { useSessionStore, type FilterState, type SortState } from '@/stores/session-store';
 import { tabPredicate } from '@sync/review-merge';
 
+import { ReviewFilters } from './review-filters';
+
 const SORT_OPTIONS: { value: SortState['field']; label: string }[] = [
   { value: 'date', label: 'Date' },
   { value: 'amount', label: 'Amount' },
@@ -131,7 +133,7 @@ export function FilterBar({
         <Select
           value={sort.field}
           onValueChange={(value) =>
-            setSort({ field: value as SortState['field'], direction: sort.direction })
+            setSort({ ...sort, field: value as SortState['field'], direction: sort.direction })
           }
         >
           <SelectTrigger className="w-24 h-8 text-sm">
@@ -151,6 +153,7 @@ export function FilterBar({
           size="icon-xs"
           onClick={() =>
             setSort({
+              ...sort,
               field: sort.field,
               direction: sort.direction === 'asc' ? 'desc' : 'asc',
             })
@@ -173,6 +176,7 @@ export function FilterBar({
           </Button>
         )}
       </div>
+      <ReviewFilters />
     </div>
   );
 }

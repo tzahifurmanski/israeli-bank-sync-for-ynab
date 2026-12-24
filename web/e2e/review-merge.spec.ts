@@ -184,6 +184,40 @@ async function stubMutations(page: Page) {
   return calls;
 }
 
+test('review filters and amount search survive reload', async ({ page }) => {
+  await page.goto(REVIEW_URL);
+  const search = page.getByPlaceholder('Search...');
+  await search.fill('42.50');
+  await page.getByLabel('From date').fill('2026-05-31');
+  await page.getByLabel('To date').fill('2026-05-31');
+  await page.getByLabel('Filter by category').selectOption('ca1');
+  await page.getByLabel('Group by payee').check();
+  await page.reload();
+  await expect(search).toHaveValue('42.50');
+  await expect(page.getByLabel('From date')).toHaveValue('2026-05-31');
+  await expect(page.getByLabel('To date')).toHaveValue('2026-05-31');
+  await expect(page.getByLabel('Filter by category')).toHaveValue('ca1');
+  await expect(page.getByLabel('Group by payee')).toBeChecked();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+});
+
+test('bulk approval sends only checked rows still visible after amount search', async ({
+  page,
+}) => {
+  const calls = await stubMutations(page);
+  await page.goto(REVIEW_URL);
+  await page.getByRole('checkbox', { name: 'Select all visible transactions' }).click();
+  await expect(page.getByText('4 selected')).toBeVisible();
+  await page.getByPlaceholder('Search...').fill('42.50');
+  await expect(page.getByText('1 selected')).toBeVisible();
+
+  const request = page.waitForRequest((req) => req.url().endsWith('/transaction/bulk'));
+  await page.getByRole('button', { name: 'Approve Selected' }).click();
+  expect((await request).postDataJSON()).toEqual({ action: 'approve-selected', rowIds: ['n1'] });
+  await expect(page.getByText('1 selected')).toHaveCount(0);
+  expect(calls.bulk).toEqual([expect.stringContaining(`/sessions/${ID_A}/transaction/bulk`)]);
+});
+
 test('merges two accounts with colliding rowIds into one namespaced, filterable table', async ({
   page,
 }) => {

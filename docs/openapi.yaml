@@ -250,6 +250,53 @@ paths:
           $ref: '#/components/responses/ServerError'
           description: '`Failed to build dashboard`, for example when the project root cannot be found.'
 
+  /api/setup:
+    get:
+      operationId: getSetup
+      tags: [Dashboard]
+      summary: Check what a real sync needs on this machine
+      description: >-
+        Runs the checks from `npm run doctor -- --no-op`, including a headless Chrome launch.
+        Requests that overlap share one launch, and one that worked counts for a minute.
+        Only the Check 1Password button sends the opt-in header. That request runs just the
+        1Password check, which can prompt for approval to list item titles and read each login
+        item in full. The doctor discards field values during parsing and checks field IDs and
+        labels. The 1Password result omits vault, login, item and field names and values. A problem in
+        a configuration file is named by its place in the file, as `/api/dashboard` names it, which
+        can include a login's key. Neither request signs in to a bank or YNAB. The response is never
+        cached.
+      parameters:
+        - in: header
+          name: X-Check-1Password
+          description: Send 1 to request only the 1Password check.
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: One result per check in doctor order, including skipped checks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, status, detail]
+                      properties:
+                        name: { type: string }
+                        status: { type: string, enum: [ok, warning, problem] }
+                        detail: { type: string }
+                        fix: { type: string }
+                        skipped: { type: string }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /api/sessions:
     get:
       operationId: listSessions
@@ -2346,7 +2393,7 @@ components:
             - skip-selected
         rowIds:
           type: array
-          description: Required for `approve-selected` and `skip-selected`; ignored otherwise.
+          description: Required for `approve-selected` and `skip-selected`; optional for other actions to restrict them to the listed rows.
           maxItems: 5000
           items:
             type: string

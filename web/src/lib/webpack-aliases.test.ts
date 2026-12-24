@@ -30,6 +30,9 @@ function webAliases(): Record<string, string> {
   return hook({ plugins: [] }, { isServer: false, webpack: {} }).resolve.alias;
 }
 
+/** It transpiles some 240 files, which took CI 4 to 6 seconds: too close to the usual 5. */
+const TIMEOUT_MS = 30_000;
+
 describe('web/next.config.ts aliases', () => {
   it('cover every .js import in the src/sync modules the web app bundles', () => {
     const queue = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
@@ -55,5 +58,5 @@ describe('web/next.config.ts aliases', () => {
 
     expect(seen.size).toBeGreaterThan(20);
     expect([...missing]).toEqual([]);
-  });
+  }, TIMEOUT_MS);
 });

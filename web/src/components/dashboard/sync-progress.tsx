@@ -246,9 +246,13 @@ export function SyncProgress({
         ? (sub) =>
             setSnapshot((prev) => {
               const statuses = [...prev.statuses];
-              rerun.forEach(({ index }, k) => {
+              rerun.forEach(({ index, item }, k) => {
                 const next = sub.statuses[k];
-                if (next) statuses[index] = next;
+                if (!next) return;
+                statuses[index] =
+                  next.phase === 'error' && !next.missingWindows?.length && item.windows?.length
+                    ? { ...next, missingWindows: item.windows }
+                    : next;
               });
               // Every account outside the re-run already finished its first run.
               const others = plan.length - rerun.length;
@@ -689,13 +693,27 @@ export function SyncProgress({
                       </button>
                     )}
                     {s.missingWindows && s.missingWindows.length > 0 ? (
-                      <span
-                        className="rounded-full bg-warning/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--warn-ink)]"
-                        title={s.error ?? copy.rowFailed}
-                      >
-                        Partly synced · missing{' '}
-                        {s.missingWindows.map((w) => `${w.start}..${w.end}`).join(', ')}
-                      </span>
+                      <>
+                        {((s.errorType !== undefined &&
+                          ERROR_CHIP_LABEL[s.errorType] !== undefined) ||
+                          s.errorType === 'auth') && (
+                          <span
+                            className="max-w-[260px] truncate rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]"
+                            title={s.error ?? copy.rowFailed}
+                          >
+                            {(s.errorType && ERROR_CHIP_LABEL[s.errorType]) ??
+                              s.error ??
+                              copy.rowFailed}
+                          </span>
+                        )}
+                        <span
+                          className="rounded-full bg-warning/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--warn-ink)]"
+                          title={s.error ?? copy.rowFailed}
+                        >
+                          Partly synced · missing{' '}
+                          {s.missingWindows.map((w) => `${w.start}..${w.end}`).join(', ')}
+                        </span>
+                      </>
                     ) : (
                       <span
                         className="max-w-[260px] truncate rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]"

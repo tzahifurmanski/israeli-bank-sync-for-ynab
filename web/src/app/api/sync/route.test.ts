@@ -187,4 +187,64 @@ describe('POST /api/sync', () => {
       kind: 'check',
     });
   });
+
+  describe('windows validation', () => {
+    it('passes valid non-overlapping windows within 12 months through to startSyncJob', async () => {
+      mocks.startSyncJob.mockResolvedValue({ jobId: 'j-win' });
+      const today = new Date().toISOString().slice(0, 10);
+      const windows = { a: [{ start: today, end: today }] };
+
+      const res = await POST(req({ accountIds: ['a'], windows }));
+
+      expect(res.status).toBe(200);
+      expect(mocks.startSyncJob).toHaveBeenCalledWith(['a'], { months: undefined, windows });
+    });
+
+    it('400s when windows is not a plain object', async () => {
+      const res = await POST(req({ accountIds: ['a'], windows: [] }));
+      expect(res.status).toBe(400);
+    });
+
+    it('400s when an account windows array is empty', async () => {
+      const res = await POST(req({ accountIds: ['a'], windows: { a: [] } }));
+      expect(res.status).toBe(400);
+    });
+
+    it('400s when a window has start > end or invalid date', async () => {
+      const res = await POST(
+        req({ accountIds: ['a'], windows: { a: [{ start: '2026-05-10', end: '2026-05-01' }] } })
+      );
+      expect(res.status).toBe(400);
+    });
+
+    it('400s when a window starts before the 12-month lookback limit', async () => {
+      const res = await POST(
+        req({ accountIds: ['a'], windows: { a: [{ start: '2000-01-01', end: '2000-02-01' }] } })
+      );
+      expect(res.status).toBe(400);
+    });
+
+    it('400s when windows for an account overlap', async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const res = await POST(
+        req({
+          accountIds: ['a'],
+          windows: {
+            a: [
+              { start: today, end: today },
+              { start: today, end: today },
+            ],
+          },
+        })
+      );
+      expect(res.status).toBe(400);
+    });
+
+    it('400s when an account has more than 12 windows', async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const many = Array.from({ length: 13 }, () => ({ start: today, end: today }));
+      const res = await POST(req({ accountIds: ['a'], windows: { a: many } }));
+      expect(res.status).toBe(400);
+    });
+  });
 });

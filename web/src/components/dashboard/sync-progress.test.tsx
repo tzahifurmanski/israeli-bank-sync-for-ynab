@@ -1513,4 +1513,81 @@ describe('SyncProgress — a balance check (kind: check)', () => {
     expect(starts).toHaveLength(2);
     expect(starts[1]?.plan.map((p) => p.acct)).toEqual(['b']);
   });
+
+  it('keeps missingWindows and "Partly synced" when a retry fails completely, and reuses them on the next Retry', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item({ acct: 'a', name: 'Acct A' })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const missing = [{ start: '2025-10-02', end: '2026-02-01' }];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [
+          {
+            ...NO_BANK,
+            error: 'Request timed out',
+            errorType: 'network',
+            missingWindows: missing,
+          },
+        ],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
+    expect(starts[1]?.plan[0]?.windows).toEqual(missing);
+
+    // Retry fails completely without emitting missingWindows:
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress({
+        statuses: [{ ...NO_BANK, error: 'Request timed out again', errorType: 'network' }],
+        overall: 100,
+      });
+      itemAt(starts, 1).handlers.onDone();
+    });
+
+    expect(screen.getByText('Partly synced · missing 2025-10-02..2026-02-01')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
+    expect(starts).toHaveLength(3);
+    expect(starts[2]?.plan[0]?.windows).toEqual(missing);
+  });
+
+  it('shows the error-type label beside "Partly synced" for blocked, config and auth failures', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a', name: 'Blocked Acct' }),
+          item({ acct: 'b', name: 'Config Acct' }),
+          item({ acct: 'c', name: 'Auth Acct' }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const missing = [{ start: '2025-10-02', end: '2026-02-01' }];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [
+          { ...NO_BANK, error: '429', errorType: 'blocked', missingWindows: missing },
+          { ...NO_BANK, error: 'Bad rule', errorType: 'config', missingWindows: missing },
+          { ...NO_BANK, error: 'Invalid credentials', errorType: 'auth', missingWindows: missing },
+        ],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+
+    expect(screen.getByText('Blocked or rate-limited')).toBeInTheDocument();
+    expect(screen.getByText('Configuration error')).toBeInTheDocument();
+    expect(screen.getByText('Invalid credentials')).toBeInTheDocument();
+    expect(screen.getAllByText('Partly synced · missing 2025-10-02..2026-02-01')).toHaveLength(3);
+  });
 });

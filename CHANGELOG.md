@@ -8,6 +8,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- When one request of a multi-window bank sync fails after other requests succeeded, the sync now keeps the rows from the requests that worked in a review session and marks the account "Partly synced" with the missing dates. Retrying that account fetches only the missing dates (without re-splitting month-end-clamped windows) and merges the new rows with the waiting partial session so all windows appear together in Review. No balance check is saved for a partly synced account.
+
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The
   single `YNAB-Sync-Credentials` note is no longer read, and `npm run setup:credentials`, which
   built it, is gone. If you kept the items the note was built from, they are read as they are.

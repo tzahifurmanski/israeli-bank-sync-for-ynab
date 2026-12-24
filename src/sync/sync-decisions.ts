@@ -374,14 +374,14 @@ export function isSettledWithOther(
   key: string,
   bankAmount: number | undefined,
   fetchedKeys: Pick<ReadonlySet<string>, 'has'>,
-  missingWindows?: readonly DateWindow[]
+  fetchedWindows?: readonly DateWindow[]
 ): boolean {
   const s = lookup.settled.get(ynabTransactionId);
   if (s === undefined || names(s, key, bankAmount)) return false;
   if (fetchedKeys.has(s.key) || !isFallbackKey(s.key)) return true;
-  if (missingWindows?.length) {
+  if (fetchedWindows !== undefined) {
     const date = s.key.slice(0, 10);
-    if (missingWindows.some((w) => date >= w.start && date <= w.end)) return true;
+    return !fetchedWindows.some((w) => date >= w.start && date <= w.end);
   }
   return false;
 }

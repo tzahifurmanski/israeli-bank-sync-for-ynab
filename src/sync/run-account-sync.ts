@@ -17,10 +17,20 @@
  * failure can never land between two emitted events undetected — see `runAccountSync`.
  */
 
-import { splitDateRange, formatWindowLog, type DateWindow } from './sync-windows.js';
+import {
+  splitDateRange,
+  formatWindowLog,
+  windowExceedsMaxMonths,
+  type DateWindow,
+} from './sync-windows.js';
 import { addDaysYmd, israelYmd } from './calendar.js';
 import { matchTransactions, HISTORY_LOOKBACK_DAYS } from './matcher.js';
-import { createSyncSession, requireDirective, type SessionOrigin } from './session-writer.js';
+import {
+  createSyncSession,
+  mergePriorSession,
+  requireDirective,
+  type SessionOrigin,
+} from './session-writer.js';
 import type { WorkerLog } from './log-file.js';
 import { isIgnoredBankRow } from './match-criteria.js';
 import { type CategoryRules } from './category-rules.js';
@@ -94,6 +104,8 @@ export interface AccountSyncDeps {
   decisions: DecisionLookup;
   /** Persist the session; returns its path. */
   writeSession(session: SyncSession): Promise<string>;
+  /** Load the latest waiting (not done) session for this account, so a windows retry keeps its rows. */
+  loadWaitingSession?: (ynabAccountId: string) => Promise<SyncSession | null>;
   /**
    * Optional server-side diagnostic sink for the fetch-window summary (stderr in
    * the CLI). Secrets-free; lets a real run prove ≤6-month windowing in its logs.
@@ -265,8 +277,15 @@ async function syncAccountBody(
 ): Promise<AccountSyncResult> {
   const now = deps.now ?? Date.now();
   const maxMonths = input.maxMonths ?? 4;
+  const todayYmd = israelYmd(now);
   const windows = input.windows?.length
-    ? input.windows.flatMap((w) => splitDateRange(w.start, w.end, maxMonths, now))
+    ? input.windows.flatMap((w) => {
+        if (w.start > todayYmd) return [];
+        const end = w.end > todayYmd ? todayYmd : w.end;
+        return windowExceedsMaxMonths({ start: w.start, end }, maxMonths)
+          ? splitDateRange(w.start, end, maxMonths, now)
+          : [{ start: w.start, end }];
+      })
     : splitDateRange(input.startDate, input.endDate, maxMonths, now);
   deps.logWindow?.(formatWindowLog(input.provider, windows, maxMonths));
 
@@ -316,6 +335,23 @@ async function syncAccountBody(
     windowErrors[0];
 
   if (succeededWindows.length === 0) {
+    if (input.windows?.length && reportedError) {
+      deps.log?.('worker.account_failed', {
+        msg: `[sync] ${input.provider}/${accountId}: failed (${reportedError.error.type})`,
+        provider: input.provider,
+        accountId,
+        error: reportedError.rawError,
+        code: 'ACCOUNT_FAILED',
+        attrs: { errorType: reportedError.error.type },
+      });
+      emit({
+        type: 'account-error',
+        errorType: reportedError.error.type,
+        message: reportedError.error.message,
+        missingWindows: windows,
+      });
+      return { accountId, error: reportedError.error, missingWindows: windows };
+    }
     throw reportedError?.rawError;
   }
 
@@ -385,11 +421,12 @@ async function syncAccountBody(
     deps.getYnabTransactions(input, historySince)
   );
   const matchSpan = span.child('match');
+  const isPartialFetch = missingWindows.length > 0 || Boolean(input.windows?.length);
   const matchResult = matchTransactions(dedupedTxs, ynabTxs, {
     provider: input.provider,
     decisions: deps.decisions,
     directives: directiveByTx,
-    ...(missingWindows.length > 0 ? { missingWindows } : {}),
+    ...(isPartialFetch ? { fetchedWindows: succeededWindows } : {}),
   });
   matchSpan.end({ outcome: 'ok' });
 
@@ -402,7 +439,7 @@ async function syncAccountBody(
   // skip rows dated "today" in Israel — the old hardcoded +2h got this wrong only between
   // 21:00 and 22:00 UTC during daylight time, which is exactly the window the SUMMER test
   // below pins.
-  const todayYmd = israelYmd(now);
+  // Today is the Israel calendar date of the run's clock (computed above).
   const keptNew: ProviderTransaction[] = [];
   const skippedTransactions: Array<{ transaction: ProviderTransaction; reason: string }> = [];
   matchResult.newTransactions.forEach((tx) => {
@@ -467,7 +504,9 @@ async function syncAccountBody(
   const stats = { ...counts, skipped: skippedTransactions.length };
 
   // Always a new session, never an open one reused by account + range (DECISIONS #101).
-  const session = createSyncSession({
+  // On a windows-limited retry, carry forward any waiting partial session's rows so
+  // retrying missing dates never hides the rows that the partial sync kept.
+  const freshSession = createSyncSession({
     matchResult: forwardedMatchResult,
     provider: input.provider,
     ynabAccountId: accountId,
@@ -493,6 +532,22 @@ async function syncAccountBody(
     // uncontrolled `new Date()` read inside session creation.
     now: new Date(now),
   });
+  const prior =
+    input.windows?.length && deps.loadWaitingSession
+      ? await deps.loadWaitingSession(accountId)
+      : null;
+  const session = prior ? mergePriorSession(prior, freshSession) : freshSession;
+  const finalCounts = prior
+    ? {
+        fetched: session.stats.totalFetched,
+        matched: session.stats.matched,
+        neu: session.newTransactions.length,
+        pending: session.pendingUpdates.length,
+      }
+    : counts;
+  const finalStats = prior
+    ? { ...finalCounts, skipped: session.skippedTransactions.length }
+    : stats;
   await deps.writeSession(session);
   writeSpan.end({ outcome: 'ok' });
   emit({ type: 'session', sessionId: session.id });
@@ -509,18 +564,18 @@ async function syncAccountBody(
       type: 'account-error',
       errorType: reportedError.error.type,
       message: reportedError.error.message,
-      ...counts,
+      ...finalCounts,
       sessionId: session.id,
       missingWindows,
     });
     return {
       accountId,
       sessionId: session.id,
-      stats,
+      stats: finalStats,
       error: reportedError.error,
       missingWindows,
     };
   }
-  emit({ type: 'account-done', ...counts, sessionId: session.id });
-  return { accountId, sessionId: session.id, stats };
+  emit({ type: 'account-done', ...finalCounts, sessionId: session.id });
+  return { accountId, sessionId: session.id, stats: finalStats };
 }

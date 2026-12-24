@@ -2512,6 +2512,27 @@ components:
           description: How many months back to fetch. When absent, the server's `SYNC_DEFAULT_MONTHS`, or 1.
           minimum: 1
           maximum: 12
+        windows:
+          type: object
+          description: >-
+            Optional per-account date windows to fetch (used when retrying only the missing
+            dates of a partly synced account). Keys are YNAB account ids. Each value is a
+            non-empty array of at most 12 non-overlapping `{ start, end }` (`YYYY-MM-DD`,
+            `start <= end`) ranges starting no earlier than the 12-month lookback limit.
+          additionalProperties:
+            type: array
+            minItems: 1
+            maxItems: 12
+            items:
+              type: object
+              required: [start, end]
+              properties:
+                start:
+                  type: string
+                  format: date
+                end:
+                  type: string
+                  format: date
 
     JobKind:
       type: string

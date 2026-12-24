@@ -295,18 +295,18 @@ describe('an owner keyed without a bank identifier, gone from the fetch (2026-11
     );
   });
 
-  it('does not release a fallback-keyed owner whose date fell in a missing window', () => {
+  it('does not release a fallback-keyed owner whose date fell outside fetchedWindows', () => {
     expect(
       isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [
-        { start: '2026-11-01', end: '2026-11-30' },
+        { start: '2026-10-01', end: '2026-10-31' },
       ])
     ).toBe(true);
   });
 
-  it('still releases a fallback-keyed owner whose date fell in a fetched window outside missingWindows', () => {
+  it('still releases a fallback-keyed owner whose date fell inside fetchedWindows', () => {
     expect(
       isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [
-        { start: '2026-10-01', end: '2026-10-31' },
+        { start: '2026-11-01', end: '2026-11-30' },
       ])
     ).toBe(false);
   });

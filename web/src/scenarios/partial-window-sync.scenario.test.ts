@@ -16,6 +16,7 @@ vi.mock('@/lib/ynab', () => ({ getYnabClient: () => current.ynab }));
 import { makeScenario, cleanupScenario, type Scenario } from './harness/scenario-root';
 import { bankRow } from './harness/fake-scraper';
 import { MAX_ACCOUNT } from './harness/run-sync';
+import { GET as getSessions } from '@/app/api/sessions/route';
 import { GET as getSession } from '@/app/api/sessions/[id]/route';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { initJobState, applyEvent } from '@sync/job-state';
@@ -164,8 +165,28 @@ describe('scenario: partly synced multi-window sync', () => {
       })
     );
     expect(s.scraper.calls).toHaveLength(1);
-    const retrySession = await s.readSession(retryResult.sessionIds[0]!);
-    expect(retrySession.newTransactions.map((r) => r.provider.description)).toEqual([
+
+    // What /review loads (`GET /api/sessions?waiting=1` → `GET /api/sessions/<id>`)
+    // holds ALL three windows' rows: the partial sync's first and third, plus the retried second.
+    const waitingRes = await getSessions(routeRequest('/api/sessions?waiting=1'));
+    expect(waitingRes.status).toBe(200);
+    const waitingBody = (await waitingRes.json()) as {
+      waiting: Array<{ id: string }>;
+    };
+    expect(waitingBody.waiting).toHaveLength(1);
+    const reviewSessionId = waitingBody.waiting[0]!.id;
+    expect(reviewSessionId).toBe(retryResult.sessionIds[0]!);
+
+    const reviewRes = await getSession(routeRequest(`/api/sessions/${reviewSessionId}`), {
+      params: Promise.resolve({ id: reviewSessionId }),
+    });
+    expect(reviewRes.status).toBe(200);
+    const reviewBody = (await reviewRes.json()) as {
+      newTransactions: Array<{ provider: { description: string } }>;
+    };
+    expect(reviewBody.newTransactions.map((r) => r.provider.description)).toEqual([
+      'First window',
+      'Third window',
       'Second window',
     ]);
   });

@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { startSyncJob, SyncAlreadyRunningError } from '@/lib/sync-jobs';
-import { parseSyncMonths } from '@/lib/sync-months';
+import { parseSyncMonths, SYNC_MONTHS_MAX } from '@/lib/sync-months';
 import { requireSameOrigin } from '@/lib/origin-guard';
 import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse, parseJsonObjectBody, refusal } from '@/lib/api-errors';
 import { ymdProblem } from '@sync/calendar';
-import type { DateWindow } from '@sync/sync-windows';
+import { syncLookbackStart, type DateWindow } from '@sync/sync-windows';
+
+const MAX_SYNC_WINDOWS = 12;
 
 function parseSyncWindows(
   raw: unknown
@@ -14,10 +16,17 @@ function parseSyncWindows(
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return { ok: false, error: 'windows must be an object mapping accountId to date windows' };
   }
+  const earliestStart = syncLookbackStart(SYNC_MONTHS_MAX);
   const out: Record<string, DateWindow[]> = {};
   for (const [accountId, value] of Object.entries(raw)) {
     if (!Array.isArray(value) || value.length === 0) {
       return { ok: false, error: `windows.${accountId} must be a non-empty array` };
+    }
+    if (value.length > MAX_SYNC_WINDOWS) {
+      return {
+        ok: false,
+        error: `windows.${accountId} may contain at most ${MAX_SYNC_WINDOWS} entries`,
+      };
     }
     const list: DateWindow[] = [];
     for (const item of value) {
@@ -37,7 +46,19 @@ function parseSyncWindows(
           error: `windows.${accountId} must contain valid YYYY-MM-DD { start, end } ranges`,
         };
       }
+      if (start < earliestStart) {
+        return {
+          ok: false,
+          error: `windows.${accountId} cannot start before the ${SYNC_MONTHS_MAX}-month lookback limit (${earliestStart})`,
+        };
+      }
       list.push({ start, end });
+    }
+    const sorted = [...list].sort((a, b) => a.start.localeCompare(b.start));
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i]!.start <= sorted[i - 1]!.end) {
+        return { ok: false, error: `windows.${accountId} entries must not overlap` };
+      }
     }
     out[accountId] = list;
   }

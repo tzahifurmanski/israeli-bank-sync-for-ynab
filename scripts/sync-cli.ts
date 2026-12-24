@@ -43,7 +43,7 @@ import { loadProviderRules } from '../src/sync/provider-rules.js';
 import { loadCategoryRules } from '../src/sync/category-rules-io.js';
 import { loadAliasStore } from '../src/sync/payee-aliases.js';
 import { loadDecisionLookup } from '../src/sync/sync-decisions-io.js';
-import { writeSyncSession } from '../src/sync/session-writer.js';
+import { loadWaitingSyncSession, writeSyncSession } from '../src/sync/session-writer.js';
 import { writeReconcileCheck } from '../src/sync/reconcile-check-io.js';
 import { resolveYnabBaseUrl, YNAB_BASE_URL_ENV } from '../src/sync/ynab-base-url.js';
 import {
@@ -191,6 +191,7 @@ async function runJob(spec: JobSpec, guards: WorkerGuards, demo: boolean): Promi
     loadAliasStore,
     loadDecisionLookup,
     writeSession: writeSyncSession,
+    loadWaitingSession: loadWaitingSyncSession,
     writeCheck: writeReconcileCheck,
     // The rejected-sign-in retry guard reads each login's last attempt from the run reports.
     loadLoginOutcomes: () => loadLoginOutcomes(spec.timingsDir),

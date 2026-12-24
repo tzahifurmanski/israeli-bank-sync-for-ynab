@@ -161,7 +161,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - It records reconciliations (pending rows we updated) and ignores; Skip means Ignore. Never replace it by marking rows `cleared`: YNAB ignores date and amount changes on splits, so a split would be imported again.
 - Change the ledger or the alias file only through `updateDecisionStore` / `updateLiveAliasStore` under `sharedWriteLock(name)`; never export a store write or call `writeJsonAtomic` on one (`src/ci/store-writers.test.ts`, DECISIONS #69).
 - Entries carry `bankAmount` as a tie-break; to offer a row again delete its entry, never edit `bankAmount`.
-- A reconciliation keyed without a bank identifier (`isFallbackKey`) releases its row once the key is missing from the fetch; never widen that (DECISIONS #104).
+- A reconciliation keyed without a bank identifier (`isFallbackKey`) releases its row once the key is missing from the fetch, except for dates outside `fetchedWindows` on a partial or windows-limited sync; never widen that (DECISIONS #104, #180).
 - Captures run after the session file is written (the close route records before its status flip) and go through `captureWithNotices`, which reports failures as `storeNotices` with a project-relative path, never content (DECISIONS #134).
 
 ### Review rows and sessions

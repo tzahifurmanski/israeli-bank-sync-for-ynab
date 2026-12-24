@@ -20,7 +20,12 @@ import { ignoreReason, type DecisionLookup } from './sync-decisions.js';
 import { isIgnoredBankRow } from './match-criteria.js';
 import { isUnassignableCategory, isLockedSplit, buildSplitSuggestion } from './splits.js';
 import { lookupAlias } from './payee-aliases.js';
-import { countWaitingRows, waitingCountsOf, type WaitingCounts } from './waiting-session.js';
+import {
+  countWaitingRows,
+  waitingCountsOf,
+  waitingSession,
+  type WaitingCounts,
+} from './waiting-session.js';
 import { categoryAllowedForAmount, type CategoryDirection } from './category-policy.js';
 import {
   compileCategoryRules,
@@ -854,6 +859,114 @@ export async function removeSyncSessionFiles(id: string, sessionsDir?: string): 
   const order = [...sidecars, ...(names.includes(main) ? [main] : [])];
   for (const name of order) await rm(path.join(dir, name), { force: true });
   return order;
+}
+
+/**
+ * Merge a prior waiting session's rows into a newly created retry session so
+ * retrying missing windows never hides the rows that the partial sync kept.
+ * Pure.
+ */
+export function mergePriorSession(prior: SyncSession, next: SyncSession): SyncSession {
+  const idKey = (tx: ProviderTransaction): string | null =>
+    tx.identifier ? `${tx.date}|${tx.amount}|${tx.identifier}` : null;
+  const seenNewKeys = new Set(
+    prior.newTransactions.map((r) => idKey(r.provider)).filter((k): k is string => k !== null)
+  );
+  const extraNew = next.newTransactions.filter((r) => {
+    const k = idKey(r.provider);
+    return k === null || !seenNewKeys.has(k);
+  });
+  const newTransactions = [...prior.newTransactions, ...extraNew];
+
+  const seenPendingIds = new Set(prior.pendingUpdates.map((p) => p.ynabTransaction.id));
+  const extraPending = next.pendingUpdates.filter((p) => !seenPendingIds.has(p.ynabTransaction.id));
+  const pendingUpdates = [...prior.pendingUpdates, ...extraPending];
+
+  const priorIgnored = prior.ignoredRows ?? [];
+  const nextIgnored = next.ignoredRows ?? [];
+  const seenIgnoredNewKeys = new Set(
+    priorIgnored
+      .filter((r): r is Extract<IgnoredRow, { side: 'new' }> => r.side === 'new')
+      .map((r) => idKey(r.row.provider))
+      .filter((k): k is string => k !== null)
+  );
+  const seenIgnoredPendingIds = new Set(
+    priorIgnored
+      .filter((r): r is Extract<IgnoredRow, { side: 'pending' }> => r.side === 'pending')
+      .map((r) => r.row.ynabTransaction.id)
+  );
+  const extraIgnored = nextIgnored.filter((r) => {
+    if (r.side === 'pending') return !seenIgnoredPendingIds.has(r.row.ynabTransaction.id);
+    const k = idKey(r.row.provider);
+    return k === null || !seenIgnoredNewKeys.has(k);
+  });
+  const ignoredRows = [...priorIgnored, ...extraIgnored];
+
+  const seenSkippedKeys = new Set(
+    prior.skippedTransactions
+      .map((s) => idKey(s.transaction))
+      .filter((k): k is string => k !== null)
+  );
+  const extraSkipped = next.skippedTransactions.filter((s) => {
+    const k = idKey(s.transaction);
+    return k === null || !seenSkippedKeys.has(k);
+  });
+  const skippedTransactions = [...prior.skippedTransactions, ...extraSkipped];
+
+  const matchedBy =
+    prior.matchedBy?.length || next.matchedBy?.length
+      ? [...(prior.matchedBy ?? []), ...(next.matchedBy ?? [])]
+      : undefined;
+
+  const dedupedPending = next.pendingUpdates.length - extraPending.length;
+  const stats: SyncSession['stats'] = {
+    totalFetched: prior.stats.totalFetched + next.stats.totalFetched,
+    matched: prior.stats.matched + next.stats.matched,
+    pendingMatches: prior.stats.pendingMatches + next.stats.pendingMatches - dedupedPending,
+    new: newTransactions.length,
+    skipped: skippedTransactions.length,
+    ...(prior.stats.ignored !== undefined || next.stats.ignored !== undefined
+      ? { ignored: ignoredRows.length }
+      : {}),
+  };
+
+  return {
+    ...next,
+    fetchDateRange: {
+      start:
+        prior.fetchDateRange.start < next.fetchDateRange.start
+          ? prior.fetchDateRange.start
+          : next.fetchDateRange.start,
+      end:
+        prior.fetchDateRange.end > next.fetchDateRange.end
+          ? prior.fetchDateRange.end
+          : next.fetchDateRange.end,
+    },
+    stats,
+    newTransactions,
+    pendingUpdates,
+    skippedTransactions,
+    ...(ignoredRows.length > 0 ? { ignoredRows } : {}),
+    ...(matchedBy ? { matchedBy } : {}),
+  };
+}
+
+/**
+ * Load the latest waiting (not done) session for `accountId`, or null if none exists.
+ */
+export async function loadWaitingSyncSession(
+  accountId: string,
+  sessionsDir?: string
+): Promise<SyncSession | null> {
+  const summaries = await listSyncSessions(sessionsDir);
+  const found = waitingSession(summaries, { id: accountId });
+  if (!found) return null;
+  try {
+    return await loadSyncSession(found.id, sessionsDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 /**

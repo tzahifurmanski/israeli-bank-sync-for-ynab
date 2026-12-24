@@ -911,6 +911,8 @@ export interface SyncJobDeps {
   loadLoginOutcomes(): Promise<Map<string, SpanOutcome>>;
   /** Persist a session; matches `writeSyncSession`'s own signature so the shell can pass it straight through. */
   writeSession(session: SyncSession, sessionsDir?: string): Promise<string>;
+  /** Load the latest waiting session for an account, so a windows retry keeps its rows. */
+  loadWaitingSession?: (accountId: string, sessionsDir?: string) => Promise<SyncSession | null>;
   /** Server-side diagnostic sink (stderr in the real worker) — the fetch-window summary log and unresolved-transfer-target notices. Never carries the NDJSON event stream. */
   logDiag(line: string): void;
   /**
@@ -1215,6 +1217,11 @@ async function runJobBody(
         splitShapes,
         decisions,
         writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
+        ...(deps.loadWaitingSession
+          ? {
+              loadWaitingSession: (id: string) => deps.loadWaitingSession!(id, spec.sessionsDir),
+            }
+          : {}),
         // Diagnostic only → the injected sink (stderr in the real worker), so it
         // never corrupts the NDJSON event stream on stdout.
         logWindow: (line) => deps.logDiag(line),

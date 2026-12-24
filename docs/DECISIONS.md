@@ -94,10 +94,11 @@ describes.
 | [70](decisions/0070-reserve-every-exact-import-id-match-before-any-weaker.md) | Reserve every exact import-id match before any weaker tier runs | 2026-10-06 | Active |
 | [80](decisions/0080-closed-cards-leave-the-rules-seed-id-less-card-charges-go.md) | Closed cards leave the rules seed; id-less card charges go to Cal-7104 | 2026-11-14 | Amended by [#92](decisions/0092-config-examples-are-templates-only-the-live-files-are-read.md) |
 | [92](decisions/0092-config-examples-are-templates-only-the-live-files-are-read.md) | Config examples are templates; only the live files are read | 2026-11-14 | Amended by [#107](decisions/0107-no-personal-data-anywhere-invented-values-replace-real-rows.md), [#122](decisions/0122-config-errors-name-the-file-the-place-and-the-fix.md), [#126](decisions/0126-a-rule-s-target-account-name-matches-the-budget-after-whitespace-normalisation.md) |
-| [104](decisions/0104-a-pending-charge-s-reconciliation-releases-its-row-once-the-charge-posts.md) | A pending charge's reconciliation releases its row once the charge posts | 2026-11-15 | Active |
+| [104](decisions/0104-a-pending-charge-s-reconciliation-releases-its-row-once-the-charge-posts.md) | A pending charge's reconciliation releases its row once the charge posts | 2026-11-15 | Amended by [#180](decisions/0180-keep-succeeded-windows-on-partial-sync-and-retry-missing-ones.md) |
 | [126](decisions/0126-a-rule-s-target-account-name-matches-the-budget-after-whitespace-normalisation.md) | A rule's target account name matches the budget after whitespace normalisation | 2026-11-27 | Active |
 | [133](decisions/0133-split-matcher-ts-by-concern-one-function-per-tier-it-only-re-exports.md) | Split matcher.ts by concern, one function per tier; it only re-exports | 2026-11-28 | Active |
 | [153](decisions/0153-the-same-payee-fuzzy-tier-reaches-400-ils-and-never-guesses.md) | The same-payee fuzzy tier reaches 400 ILS and never guesses | 2026-12-15 | Active |
+| [180](decisions/0180-keep-succeeded-windows-on-partial-sync-and-retry-missing-ones.md) | Keep succeeded windows on partial sync and retry missing ones | 2026-12-24 | Active |
 
 ### Import and YNAB
 

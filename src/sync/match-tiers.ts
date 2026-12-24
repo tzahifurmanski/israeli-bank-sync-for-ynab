@@ -63,8 +63,8 @@ export interface MatchState {
   readonly reservedExact: readonly (YnabTransaction | undefined)[];
   /** Ids of the YNAB rows already claimed. Only `matchTransactions` writes it. */
   readonly claimed: ReadonlySet<string>;
-  /** Windows that failed to fetch in a partly synced run; fallback keys dated here are not released. */
-  readonly missingWindows?: readonly DateWindow[];
+  /** Windows actually fetched in a partial or windows-limited run; fallback keys outside them are not released. */
+  readonly fetchedWindows?: readonly DateWindow[];
 }
 
 /** Pass 2's state: also every row pass 1 left, which two tiers count as rival claimants. */
@@ -135,7 +135,7 @@ function isFreeFor(ynabTx: YnabTransaction, row: MatchRow, state: MatchState): b
       row.key,
       row.tieBreak,
       state.keyCounts,
-      state.missingWindows
+      state.fetchedWindows
     )
   );
 }

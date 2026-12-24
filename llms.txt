@@ -1,6 +1,6 @@
 # Israeli Bank Sync for YNAB
 
-> A local web app for someone in Israel who budgets in YNAB, keeps their logins in 1Password, uses a Mac, and wants to approve every row before it reaches the budget. It signs in to Israeli bank and credit card accounts, matches each transaction against what YNAB already holds, suggests a payee and a category deterministically (YNAB history, payee renames learned from the user, the user's own rules), imports only the rows a person approves, and reconciles each account to the bank's balance. There is no AI in the money path.
+> A local web app for someone in Israel who budgets in YNAB, keeps their logins in 1Password, uses a Mac, and wants to approve every row before it reaches the budget. It signs in to Israeli bank and credit card accounts, matches each transaction against what YNAB already holds, suggests a payee and a category deterministically (YNAB history, payee renames learned from the user, the user's own rules), imports only the rows a person approves, and lets a person reconcile an account when its balance check matches. There is no AI in the money path.
 
 It is not for someone who wants rows to arrive with no review, wants a spreadsheet or another budgeting app, or is on Windows. It runs on the user's own machine, from a clone: there is no hosted service, no published npm package and no MCP registry listing. Real syncs run on macOS; Linux runs the demo and the tests; Windows is not supported.
 

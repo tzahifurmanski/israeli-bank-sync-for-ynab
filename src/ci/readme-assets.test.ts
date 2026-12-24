@@ -364,5 +364,21 @@ describe('README guard: README.md', () => {
 
     const related = readme.split(/^## Related projects$/m)[1]?.split(/^## /m)[0] ?? '';
     expect(related.toLowerCase()).toContain('reconcile');
+
+    const reconcileRow = related
+      .split('\n')
+      .find((line) => line.startsWith('| Balance check and reconcile |'));
+    expect(reconcileRow).toBeDefined();
+    const cells = (reconcileRow ?? '')
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    expect(cells).toHaveLength(4);
+    expect(cells[1]?.toLowerCase()).toContain('matches');
+    expect(cells[2]).toBe('—');
+    expect(cells[3]).toBe('—');
+
+    expect(readme).not.toMatch(/\breconciles (each|the) account\b/i);
+    expect(read('llms.txt')).not.toMatch(/\breconciles each account\b/i);
   });
 });

@@ -64,7 +64,7 @@ no AI in the money path, and nothing is imported until a person approves it.
 Tools that write straight to the budget rely on an import id to know a row they already sent, so
 a change in how that id is built can bring rows in a second time. This app puts a review step
 in front: it matches each bank row against what YNAB already holds, a person approves every row,
-and it reconciles the account to the bank's balance.
+and a person can reconcile an account when its balance check matches.
 
 ## Related projects
 
@@ -77,7 +77,7 @@ READMEs describe them (November 2026):
 | Sends transactions to | YNAB | Google Sheets, YNAB, Excel (CSV) or a JSON file | YNAB, Actual Budget, Google Sheets, Buxfer, Azure Data Explorer, PostgreSQL, Telegram, a web address, local JSON files |
 | How it runs | A local web app; you start each sync | A desktop app, with a command-line mode for scheduled runs | On a schedule in GitHub Actions, or in a self-hosted Docker container |
 | A person approves each row before it is written | Yes, on the review screen | Not described in its README | Not described in its README |
-| Balance check and reconcile | Yes, checks the balance and reconciles each account | Not described in its README | Not described in its README |
+| Balance check and reconcile | Yes: when an account's balance check matches, you click Reconcile | — | — |
 
 If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
 another budgeting app, one of those fits better.

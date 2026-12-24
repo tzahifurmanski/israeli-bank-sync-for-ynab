@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it('returns the CLI checks by default and lists items only for the explicit header', async () => {
+it('returns the CLI checks by default and checks login fields only for the explicit header', async () => {
   vi.stubEnv('YNAB_SYNC_FAKE_CREDENTIALS', '0');
   const exec = vi.fn(() => '[]');
   const deps: doctor.DoctorDeps = {
@@ -23,7 +23,13 @@ it('returns the CLI checks by default and lists items only for the explicit head
     exec,
     appVault: () => 'PrivateVault',
     credentialPlan: async () => ({
-      logins: [],
+      logins: [
+        {
+          itemName: 'PrivateLogin',
+          provider: 'max',
+          refs: { password: 'op://PrivateVault/PrivateItem/PrivateField' },
+        },
+      ],
       ynabTokenRef: 'op://PrivateVault/PrivateItem/password',
       tokenItemRef: null,
     }),
@@ -58,11 +64,23 @@ it('returns the CLI checks by default and lists items only for the explicit head
     results: [expect.objectContaining({ name: '1Password', status: 'problem' })],
   });
   expect(JSON.stringify(body)).not.toContain('Private');
-  exec.mockReturnValue('[{"id":"item","title":"PrivateItem"}]');
+  const listing = '[{"id":"item","title":"PrivateItem"}]';
+  exec
+    .mockReturnValueOnce(listing)
+    .mockReturnValueOnce('{"fields":[{"id":"password","value":"PrivateValue"}]}');
+  const missingField = await GET(routeRequest('/api/setup', { headers }));
+  expect(await missingField.json()).toEqual(body);
+  exec
+    .mockReturnValueOnce(listing)
+    .mockReturnValueOnce('{"fields":[{"label":"PrivateField","value":"PrivateValue"}]}');
   const found = await GET(routeRequest('/api/setup', { headers }));
   expect(await found.json()).toEqual({
     results: [
-      { name: '1Password', status: 'ok', detail: 'The 1Password CLI found the required items.' },
+      {
+        name: '1Password',
+        status: 'ok',
+        detail: 'The 1Password CLI verified the required items and login fields.',
+      },
     ],
   });
   expect(deps.launchChrome).toHaveBeenCalledTimes(2);

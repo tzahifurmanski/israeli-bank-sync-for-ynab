@@ -12,15 +12,19 @@ import { runDoctor, type NamedResult } from '../../../../../src/launcher/doctor'
 
 export const dynamic = 'force-dynamic';
 
-// A live CLI listing can name vaults, logins and items. Keep those names on the server.
+// The doctor can name vaults, logins, items and fields. Keep those names on the server.
 function publicPasswordResult({ name, status }: NamedResult): NamedResult {
   if (status === 'ok') {
-    return { name, status, detail: 'The 1Password CLI found the required items.' };
+    return {
+      name,
+      status,
+      detail: 'The 1Password CLI verified the required items and login fields.',
+    };
   }
   return {
     name,
     status,
-    detail: 'The 1Password CLI could not verify the required items.',
+    detail: 'The 1Password CLI could not verify the required items and login fields.',
     fix: 'check CLI access and the logins in config/accounts.json, then run npm run doctor for details',
   };
 }

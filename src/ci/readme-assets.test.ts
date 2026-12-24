@@ -345,4 +345,40 @@ describe('README guard: README.md', () => {
     expect(badgeMessage(readme, 'node')).toBe(`>=${major}`);
     expect(badgeMessage(readme, 'licence')).toBe(pkg.license);
   });
+
+  it('opens with "Is this for you?" after the recording and puts "Related projects" before setup', () => {
+    const headings = [...readme.matchAll(/^## (.+)$/gm)].map((match) => match[1]?.trim());
+    expect(headings[0]).toBe('Is this for you?');
+    const relatedIndex = headings.indexOf('Related projects');
+    const setupIndex = headings.indexOf('Real setup');
+    expect(relatedIndex).toBeGreaterThan(-1);
+    expect(setupIndex).toBeGreaterThan(-1);
+    expect(relatedIndex).toBeLessThan(setupIndex);
+
+    const audience = readme.split(/^## /m)[1] ?? '';
+    expect(audience).toContain('Israel');
+    expect(audience).toContain('YNAB');
+    expect(audience).toContain('1Password');
+    expect(audience).toContain('Mac');
+    expect(audience).toContain('Windows');
+
+    const related = readme.split(/^## Related projects$/m)[1]?.split(/^## /m)[0] ?? '';
+    expect(related.toLowerCase()).toContain('reconcile');
+
+    const reconcileRow = related
+      .split('\n')
+      .find((line) => line.startsWith('| Balance check and reconcile |'));
+    expect(reconcileRow).toBeDefined();
+    const cells = (reconcileRow ?? '')
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    expect(cells).toHaveLength(4);
+    expect(cells[1]?.toLowerCase()).toContain('matches');
+    expect(cells[2]).toBe('—');
+    expect(cells[3]).toBe('—');
+
+    expect(readme).not.toMatch(/\breconciles (each|the) account\b/i);
+    expect(read('llms.txt')).not.toMatch(/\breconciles each account\b/i);
+  });
 });

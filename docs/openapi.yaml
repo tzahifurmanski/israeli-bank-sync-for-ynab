@@ -258,7 +258,9 @@ paths:
       description: >-
         Runs the checks from `npm run doctor -- --no-op`, including a headless Chrome launch.
         Only the Check 1Password button sends the opt-in header. That request runs just the
-        1Password check, which can prompt for approval to list item titles. Neither request
+        1Password check, which can prompt for approval to list item titles and read each login
+        item in full. The doctor discards field values during parsing and checks field IDs and
+        labels. The response omits vault, login, item and field names and values. Neither request
         signs in to a bank or YNAB. The response is never cached.
       parameters:
         - in: header

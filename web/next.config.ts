@@ -309,6 +309,11 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/sync-windows.ts'
       ),
+      // failure-code imports sync-events relatively (DECISIONS #180).
+      [path.resolve(__dirname, '../src/sync/sync-events.js')]: path.resolve(
+        __dirname,
+        '../src/sync/sync-events.ts'
+      ),
       // sync-decisions is PURE (matcher imports it → it reaches client bundles); the
       // fs-backed reader/writer is the separate -io module, server routes only.
       [path.resolve(__dirname, '../src/sync/sync-decisions.js')]: path.resolve(

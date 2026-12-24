@@ -340,6 +340,11 @@ does not know which one it has:
 - `createRealSyncRunner`: the real pipeline below, used when `NEXT_PUBLIC_REAL_SYNC=1` (production
   builds default to it; the variable is inlined at build time).
 
+**A failed account** (DECISIONS #180) shows its message, a "What to do" line, the error code and
+the job's id with a copy button, and its Retry or Refresh token. The code is `accountFailureCode`'s
+(`src/sync/failure-code.ts`), the same one `job.account_failed` logs. A failure of the whole run
+says this once, in its banner.
+
 **The runner's failure contract.** `SyncRunnerHandlers.onError` is required and fires instead of
 `onDone`, after an `onProgress` that paints every account as `error`, when:
 
@@ -687,7 +692,7 @@ errors.
 
 **On `/sync`.** A configuration panel (role `alert`, warning colours) shows the job's error once,
 or each account's config error grouped by message with the account names. Rows show a short
-"Configuration error" chip with the full text in its title. There is no retry or refresh
+"Configuration error" chip and, under it, the full text. There is no retry or refresh
 affordance for it. A non-config job error (credentials) gets its own "Nothing was synced." banner.
 
 **On the dashboard.** `GET /api/dashboard` adds `configStatus` (`ok`/`missing`/`invalid`),
@@ -699,7 +704,9 @@ them.
   It keeps the sessions link and the reason and fix for an invalid accounts file. A failed
   startup credential read also offers Setup while the rest of the app stays behind the gate.
   `GET /api/setup` runs the doctor's `--no-op` checks. Only the Check 1Password button sends
-  `X-Check-1Password: 1`, which runs that check alone and keeps vault and item names off the page.
+  `X-Check-1Password: 1`, which runs that check alone. Before the click, Setup explains that the
+  CLI reads each login item in full to check field names. The doctor discards field values during
+  parsing. The route keeps vault, login, item and field names off the page.
 - A populated dashboard shows `ConfigNotice` (`web/src/components/dashboard/config-notice.tsx`)
   only when a file is invalid or has warnings, naming only those files. It is dismissible per
   browser (`localStorage`, keyed by the set of problems, so a new problem shows again). A missing

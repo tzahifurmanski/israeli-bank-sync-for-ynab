@@ -60,6 +60,10 @@ describe('dashboard setup', () => {
     );
     expect(document.body).toHaveTextContent('Map accounts');
     expect(document.body).toHaveTextContent('Choose logins');
+    expect(document.body).toHaveTextContent(/reads each login item in full/i);
+    expect(document.body).toHaveTextContent(
+      /discards field values without printing or logging them/i
+    );
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/dashboard', '/api/setup']);
     fireEvent.click(screen.getByRole('button', { name: 'Check 1Password' }));
     await waitFor(() => expect(document.body).toHaveTextContent('ok 1Password: Signed in.'));

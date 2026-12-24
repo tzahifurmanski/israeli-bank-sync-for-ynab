@@ -130,7 +130,9 @@ export function Setup({
             {checkingPassword ? 'Checking 1Password…' : 'Check 1Password'}
           </button>
           <span className="text-text-secondary">
-            This lists item titles in each vault your logins use. 1Password may ask for approval.
+            1Password may ask for approval. The CLI lists item titles in each vault your logins use
+            and reads each login item in full. The check compares field names and discards field
+            values without printing or logging them.
           </span>
         </div>
       )}

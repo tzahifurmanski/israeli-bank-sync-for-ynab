@@ -18,7 +18,7 @@ import { buildReconcileView } from '@/lib/reconcile-status';
 import { advanceMinutes } from './harness/clock';
 import { makeScenario, cleanupScenario, type Scenario } from './harness/scenario-root';
 import { bankRow } from './harness/fake-scraper';
-import { bulk, importSession, patchRow } from './harness/routes';
+import { bulk, closeSession, importSession, patchRow } from './harness/routes';
 import { MAX_ACCOUNT } from './harness/run-sync';
 
 const ACCOUNT_ID = MAX_ACCOUNT.ynabAccountId;
@@ -476,6 +476,181 @@ describe('coming from Caspion or moneyman: first sync against their rows', () =>
       ['BAKERY', -40000, 'cleared'],
       ['BAKERY', -40000, 'cleared'],
     ]);
+
+    const view = itemAt(await buildReconcileView(), 0);
+    expect(view).toMatchObject({
+      state: 'matches',
+      differenceMilli: 0,
+      check: {
+        atSourceNotInYnab: [],
+        clearedInYnabNotAtSource: [],
+        completedAtSourceUnclearedInYnab: [],
+      },
+    });
+  });
+
+  it('collides across adjacent dates (±1 day) when only the later date is in YNAB', async () => {
+    seedAll([
+      {
+        id: 'adj-only-bakery',
+        account_id: ACCOUNT_ID,
+        date: '2026-05-18',
+        amount: -40000,
+        import_id: '2026-05-18-40BAKERY',
+        payee_name: 'BAKERY',
+        cleared: 'cleared',
+        approved: false,
+        category_id: null,
+      },
+    ]);
+
+    // Fetch returns 05-17 COFFEE SHOP before 05-18 BAKERY.
+    // clearedDateAmountTier allows ±1 day in fetch order, so 05-17 claims 05-18 and
+    // 05-18 BAKERY is offered as new.
+    s.scraper.set('max', [
+      bankRow({ date: '2026-05-17', amount: -40, description: 'COFFEE SHOP', identifier: '4101' }),
+      bankRow({ date: '2026-05-18', amount: -40, description: 'BAKERY', identifier: '4102' }),
+    ]);
+
+    expect((await s.sync()).sessionIds).toEqual([SESSION_ID]);
+    const session = await s.readSession(SESSION_ID);
+
+    expect(session.stats).toEqual({
+      totalFetched: 2,
+      matched: 1,
+      pendingMatches: 0,
+      new: 1,
+      skipped: 0,
+    });
+    expect(session.newTransactions).toHaveLength(1);
+    expect(session.newTransactions[0]?.provider).toMatchObject({
+      date: '2026-05-18',
+      amount: -40,
+      description: 'BAKERY',
+    });
+  });
+
+  it('brings back an ignored duplicate as a pending update if the hand-entered missing charge is left uncleared', async () => {
+    seedAll([
+      {
+        id: 'same-day-only-bakery',
+        account_id: ACCOUNT_ID,
+        date: '2026-05-18',
+        amount: -40000,
+        import_id: '2026-05-18-40BAKERY',
+        payee_name: 'BAKERY',
+        cleared: 'cleared',
+        approved: false,
+        category_id: null,
+      },
+    ]);
+
+    const rows = [
+      bankRow({ date: '2026-05-18', amount: -40, description: 'COFFEE SHOP', identifier: '4001' }),
+      bankRow({ date: '2026-05-18', amount: -40, description: 'BAKERY', identifier: '4002' }),
+    ];
+    s.scraper.set('max', rows, { balance: -80 });
+
+    const checksDir = path.join(s.root, ...CHECKS_DIR);
+    expect((await s.sync(s.spec({ checksDir }))).sessionIds).toEqual([SESSION_ID]);
+
+    // Ignore the offered duplicate (BAKERY) and close the session.
+    expect((await bulk(SESSION_ID, 'skip-selected', ['new-1'])).body).toEqual({ updated: 1 });
+    expect((await closeSession(SESSION_ID)).status).toBe(200);
+
+    // User enters the missing charge (COFFEE SHOP) by hand in YNAB, leaving it uncleared.
+    s.ynab.seed({
+      id: 'manual-coffee-uncleared',
+      account_id: ACCOUNT_ID,
+      date: '2026-05-18',
+      amount: -40000,
+      import_id: null,
+      payee_name: 'COFFEE SHOP',
+      cleared: 'uncleared',
+      approved: false,
+      category_id: null,
+    });
+
+    // Balance check still shows a difference because the hand-entered row is uncleared.
+    const view = itemAt(await buildReconcileView(), 0);
+    expect(view.state).toBe('mismatch');
+    expect(view.differenceMilli).toBe(40_000);
+
+    // Next sync: COFFEE SHOP claims the old cleared BAKERY row; the ignored BAKERY bank row
+    // matches the uncleared manual row via pendingDateAmountTier (separate ignore key).
+    advanceMinutes(10);
+    const SECOND_SESSION_ID = '2026-06-01T09-10-00_max_7101A';
+    s.scraper.set('max', rows, { balance: -80 });
+    expect((await s.sync(s.spec({ checksDir }))).sessionIds).toEqual([SECOND_SESSION_ID]);
+
+    const second = await s.readSession(SECOND_SESSION_ID);
+    expect(second.stats).toMatchObject({
+      totalFetched: 2,
+      matched: 1,
+      pendingMatches: 1,
+      new: 0,
+      skipped: 0,
+    });
+    expect(second.pendingUpdates).toHaveLength(1);
+    expect(second.pendingUpdates[0]?.provider.description).toBe('BAKERY');
+    expect(second.pendingUpdates[0]?.ynabTransaction.id).toBe('manual-coffee-uncleared');
+    expect(second.pendingUpdates[0]?.ynabTransaction.payee_name).toBe('COFFEE SHOP');
+  });
+
+  it('matches both rows cleanly and passes the balance check when the hand-entered missing charge is marked cleared', async () => {
+    seedAll([
+      {
+        id: 'same-day-only-bakery',
+        account_id: ACCOUNT_ID,
+        date: '2026-05-18',
+        amount: -40000,
+        import_id: '2026-05-18-40BAKERY',
+        payee_name: 'BAKERY',
+        cleared: 'cleared',
+        approved: false,
+        category_id: null,
+      },
+    ]);
+
+    const rows = [
+      bankRow({ date: '2026-05-18', amount: -40, description: 'COFFEE SHOP', identifier: '4001' }),
+      bankRow({ date: '2026-05-18', amount: -40, description: 'BAKERY', identifier: '4002' }),
+    ];
+    s.scraper.set('max', rows, { balance: -80 });
+
+    const checksDir = path.join(s.root, ...CHECKS_DIR);
+    expect((await s.sync(s.spec({ checksDir }))).sessionIds).toEqual([SESSION_ID]);
+    expect((await bulk(SESSION_ID, 'skip-selected', ['new-1'])).body).toEqual({ updated: 1 });
+    expect((await closeSession(SESSION_ID)).status).toBe(200);
+
+    // User enters the missing charge by hand and marks it cleared.
+    s.ynab.seed({
+      id: 'manual-coffee-cleared',
+      account_id: ACCOUNT_ID,
+      date: '2026-05-18',
+      amount: -40000,
+      import_id: null,
+      payee_name: 'COFFEE SHOP',
+      cleared: 'cleared',
+      approved: false,
+      category_id: null,
+    });
+
+    advanceMinutes(10);
+    const SECOND_SESSION_ID = '2026-06-01T09-10-00_max_7101A';
+    s.scraper.set('max', rows, { balance: -80 });
+    expect((await s.sync(s.spec({ checksDir }))).sessionIds).toEqual([SECOND_SESSION_ID]);
+
+    const second = await s.readSession(SECOND_SESSION_ID);
+    expect(second.stats).toEqual({
+      totalFetched: 2,
+      matched: 2,
+      pendingMatches: 0,
+      new: 0,
+      skipped: 0,
+    });
+    expect(second.pendingUpdates).toEqual([]);
+    expect(second.newTransactions).toEqual([]);
 
     const view = itemAt(await buildReconcileView(), 0);
     expect(view).toMatchObject({

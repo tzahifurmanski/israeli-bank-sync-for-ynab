@@ -35,14 +35,18 @@ three cases do not match automatically:
 - **Charge that posted with a different amount.** If the posted amount differs from the row in
   YNAB (for example, a foreign-currency charge that settled at a different amount), it does not
   match. The review screen offers the bank row as **new**.
-- **Two same-day, same-amount rows.**
+- **Two rows of the same amount, on the same day or a day apart.**
   - When **both** rows are already in YNAB, both match and neither is offered as new.
   - When **only one** row is in YNAB, the matcher does not compare payee names on
     date-and-amount matches: the first bank row in the fetch claims the single YNAB row, and the
     second bank row is offered as **new** (even if the YNAB row's payee matched the second bank
-    row). Compare payees before approving: the offered row may already be in YNAB while the other
-    charge is the missing one. If so, ignore the offered row and enter the missing charge by
-    hand.
+    row, and even when the two bank rows are on adjacent days such as the 17th and 18th). Compare
+    payees before approving: the offered row may already be in YNAB while the other charge is the
+    missing one. If so, ignore the offered row, enter the missing charge by hand, and **mark the
+    hand-entered row cleared** in YNAB. Leaving it `uncleared` keeps it out of YNAB's cleared
+    balance (so the balance check shows a difference) and causes the next sync to match the
+    ignored bank row to it as a pending update carrying the other merchant's bank data (because
+    new-row ignores and pending-side ignores are recorded separately).
 
 ## Start with a short first lookback
 
@@ -59,9 +63,10 @@ waiting), run **Check balances** on the dashboard (or open an account's reconcil
 compare YNAB's cleared balance — or, for Isracard, Amex and Visa Cal, the card's bill — against
 what the bank or card company reports. Note two limits:
 
-- Rows of equal amount that cancel out do not show as a difference. In the swapped same-day,
-  same-amount case above, approving the offered duplicate gives YNAB two rows of that amount
-  that add up to the bank's balance, so the balance check still reports a match.
+- A duplicate of one charge can stand in for a missing charge of the same amount, so the balance
+  check does not show it. In the swapped same-amount case above, approving the offered duplicate
+  gives YNAB two rows of that amount that add up to the bank's balance, so the balance check still
+  reports a match.
 - Matched moneyman `uncleared` rows stay `uncleared` in YNAB and are left out of YNAB's cleared
   balance, so they show as a difference until you mark them cleared in YNAB or from the reconcile
   page.

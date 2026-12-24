@@ -1,8 +1,9 @@
 # 149. npm run doctor says what a first real sync still needs
 
-- **Status:** Active
+- **Status:** Amended by [#181](0181-doctor-checks-login-field-names-via-op-item-get.md)
 - **Date:** 2026-11-29
 - **Area:** Product and architecture
+- **Since then:** Decision [#181](0181-doctor-checks-login-field-names-via-op-item-get.md) added `op item get` per login item to check field IDs and labels while dropping field values in the JSON reviver.
 
 **Context.** YNA-218, before the public release. A new user learned what was missing only by
 meeting it: no Chrome stopped the first sync (decision 145 made that message readable), a missing

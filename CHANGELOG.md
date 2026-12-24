@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Guide for people coming from Caspion or moneyman
+  ([docs/coming-from-caspion-or-moneyman.md](docs/coming-from-caspion-or-moneyman.md)): what a
+  first sync matches, which cases do not match, and what to check before reconciling.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

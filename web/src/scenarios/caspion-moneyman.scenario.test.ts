@@ -11,8 +11,14 @@ const current = vi.hoisted(() => ({ root: '', ynab: null }));
 vi.mock('@/lib/project-root', () => ({ getProjectRoot: () => current.root }));
 vi.mock('@/lib/ynab', () => ({ getYnabClient: () => current.ynab }));
 
+import path from 'node:path';
+import { CHECKS_DIR } from '@sync/reconcile-check-io';
+import { itemAt } from '@sync/test-support';
+import { buildReconcileView } from '@/lib/reconcile-status';
+import { advanceMinutes } from './harness/clock';
 import { makeScenario, cleanupScenario, type Scenario } from './harness/scenario-root';
 import { bankRow } from './harness/fake-scraper';
+import { bulk, importSession, patchRow } from './harness/routes';
 import { MAX_ACCOUNT } from './harness/run-sync';
 
 const ACCOUNT_ID = MAX_ACCOUNT.ynabAccountId;
@@ -22,7 +28,20 @@ describe('coming from Caspion or moneyman: first sync against their rows', () =>
   let s: Scenario;
 
   beforeEach(async () => {
-    s = await makeScenario(current);
+    s = await makeScenario(current, {
+      accountsJson: {
+        budgetName: 'Scenario Budget',
+        mappings: [
+          {
+            ynabAccountId: MAX_ACCOUNT.ynabAccountId,
+            ynabAccountName: MAX_ACCOUNT.ynabAccountName,
+            provider: MAX_ACCOUNT.provider,
+            owner: 'Alex',
+            kind: 'card',
+          },
+        ],
+      },
+    });
   });
 
   afterEach(async () => {
@@ -355,5 +374,118 @@ describe('coming from Caspion or moneyman: first sync against their rows', () =>
     });
     expect(session.newTransactions).toHaveLength(1);
     expect(session.newTransactions[0]?.provider.description).toBe('BAKERY');
+  });
+
+  it('reports a balance-check mismatch when a matched moneyman uncleared row stays uncleared in YNAB', async () => {
+    seedAll([
+      {
+        id: 'mm-hex-uncleared',
+        account_id: ACCOUNT_ID,
+        date: '2026-05-11',
+        amount: -210000,
+        import_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+        payee_name: 'ONLINE SHOP',
+        memo: 'הזמנה',
+        cleared: 'uncleared',
+        approved: false,
+        category_id: null,
+      },
+    ]);
+
+    s.scraper.set(
+      'max',
+      [
+        bankRow({
+          date: '2026-05-11',
+          amount: -210,
+          description: 'ONLINE SHOP',
+          memo: 'הזמנה',
+          identifier: '2002',
+        }),
+      ],
+      { balance: -210 }
+    );
+
+    expect(
+      (await s.sync(s.spec({ checksDir: path.join(s.root, ...CHECKS_DIR) }))).sessionIds
+    ).toEqual([SESSION_ID]);
+    const session = await s.readSession(SESSION_ID);
+    expect(session.stats).toMatchObject({ matched: 1, new: 0 });
+
+    const ynabRows = (await s.ynab.getTransactions('b', { accountId: ACCOUNT_ID })).transactions;
+    expect(ynabRows.map((t) => t.cleared)).toEqual(['uncleared']);
+
+    const view = itemAt(await buildReconcileView(), 0);
+    expect(view.state).toBe('mismatch');
+    expect(view.differenceMilli).toBe(210_000);
+    expect(view.check?.atSourceNotInYnab).toEqual([]);
+    expect(view.check?.clearedInYnabNotAtSource).toEqual([]);
+    expect(view.check?.completedAtSourceUnclearedInYnab).toHaveLength(1);
+    expect(view.check?.completedAtSourceUnclearedInYnab[0]).toMatchObject({
+      amountMilli: -210_000,
+      payee: 'ONLINE SHOP',
+    });
+  });
+
+  it('shows the balance check as matching when the swapped same-day duplicate is approved', async () => {
+    seedAll([
+      {
+        id: 'same-day-only-bakery',
+        account_id: ACCOUNT_ID,
+        date: '2026-05-18',
+        amount: -40000,
+        import_id: '2026-05-18-40BAKERY',
+        payee_name: 'BAKERY',
+        cleared: 'cleared',
+        approved: false,
+        category_id: null,
+      },
+    ]);
+
+    s.scraper.set(
+      'max',
+      [
+        bankRow({
+          date: '2026-05-18',
+          amount: -40,
+          description: 'COFFEE SHOP',
+          identifier: '4001',
+        }),
+        bankRow({ date: '2026-05-18', amount: -40, description: 'BAKERY', identifier: '4002' }),
+      ],
+      { balance: -80 }
+    );
+
+    expect(
+      (await s.sync(s.spec({ checksDir: path.join(s.root, ...CHECKS_DIR) }))).sessionIds
+    ).toEqual([SESSION_ID]);
+    advanceMinutes(5);
+    expect(
+      (
+        await patchRow(SESSION_ID, 'new-1', {
+          categoryId: 'cat-dining',
+          categoryName: 'Going out/Dining Out',
+        })
+      ).status
+    ).toBe(200);
+    expect((await bulk(SESSION_ID, 'approve-selected', ['new-1'])).body).toEqual({ updated: 1 });
+    expect((await importSession(SESSION_ID)).status).toBe(200);
+
+    const ynabRows = (await s.ynab.getTransactions('b', { accountId: ACCOUNT_ID })).transactions;
+    expect(ynabRows.map((t) => [t.payee_name, t.amount, t.cleared])).toEqual([
+      ['BAKERY', -40000, 'cleared'],
+      ['BAKERY', -40000, 'cleared'],
+    ]);
+
+    const view = itemAt(await buildReconcileView(), 0);
+    expect(view).toMatchObject({
+      state: 'matches',
+      differenceMilli: 0,
+      check: {
+        atSourceNotInYnab: [],
+        clearedInYnabNotAtSource: [],
+        completedAtSourceUnclearedInYnab: [],
+      },
+    });
   });
 });

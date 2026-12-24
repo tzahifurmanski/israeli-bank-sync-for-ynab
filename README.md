@@ -340,7 +340,8 @@ READMEs describe them (November 2026):
 | A person approves each row before it is written | Yes, on the review screen | Not described in its README | Not described in its README |
 
 If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
-another budgeting app, one of those fits better.
+another budgeting app, one of those fits better. If you are switching to this app from Caspion
+or moneyman, see [Coming from Caspion or moneyman](docs/coming-from-caspion-or-moneyman.md).
 
 ## For AI agents
 

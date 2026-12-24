@@ -1570,6 +1570,37 @@ describe('SyncProgress — a balance check (kind: check)', () => {
     expect(starts[2]?.plan[0]?.priorSessionId).toBe('sess-partial-1');
   });
 
+  it('offers no Retry on a partly synced account for a blocked, config or expired-token failure', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a', name: 'Blocked Acct' }),
+          item({ acct: 'b', name: 'Config Acct' }),
+          item({ acct: 'c', name: 'Token Acct', provider: 'onezero' }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const missingWindows = [{ start: '2025-10-02', end: '2026-02-01' }];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [
+          { ...NO_BANK, error: '429', errorType: 'blocked', missingWindows },
+          { ...NO_BANK, error: 'Bad rule', errorType: 'config', missingWindows },
+          { ...NO_BANK, error: 'Token expired', errorType: 'tokenExpired', missingWindows },
+        ],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+
+    expect(screen.getAllByText('Partly synced · missing 2025-10-02..2026-02-01')).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
+  });
+
   it('shows the error-type label beside "Partly synced" for blocked, config and auth failures', () => {
     const { runner, starts } = recordingRunner();
     render(

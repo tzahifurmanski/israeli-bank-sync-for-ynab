@@ -642,6 +642,30 @@ describe('startSyncJob', () => {
     expect(splitDateRange(startDate, undefined, maxMonths)).toHaveLength(1);
   });
 
+  it("hands the worker a partly synced account's missing windows and session id", async () => {
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [MAPPING_HAPOALIM] });
+    mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
+    mocks.getBankCredentialsMap.mockReturnValue({
+      Hapoalim: { userCode: 'U', password: 'P' },
+    });
+    const fakeChild = makeFakeChild();
+    mocks.spawn.mockReturnValue(fakeChild);
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+
+    await startSyncJob(['acct-1'], {
+      windows: { 'acct-1': windows },
+      priorSessionIds: { 'acct-1': 'sess-1' },
+    });
+
+    const written = itemAt(fakeChild.stdin.end.mock.calls, 0)[0] as string;
+    const spec = JSON.parse(written) as { accounts: object[] };
+    expect(itemAt(spec.accounts, 0)).toMatchObject({
+      startDate: '2025-10-02',
+      windows,
+      priorSessionId: 'sess-1',
+    });
+  });
+
   // The derived start, pinned against the clock and the host's time zone: every row must
   // split into exactly ceil(months / cap) windows (one bank login each) ending today.
   // Every row runs with TZ=Asia/Jerusalem, the time zone real syncs run in. Rows:

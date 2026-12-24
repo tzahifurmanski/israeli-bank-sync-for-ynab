@@ -310,6 +310,23 @@ describe('an owner keyed without a bank identifier, gone from the fetch (2026-11
       ])
     ).toBe(false);
   });
+
+  it('holds an owner dated inside fetchedWindows while its key is still in the fetch', () => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([pendingKey, postedKey]), [
+        { start: '2026-11-01', end: '2026-11-30' },
+      ])
+    ).toBe(true);
+  });
+
+  it.each([
+    ['first', { start: '2026-11-15', end: '2026-11-30' }],
+    ['last', { start: '2026-11-01', end: '2026-11-15' }],
+  ])("counts a fetched window's %s day as fetched", (_day, window) => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [window])
+    ).toBe(false);
+  });
 });
 
 // --- upsertDecision ---

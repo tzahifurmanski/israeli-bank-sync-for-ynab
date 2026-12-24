@@ -548,6 +548,22 @@ describe('createRealSyncRunner', () => {
     expect(postBody()).toEqual({ accountIds: ['a'] }); // toEqual is exact — no months key
   });
 
+  it("sends a partly synced account's missing windows and session id with its retry", async () => {
+    const { fetcher, schedule, postBody } = postBodyHarness();
+    const runner = createRealSyncRunner({ fetcher: fetcher, schedule, pollMs: 0 });
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+    runner.start(
+      [item({ acct: 'a', windows, priorSessionId: 'sess-1' }), item({ acct: 'b' })],
+      NOOP_HANDLERS
+    );
+    await flush();
+    expect(postBody()).toEqual({
+      accountIds: ['a', 'b'],
+      windows: { a: windows },
+      priorSessionIds: { a: 'sess-1' },
+    });
+  });
+
   describe('a balance check (kind: check)', () => {
     /** The start POSTs a fetcher saw: the URL and the parsed JSON body. */
     const startPosts = (calls: ReadonlyArray<ReadonlyArray<unknown>>) =>

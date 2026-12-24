@@ -80,6 +80,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Undo the last Approve or Ignore in review, including a bulk action, from its toast or with
+  Cmd/Ctrl+Z. Undo reports how many rows it restored and how many it skipped after later edits.
 - `logins` in `config/accounts.json` says where each login is in 1Password: its vault, its item and
   its field names, each optional. Logins can be in different vaults, and an item you already have
   works as it is. The bank MCP server and the fallback scripts follow it too.

@@ -15,9 +15,10 @@ import { apiRoutes } from './api-routes.js';
  * with its SOURCE for equality, in both directions, so a stale line fails as loudly as a missing
  * one:
  *
- *   1. Decision records: one file per decision under `docs/decisions/`, numbered 1..N with no
- *      gap, each with a well-formed header and no unknown header keys, and each named after its
- *      title in whole words (DECISIONS #118).
+ *   1. Decision records: one file per decision under `docs/decisions/`, each with its own number
+ *      (the old log without a gap, later ones 1000 plus their ticket, DECISIONS #183), a
+ *      well-formed header and no unknown header keys, and each named after its title in whole
+ *      words (DECISIONS #118).
  *   2. Relations hold from both ends. A decision that is superseded or amended names the later
  *      decision in its Status and says what changed in a `Since then` line; the later decision
  *      names it back in `Supersedes` / `Amends`. So a new decision that replaces an old one
@@ -91,6 +92,11 @@ const HEADER_KEYS = new Set([
 /** So the suite can't pass vacuously against an empty or half-migrated directory: the log held
  *  54 entries when it was split (2026-10-05), and decisions are never deleted. */
 const MIN_DECISIONS = 54;
+
+/** The last decision that got the next free number. Later ones take theirs from their ticket, so
+ *  that two pull requests that are open at the same time cannot take the same (DECISIONS #183). */
+const LAST_SEQUENTIAL = 183;
+const TICKET_OFFSET = 1000;
 
 /** Files in `docs/decisions/` that are not decision records. The template's worked example
  *  links to a file that does not exist, by design, so it is also left out of the link check. */
@@ -278,6 +284,28 @@ let decisionCache: Decision[] | undefined;
 function allDecisions(): Decision[] {
   decisionCache ??= decisionFiles().map(parseDecision);
   return decisionCache;
+}
+
+/** What is wrong with the numbers of the log, one line for each problem. */
+function numberingProblems(decisions: readonly Pick<Decision, 'file' | 'number'>[]): string[] {
+  const problems: string[] = [];
+  const fileOf = new Map<number, string>();
+  for (const { file, number } of decisions) {
+    const prefix = String(number).padStart(4, '0');
+    const taken = fileOf.get(number);
+    if (!new RegExp(`^${prefix}-[a-z0-9-]+\\.md$`).test(file)) {
+      problems.push(`${file}: says it is decision ${number}`);
+    } else if (taken !== undefined) {
+      problems.push(`${file}: ${number} is the number of ${taken} already`);
+    } else if (number > LAST_SEQUENTIAL && number <= TICKET_OFFSET) {
+      problems.push(`${file}: a new decision has the number 1000 plus the number of its ticket`);
+    }
+    fileOf.set(number, taken ?? file);
+  }
+  for (let number = 1; number <= LAST_SEQUENTIAL; number++) {
+    if (!fileOf.has(number)) problems.push(`no decision has the number ${number}`);
+  }
+  return problems;
 }
 
 /** One title word as a file name spells it: lower case, every other character a hyphen. An
@@ -498,20 +526,43 @@ function relativeLinks(text: string): string[] {
 }
 
 describe('decision records (docs/decisions)', () => {
-  it('has one file per decision, numbered 1..N with no gap, each named after its number', () => {
+  it('has one file per decision, each with its own number and named after it', () => {
     const decisions = allDecisions();
     expect(decisions.length).toBeGreaterThanOrEqual(MIN_DECISIONS);
+    expect(numberingProblems(decisions)).toEqual([]);
+  });
 
-    const misnamed = decisions.filter((decision, index) => {
-      const prefix = String(index + 1).padStart(4, '0');
-      return (
-        decision.number !== index + 1 ||
-        !new RegExp(`^${prefix}-[a-z0-9-]+\\.md$`).test(decision.file)
-      );
-    });
+  it('refuses a shared number, a gap in the old log and a new number that is no ticket', () => {
+    // The rule itself, on made-up logs, so a loosened rule fails here while the real log passes.
+    const log = (...extra: { file: string; number: number }[]) => [
+      ...Array.from({ length: LAST_SEQUENTIAL }, (_, index) => ({
+        file: `${String(index + 1).padStart(4, '0')}-x.md`,
+        number: index + 1,
+      })),
+      ...extra,
+    ];
+    const next = LAST_SEQUENTIAL + 1;
+    expect(numberingProblems(log())).toEqual([]);
+    // Two tickets that were worked on at the same time, merged in any order.
     expect(
-      misnamed.map((decision) => `${decision.file} (says it is decision ${decision.number})`)
+      numberingProblems(
+        log({ file: '1089-x.md', number: 1089 }, { file: '1090-x.md', number: 1090 })
+      )
     ).toEqual([]);
+    expect(
+      numberingProblems(
+        log({ file: '1089-x.md', number: 1089 }, { file: '1089-y.md', number: 1089 })
+      )
+    ).toEqual([expect.stringMatching(/1089-y\.md: 1089 is the number of 1089-x\.md/)]);
+    expect(numberingProblems(log({ file: `0${next}-x.md`, number: next }))).toEqual([
+      expect.stringMatching(/1000 plus the number of its ticket/),
+    ]);
+    expect(numberingProblems(log().filter(({ number }) => number !== 40))).toEqual([
+      'no decision has the number 40',
+    ]);
+    expect(numberingProblems(log({ file: '1089-x.md', number: 1090 }))).toEqual([
+      expect.stringMatching(/says it is decision 1090/),
+    ]);
   });
 
   it('names each file after its title, in whole words, never cut off after a function word', () => {
@@ -747,7 +798,7 @@ describe('doc links', () => {
   });
 
   it('points every "DECISIONS #N" reference in the repository at a decision that exists', () => {
-    const highest = allDecisions().length;
+    const known = new Set(allDecisions().map(({ number }) => number));
     const references = filesUnder('.', /\.(md|ts|tsx|mjs|js|json|yml|yaml)$/).flatMap((file) =>
       captures(read(file), /DECISIONS(?:\.md)?\s+#(\d+)/g).map((number) => ({
         file,
@@ -758,7 +809,7 @@ describe('doc links', () => {
     expect(references.length).toBeGreaterThan(50);
 
     const dangling = references
-      .filter(({ number }) => number < 1 || number > highest)
+      .filter(({ number }) => !known.has(number))
       .map(({ file, number }) => `${file}: DECISIONS #${number}`);
     expect(dangling).toEqual([]);
   });

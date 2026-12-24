@@ -493,7 +493,7 @@ imports, closes or syncs, and has no tool that could.
   the browser extension and web-reaching connectors off in the review chat) to the review
   server, and in Claude Desktop a read-only connection to YNAB's server.
 - It is registered like the others (`.mcp.json.example`, or the README's per-client snippets).
-  After pulling a change, rebuild the server AND the app (`npm run app -- --build`).
+  After pulling a change, repack and reinstall the server and rebuild the app (`npm run app -- --build`).
 
 ### Developing a server
 
@@ -504,10 +504,12 @@ imports, closes or syncs, and has no tool that could.
   server's `src/tools.ts`, testable without a stdio transport. `index.ts` is a thin bootstrap: it
   builds the client, wires `ListTools`→`TOOLS` and `CallTool`→`handleToolCall`, and connects the
   stdio transport. To add a tool, add its schema and a branch to `handleToolCall`, then rebuild.
-- **After changing server code, run `npm run build` and restart the MCP connection** before the
-  client picks up the change.
-- **Registering.** A client runs each server as `command: node`, `args: [".../dist/index.js"]`,
-  with `ISRAELI_BANKS_VAULT` or `YNAB_SYNC_APP_URL` in its environment.
+- After changing the bank server, run `npm run build --workspace=mcp-servers/israeli-banks`.
+  For review, repack and reinstall. Restart the MCP connection after either change.
+- **Registering.** The review command is `israeli-bank-sync-review`, installed from
+  [the npm tarball](../agents.md#install-the-review-server), with `YNAB_SYNC_APP_URL` in its
+  environment. The bank server uses `node mcp-servers/israeli-banks/dist/index.js` and
+  `ISRAELI_BANKS_VAULT`.
 - Claude Code reads a project's `.mcp.json` (copy `.mcp.json.example`) or what `claude mcp add`
   writes; it does not read `mcpServers` from a `settings.json` or `settings.local.json`
   (DECISIONS #143). The README's "For AI agents" section has the same servers for Claude Code,

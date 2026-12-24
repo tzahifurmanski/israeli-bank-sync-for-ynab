@@ -1,9 +1,10 @@
 # 143. Agents get an llms.txt, per-client MCP snippets and a demo walkthrough
 
-- **Status:** Active
+- **Status:** Amended by [#180](0180-only-the-review-mcp-server-ships-as-an-npm-package.md)
 - **Date:** 2026-11-29
 - **Area:** Documentation
 - **Amends:** [#114](0114-docs-state-the-code-defaults-and-label-deployment-names-as-examples.md), [#142](0142-curate-the-process-material-and-confine-private-references-to-decision-records.md)
+- **Since then:** Client snippets now run the installed review command. The bank server still runs from a clone. See [#180](0180-only-the-review-mcp-server-ships-as-an-npm-package.md).
 
 **Context.** The repository is about to be public, and one of the ways people will find and try
 it is through an AI agent: an agent asked to look at the project, or a person who wants to give

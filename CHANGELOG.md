@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The review MCP server can be packed and installed as `israeli-bank-sync-review`. Agent clients
+  now run that command. See the [installation steps](docs/agents.md#install-the-review-server).
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

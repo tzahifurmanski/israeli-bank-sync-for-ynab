@@ -8,6 +8,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- A failed account on the sync screen shows its full message, what to do, and an error code with
+  the job's reference that you can copy.
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The
   single `YNAB-Sync-Credentials` note is no longer read, and `npm run setup:credentials`, which
   built it, is gone. If you kept the items the note was built from, they are read as they are.

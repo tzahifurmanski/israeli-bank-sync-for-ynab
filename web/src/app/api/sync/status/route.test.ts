@@ -87,4 +87,31 @@ describe('GET /api/sync/status', () => {
       error: { type: 'config', message: 'config/accounts.json: password=[redacted]' },
     });
   });
+
+  it("takes out what a log record would: YNAB's own text and an address's query", async () => {
+    mocks.getJob.mockReturnValue(
+      applyEvent(
+        initJobState('job-3', []),
+        jobErrorEvent('unknown', 'YNAB API error (400): payee Corner Shop')
+      )
+    );
+    const first = (await GET(req('?job=job-3')).json()) as { error: { message: string } };
+    expect(first.error.message).toBe("YNAB API error (400): [YNAB's text left out]");
+
+    mocks.getJob.mockReturnValue(
+      applyEvent(initJobState('job-4', [{ accountId: 'a' }]), {
+        v: 1,
+        accountId: 'a',
+        type: 'account-error',
+        errorType: 'network',
+        message: 'request to https://bank.example/api?account=123456 failed',
+      })
+    );
+    const second = (await GET(req('?job=job-4')).json()) as {
+      accounts: Array<{ error: { message: string } }>;
+    };
+    expect(second.accounts[0]?.error.message).toBe(
+      'request to https://bank.example/api?[left out] failed'
+    );
+  });
 });

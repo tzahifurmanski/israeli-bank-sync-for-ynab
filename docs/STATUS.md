@@ -263,4 +263,4 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 ## Changelog
 
 The dated development log lives in the project's private history. Public changes are recorded
-in `CHANGELOG.md` from the first release.
+in `CHANGELOG.md` from the first release, and those after the last one in `changelog.d/`.

@@ -52,9 +52,9 @@ limits in [SECURITY.md](../SECURITY.md).
 
 Every design decision is a file under [docs/decisions/](decisions/): its context, the decision,
 the alternatives and what follows from it. A later decision that changes an earlier one says so,
-and the earlier file's status changes with it; old bodies are not rewritten. The index is
-[docs/DECISIONS.md](DECISIONS.md). [docs/LESSONS.md](LESSONS.md) keeps the engineering lessons
-from incidents.
+and the earlier file's status changes with it; old bodies are not rewritten. `npm run decisions`
+prints the index, and [docs/DECISIONS.md](DECISIONS.md) says how to read a record.
+[docs/LESSONS.md](LESSONS.md) keeps the engineering lessons from incidents.
 
 ## What is private
 

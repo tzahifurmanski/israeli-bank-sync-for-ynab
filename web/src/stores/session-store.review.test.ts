@@ -12,6 +12,8 @@ import {
 } from '@sync/test-support';
 import type { SyncSession, SyncSessionCandidate, SplitLine } from '@sync/types';
 
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), dismiss: vi.fn() } }));
+
 // ── Fixtures ──────────────────────────────────────────────────────────────────
 // candidate/sess above are the shared `src/sync/test-support` builders — this file's original
 // defaults matched them exactly (byte for byte), so no describe-scoped overlay needed. (main's
@@ -68,6 +70,7 @@ function stubFetch(sessions: SyncSession[]): FetchHarness {
 }
 
 const RESET = {
+  lastStatus: null,
   sessions: [],
   activeSession: null,
   activeSessions: [],
@@ -343,6 +346,11 @@ describe('approveHighConfidenceReview', () => {
     expect(harness.patches).toHaveLength(1);
     expect(harness.patches[0]?.url).toContain('/s1/');
     expect(harness.patches[0]?.body).toEqual({ action: 'approve-auto-categorized' });
+
+    await store().undoLastStatus();
+    expect(harness.patches).toHaveLength(2);
+    expect(harness.patches[1]?.url).toContain('/s1/transaction/new-1');
+    expect(harness.patches[1]?.body).toMatchObject({ reviewStatus: 'pending' });
   });
 
   it('does NOT approve a high-confidence payee_history row whose split is INCOMPLETE (isAutoApprovable trap)', async () => {
@@ -540,6 +548,10 @@ describe('bulk failure handling', () => {
     expect(store().activeSessions[0]?.newTransactions[0]?.reviewStatus).toBe('approved');
     expect(store().activeSessions[1]?.newTransactions[0]?.reviewStatus).toBe('pending');
     expect(store().notification).toMatch(/failed: 403/);
+    const undo = stubFetch([]);
+    await store().undoLastStatus();
+    expect(undo.patches).toHaveLength(1);
+    expect(undo.patches[0]?.url).toContain('/s1/transaction/new-1');
   });
 
   it('bulkSkipSelectedReview: a 500 restores the status each row HAD (an approved row goes back to approved, not pending)', async () => {

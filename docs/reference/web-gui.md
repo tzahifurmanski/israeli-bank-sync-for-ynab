@@ -436,7 +436,7 @@ The Sync button runs a real per-account fetch behind the `SyncRunner` seam when
 `node --import <tsx loader>` process (`workerCommand`, `src/sync/worker-command.ts`). It is never
 the `tsx` CLI: that CLI's signal relay re-sends a cancel's SIGTERM after 30 ms, SIGKILLs a late
 worker after 60 ms (exit 143), and hides the server from the worker's ppid poll (DECISIONS #81).
-The worker is the only place `ScraperClient` and Puppeteer run.
+The worker is the only place `ScraperClient` runs, and the only place a sync runs Puppeteer.
 
 `tsx` is a root dependency, never a devDependency: `npm run app`, `npm run demo` and the spawned
 worker run under its loader, and `src/ci/runtime-dependencies.test.ts` fails when a package the
@@ -707,7 +707,8 @@ them.
   for a minute when it worked (`setup-chrome.ts`, DECISIONS #1075). Only the Check 1Password button sends
   `X-Check-1Password: 1`, which runs that check alone. Before the click, Setup explains that the
   CLI reads each login item in full to check field names. The doctor discards field values during
-  parsing. The route keeps vault, login, item and field names off the page.
+  parsing. The 1Password result keeps vault, login, item and field names off the page. A problem in
+  a configuration file is named by its place in the file, as in the invalid-file notice.
 - A populated dashboard shows `ConfigNotice` (`web/src/components/dashboard/config-notice.tsx`)
   only when a file is invalid or has warnings, naming only those files. It is dismissible per
   browser (`localStorage`, keyed by the set of problems, so a new problem shows again). A missing

@@ -73,7 +73,7 @@ the layout alone does not say:
   one field, with the value on stdin only.
 - `scripts/sync-cli.ts` is the spawned sync worker, a thin shell over
   `src/sync/sync-cli-core.ts` (ports, `parseJobSpec`, `runSyncJob`). It is the only session
-  creator and the only place `ScraperClient` and Puppeteer run.
+  creator, the only place `ScraperClient` runs, and the only place a sync runs Puppeteer.
 - `scripts/app.ts` (`npm run app`) and `scripts/doctor.ts` (`npm run doctor`) are thin shells over
   `src/launcher/`.
 - `scripts/fetch-hapoalim.ts` (Hapoalim with browser 2FA) and `scripts/onezero-get-token.ts`

@@ -39,3 +39,22 @@ it('gives a failure to everyone who waits and never keeps it, so a repaired Chro
   await expect(launchChromeForSetup(launch)).resolves.toBeUndefined();
   expect(launch).toHaveBeenCalledTimes(2);
 });
+
+it('checks again after the clock was set back', async () => {
+  vi.useFakeTimers();
+  const launch = vi.fn(async () => undefined);
+  await launchChromeForSetup(launch);
+  vi.setSystemTime(Date.now() - 60 * 60_000);
+  await launchChromeForSetup(launch);
+  expect(launch).toHaveBeenCalledTimes(2);
+});
+
+it('is one Chrome for every copy of this module that the server loads', async () => {
+  const launch = vi.fn(async () => undefined);
+  await launchChromeForSetup(launch);
+  vi.resetModules();
+  const copy = await import('./setup-chrome');
+  expect(copy.launchChromeForSetup).not.toBe(launchChromeForSetup);
+  await copy.launchChromeForSetup(launch);
+  expect(launch).toHaveBeenCalledTimes(1);
+});

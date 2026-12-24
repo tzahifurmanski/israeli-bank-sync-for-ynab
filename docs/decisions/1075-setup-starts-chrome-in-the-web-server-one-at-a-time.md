@@ -15,7 +15,8 @@ without saying so, and it started a Chrome for every load, two for two tabs.
 **Decision.**
 
 - `GET /api/setup` may start Chrome in the web server, for this check only. It opens no page,
-  signs in nowhere, and closes Chrome at once, with the doctor's own time limits.
+  signs in nowhere, and closes Chrome at once. A Chrome that misses the doctor's time limits (30 s to
+  start, 10 s to close) is killed.
 - One at a time: requests that overlap share one launch (`launchChromeForSetup`).
 - A launch that worked counts for a minute. One that failed is not kept, so a person who repairs
   Chrome and reloads sees the new state.

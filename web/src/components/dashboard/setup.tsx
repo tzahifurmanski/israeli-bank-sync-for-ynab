@@ -73,6 +73,10 @@ export function Setup({
     }
   }
 
+  const showPasswordCheck = checks.some(
+    (check) => check.name === '1Password' && check.skipped !== 'demo mode'
+  );
+
   return (
     <div className="mx-auto max-w-[840px] px-7 py-10">
       <div className="flex items-center justify-between gap-4">
@@ -105,29 +109,30 @@ export function Setup({
           {checks.map((check) => (
             <li
               key={check.name}
+              aria-live={check.name === '1Password' ? 'polite' : undefined}
+              aria-atomic="true"
               className="break-words py-3 sm:grid sm:grid-cols-[5rem_1fr] sm:gap-x-3"
             >
               <span className={statusColor[check.status]}>{check.status}</span>{' '}
               <span className="min-w-0">{formatCheckMessage(check.name, check)}</span>
-              {check.name === '1Password' && check.skipped !== 'demo mode' && (
-                <div className="mt-2 flex flex-wrap items-center gap-3 sm:col-start-2">
-                  <button
-                    type="button"
-                    disabled={checkingPassword}
-                    onClick={() => void checkPassword()}
-                    className="rounded-lg bg-primary px-3 py-2 font-semibold text-white disabled:opacity-60"
-                  >
-                    {checkingPassword ? 'Checking 1Password…' : 'Check 1Password'}
-                  </button>
-                  <span className="text-text-secondary">
-                    This lists item titles in each vault your logins use. 1Password may ask for
-                    approval.
-                  </span>
-                </div>
-              )}
             </li>
           ))}
         </ul>
+      )}
+      {showPasswordCheck && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+          <button
+            type="button"
+            disabled={checkingPassword}
+            onClick={() => void checkPassword()}
+            className="rounded-lg bg-primary px-3 py-2 font-semibold text-white disabled:opacity-60"
+          >
+            {checkingPassword ? 'Checking 1Password…' : 'Check 1Password'}
+          </button>
+          <span className="text-text-secondary">
+            This lists item titles in each vault your logins use. 1Password may ask for approval.
+          </span>
+        </div>
       )}
       {error && (
         <p role="alert" className="mt-4">

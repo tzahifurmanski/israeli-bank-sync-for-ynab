@@ -4,6 +4,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { useJourneyStore } from '@/stores/journey-store';
 import Home from './page';
 import { reconcileCheck } from '@sync/test-support';
+import { formatCheckLine, type NamedResult } from '../../../src/launcher/doctor';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: nav.push }) }));
@@ -30,33 +31,33 @@ describe('dashboard setup', () => {
   });
 
   it('shows doctor results with no mappings and checks 1Password only on a click', async () => {
+    const checks: NamedResult[] = [
+      { name: 'Chrome', status: 'ok', detail: 'Chrome starts.' },
+      {
+        name: 'config/accounts.json',
+        status: 'problem',
+        detail: 'Invalid JSON.',
+        fix: 'repair the file',
+      },
+      { name: '1Password', status: 'warning', detail: 'Skipped.', skipped: '--no-op' },
+    ];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       const clicked = new Headers(init?.headers).get('X-Check-1Password') === '1';
       const results = clicked
         ? [{ name: '1Password', status: 'ok', detail: 'Signed in.' }]
-        : [
-            { name: 'Chrome', status: 'ok', detail: 'Chrome starts.' },
-            {
-              name: 'config/accounts.json',
-              status: 'problem',
-              detail: 'Invalid JSON.',
-              fix: 'repair the file',
-            },
-            { name: '1Password', status: 'warning', detail: 'Skipped.', skipped: '--no-op' },
-          ];
+        : checks;
       return {
         ok: true,
         json: async () => (url === '/api/setup' ? { results } : { accounts: [], plan: [] }),
       };
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<Home />);
+    const { container } = render(<Home />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Setup' })).toBeInTheDocument();
     expect(await screen.findByText(/Chrome starts/)).toBeInTheDocument();
-    expect(document.body).toHaveTextContent(
-      'problem config/accounts.json: Invalid JSON. Fix: repair the file.'
+    expect(Array.from(container.querySelectorAll('ul > li'), (row) => row.textContent)).toEqual(
+      checks.map((check) => formatCheckLine(check.name, check).replace(/\s+/g, ' '))
     );
-    expect(document.body).toHaveTextContent('warning 1Password: Skipped.');
     expect(document.body).toHaveTextContent('Map accounts');
     expect(document.body).toHaveTextContent('Choose logins');
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/dashboard', '/api/setup']);

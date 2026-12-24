@@ -46,7 +46,9 @@ public. They are kept because they tie a decision to the change that made it.
 
 ## How to add a decision
 
-1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to a file with the next number.
+1. Copy [decisions/TEMPLATE.md](decisions/TEMPLATE.md) to a file with the number 1000 plus the
+   number of its ticket, so ticket 89 gives `1089-short-title.md`. Without a ticket, use the number
+   of the pull request. Never take the next free number: another open pull request may have it too.
 2. If it replaces or changes an earlier decision, say so in its `Supersedes` or `Amends` line,
    and change the earlier file's `Status` and `Since then` lines to match.
 3. Run `npm run test:sync -- src/ci/docs-guards.test.ts`. The index below is rendered from the
@@ -69,8 +71,10 @@ describes.
 | [137](decisions/0137-the-product-is-named-israeli-bank-sync-for-ynab.md) | The product is named Israeli Bank Sync for YNAB | 2026-11-28 | Amended by [#141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) |
 | [140](decisions/0140-the-launcher-says-when-the-running-app-or-install-lags-the-checkout.md) | The launcher says when the running app or install lags the checkout | 2026-11-29 | Active |
 | [141](decisions/0141-packages-mcp-servers-and-schema-ids-carry-the-product-name.md) | Packages, MCP servers and schema ids carry the product name | 2026-11-29 | Active |
-| [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Active |
+| [149](decisions/0149-npm-run-doctor-says-what-a-first-real-sync-still-needs.md) | npm run doctor says what a first real sync still needs | 2026-11-29 | Amended by [#181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) |
 | [158](decisions/0158-show-ynab-s-third-party-notice-once-before-any-ynab-call.md) | Show YNAB's third-party notice once, before any YNAB call | 2026-12-19 | Active |
+| [181](decisions/0181-doctor-checks-login-field-names-via-op-item-get.md) | Doctor checks login field names via op item get | 2026-12-24 | Active |
+| [182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md) | A launchd agent starts the app at login | 2026-12-24 | Active |
 
 ### Sync and matching
 
@@ -166,6 +170,7 @@ describes.
 | [136](decisions/0136-web-takes-the-base-strictness-flags-one-module-formats-every-amount.md) | Web takes the base strictness flags; one module formats every amount | 2026-11-28 | Active |
 | [152](decisions/0152-a-picked-category-spreads-too-and-a-selection-takes-one-category.md) | A picked category spreads too, and a selection takes one category | 2026-12-15 | Active |
 | [154](decisions/0154-a-failed-account-can-be-retried-from-the-sync-screen.md) | A failed account can be retried from the sync screen | 2026-12-16 | Active |
+| [180](decisions/0180-a-failed-account-shows-its-message-next-step-and-code.md) | A failed account shows its message, next step and code | 2026-12-24 | Active |
 
 ### Worker and jobs
 
@@ -262,6 +267,7 @@ describes.
 | [169](decisions/0169-the-broad-review-checks-this-project-s-risks-not-a-generic-list.md) | The broad review checks this project's risks, not a generic list | 2026-12-22 | Active |
 | [171](decisions/0171-run-ci-on-linux-only.md) | Run CI on Linux only | 2026-12-22 | Active |
 | [179](decisions/0179-review-md-says-how-to-review-and-holds-no-rule.md) | REVIEW.md says how to review and holds no rule | 2026-12-24 | Active |
+| [183](decisions/0183-a-new-decision-takes-its-number-from-its-ticket.md) | A new decision takes its number from its ticket | 2026-12-24 | Active |
 
 ### Documentation
 

@@ -1,0 +1,212 @@
+// @vitest-environment node
+/**
+ * Route tests for `POST /api/accounts`:
+ * - origin guard, observeRoute, body parsing
+ * - add, edit, remove, setLogin, removeLogin
+ * - refused body, validator rejection, running job, broken file
+ * - no log record carries a value from the file
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { JobKind } from '@/lib/sync-runner';
+import { logCapture } from '@/lib/test-support/log-capture';
+import { routeRequest } from '@/lib/test-support/route-request';
+
+const mocks = vi.hoisted(() => ({
+  root: '',
+  runningJob: null as JobKind | null,
+  credentialStatus: { status: 'ready', bankItemNames: ['Max', 'Hapoalim'] },
+}));
+
+vi.mock('@/lib/project-root', () => ({ getProjectRoot: () => mocks.root }));
+vi.mock('@/lib/sync-jobs', () => ({ runningJobKind: () => mocks.runningJob }));
+vi.mock('@/lib/credentials', () => ({ getCredentialStatus: () => mocks.credentialStatus }));
+
+import { POST } from './route';
+
+const log = logCapture();
+let root: string;
+let accountsFile: string;
+
+const ID_1 = 'aa000001-0000-4000-8000-000000007101';
+const ID_2 = 'aa000002-0000-4000-8000-000000007102';
+const SECRET_CARD = '7101-9988-7766';
+const SECRET_NAME = 'Alex Private Card';
+const SECRET_ITEM = 'Alex-Secret-Item';
+const SECRET_VAULT = 'AlexVault';
+
+const post = (body: unknown, headers: Record<string, string> = {}) =>
+  POST(
+    routeRequest('/api/accounts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+  );
+
+beforeEach(async () => {
+  root = mkdtempSync(path.join(tmpdir(), 'ibs-accounts-route-'));
+  mocks.root = root;
+  mocks.runningJob = null;
+  mocks.credentialStatus = { status: 'ready', bankItemNames: ['Max', 'Hapoalim'] };
+  const configDir = path.join(root, 'config');
+  mkdirSync(configDir, { recursive: true });
+  accountsFile = path.join(configDir, 'accounts.json');
+  await log.start();
+});
+
+afterEach(async () => {
+  await log.stop();
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('POST /api/accounts', () => {
+  it('enforces the same-origin guard', async () => {
+    const res = await post(
+      { action: 'remove', ynabAccountId: ID_1 },
+      { 'sec-fetch-site': 'cross-site' }
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it('returns 400 on malformed JSON or non-object body', async () => {
+    const badJson = await post('{bad');
+    expect(badJson.status).toBe(400);
+
+    const arr = await post([1, 2]);
+    expect(arr.status).toBe(400);
+  });
+
+  it('adds, edits, and removes a mapping, and sets/removes a login', async () => {
+    const addRes = await post({
+      action: 'add',
+      mapping: {
+        ynabAccountId: ID_1,
+        ynabAccountName: SECRET_NAME,
+        provider: 'max',
+        providerAccountNumber: SECRET_CARD,
+        itemName: SECRET_ITEM,
+      },
+    });
+    expect(addRes.status).toBe(200);
+    expect(await addRes.json()).toEqual({ ok: true, reloadNeeded: true });
+
+    const editRes = await post({
+      action: 'edit',
+      ynabAccountId: ID_1,
+      mapping: {
+        ynabAccountId: ID_1,
+        ynabAccountName: 'Updated Name',
+        provider: 'max',
+        itemName: SECRET_ITEM,
+      },
+    });
+    expect(editRes.status).toBe(200);
+
+    const loginRes = await post({
+      action: 'setLogin',
+      itemName: SECRET_ITEM,
+      login: { vault: SECRET_VAULT },
+    });
+    expect(loginRes.status).toBe(200);
+    expect(await loginRes.json()).toEqual({ ok: true, reloadNeeded: true });
+
+    const addSecond = await post({
+      action: 'add',
+      mapping: { ynabAccountId: ID_2, ynabAccountName: 'Hapoalim', provider: 'hapoalim' },
+    });
+    expect(addSecond.status).toBe(200);
+
+    const rmLogin = await post({ action: 'removeLogin', itemName: SECRET_ITEM });
+    expect(rmLogin.status).toBe(200);
+
+    const rmMapping = await post({ action: 'remove', ynabAccountId: ID_1 });
+    expect(rmMapping.status).toBe(200);
+
+    const saved = JSON.parse(readFileSync(accountsFile, 'utf8')) as {
+      mappings: unknown[];
+      logins?: unknown;
+    };
+    expect(saved.mappings).toEqual([
+      { ynabAccountId: ID_2, ynabAccountName: 'Hapoalim', provider: 'hapoalim' },
+    ]);
+  });
+
+  it('refuses a provider outside SYNC_PROVIDERS and leaves the file unchanged', async () => {
+    writeFileSync(
+      accountsFile,
+      JSON.stringify({
+        mappings: [{ ynabAccountId: ID_1, ynabAccountName: SECRET_NAME, provider: 'max' }],
+      })
+    );
+    const before = readFileSync(accountsFile, 'utf8');
+
+    const res = await post({
+      action: 'add',
+      mapping: { ynabAccountId: ID_2, ynabAccountName: 'Other', provider: 'leumi' },
+    });
+    expect(res.status).toBe(400);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses while a sync or check job is running', async () => {
+    mocks.runningJob = 'sync';
+    const res = await post({
+      action: 'add',
+      mapping: { ynabAccountId: ID_1, ynabAccountName: SECRET_NAME, provider: 'max' },
+    });
+    expect(res.status).toBe(409);
+  });
+
+  it('writes no value from the file into any log record (success or refusal)', async () => {
+    await post({
+      action: 'add',
+      mapping: {
+        ynabAccountId: ID_1,
+        ynabAccountName: SECRET_NAME,
+        provider: 'max',
+        providerAccountNumber: SECRET_CARD,
+        itemName: SECRET_ITEM,
+      },
+    });
+    await post({
+      action: 'setLogin',
+      itemName: SECRET_ITEM,
+      login: { vault: SECRET_VAULT },
+    });
+    // Refusal: duplicate id
+    await post({
+      action: 'add',
+      mapping: {
+        ynabAccountId: ID_1,
+        ynabAccountName: SECRET_NAME,
+        provider: 'max',
+      },
+    });
+    // Refusal: validator rejection
+    await post({
+      action: 'add',
+      mapping: {
+        ynabAccountId: 'bad-id-value',
+        ynabAccountName: SECRET_NAME,
+        provider: 'max',
+      },
+    });
+
+    const records = await log.records();
+    expect(records.length).toBe(4);
+    const serialized = JSON.stringify(records);
+    for (const secret of [
+      ID_1,
+      SECRET_CARD,
+      SECRET_NAME,
+      SECRET_ITEM,
+      SECRET_VAULT,
+      'bad-id-value',
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+});

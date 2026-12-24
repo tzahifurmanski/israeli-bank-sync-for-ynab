@@ -226,6 +226,79 @@ paths:
           $ref: '#/components/responses/ServerError'
           description: '`Failed to record the acknowledgement`.'
 
+  /api/accounts:
+    post:
+      operationId: updateAccountsConfig
+      tags: [Dashboard]
+      summary: Add, edit or remove an account mapping or login entry
+      description: >-
+        Updates `config/accounts.json` under the process-wide write lock: adds, edits or removes
+        an account mapping, or sets or removes a `logins` entry. Refuses while a sync or balance
+        check job is running, validates the resulting document against
+        `config/accounts.schema.json`, and writes atomically (mode 0600). Creates a missing
+        `config/accounts.json` on the first `add`, and never overwrites a broken file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [add, edit, remove, setLogin, removeLogin]
+                ynabAccountId:
+                  type: string
+                mapping:
+                  type: object
+                itemName:
+                  type: string
+                login:
+                  type: object
+      responses:
+        '200':
+          description: The configuration was updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, reloadNeeded]
+                properties:
+                  ok:
+                    type: boolean
+                    enum: [true]
+                  reloadNeeded:
+                    type: boolean
+                    description: >-
+                      True when a new or changed login is not in the in-memory credential bundle,
+                      so `POST /api/credentials/reload` or a restart is needed before syncing it.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, invalid action or fields, provider outside `SYNC_PROVIDERS`, or
+            `config/accounts.schema.json` validation failure.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Target mapping or login entry not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: >-
+            A sync or balance check job is running, `config/accounts.json` is broken, a mapping
+            with that `ynabAccountId` already exists or is duplicated, or `config/accounts.json`
+            is missing for a login change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to update accounts configuration`.'
+
   /api/dashboard:
     get:
       operationId: getDashboard

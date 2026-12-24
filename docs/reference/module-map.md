@@ -214,6 +214,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | Module | What it does | Runs on |
 |---|---|---|
 | `accounts-config.ts` | Loads `config/accounts.json` for the dashboard (with the file's state) and for a sync, through the shared validator. A missing or invalid file is an empty config, never the example and never a partial read | server |
+| `accounts-store.ts` | Parses and applies `POST /api/accounts` mutations to `config/accounts.json` under the process-wide lock, refusing while a job runs, validating with `config/accounts.schema.json`, and writing atomically (DECISIONS #180) | server |
 | `client-error-limit.ts` | How many error reports the server takes a minute | server |
 | `client-error-report.ts` | What a page may say about an error, never its message, and the one check of it (DECISIONS #172) | both |
 | `config-status.ts` | The state of the optional live files (provider rules, category rules, payee aliases) for the dashboard's notice, judged as the worker judges them | server |

@@ -4,6 +4,9 @@
  * code in `data/logs/events.jsonl` reads it here or in the table of
  * `docs/reference/observability.md`, which `src/ci/observability-docs.test.ts` holds equal.
  *
+ * `todo` is for the person at the screen, not the one reading the log: the sync screen shows it
+ * under a failure (DECISIONS #180).
+ *
  * A code names WHAT FAILED, never who or how much: no account, provider or value. It is stable
  * once released: a code is added or retired, never given another meaning. Pure.
  */
@@ -15,6 +18,8 @@ export interface ErrorCodeInfo {
   readonly likelyCause: string;
   /** What to look at next. */
   readonly check: string;
+  /** What the sync screen tells the user to do, in one line; only on a code it shows. */
+  readonly todo?: string;
 }
 
 export const ERROR_CODES = {
@@ -112,12 +117,62 @@ export const ERROR_CODES = {
     likelyCause:
       'A file in config/ or the credentials could not be used, or the worker ended early.',
     check: 'Read the error text, then the other records of the same job: npm run logs -- job.',
+    todo: 'Do what the message says, then start it again from the dashboard.',
   },
   JOB_ACCOUNT_FAILED: {
     meaning: 'One account of a job failed. Any other account of the job goes on.',
     likelyCause: 'The bank refused or did not answer; the errorType says which kind it was.',
     check:
       "Read that account's worker.account_failed record, and bank.fetch_failed if there is one.",
+    todo: "Try once more; if it fails again, run npm run logs -- failures in the app's folder.",
+  },
+  SIGN_IN_REFUSED: {
+    meaning: "The bank did not accept an account's sign-in.",
+    likelyCause: 'A wrong or expired password, or a sign-in step nobody finished.',
+    check: "Sign in on the bank's website with the login saved in 1Password.",
+    todo: "Check that the username and password work on the bank's website, save them in 1Password, restart the app and sync again.",
+  },
+  BANK_BLOCKED: {
+    meaning: "A bank's bot protection or rate limit refused the app.",
+    likelyCause: 'Several syncs in a short time from this internet connection.',
+    check: 'Count the recent sign-ins to that bank: npm run logs -- failures.',
+    todo: 'Wait a few hours before you sync this account again; another attempt now can make the block last longer.',
+  },
+  CARD_COMPANY_BLOCKED: {
+    meaning: 'Isracard or Amex blocked the app.',
+    likelyCause: 'Their block is by internet address, after several recent syncs, and lasts days.',
+    check: 'Count the recent sign-ins to them: npm run logs -- failures.',
+    todo: 'Wait one to a few days, then sync one card at a time with a short lookback; trying sooner can make the block last longer.',
+  },
+  BOT_CHECK_UNANSWERED: {
+    meaning: "A bank's Cloudflare check was not completed in the browser window.",
+    likelyCause: 'The "verify you are human" box was not ticked in time.',
+    check: 'Watch the Chromium window during the next sync.',
+    todo: 'Sync again from the dashboard and tick "verify you are human" in the browser window when it shows.',
+  },
+  CHROME_MISSING: {
+    meaning: 'The Chrome that bank sign-ins use is not installed.',
+    likelyCause: 'A fresh install, or a scraper update that pins another Chrome.',
+    check: 'Run npm run doctor.',
+    todo: "Run npx puppeteer browsers install chrome in the app's folder, then sync again.",
+  },
+  ONEZERO_TOKEN_EXPIRED: {
+    meaning: 'OneZero no longer accepts the saved token.',
+    likelyCause: 'A sign-in on the OneZero phone app, or the token was revoked.',
+    check: 'Refresh the token on the sync screen.',
+    todo: 'Press Refresh token and enter the code from the phone call, then sync again.',
+  },
+  BANK_UNREACHABLE: {
+    meaning: "A bank's site or service did not answer in time.",
+    likelyCause: "The internet connection, or trouble on the bank's side.",
+    check: 'Read bank.fetch_failed of the same job.',
+    todo: "Check your internet connection and that the bank's website works, then retry.",
+  },
+  ACCOUNT_SETUP_NEEDED: {
+    meaning: 'An account needs a change here before it can be synced or checked.',
+    likelyCause: 'A file in config/ needs a fix, or a waiting review has to be finished.',
+    check: 'Read the message: it says what to change. npm run doctor checks the config files.',
+    todo: 'Do what the message says, then start it again from the dashboard.',
   },
   WORKER_SPAWN_FAILED: {
     meaning: 'The server could not start the sync worker or hand it its job.',
@@ -198,6 +253,7 @@ export const ERROR_CODES = {
     meaning: 'A request to YNAB did not succeed.',
     likelyCause: 'YNAB was down, slow or out of reach, or refused the request.',
     check: 'outcome and status say which: 401 is the token, 429 the hourly limit, 5xx is YNAB.',
+    todo: 'Check your internet connection and try again; after a 401, fix the YNAB token in 1Password and restart the app; after a 429, wait an hour.',
   },
   YNAB_RATE_LIMITED: {
     meaning: "YNAB's limit of requests an hour was reached.",

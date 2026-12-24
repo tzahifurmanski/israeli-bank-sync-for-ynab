@@ -15,6 +15,9 @@ import {
 import type { SyncPlanItem } from '@sync/sync-plan';
 import { DemoModeProvider } from '@/lib/demo-context';
 import { itemAt } from '@sync/test-support';
+import { ERROR_CODES } from '@sync/error-codes';
+import { accountFailureCode } from '@sync/failure-code';
+import type { SyncErrorType } from '@sync/sync-events';
 
 afterEach(() => cleanup());
 
@@ -479,7 +482,7 @@ describe('SyncProgress — tokenExpired refresh CTA', () => {
 });
 
 describe('SyncProgress — blocked error chip', () => {
-  it('a blocked error shows a short "Blocked or rate-limited" chip with the full message in its title', () => {
+  it('a blocked error shows a short "Blocked or rate-limited" chip with the full message as text', () => {
     const MESSAGE =
       "oneZero's server answered with a web page instead of data (HTTP 403) — usually its bot protection refusing the request.";
     const { runner, emit } = makeManualRunner();
@@ -493,8 +496,8 @@ describe('SyncProgress — blocked error chip', () => {
     );
     emit([{ ...statusFor('error'), error: MESSAGE, errorType: 'blocked' }]);
 
-    const chip = screen.getByText('Blocked or rate-limited');
-    expect(chip).toHaveAttribute('title', MESSAGE);
+    expect(screen.getByText('Blocked or rate-limited')).toBeInTheDocument();
+    expect(screen.getByText(MESSAGE)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /refresh token/i })).toBeNull();
   });
 });
@@ -1087,10 +1090,9 @@ describe('SyncProgress — configuration errors (DECISIONS #122)', () => {
     const banner = screen.getByRole('alert', { name: /fix the configuration/i });
     expect(banner).toHaveTextContent('Nothing was synced: fix the configuration, then sync again.');
     expect(banner).toHaveTextContent(MESSAGE);
-    // Said once, in the banner; each row carries the short chip with the text in its title.
+    // Said once, in the banner; each row carries the short chip.
     expect(screen.getAllByText(MESSAGE)).toHaveLength(1);
     expect(screen.getAllByText('Configuration error')).toHaveLength(2);
-    expect(screen.getAllByText('Configuration error')[0]).toHaveAttribute('title', MESSAGE);
     expect(screen.getByText('The configuration needs a fix')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
     // Nothing that cannot help: no Refresh token, no Review, no "Sync complete".
@@ -1370,7 +1372,9 @@ describe('SyncProgress — a balance check (kind: check)', () => {
       itemAt(starts, 0).handlers.onProgress({ statuses: [{ ...NO_BANK }], overall: 100 });
       itemAt(starts, 0).handlers.onDone();
     });
-    expect(screen.getByText('Check failed', { selector: '[title]' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /what went wrong/i })).toHaveTextContent(
+      'Check failed'
+    );
     expect(screen.queryByText(/sync/i)).toBeNull();
   });
 
@@ -1426,7 +1430,8 @@ describe('SyncProgress — a balance check (kind: check)', () => {
       });
       itemAt(starts, 0).handlers.onDone();
     });
-    expect(screen.getByText('Finish the review first.')).toBeInTheDocument();
+    // In the configuration panel, and under the account.
+    expect(screen.getAllByText('Finish the review first.')).toHaveLength(2);
     expect(
       screen.getByText(/Fix the configuration for these accounts, then check them again\./)
     ).toBeInTheDocument();
@@ -1454,5 +1459,97 @@ describe('SyncProgress — a balance check (kind: check)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry Acct B' }));
     expect(starts).toHaveLength(2);
     expect(starts[1]?.plan.map((p) => p.acct)).toEqual(['b']);
+  });
+});
+
+describe('SyncProgress — what a failed account says', () => {
+  const TYPES = Object.keys({
+    requires2FA: 0,
+    auth: 0,
+    blocked: 0,
+    network: 0,
+    tokenExpired: 0,
+    config: 0,
+    unknown: 0,
+  } satisfies Record<SyncErrorType, 0>) as SyncErrorType[];
+
+  function renderFailed(row: Partial<AccountStatus>) {
+    const manual = makeManualRunner();
+    render(
+      <SyncProgress
+        plan={[item({ name: 'Acct A' })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={manual.runner}
+      />
+    );
+    manual.emit([{ ...statusFor('error'), ...row }], 100);
+    manual.done();
+    return manual;
+  }
+
+  const details = () => screen.getByRole('group', { name: 'What went wrong with Acct A' });
+
+  it.each(TYPES)('%s: the message, a next step, the code and the reference', (errorType) => {
+    const error = `The full message of a ${errorType} failure.`;
+    renderFailed({ error, errorType, jobId: 'job-1234' });
+
+    const code = accountFailureCode({ type: errorType, message: error, provider: 'max' });
+    expect(details()).toHaveTextContent(error);
+    expect(details()).toHaveTextContent(`What to do: ${ERROR_CODES[code].todo}`);
+    expect(details()).toHaveTextContent(code);
+    expect(details()).toHaveTextContent('job-1234');
+  });
+
+  it('can be reached by keyboard, with nothing hidden from a screen reader', () => {
+    renderFailed({ error: 'It failed.', errorType: 'network' });
+
+    expect(details()).toHaveAttribute('tabindex', '0');
+    expect(details().closest('[aria-hidden="true"]')).toBeNull();
+    expect(screen.getByText('It failed.').closest('[title]')).toBeNull();
+    // The actions sit with the message.
+    expect(details()).toContainElement(screen.getByRole('button', { name: 'Retry Acct A' }));
+  });
+
+  it('copies the code and the reference, and says so', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderFailed({ error: 'It failed.', errorType: 'network', jobId: 'job-1234' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code and reference for Acct A' }));
+
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith('BANK_UNREACHABLE, reference job-1234');
+  });
+
+  it('says when the copy did not work', async () => {
+    const writeText = vi.fn(async () => Promise.reject(new Error('denied')));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderFailed({ error: 'It failed.', errorType: 'network' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code and reference for Acct A' }));
+
+    expect(await screen.findByText('Copy failed: select the text instead')).toBeInTheDocument();
+  });
+
+  it('a job-level failure says its next step, code and reference once, in the banner', () => {
+    const message = 'credentials not loaded — unlock 1Password and retry';
+    const { runner, snap, done } = makeManualRunner();
+    render(
+      <SyncProgress plan={[item()]} onComplete={vi.fn()} onCancel={vi.fn()} runner={runner} />
+    );
+    snap({
+      statuses: [{ ...statusFor('error'), error: message, errorType: 'auth', jobId: 'job-9' }],
+      overall: 100,
+      jobError: { type: 'auth', message },
+      jobId: 'job-9',
+    });
+    done();
+
+    const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent(`What to do: ${ERROR_CODES.JOB_FAILED.todo}`);
+    expect(banner).toHaveTextContent('JOB_FAILED');
+    expect(banner).toHaveTextContent('job-9');
+    expect(screen.queryByRole('group', { name: /what went wrong/i })).toBeNull();
   });
 });

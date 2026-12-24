@@ -70,6 +70,7 @@ export function NotificationSettings() {
           setLoadError(null);
         }
       } catch {
+        /* silent-ok: unmount cancellation is ignored; otherwise loadError is shown */
         if (!cancelled) {
           setLoadError('Could not reach the server to load notification setting');
         }

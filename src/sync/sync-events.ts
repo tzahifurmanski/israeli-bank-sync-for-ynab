@@ -518,6 +518,10 @@ function ipBlockMessage(what: string, provider: string): string {
   );
 }
 
+/** How an unanswered Cloudflare check's message starts; `failure-code.ts` reads it. */
+export const BOT_CHECK_UNANSWERED_MESSAGE_START =
+  "The bank's bot check (Cloudflare) was not completed";
+
 /**
  * The readable replacement for a {@link PAGE_REFUSED} failure, or `null` for any other
  * message. Says what happened, rules out the password, and gives the one fix (wait),
@@ -529,7 +533,7 @@ function pageRefusedMessage(provider: string, message: string): string | null {
   if (!match) return null;
   if (CHALLENGE_UNFINISHED.test(message)) {
     return (
-      "The bank's bot check (Cloudflare) was not completed in time in the browser window. " +
+      `${BOT_CHECK_UNANSWERED_MESSAGE_START} in time in the browser window. ` +
       `Sync again and, when the window shows a "verify you are human" box, tick it. ${NOT_A_PASSWORD_PROBLEM}`
     );
   }

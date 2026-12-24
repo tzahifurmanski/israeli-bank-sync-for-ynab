@@ -288,6 +288,8 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/sync-windows.ts'
       ),
+      // failure-code imports sync-events relatively (DECISIONS #180); sync-events is also
+      // imported with `.js` by notifications.ts.
       [path.resolve(__dirname, '../src/sync/sync-events.js')]: path.resolve(
         __dirname,
         '../src/sync/sync-events.ts'

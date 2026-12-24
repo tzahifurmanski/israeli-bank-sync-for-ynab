@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { SyncNotification } from '@sync/notifications';
 
-export const NOTIFICATION_PERMISSION_EVENT = 'ynab-sync:notification-permission-changed';
-export const NOTIFICATION_PERMISSION_CHANNEL = 'ynab-sync-notifications';
-const STREAM_LOCK_NAME = 'ynab-sync-notifications-stream';
+export const NOTIFICATION_PERMISSION_EVENT = 'israeli-bank-sync:notification-permission-changed';
+export const NOTIFICATION_PERMISSION_CHANNEL = 'israeli-bank-sync-notifications';
+const STREAM_LOCK_NAME = 'israeli-bank-sync-notifications-stream';
 
 function parseNotification(raw: string): SyncNotification | null {
   let parsed: unknown;

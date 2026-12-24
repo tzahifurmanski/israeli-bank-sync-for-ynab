@@ -92,7 +92,7 @@ describe('SyncNotifications', () => {
       { signal?: AbortSignal },
       unknown,
     ];
-    expect(lockName).toBe('ynab-sync-notifications-stream');
+    expect(lockName).toBe('israeli-bank-sync-notifications-stream');
     expect(lockOpts.signal).toBeInstanceOf(AbortSignal);
     expect(typeof lockCb).toBe('function');
     expect(es.current).toBeNull();

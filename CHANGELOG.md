@@ -13,9 +13,13 @@ All notable changes to this project are recorded here. The format follows
   rows waiting for review, a sync failure, and an interactive sign-in waiting for a person. Text
   carries counts and provider names only, and clicking a browser notification opens the review or
   sync screen (macOS `osascript` banners do not open a URL on click).
-
+- macOS: `npm run service -- install` starts the app when you log in and keeps it running in the
+  background, on this machine only. It shows the launchd agent file and asks before writing it.
+  `uninstall` removes it and `status` says how it is doing.
 ### Changed
 
+- A failed account on the sync screen shows its full message, what to do, and an error code with
+  the job's reference that you can copy.
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The
   single `YNAB-Sync-Credentials` note is no longer read, and `npm run setup:credentials`, which
   built it, is gone. If you kept the items the note was built from, they are read as they are.
@@ -79,7 +83,8 @@ All notable changes to this project are recorded here. The format follows
 - `logins` in `config/accounts.json` says where each login is in 1Password: its vault, its item and
   its field names, each optional. Logins can be in different vaults, and an item you already have
   works as it is. The bank MCP server and the fallback scripts follow it too.
-- `npm run doctor` checks that every login is in its vault, and names the ones that are not.
+- `npm run doctor` checks that every login is in its vault and has every required field, naming
+  missing items or fields and how to add or map them under `logins`.
 - `npm run logs` explains what happened: the last failures with what each code means and what to
   check, or everything about one sync, review session or server run. It only reads, and prints no
   transaction.

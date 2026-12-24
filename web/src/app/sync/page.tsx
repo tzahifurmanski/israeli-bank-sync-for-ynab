@@ -100,6 +100,7 @@ function SyncScreen() {
           });
         }
       } catch {
+        /* silent-ok: status attach failed or server unreachable; return to dashboard */
         if (!cancelled) router.replace('/');
       }
     })();

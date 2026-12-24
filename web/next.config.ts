@@ -169,6 +169,10 @@ const nextConfig: NextConfig = {
         __dirname,
         '../src/sync/milliunits.ts'
       ),
+      [path.resolve(__dirname, '../src/sync/money-format.js')]: path.resolve(
+        __dirname,
+        '../src/sync/money-format.ts'
+      ),
       [path.resolve(__dirname, '../src/sync/match-criteria.js')]: path.resolve(
         __dirname,
         '../src/sync/match-criteria.ts'

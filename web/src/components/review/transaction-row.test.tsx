@@ -27,6 +27,10 @@ import type {
 // Mock the Zustand store so the row renders in isolation. `mocks` is hoisted so
 // the vi.mock factory can reference it.
 const mocks = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    error: vi.fn(),
+  }),
   store: {
     // Tests assign partial sessions (only the fields the row reads).
     activeSession: null as Record<string, unknown> | null,
@@ -37,6 +41,8 @@ const mocks = vi.hoisted(() => ({
     fetchTransferAccounts: vi.fn(),
   },
 }));
+
+vi.mock('sonner', () => ({ toast: mocks.toast }));
 
 vi.mock('@/stores/session-store', () => ({
   useSessionStore: (selector: (s: typeof mocks.store) => unknown) => selector(mocks.store),
@@ -93,6 +99,9 @@ beforeEach(() => {
   mocks.store.selectedRows = new Set<string>();
   mocks.store.toggleRowSelection.mockClear();
   mocks.store.updateTransaction.mockClear();
+  mocks.toast.mockClear();
+  mocks.toast.success.mockClear();
+  mocks.toast.error.mockClear();
 });
 
 afterEach(() => cleanup());
@@ -150,6 +159,63 @@ describe('TransactionRow', () => {
       await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
       await Promise.resolve();
       expect(onCategoryPicked).not.toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+    });
+
+    it('offers "Always categorise" after a saved category pick on an uncategorized row', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            payeeName: 'SUPER-PHARM TLV',
+            categoryId: null,
+            categoryName: null,
+            categorySuggestion: null,
+          })}
+          {...PROPS}
+          gid="s1::r1"
+        />
+      );
+
+      fireEvent.click(screen.getByText('Select category...'));
+      fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
+      const [message, opts] = mocks.toast.mock.calls[0] as [
+        string,
+        { action?: { label?: string } },
+      ];
+      expect(message).toBe('Always categorise SUPER-PHARM TLV as Bills: Groceries');
+      expect(opts.action?.label).toBe('Always');
+    });
+
+    it('does not offer when changing a category suggested by YNAB history', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            payeeName: 'סופרפארם',
+            categoryId: 'c-other',
+            categoryName: 'Other',
+            categorySuggestion: {
+              categoryId: 'c-other',
+              categoryName: 'Other',
+              source: 'payee_history',
+              confidence: 'high',
+              reason: 'Previously used',
+            },
+          })}
+          {...PROPS}
+          gid="s1::r1"
+        />
+      );
+
+      fireEvent.click(screen.getByText('Other'));
+      fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(mocks.toast).not.toHaveBeenCalled();
     });
   });
 

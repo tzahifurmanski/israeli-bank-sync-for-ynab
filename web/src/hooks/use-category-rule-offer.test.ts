@@ -116,4 +116,57 @@ describe('offerCategoryRule', () => {
     await vi.waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
     expect(toastMock.error.mock.calls[0]?.[0]).toContain('config/category-rules.json');
   });
+
+  it('does not offer when the previous suggestion came from YNAB history or alias', () => {
+    offerCategoryRule({
+      previousCategoryId: 'cat-groceries',
+      previousSuggestionSource: 'payee_history',
+      categoryId: 'cat-dining',
+      categoryName: 'Dining Out',
+      payeeName: 'Cafe Aroma',
+      amount: -45,
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it('offers when changing a category previously suggested by a rule', () => {
+    offerCategoryRule({
+      previousCategoryId: 'cat-groceries',
+      previousSuggestionSource: 'rule',
+      categoryId: 'cat-dining',
+      categoryName: 'Dining Out',
+      payeeName: 'Cafe Aroma',
+      amount: -45,
+    });
+    expect(toastMock).toHaveBeenCalledWith(
+      'Always categorise Cafe Aroma as Dining Out',
+      expect.any(Object)
+    );
+  });
+
+  it('does not offer when the row carries a history split suggestion', () => {
+    offerCategoryRule({
+      previousCategoryId: null,
+      previousSuggestionSource: null,
+      hasSplitSuggestion: true,
+      categoryId: 'cat-dining',
+      categoryName: 'Dining Out',
+      payeeName: 'Cafe Aroma',
+      amount: -45,
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it('does not offer when the payee was hand-edited and not yet learned', () => {
+    offerCategoryRule({
+      previousCategoryId: null,
+      previousSuggestionSource: null,
+      payeeHandEdited: true,
+      categoryId: 'cat-dining',
+      categoryName: 'Dining Out',
+      payeeName: 'Clean Cafe Name',
+      amount: -45,
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
 });

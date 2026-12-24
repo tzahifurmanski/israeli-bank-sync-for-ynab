@@ -95,9 +95,9 @@ export async function updateCategoryRulesStore(
   if (read.status === 'missing') {
     before = { rules: [] };
   } else {
-    const doc = read.doc as CategoryRules;
+    const doc = read.doc as CategoryRules & Record<string, unknown>;
     before = {
-      ...(typeof doc.$schema === 'string' ? { $schema: doc.$schema } : {}),
+      ...doc,
       rules: [...doc.rules],
     };
     try {

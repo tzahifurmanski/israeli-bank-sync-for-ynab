@@ -130,4 +130,97 @@ describe('scenario: review category pick → category rule saved → suggested o
       categorySuggestion: null,
     });
   });
+
+  it('prepends over a hand-written regex rule when changing a rule-suggested category', async () => {
+    s.ynab.seed(SEED_SUPERPHARM_HISTORY);
+    // 'מאפה' matches SEED_CATEGORY_RULES (Groceries).
+    s.scraper.set('max', [
+      bankRow({
+        date: '2026-05-11',
+        amount: -32.0,
+        description: 'מאפה הצפון',
+        identifier: '4010',
+      }),
+    ]);
+
+    const first = await s.sync();
+    const sessionId1 = first.sessionIds[0]!;
+    const session1 = await s.readSession(sessionId1);
+    expect(session1.newTransactions[0]).toMatchObject({
+      categoryId: 'cat-groceries',
+      categorySuggestion: { source: 'rule' },
+    });
+
+    await patchRow(sessionId1, 'new-1', {
+      categoryId: 'cat-dining',
+      categoryName: 'Going out/Dining Out',
+    });
+    const ruleRes = await postCategoryRule(
+      routeRequest('/api/category-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payee: 'מאפה הצפון',
+          sign: 'outflow',
+          categoryName: 'Going out/Dining Out',
+        }),
+      })
+    );
+    expect(ruleRes.status).toBe(200);
+
+    advanceMinutes(10);
+    s.scraper.set('max', [
+      bankRow({
+        date: '2026-05-20',
+        amount: -28.0,
+        description: 'מאפה הצפון',
+        identifier: '4011',
+      }),
+    ]);
+
+    const second = await s.sync();
+    const session2 = await s.readSession(second.sessionIds[0]!);
+    expect(session2.newTransactions[0]).toMatchObject({
+      categoryId: 'cat-dining',
+      categoryName: 'Going out/Dining Out',
+      categorySuggestion: {
+        categoryId: 'cat-dining',
+        categoryName: 'Going out/Dining Out',
+        source: 'rule',
+        confidence: 'medium',
+      },
+    });
+  });
+
+  it('keeps YNAB payee history ahead of category rules (explaining why history rows suppress the offer)', async () => {
+    s.ynab.seed(SEED_SUPERPHARM_HISTORY);
+    const ruleRes = await postCategoryRule(
+      routeRequest('/api/category-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          payee: 'Super-Pharm',
+          sign: 'outflow',
+          categoryName: 'Going out/Dining Out',
+        }),
+      })
+    );
+    expect(ruleRes.status).toBe(200);
+
+    s.scraper.set('max', [
+      bankRow({
+        date: '2026-05-20',
+        amount: -55.0,
+        description: 'Super-Pharm',
+        identifier: '4020',
+      }),
+    ]);
+    const synced = await s.sync();
+    const session = await s.readSession(synced.sessionIds[0]!);
+    expect(session.newTransactions[0]).toMatchObject({
+      payeeName: 'Super-Pharm',
+      categoryId: 'cat-pharmacy',
+      categorySuggestion: { source: 'payee_history' },
+    });
+  });
 });

@@ -788,4 +788,36 @@ describe('updateCategoryRulesStore', () => {
 
     expect(await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')).toBe(broken);
   });
+
+  it('preserves unknown top-level keys (such as _comment) in a hand-edited rules file', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const handEdited = {
+      _comment: 'kept for later',
+      rules: [{ pattern: 'דלק', categoryName: 'Fuel' }],
+    };
+    await writeFile(
+      path.join(tmpDir, 'category-rules.json'),
+      JSON.stringify(handEdited, null, 2),
+      'utf-8'
+    );
+
+    await updateCategoryRulesStore(
+      (s) =>
+        upsertPayeeCategoryRule(s, {
+          payee: 'Cafe Aroma',
+          sign: 'outflow',
+          categoryName: 'Dining Out',
+        }),
+      tmpDir
+    );
+
+    const written = JSON.parse(
+      await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')
+    ) as Record<string, unknown>;
+    expect(written._comment).toBe('kept for later');
+    expect(written.rules).toEqual([
+      { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out', source: 'review' },
+      { pattern: 'דלק', categoryName: 'Fuel' },
+    ]);
+  });
 });

@@ -816,12 +816,20 @@ per-provider groups.
   file means no conventions), checked against `config/category-rules.schema.json`. The committed
   `config/category-rules.example.json` is a template no loader reads (DECISIONS #92).
 - **Validation.** The same fail-loud rules: the schema through `config-files.ts`, then an empty
-  pattern, an invalid regex or an unknown key → a `ConfigFileError` naming the rule by position,
-  never its pattern. `scripts/sync-cli.ts` loads it fail-fast beside the provider rules, before
-  any account syncs.
-- **Engine.** The pure `src/sync/category-rules.ts` compiles the patterns `iu` once per session and
-  also hosts the emoji- and whitespace-tolerant `findCategoryByName`. The fs loader is
-  `src/sync/category-rules-io.ts` (server and CLI only).
+  pattern or payee, an invalid regex, a missing/invalid `sign` or `source`, or an unknown key
+  → a `ConfigFileError` naming the rule by position, never its pattern. `scripts/sync-cli.ts`
+  loads it fail-fast beside the provider rules, before any account syncs.
+- **Rule kinds.** Hand-written rules use a regex `pattern` (`iu` flags, tested against the raw
+  bank description or resolved payee). App-written rules from review (`source: 'review'`) use an
+  exact `payee` (matched after `normalizePayeeName`) and `sign` (`'outflow'` or `'inflow'`),
+  mutually exclusive with `pattern`.
+- **Engine & writer.** The pure `src/sync/category-rules.ts` compiles the patterns `iu` once per
+  session, matches exact-payee rules by normalized payee and sign, and hosts the emoji- and
+  whitespace-tolerant `findCategoryByName`. The fs loader and writer is
+  `src/sync/category-rules-io.ts` (server and CLI only); `POST /api/category-rules` writes
+  through `updateCategoryRulesStore` under `sharedWriteLock('category-rules')` (DECISIONS #180),
+  taking daily snapshots via `updateStoreFile` and never overwriting a broken file. New review
+  rules are prepended before hand-written rules while keeping existing rules and their order.
 - **Where it applies.** In `resolvePayeeAndCategory`, AFTER alias → exact history → substring,
   and ONLY when the category is still null: a rule never overrides learned data.
 - **First match is TERMINAL.** Rules are ordered (restaurants and cafés before bakeries, so

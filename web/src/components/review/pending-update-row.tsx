@@ -327,6 +327,7 @@ export function PendingUpdateRow({
                 // a refused save: the row is back on its old category, which must not spread.
                 onUpdate={(updates) => {
                   const previousCategoryId = row.categoryId;
+                  const previousSuggestionSource = row.categorySuggestion?.source ?? null;
                   const payeeName = row.payeeName;
                   const amount = row.provider.amount;
                   void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
@@ -335,6 +336,7 @@ export function PendingUpdateRow({
                     if ('categoryId' in updates && updates.categoryId && updates.categoryName) {
                       offerCategoryRule({
                         previousCategoryId,
+                        previousSuggestionSource,
                         categoryId: updates.categoryId,
                         categoryName: updates.categoryName,
                         payeeName,

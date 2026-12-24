@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Review: picking a category on a row with no history suggestion (or changing a rule-suggested
+  category) offers "Always categorise \<payee\> as \<category\>". Accepting saves an exact-payee,
+  sign-aware rule (`source: "review"`) to `config/category-rules.json` above hand-written regex
+  rules.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

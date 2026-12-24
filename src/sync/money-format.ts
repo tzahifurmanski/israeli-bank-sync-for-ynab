@@ -122,3 +122,15 @@ export function parseAmountText(raw: string): number | null {
   if (!Number.isFinite(value)) return null;
   return toMilliunits(value);
 }
+
+/** A whole number searches the whole-unit part, and a sign restricts the direction. */
+export function matchesAmount(milli: number, query: string): boolean {
+  const amount = query.replace(/[₪,\s]/g, '').replace(MINUS_SIGN, '-');
+  if (!/^[+-]?\d+(?:\.\d{0,2})?$/.test(amount)) return false;
+
+  const shown = formatAmountForInput(milli);
+  const signed = amount.startsWith('-') || amount.startsWith('+');
+  const value = signed ? shown : shown.replace(/^-/, '');
+  const digits = amount.replace(/^\+/, '');
+  return digits.includes('.') ? value.startsWith(digits) : value.split('.')[0] === digits;
+}

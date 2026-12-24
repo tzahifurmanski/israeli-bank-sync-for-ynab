@@ -214,6 +214,64 @@ describe('updateTransaction — failure reporting', () => {
 // ── bulkApproveCategorized ────────────────────────────────────────────────────
 
 describe('bulkApproveCategorized', () => {
+  it('pins a selection covering the whole table to the ids seen at the click', async () => {
+    const patches = stubFetch();
+    useSessionStore.setState({
+      activeSession: session({
+        newTransactions: [candidateRow({ rowId: 'checked', categoryId: 'cat-groceries' })],
+        pendingUpdates: [],
+      }),
+    });
+    store().selectAllVisible();
+    await store().bulkApproveCategorized('s1');
+    expect(patches.map((patch) => patch.body)).toEqual([
+      { action: 'approve-categorized', rowIds: ['checked'] },
+    ]);
+  });
+
+  it('falls back to the visible rows when a filter hides every checked row', async () => {
+    const patches = stubFetch<{ action: string; rowIds?: string[] }>();
+    const visible = candidateRow({ rowId: 'shown', categoryId: 'c1' });
+    const hidden = candidateRow({
+      rowId: 'hidden',
+      categoryId: 'c1',
+      provider: { ...visible.provider, date: '2026-04-01' },
+    });
+    useSessionStore.setState({
+      activeSession: session({ newTransactions: [visible, hidden] }),
+      selectedRows: new Set(['hidden']),
+    });
+    store().setFilter({ to: '2026-03-31' });
+    await store().bulkApproveCategorized('s1');
+    expect(store().activeSession?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'approved',
+      'pending',
+    ]);
+    expect(patches.map((p) => p.body)).toEqual([
+      { action: 'approve-categorized', rowIds: ['shown'] },
+    ]);
+  });
+
+  it('limits Approve All to the displayed dates on the server and in the table', async () => {
+    const patches = stubFetch<{ action: string; rowIds?: string[] }>();
+    const visible = candidateRow({ rowId: 'shown', categoryId: 'c1' });
+    const hidden = candidateRow({
+      rowId: 'hidden',
+      categoryId: 'c1',
+      provider: { ...visible.provider, date: '2026-04-01' },
+    });
+    useSessionStore.setState({ activeSession: session({ newTransactions: [visible, hidden] }) });
+    store().setFilter({ to: '2026-03-31' });
+    await store().bulkApproveCategorized('s1');
+    expect(store().activeSession?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'approved',
+      'pending',
+    ]);
+    expect(patches.map((p) => p.body)).toEqual([
+      { action: 'approve-categorized', rowIds: ['shown'] },
+    ]);
+  });
+
   // Negative check (a): the ONLY approvable row in this fixture carries a medium-confidence
   // `session_learned` suggestion. `bulkApproveCategorized` uses `rowIsApprovable` (categoryId
   // presence only — confidence-blind), not `isAutoApprovable` (which requires

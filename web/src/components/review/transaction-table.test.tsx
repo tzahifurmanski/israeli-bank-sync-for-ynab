@@ -9,6 +9,27 @@ import { TransactionTable } from './transaction-table';
 beforeEach(() => resetSessionStore());
 afterEach(() => cleanup());
 
+it('selects only visible amount matches after collapsing the first payee', () => {
+  const provider = { ...candidateRow().provider, amount: 250 };
+  useSessionStore.setState({
+    activeSession: session({
+      newTransactions: [
+        candidateRow({ rowId: 'a', payeeName: 'Bakery', provider }),
+        candidateRow({ rowId: 'b', payeeName: 'Cafe', provider: { ...provider, amount: -250 } }),
+        candidateRow({ rowId: 'c', payeeName: 'Cafe', provider: { ...provider, amount: -25 } }),
+      ],
+      pendingUpdates: [],
+    }),
+    sort: { field: 'date', direction: 'asc', groupByPayee: true },
+    search: '250',
+  });
+  render(<TransactionTable focusedRowId={null} />);
+  expect(screen.getByRole('button', { name: 'Cafe (1)' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Bakery (1)' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible transactions' }));
+  expect([...useSessionStore.getState().selectedRows]).toEqual(['b']);
+});
+
 describe('TransactionTable — notification strip', () => {
   // A failure notice can land while rows are selected: `approveHighConfidenceReview` never
   // touches the selection, and a single-row edit can fail with other rows checked. The strip used

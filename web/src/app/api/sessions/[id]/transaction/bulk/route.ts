@@ -43,19 +43,19 @@ function getPredicateAndStatus(
 } {
   const rowIdSet = rowIds ? new Set(rowIds) : null;
   const opts = { categories };
-  const { predicate, reviewStatus } = rulesFor(action, rowIdSet, opts);
+  const { predicate, reviewStatus } = rulesFor(action, opts);
   // A row that already reached YNAB is never touched by a bulk action, whatever its predicate
   // says: flipping it to `skipped` would make the next capture IGNORE a row that is in YNAB, and
   // back to `approved` would send it again on the next import.
   return {
-    predicate: (row) => row.reviewStatus !== 'imported' && predicate(row),
+    predicate: (row) =>
+      row.reviewStatus !== 'imported' && (!rowIdSet || rowIdSet.has(row.rowId)) && predicate(row),
     reviewStatus,
   };
 }
 
 function rulesFor(
   action: BulkAction,
-  rowIdSet: Set<string> | null,
   opts: { categories: SyncSessionCategory[] }
 ): {
   predicate: (row: SyncSessionCandidate | SyncSessionPendingUpdate) => boolean;
@@ -86,13 +86,12 @@ function rulesFor(
       };
     case 'approve-selected':
       return {
-        predicate: (row) =>
-          rowIdSet !== null && rowIdSet.has(row.rowId) && rowIsApprovable(row, opts),
+        predicate: (row) => rowIsApprovable(row, opts),
         reviewStatus: 'approved',
       };
     case 'skip-selected':
       return {
-        predicate: (row) => rowIdSet?.has(row.rowId) ?? false,
+        predicate: () => true,
         reviewStatus: 'skipped',
       };
   }
@@ -146,10 +145,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         throw new ApiError(400, `Invalid action. Must be one of: ${validActions.join(', ')}`);
       }
 
-      // Validate rowIds for selected-row actions: strings, each short, and not unboundedly many.
+      // Validate required or optional rowIds: strings, each short, and not unboundedly many.
       const rowIdsRaw = raw.rowIds;
       if (
-        (action === 'approve-selected' || action === 'skip-selected') &&
+        (action === 'approve-selected' || action === 'skip-selected' || rowIdsRaw !== undefined) &&
         (!Array.isArray(rowIdsRaw) ||
           rowIdsRaw.length > MAX_BULK_ROW_IDS ||
           !rowIdsRaw.every((rowId) => typeof rowId === 'string' && rowId.length <= MAX_ID_LENGTH))

@@ -34,6 +34,7 @@ import { fromFailedCloses, fromStoreNotices } from '@sync/review-notices';
 import {
   accountSummaries,
   getMergedView,
+  reviewSections,
   tabPredicate,
   parseGid,
   gid as toGid,
@@ -55,6 +56,7 @@ function ReviewScreen() {
   const reviewScope = useSessionStore((s) => s.reviewScope);
   const accountFilter = useSessionStore((s) => s.accountFilter);
   const filter = useSessionStore((s) => s.filter);
+  const collapsed = useSessionStore((s) => s.collapsedSections);
   const sort = useSessionStore((s) => s.sort);
   const search = useSessionStore((s) => s.search);
   const loading = useSessionStore((s) => s.loading);
@@ -94,11 +96,11 @@ function ReviewScreen() {
 
   // Flat gid[] (visible order) for keyboard navigation.
   const gids = useMemo(
-    () => [
-      ...newTransactions.map((t) => toGid(t.__sessionId, t.rowId)),
-      ...pendingUpdates.map((t) => toGid(t.__sessionId, t.rowId)),
-    ],
-    [newTransactions, pendingUpdates]
+    () =>
+      reviewSections(newTransactions, pendingUpdates, sort)
+        .filter((section) => !collapsed.has(section.title))
+        .flatMap((section) => section.rows.map((row) => toGid(row.__sessionId, row.rowId))),
+    [newTransactions, pendingUpdates, sort, collapsed]
   );
 
   const findRow = useCallback(

@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Review can search by amount, filter by date range or category (including No category), and
+  group new transactions and pending updates by payee. The tab remembers the review’s filters and
+  search across reloads. Bulk actions exclude rows hidden by filters.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

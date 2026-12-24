@@ -1334,6 +1334,64 @@ describe('SyncProgress — Retry a failed account', () => {
     fail('The sync server stopped responding.');
     expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
   });
+
+  it('marks a partly synced account "Partly synced" with missing dates, retries only missing windows, and offers no retry on blocked/config/tokenExpired', () => {
+    const { runner, starts } = recordingRunner();
+    const onComplete = vi.fn();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a1', name: 'Max - 7101' }),
+          item({ acct: 'a2', name: 'Isracard - 8102', provider: 'isracard' }),
+        ]}
+        onComplete={onComplete}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+
+    const missing = [{ start: '2026-03-01', end: '2026-06-30' }];
+    finishFirst(starts, [
+      {
+        ...statusFor('error'),
+        fetched: 5,
+        matched: 2,
+        neu: 3,
+        pending: 0,
+        error: 'Request timed out',
+        errorType: 'network',
+        missingWindows: missing,
+      },
+      {
+        ...statusFor('error'),
+        fetched: 2,
+        matched: 0,
+        neu: 2,
+        pending: 0,
+        error: 'HTTP 429',
+        errorType: 'blocked',
+        missingWindows: [{ start: '2026-04-01', end: '2026-06-30' }],
+      },
+    ]);
+
+    expect(
+      screen.getByText(/Partly synced · missing 2026-03-01\.\.2026-06-30/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Partly synced · missing 2026-04-01\.\.2026-06-30/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText('No account synced')).toBeNull();
+    // Both partly synced accounts have new rows, so Review CTA is offered.
+    expect(screen.getByRole('button', { name: /Review 5 transactions/i })).toBeInTheDocument();
+
+    // Only the network-failed account gets a Retry button; blocked gets none.
+    expect(screen.getByRole('button', { name: 'Retry Max - 7101' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry Isracard - 8102' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Max - 7101' }));
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.plan).toEqual([expect.objectContaining({ acct: 'a1', windows: missing })]);
+  });
 });
 
 describe('SyncProgress — a balance check (kind: check)', () => {

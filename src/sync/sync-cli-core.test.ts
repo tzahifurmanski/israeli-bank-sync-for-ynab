@@ -2684,6 +2684,12 @@ describe('runSyncJob: the check a sync saves', () => {
         [],
         {},
       ],
+      [
+        'of a partly synced account (one window fails, another succeeds)',
+        account('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 }),
+        [{ success: false, errorType: 'GENERIC', errorMessage: 'timed out' }, login('7101')],
+        {},
+      ],
     ] as const)('%s', async (_name, acct, results, over) => {
       const writeCheck = jest.fn(() => Promise.resolve());
       const r = await sync([acct], [...results], { ...over, writeCheck });

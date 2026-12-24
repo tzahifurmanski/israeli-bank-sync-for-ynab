@@ -1,5 +1,6 @@
 import type { SyncPlanItem } from '@sync/sync-plan';
 import type { JobState, SyncErrorType } from '@sync/sync-events';
+import type { DateWindow } from '@sync/sync-windows';
 import { apiFetch, withReference } from './api-fetch';
 import { withTimeout } from './with-timeout';
 
@@ -60,6 +61,8 @@ export interface AccountStatus {
   waitMs?: number;
   /** while `waiting`: wall-clock ms when the pause ends (the server's stamp), to count down to. */
   waitUntil?: number;
+  /** Date windows that failed when other windows of this account succeeded (partly synced). */
+  missingWindows?: DateWindow[];
 }
 
 export interface SyncSnapshot {
@@ -280,6 +283,7 @@ export function mapJobStateToSnapshot(plan: SyncPlanItem[], job: JobState): Sync
       if (a.waitMs !== undefined) status.waitMs = a.waitMs;
       if (a.waitUntil !== undefined) status.waitUntil = a.waitUntil;
     }
+    if (a.missingWindows !== undefined) status.missingWindows = a.missingWindows;
     return status;
   });
   const fraction = (s: AccountStatus): number => {
@@ -460,6 +464,15 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
                   body: JSON.stringify({
                     accountIds: plan.map((p) => p.acct),
                     months: kind === 'check' ? undefined : deps.months,
+                    windows:
+                      kind === 'check'
+                        ? undefined
+                        : (() => {
+                            const entries = plan.flatMap((p) =>
+                              p.windows?.length ? [[p.acct, p.windows] as const] : []
+                            );
+                            return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+                          })(),
                   }),
                   signal,
                 }

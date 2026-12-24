@@ -1227,9 +1227,13 @@ async function runJobBody(
         ...(deps.log ? { log: deps.log } : {}),
         ...(deps.origin ? { origin: deps.origin } : {}),
       };
-      const { sessionId } = await runAccount(acct, accountDeps, ctx.accountEmit);
-      // Only beside a session: a failed, cancelled or empty-range account keeps its earlier check.
-      if (saving && sessionId !== undefined) {
+      const { sessionId, error, missingWindows } = await runAccount(
+        acct,
+        accountDeps,
+        ctx.accountEmit
+      );
+      // Only beside a complete session: a failed, partly synced, cancelled or empty-range account keeps its earlier check.
+      if (saving && sessionId !== undefined && !error && !missingWindows?.length) {
         await saveSyncedCheck(deps, acct, saving.capture, saving.checksDir, sessionId);
       }
     },

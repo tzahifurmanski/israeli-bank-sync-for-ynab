@@ -39,6 +39,7 @@
  */
 import { IGNORE_REASONS } from './types.js';
 import type { IgnoreReason, ProviderTransaction, SyncSession } from './types.js';
+import type { DateWindow } from './sync-windows.js';
 
 /**
  * Current on-disk schema.
@@ -372,11 +373,17 @@ export function isSettledWithOther(
   ynabTransactionId: string,
   key: string,
   bankAmount: number | undefined,
-  fetchedKeys: Pick<ReadonlySet<string>, 'has'>
+  fetchedKeys: Pick<ReadonlySet<string>, 'has'>,
+  missingWindows?: readonly DateWindow[]
 ): boolean {
   const s = lookup.settled.get(ynabTransactionId);
   if (s === undefined || names(s, key, bankAmount)) return false;
-  return fetchedKeys.has(s.key) || !isFallbackKey(s.key);
+  if (fetchedKeys.has(s.key) || !isFallbackKey(s.key)) return true;
+  if (missingWindows?.length) {
+    const date = s.key.slice(0, 10);
+    if (missingWindows.some((w) => date >= w.start && date <= w.end)) return true;
+  }
+  return false;
 }
 
 /**

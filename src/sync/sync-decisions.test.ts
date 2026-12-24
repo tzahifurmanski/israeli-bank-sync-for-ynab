@@ -294,6 +294,22 @@ describe('an owner keyed without a bank identifier, gone from the fetch (2026-11
       true
     );
   });
+
+  it('does not release a fallback-keyed owner whose date fell in a missing window', () => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [
+        { start: '2026-11-01', end: '2026-11-30' },
+      ])
+    ).toBe(true);
+  });
+
+  it('still releases a fallback-keyed owner whose date fell in a fetched window outside missingWindows', () => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [
+        { start: '2026-10-01', end: '2026-10-31' },
+      ])
+    ).toBe(false);
+  });
 });
 
 // --- upsertDecision ---

@@ -193,8 +193,10 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   identifier (a charge still pending at the card company): sync the account again, and the new
   sync offers that row only if YNAB does not have it. Until a row is settled, only its approval
   can change.
-- If one request of a multi-request sync fails, the whole account fails, and the rows of the
-  requests that worked are not offered either.
+- If one request of a multi-request sync fails while others succeed, the app still writes a
+  review session with the rows that were fetched and marks the account "Partly synced" with the
+  missing dates; Retry fetches only the missing dates (except on a block, configuration, or
+  expired-token failure), and no balance check is saved from that run.
 - Every sync writes a new review session, and older open sessions of the same account stay
   open. The dashboard and the review use the newest, but the Sessions page lists them all, and
   an older one can still be imported.

@@ -131,7 +131,7 @@ import {
   isWorkerChildReport,
   jobErrorEvent,
 } from '@sync/sync-events';
-import { maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
+import { maxMonthsForProvider, syncLookbackStart, type DateWindow } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
 import { listSessions } from './session-store';
@@ -546,6 +546,7 @@ interface JobAccountSpec {
   providerAccountNumber?: string;
   startDate: string;
   maxMonths: number;
+  windows?: DateWindow[];
 }
 
 function ymd(d: Date): string {
@@ -853,7 +854,11 @@ export async function startSyncJob(
    * account's balance and rows and writes nothing to YNAB or to a session; it always looks back
    * the full 12 months (the worker narrows the window per account) and ignores `months`.
    */
-  opts: { months?: number | undefined; kind?: 'sync' | 'check' } = {}
+  opts: {
+    months?: number | undefined;
+    kind?: 'sync' | 'check';
+    windows?: Record<string, DateWindow[]> | undefined;
+  } = {}
 ): Promise<{ jobId: string }> {
   // Before anything else (DECISIONS #158): a refusal here is a 428 the route shows as is; past
   // this point a missing acknowledgement would surface as an `auth` job error from getYnabToken.
@@ -903,12 +908,14 @@ export async function startSyncJob(
         .map((id) => mappings.find((m) => m.ynabAccountId === id))
         .filter((m): m is NonNullable<typeof m> => Boolean(m))
         .map((m) => {
+          const acctWindows = isCheck ? undefined : opts.windows?.[m.ynabAccountId];
           const a: JobAccountSpec = {
             ynabAccountId: m.ynabAccountId,
             ynabAccountName: m.ynabAccountName,
             provider: m.provider,
-            startDate: start,
+            startDate: acctWindows?.[0]?.start ?? start,
             maxMonths: maxMonthsForProvider(m.provider),
+            ...(acctWindows?.length ? { windows: acctWindows } : {}),
           };
           if (m.itemName) a.itemName = m.itemName;
           if (m.providerAccountNumber) a.providerAccountNumber = m.providerAccountNumber;

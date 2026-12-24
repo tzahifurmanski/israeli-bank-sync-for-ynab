@@ -26,7 +26,7 @@
 
 import type { AccountSyncInput } from './run-account-sync.js';
 import type { SpanOutcome } from './sync-timings.js';
-import { ISRACARD_FAMILY } from './sync-windows.js';
+import { ISRACARD_FAMILY, type DateWindow } from './sync-windows.js';
 
 /** The visible per-account pipeline steps, in order (mirrors web SYNC_STEPS keys). */
 export type SyncStepKey = 'connect' | 'fetch' | 'match' | 'categorize';
@@ -96,6 +96,8 @@ export interface SyncEvent {
    * two sign-ins, while the other banks keep syncing (DECISIONS #102, #103).
    */
   waitMs?: number;
+  /** Date windows that failed when other windows of this account succeeded (partly synced). */
+  missingWindows?: DateWindow[];
 }
 
 /**
@@ -146,6 +148,8 @@ export interface AccountProgress {
   waitMs?: number;
   /** While `waiting`: the server clock (ms) when the pause ends, stamped on receipt (DECISIONS #105). */
   waitUntil?: number;
+  /** Date windows that failed when other windows of this account succeeded (partly synced). */
+  missingWindows?: DateWindow[];
 }
 
 /** The full job snapshot returned by `GET /api/sync/status`. */

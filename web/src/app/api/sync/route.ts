@@ -4,6 +4,45 @@ import { parseSyncMonths } from '@/lib/sync-months';
 import { requireSameOrigin } from '@/lib/origin-guard';
 import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse, parseJsonObjectBody, refusal } from '@/lib/api-errors';
+import { ymdProblem } from '@sync/calendar';
+import type { DateWindow } from '@sync/sync-windows';
+
+function parseSyncWindows(
+  raw: unknown
+): { ok: true; windows: Record<string, DateWindow[]> | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, windows: undefined };
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { ok: false, error: 'windows must be an object mapping accountId to date windows' };
+  }
+  const out: Record<string, DateWindow[]> = {};
+  for (const [accountId, value] of Object.entries(raw)) {
+    if (!Array.isArray(value) || value.length === 0) {
+      return { ok: false, error: `windows.${accountId} must be a non-empty array` };
+    }
+    const list: DateWindow[] = [];
+    for (const item of value) {
+      if (typeof item !== 'object' || item === null) {
+        return { ok: false, error: `windows.${accountId} entries must be { start, end }` };
+      }
+      const { start, end } = item as { start?: unknown; end?: unknown };
+      if (
+        typeof start !== 'string' ||
+        typeof end !== 'string' ||
+        ymdProblem(start) !== null ||
+        ymdProblem(end) !== null ||
+        start > end
+      ) {
+        return {
+          ok: false,
+          error: `windows.${accountId} must contain valid YYYY-MM-DD { start, end } ranges`,
+        };
+      }
+      list.push({ start, end });
+    }
+    out[accountId] = list;
+  }
+  return { ok: true, windows: out };
+}
 
 // Spawns a child process (scripts/sync-cli.ts) — must run on the Node runtime.
 export const runtime = 'nodejs';
@@ -34,7 +73,14 @@ export async function POST(request: Request) {
       if (!parsed.ok) {
         return refusal(400, parsed.error);
       }
-      const { jobId } = await startSyncJob(accountIds, { months: parsed.months });
+      const parsedWindows = parseSyncWindows(body.windows);
+      if (!parsedWindows.ok) {
+        return refusal(400, parsedWindows.error);
+      }
+      const { jobId } = await startSyncJob(accountIds, {
+        months: parsed.months,
+        windows: parsedWindows.windows,
+      });
       return NextResponse.json({ jobId });
     } catch (error) {
       if (error instanceof SyncAlreadyRunningError) {

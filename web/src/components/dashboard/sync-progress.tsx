@@ -275,11 +275,17 @@ export function SyncProgress({
     onCancel(outcome);
   };
 
-  /** The failed rows a predicate picks, each with its plan item. */
+  /** The failed rows a predicate picks, each with its plan item (and missing windows if partly synced). */
   const failedRows = (pick: (s: AccountStatus) => boolean) =>
     plan.flatMap((item, index) => {
       const s = snapshot.statuses[index];
-      return s?.phase === 'error' && pick(s) ? [{ index, item }] : [];
+      if (s?.phase !== 'error' || !pick(s)) return [];
+      return [
+        {
+          index,
+          item: s.missingWindows?.length ? { ...item, windows: s.missingWindows } : item,
+        },
+      ];
     });
 
   /** Start a job for these rows alone; the other rows keep what their last run showed. */
@@ -311,7 +317,7 @@ export function SyncProgress({
   const agg = statuses.reduce(
     (o, s, i) => {
       o.fetched += s.fetched;
-      if (s.phase === 'done') {
+      if (s.phase === 'done' || (s.phase === 'error' && Boolean(s.missingWindows?.length))) {
         const seed = plan[i];
         o.matched += s.matched ?? seed?.matched ?? 0;
         o.neu += s.neu ?? seed?.neu ?? 0;
@@ -354,7 +360,9 @@ export function SyncProgress({
   // that is a failure to the user, not a green "Sync complete" with "Review 0 transactions".
   // Partial failures stay "done" — the per-row chips say which account failed.
   const everyAccountFailed =
-    allDone && statuses.length > 0 && statuses.every((s) => s.phase === 'error');
+    allDone &&
+    statuses.length > 0 &&
+    statuses.every((s) => s.phase === 'error' && !s.missingWindows?.length);
   // Once the run is over, a failure the SERVER reported points at the log file it is writing
   // (DECISIONS #125). The server names the file in its job state only while it writes one, and a
   // failure the client saw on its own (no job, lost polls) carries no name, so the screen never
@@ -639,10 +647,33 @@ export function SyncProgress({
                   </span>
                 )}
                 {s.phase === 'error' && (
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {s.missingWindows && s.missingWindows.length > 0 && !isCheck && (
+                      <>
+                        {(s.neu ?? 0) > 0 && (
+                          <span className="rounded-full bg-primary-soft-2 px-2 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)]">
+                            {s.neu} new
+                          </span>
+                        )}
+                        {(s.pending ?? 0) > 0 && (
+                          <span className="rounded-full bg-info/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--info-ink)]">
+                            {s.pending} upd
+                          </span>
+                        )}
+                      </>
+                    )}
                     {retryable.some((r) => r.index === i) && (
                       <button
-                        onClick={() => rerunRows([{ index: i, item: p }])}
+                        onClick={() =>
+                          rerunRows([
+                            {
+                              index: i,
+                              item: s.missingWindows?.length
+                                ? { ...p, windows: s.missingWindows }
+                                : p,
+                            },
+                          ])
+                        }
                         aria-label={`Retry ${p.name}`}
                         className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
                       >
@@ -657,12 +688,24 @@ export function SyncProgress({
                         Refresh token
                       </button>
                     )}
-                    <span
-                      className="max-w-[260px] truncate rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]"
-                      title={s.error ?? copy.rowFailed}
-                    >
-                      {(s.errorType && ERROR_CHIP_LABEL[s.errorType]) ?? s.error ?? copy.rowFailed}
-                    </span>
+                    {s.missingWindows && s.missingWindows.length > 0 ? (
+                      <span
+                        className="rounded-full bg-warning/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--warn-ink)]"
+                        title={s.error ?? copy.rowFailed}
+                      >
+                        Partly synced · missing{' '}
+                        {s.missingWindows.map((w) => `${w.start}..${w.end}`).join(', ')}
+                      </span>
+                    ) : (
+                      <span
+                        className="max-w-[260px] truncate rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]"
+                        title={s.error ?? copy.rowFailed}
+                      >
+                        {(s.errorType && ERROR_CHIP_LABEL[s.errorType]) ??
+                          s.error ??
+                          copy.rowFailed}
+                      </span>
+                    )}
                     <AccountDuration ms={s.durationMs} />
                     <span className="grid size-5 place-items-center rounded-full bg-error text-white">
                       <X className="size-3" strokeWidth={3.2} />

@@ -11,6 +11,7 @@
  * A new tier is a function here plus one line in the pass it belongs to, and a permutation test
  * (DECISIONS #70). Pure; reaches client bundles (alias in `web/next.config.ts`).
  */
+import type { DateWindow } from './sync-windows.js';
 import {
   isSettled,
   isSettledWithOther,
@@ -62,6 +63,8 @@ export interface MatchState {
   readonly reservedExact: readonly (YnabTransaction | undefined)[];
   /** Ids of the YNAB rows already claimed. Only `matchTransactions` writes it. */
   readonly claimed: ReadonlySet<string>;
+  /** Windows that failed to fetch in a partly synced run; fallback keys dated here are not released. */
+  readonly missingWindows?: readonly DateWindow[];
 }
 
 /** Pass 2's state: also every row pass 1 left, which two tiers count as rival claimants. */
@@ -126,7 +129,14 @@ const asPending = (ynab: YnabTransaction | undefined): Claim | undefined =>
 function isFreeFor(ynabTx: YnabTransaction, row: MatchRow, state: MatchState): boolean {
   return (
     !state.claimed.has(ynabTx.id) &&
-    !isSettledWithOther(state.settled, ynabTx.id, row.key, row.tieBreak, state.keyCounts)
+    !isSettledWithOther(
+      state.settled,
+      ynabTx.id,
+      row.key,
+      row.tieBreak,
+      state.keyCounts,
+      state.missingWindows
+    )
   );
 }
 

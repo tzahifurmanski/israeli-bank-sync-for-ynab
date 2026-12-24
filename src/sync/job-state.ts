@@ -65,6 +65,7 @@ function updateAccount(
   if (event.sessionId !== undefined) next.sessionId = event.sessionId;
   if (event.durationMs !== undefined) next.durationMs = event.durationMs;
   if (event.waitMs !== undefined) next.waitMs = event.waitMs;
+  if (event.missingWindows !== undefined) next.missingWindows = event.missingWindows;
 
   switch (event.type) {
     case 'phase':

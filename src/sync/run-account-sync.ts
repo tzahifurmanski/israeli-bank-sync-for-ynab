@@ -17,7 +17,7 @@
  * failure can never land between two emitted events undetected — see `runAccountSync`.
  */
 
-import { splitDateRange, formatWindowLog } from './sync-windows.js';
+import { splitDateRange, formatWindowLog, type DateWindow } from './sync-windows.js';
 import { addDaysYmd, israelYmd } from './calendar.js';
 import { matchTransactions, HISTORY_LOOKBACK_DAYS } from './matcher.js';
 import { createSyncSession, requireDirective, type SessionOrigin } from './session-writer.js';
@@ -36,7 +36,7 @@ import type {
   PayeeCategoryMapping,
   ResolvedRowDirective,
 } from './types.js';
-import { NETWORK_FAILURE } from './sync-events.js';
+import { NETWORK_FAILURE, offersManualRetry } from './sync-events.js';
 import { NO_SPAN, timed, type SpanHandle } from './sync-timings.js';
 import type { SyncEvent, SyncErrorType } from './sync-events.js';
 
@@ -54,6 +54,8 @@ export interface AccountSyncInput {
   endDate?: string;
   /** Max months per fetch window (≤6 hard limit; ≤3 for Isracard). Default 4. */
   maxMonths?: number;
+  /** Explicit windows to fetch (used when retrying only the missing dates of a partial sync). */
+  windows?: DateWindow[];
 }
 
 /** Injected I/O — fakes in tests, real clients in the CLI. */
@@ -131,6 +133,7 @@ export interface AccountSyncResult {
   sessionId?: string;
   stats?: { fetched: number; matched: number; neu: number; pending: number; skipped: number };
   error?: { type: SyncErrorType; message: string };
+  missingWindows?: DateWindow[];
 }
 
 /**
@@ -262,32 +265,61 @@ async function syncAccountBody(
 ): Promise<AccountSyncResult> {
   const now = deps.now ?? Date.now();
   const maxMonths = input.maxMonths ?? 4;
-  const windows = splitDateRange(input.startDate, input.endDate, maxMonths, now);
+  const windows = input.windows?.length
+    ? input.windows.flatMap((w) => splitDateRange(w.start, w.end, maxMonths, now))
+    : splitDateRange(input.startDate, input.endDate, maxMonths, now);
   deps.logWindow?.(formatWindowLog(input.provider, windows, maxMonths));
 
-  const firstWindow = windows[0];
-  const lastWindow = windows[windows.length - 1];
-  if (!firstWindow || !lastWindow) {
+  if (windows.length === 0) {
     // Nothing in range (e.g. a future start) — done with zero work, no session.
     emit({ type: 'account-done', fetched: 0, matched: 0, neu: 0, pending: 0 });
     return { accountId, stats: { ...ZERO_STATS } };
   }
-  const fetchDateRange = { start: firstWindow.start, end: lastWindow.end };
 
   // Fetch — windowed.
   emit({ type: 'phase', phase: 'fetch' });
   const providerTxs: ProviderTransaction[] = [];
+  const succeededWindows: DateWindow[] = [];
+  const missingWindows: DateWindow[] = [];
+  let firstError: { type: SyncErrorType; message: string } | undefined;
+  let firstRawError: unknown;
+
   for (const [i, w] of windows.entries()) {
     if (i > 0) await deps.betweenWindows?.();
-    const txs = await deps.fetchWindow(input, w.start, w.end);
-    providerTxs.push(...txs);
-    // Fetch progress tick — deliberately the RAW running total, not the deduped one
-    // below: this is "how much have we pulled so far", not a final count, so it stays
-    // monotonically increasing across the fetch phase even though the settled
-    // `fetched` count (in the `counts` event after matching, and in `stats`) can come
-    // out lower once cross-window duplicates are dropped.
-    emit({ type: 'counts', fetched: providerTxs.length });
+    try {
+      const txs = await deps.fetchWindow(input, w.start, w.end);
+      providerTxs.push(...txs);
+      succeededWindows.push(w);
+      // Fetch progress tick — deliberately the RAW running total, not the deduped one
+      // below: this is "how much have we pulled so far", not a final count, so it stays
+      // monotonically increasing across the fetch phase even though the settled
+      // `fetched` count (in the `counts` event after matching, and in `stats`) can come
+      // out lower once cross-window duplicates are dropped.
+      emit({ type: 'counts', fetched: providerTxs.length });
+    } catch (err) {
+      const classified = classifyError(err);
+      if (firstError === undefined) {
+        firstError = classified;
+        firstRawError = err;
+      }
+      missingWindows.push(w);
+      // Stop fetching further windows if the failure is non-retryable or auth-related
+      // (blocked feeds bot score; tokenExpired/auth/config will fail every window).
+      if (!offersManualRetry(classified.type) || classified.type === 'auth') {
+        missingWindows.push(...windows.slice(i + 1));
+        break;
+      }
+    }
   }
+
+  if (succeededWindows.length === 0) {
+    throw firstRawError;
+  }
+
+  const fetchDateRange = {
+    start: succeededWindows[0]!.start,
+    end: succeededWindows[succeededWindows.length - 1]!.end,
+  };
 
   // Cross-window dedup: the loop above concatenates every window's rows with no
   // dedup, so a row a provider hands back in TWO adjacent windows — a boundary-day
@@ -354,6 +386,7 @@ async function syncAccountBody(
     provider: input.provider,
     decisions: deps.decisions,
     directives: directiveByTx,
+    ...(missingWindows.length > 0 ? { missingWindows } : {}),
   });
   matchSpan.end({ outcome: 'ok' });
 
@@ -460,6 +493,25 @@ async function syncAccountBody(
   await deps.writeSession(session);
   writeSpan.end({ outcome: 'ok' });
   emit({ type: 'session', sessionId: session.id });
+  if (missingWindows.length > 0 && firstError) {
+    deps.log?.('worker.account_failed', {
+      msg: `[sync] ${input.provider}/${accountId}: partly synced (${firstError.type})`,
+      provider: input.provider,
+      accountId,
+      error: firstRawError,
+      code: 'ACCOUNT_FAILED',
+      attrs: { errorType: firstError.type },
+    });
+    emit({
+      type: 'account-error',
+      errorType: firstError.type,
+      message: firstError.message,
+      ...counts,
+      sessionId: session.id,
+      missingWindows,
+    });
+    return { accountId, sessionId: session.id, stats, error: firstError, missingWindows };
+  }
   emit({ type: 'account-done', ...counts, sessionId: session.id });
   return { accountId, sessionId: session.id, stats };
 }

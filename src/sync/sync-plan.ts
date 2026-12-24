@@ -22,6 +22,7 @@ import {
   type DashAccount,
 } from './dashboard-view.js';
 import type { SyncSessionStatus } from './types.js';
+import type { DateWindow } from './sync-windows.js';
 import { waitingCountsOf, waitingSession, type WaitingCounts } from './waiting-session.js';
 
 /** One row of the Sync screen: an account plus its expected counts. */
@@ -33,6 +34,8 @@ export interface SyncPlanItem {
   matched: number;
   neu: number; // new transactions to create
   pending: number; // pending updates
+  /** Explicit windows to fetch when retrying only the missing dates of a partial sync. */
+  windows?: DateWindow[];
 }
 
 /** Minimal shape the model needs from a session summary (subset of `SyncSessionSummary`). */

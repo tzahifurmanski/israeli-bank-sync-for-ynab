@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Setup shows what a real sync still needs. It opens when no accounts are mapped and is
+  available from the dashboard later. Check 1Password runs only when clicked.
+
 ### Changed
 
 - The app reads each bank login from its own 1Password item, all in one call when it starts. The

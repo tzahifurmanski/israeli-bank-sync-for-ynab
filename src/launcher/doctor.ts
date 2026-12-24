@@ -85,10 +85,14 @@ const NOTICE_LABEL = 'note   ';
 /** A sentence ends with one full stop, whether or not the text brought its own. */
 const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
 
+export function formatCheckMessage(name: string, result: CheckResult): string {
+  const fix = result.fix === undefined ? '' : ` Fix: ${sentence(result.fix)}`;
+  return `${name}: ${result.detail}${fix}`;
+}
+
 /** `<status>  <name>: <detail> Fix: <fix>.` — one line per check. */
 export function formatCheckLine(name: string, result: CheckResult): string {
-  const fix = result.fix === undefined ? '' : ` Fix: ${sentence(result.fix)}`;
-  return `${LABELS[result.status]}  ${name}: ${result.detail}${fix}`;
+  return `${LABELS[result.status]}  ${formatCheckMessage(name, result)}`;
 }
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;

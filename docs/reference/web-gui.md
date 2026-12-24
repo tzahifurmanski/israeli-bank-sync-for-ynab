@@ -135,6 +135,7 @@ error text in `document.body.innerText`.
 The routes live in `web/src/app/api/`. [ARCHITECTURE.md](../ARCHITECTURE.md) has the full table
 and `docs/openapi.yaml` the shapes.
 
+- `setup`: the local doctor checks, with the 1Password check on a separate click.
 - `dashboard`, `sessions[/id][/import][/close]`, `sessions/[id]/transaction/[rowId]` and `/bulk`,
   and `sessions/[id]/ignored/[rowId]/restore`.
 - `sync`, `sync/status` and `sync/cancel` (the real sync pipeline below).
@@ -694,8 +695,11 @@ affordance for it. A non-config job error (credentials) gets its own "Nothing wa
 `loadAccountsConfig` and the rest from `web/src/lib/config-status.ts`, judged as the worker judges
 them.
 
-- The empty state's `<h1>` is "No accounts configured yet" for a missing file, and
-  "config/accounts.json cannot be used" for an invalid one, with the reason and the fix.
+- With no mapped accounts the dashboard shows Setup, also available below mapped accounts.
+  It keeps the sessions link and the reason and fix for an invalid accounts file. A failed
+  startup credential read also offers Setup while the rest of the app stays behind the gate.
+  `GET /api/setup` runs the doctor's `--no-op` checks. Only the Check 1Password button sends
+  `X-Check-1Password: 1`, which runs that check alone and keeps vault and item names off the page.
 - A populated dashboard shows `ConfigNotice` (`web/src/components/dashboard/config-notice.tsx`)
   only when a file is invalid or has warnings, naming only those files. It is dismissible per
   browser (`localStorage`, keyed by the set of problems, so a new problem shows again). A missing

@@ -492,7 +492,7 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 
 | Symptom | What to do |
 |---|---|
-| You are not sure what is missing, before a first sync or after a change | Run `npm run doctor`. It checks what a real sync needs on this machine, one line each, ok, warning or problem with what to do, and changes nothing. `npm run doctor -- --no-op` skips the one check that can bring up a 1Password prompt. |
+| You are not sure what is missing, before a first sync or after a change | Open **Setup** on the dashboard. It shows what to fix and checks 1Password only when you click. In a terminal, run `npm run doctor -- --no-op` for the same checks or `npm run doctor` to include 1Password. |
 | A blocking credentials screen at start | The 1Password prompt was missed or 1Password is locked. Unlock it and click **Unlock 1Password & Retry**; no restart needed. |
 | The start screen names a login: no item, more than one item, or no such field | Correct that login under [`logins`](#where-each-login-is) in `config/accounts.json`, or its item in 1Password, then click the button. An item moved to another vault gets a new ID. |
 | A sign-in fails after you changed the password at the bank | Update the login in 1Password, then restart the app: it reads 1Password only when it starts. |

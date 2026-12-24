@@ -1,0 +1,46 @@
+import { NextResponse } from 'next/server';
+import { isFakeCredentialsMode } from '@/lib/credentials';
+import { observeRoute } from '@/lib/observed-route';
+import { requireSameOrigin } from '@/lib/origin-guard';
+import { getCodeRoot, getProjectRoot } from '@/lib/project-root';
+import {
+  doctorChecks,
+  doctorOnePasswordCheck,
+  nodeDoctorDeps,
+} from '../../../../../src/launcher/doctor-deps';
+import { runDoctor, type NamedResult } from '../../../../../src/launcher/doctor';
+
+export const dynamic = 'force-dynamic';
+
+// A live CLI listing can name vaults, logins and items. Keep those names on the server.
+function publicPasswordResult({ name, status }: NamedResult): NamedResult {
+  if (status === 'ok') {
+    return { name, status, detail: 'The 1Password CLI found the required items.' };
+  }
+  return {
+    name,
+    status,
+    detail: 'The 1Password CLI could not verify the required items.',
+    fix: 'check CLI access and the logins in config/accounts.json, then run npm run doctor for details',
+  };
+}
+
+export async function GET(request: Request) {
+  const rejected = requireSameOrigin(request);
+  if (rejected) return rejected;
+
+  return observeRoute(request, 'GET /api/setup', async () => {
+    const deps = nodeDoctorDeps(getCodeRoot(), { dataRoot: getProjectRoot() });
+    // A custom header cannot be set by a link, a prefetch or a cross-origin form.
+    const clicked = request.headers.get('X-Check-1Password') === '1';
+    const skipOp = !clicked || isFakeCredentialsMode();
+    const checks = clicked
+      ? [doctorOnePasswordCheck(deps, skipOp)]
+      : doctorChecks(deps, { skipOp: true });
+    const { results } = await runDoctor(checks, () => undefined);
+    return NextResponse.json(
+      { results: skipOp ? results : results.map(publicPasswordResult) },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  });
+}

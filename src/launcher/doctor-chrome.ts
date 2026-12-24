@@ -10,10 +10,13 @@
  * Puppeteer the scraper library loads, resolved from its folder in this checkout.
  */
 import { realpathSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import Module from 'node:module';
 import { isAbsolute, join, relative } from 'node:path';
-import { CHROME_INSTALL_COMMAND, isChromeNotInstalled } from '../sync/sync-events.js';
-import { WORKER_BROWSER_ARGS } from '../sync/sync-cli-core.js';
+import {
+  CHROME_INSTALL_COMMAND,
+  isChromeNotInstalled,
+  WORKER_BROWSER_ARGS,
+} from '../sync/sync-events.js';
 import type { CheckResult } from './doctor.js';
 import { cleanTerminalText } from './probe.js';
 
@@ -63,7 +66,9 @@ function realpathOr(path: string): string {
  * worktree without its own install would find) is not this checkout's, and counts as missing.
  */
 export function loadPuppeteer(rootDir: string): unknown {
-  const fromScrapers = createRequire(
+  // Use the runtime module object. Webpack rewrites a named createRequire call with a
+  // dynamic path to undefined, which would make Setup report Puppeteer missing on every install.
+  const fromScrapers = Module.createRequire(
     join(rootDir, 'node_modules', 'israeli-bank-scrapers', 'package.json')
   );
   let resolved: string;

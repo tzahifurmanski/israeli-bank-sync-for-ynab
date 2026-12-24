@@ -92,6 +92,8 @@ export interface AccountSyncDeps {
   decisions: DecisionLookup;
   /** Persist the session; returns its path. */
   writeSession(session: SyncSession): Promise<string>;
+  /** YNAB budget ID this sync targets. */
+  budgetId?: string;
   /**
    * Optional server-side diagnostic sink for the fetch-window summary (stderr in
    * the CLI). Secrets-free; lets a real run prove ≤6-month windowing in its logs.
@@ -452,6 +454,7 @@ async function syncAccountBody(
     skippedTransactions,
     ignores: deps.decisions,
     ...(deps.origin ? { origin: deps.origin } : {}),
+    ...(deps.budgetId !== undefined ? { budgetId: deps.budgetId } : {}),
     // Same injected clock the windowing/future-date logic above already uses — so the
     // session id is deterministic under a pinned/fake clock instead of a second,
     // uncontrolled `new Date()` read inside session creation.

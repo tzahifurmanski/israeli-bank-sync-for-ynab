@@ -70,11 +70,13 @@ describe('scenario: a newer session supersedes an older open one', () => {
     expect(secondId).toBeDefined();
     expect(secondId).not.toBe(firstId);
 
-    // The two open sessions, as /review's summaries see them.
+    // The two sessions, as /review's summaries see them: the older one is now closed.
     const listed = await listSessions();
     expect(
       listed.body.filter((x) => x.ynabAccountId === 'aa000001-0000-4000-8000-000000000001')
     ).toHaveLength(2);
+    expect((await s.readSession(firstId ?? '')).status).toBe('closed');
+    expect((await s.readSession(secondId ?? '')).status).toBe('pending_review');
     const reviewed = waitingSession(listed.body, { id: 'aa000001-0000-4000-8000-000000000001' });
     expect(reviewed?.id).toBe(secondId);
     const reviewedRows = (reviewed?.waiting.new ?? 0) + (reviewed?.waiting.pendingUpdates ?? 0);
@@ -169,5 +171,82 @@ describe('scenario: a newer session supersedes an older open one', () => {
     expect(
       open.body.plan.find((p) => p.acct === 'aa000001-0000-4000-8000-000000000001')
     ).toMatchObject({ neu: 1 });
+  });
+
+  it('closing a superseded session records no ignore for its skipped rows', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+
+    s.scraper.set('max', [
+      bankRow({ date: '2026-05-08', amount: -30, description: 'WOLT TLV', identifier: '9001' }),
+    ]);
+    const first = await s.sync(s.spec({ accounts: [MAX_ACCOUNT] }));
+    const [firstId] = first.sessionIds;
+    expect(firstId).toBeDefined();
+
+    // Mark the row skipped in the first session without closing/importing it.
+    const firstSession = await s.readSession(firstId ?? '');
+    const rowId = firstSession.newTransactions[0]?.rowId;
+    expect(rowId).toBeDefined();
+    await patchRow(firstId ?? '', rowId ?? '', { reviewStatus: 'skipped' });
+
+    // Second sync supersedes and closes the first session.
+    advanceMinutes(DAY_MINUTES);
+    const second = await s.sync(s.spec({ accounts: [MAX_ACCOUNT] }));
+    const [secondId] = second.sessionIds;
+    expect(secondId).toBeDefined();
+
+    const closedFirst = await s.readSession(firstId ?? '');
+    expect(closedFirst.status).toBe('closed');
+    // The row is still offered in the second session (no ignore recorded).
+    const secondSession = await s.readSession(secondId ?? '');
+    expect(secondSession.newTransactions.map((r) => r.provider.description)).toEqual(['WOLT TLV']);
+    expect(secondSession.ignoredRows).toBeUndefined();
+
+    // Decisions ledger has no ignore entries.
+    const ledgerPath = join(s.dataDir, 'sync-decisions.json');
+    let hasIgnores: boolean;
+    try {
+      const raw = JSON.parse(await readFile(ledgerPath, 'utf-8')) as {
+        decisions?: Array<{ kind?: string }>;
+      };
+      hasIgnores = (raw.decisions ?? []).some((d) => d.kind === 'ignore');
+    } catch {
+      hasIgnores = false;
+    }
+    expect(hasIgnores).toBe(false);
+  });
+
+  it('refuses to import a session when YNAB_BUDGET_ID changed after the sync', async () => {
+    const prevBudget = process.env.YNAB_BUDGET_ID;
+    process.env.YNAB_BUDGET_ID = 'budget-a';
+    try {
+      s.scraper.set('max', [
+        bankRow({ date: '2026-05-08', amount: -30, description: 'WOLT TLV', identifier: '9001' }),
+      ]);
+      const synced = await s.sync(s.spec({ accounts: [MAX_ACCOUNT], budgetId: 'budget-a' }));
+      const [sessionId] = synced.sessionIds;
+      expect(sessionId).toBeDefined();
+      const syncedSession = await s.readSession(sessionId ?? '');
+      expect(syncedSession.budgetId).toBe('budget-a');
+
+      const row = syncedSession.newTransactions[0];
+      expect(row).toBeDefined();
+      await patchRow(sessionId ?? '', row!.rowId, {
+        categoryId: 'cat-dining',
+        categoryName: 'Going out/Dining Out',
+        reviewStatus: 'approved',
+      });
+
+      // Server restarts with a different budget id.
+      process.env.YNAB_BUDGET_ID = 'budget-b';
+      const res = await importSession<{ error: string }>(sessionId ?? '');
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatch(/budget-a/);
+      expect(res.body.error).toMatch(/budget-b/);
+    } finally {
+      if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
+      else process.env.YNAB_BUDGET_ID = prevBudget;
+    }
   });
 });

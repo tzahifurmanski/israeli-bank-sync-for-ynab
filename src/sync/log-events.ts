@@ -234,6 +234,12 @@ export const LOG_EVENTS = {
     attrs: {},
     worker: true,
   },
+  'worker.superseded_close_failed': {
+    level: 'warn',
+    meaning: 'Closing an older open session of the same account failed after a sync.',
+    attrs: {},
+    worker: true,
+  },
   'bank.fetch_failed': {
     level: 'warn',
     meaning: "A bank's sign-in or download failed, in the scraper's own words.",

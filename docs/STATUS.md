@@ -195,13 +195,13 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   can change.
 - If one request of a multi-request sync fails, the whole account fails, and the rows of the
   requests that worked are not offered either.
-- Every sync writes a new review session, and older open sessions of the same account stay
-  open. The dashboard and the review use the newest, but the Sessions page lists them all, and
-  an older one can still be imported.
+- Every sync writes a new review session and closes any older open sessions of the same
+  account without recording ignores for their unreviewed rows. The Sessions page still lists
+  those closed sessions as read-only history.
 - Session files keep full bank rows in plain text under `data/sessions/`. They are kept until
   you set a retention period (`YNAB_SYNC_SESSION_RETENTION_DAYS`, in days); then a finished
-  session is removed that long after it finished. An open review is never removed, so the
-  older open sessions above stay.
+  session (imported or closed) is removed that long after it finished. An open review is never
+  removed.
 - A running sync's state is held in the server's memory. Restarting the app mid-sync loses the
   progress screen. Sync again: matching makes that safe.
 - Leaving the sync screen inside the app cancels the sync, except in the moment before the

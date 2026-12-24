@@ -2606,4 +2606,54 @@ describe('POST /api/sessions/[id]/import — what an import leaves behind (DECIS
       error: { code: 'SESSION_NOT_SAVED' },
     });
   });
+
+  it('refuses import with 409 when session.budgetId differs from current getBudgetId()', async () => {
+    const prevBudget = process.env.YNAB_BUDGET_ID;
+    process.env.YNAB_BUDGET_ID = 'budget-new';
+    try {
+      mocks.session = makeSession({
+        budgetId: 'budget-old',
+        newTransactions: [newRow({ reviewStatus: 'approved' })],
+      });
+
+      const res = await callImport();
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as { error: string };
+      expect(body.error).toMatch(/budget-old/);
+      expect(body.error).toMatch(/budget-new/);
+      expect(mocks.createTransactions).not.toHaveBeenCalled();
+      expect(mocks.updateTransaction).not.toHaveBeenCalled();
+    } finally {
+      if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
+      else process.env.YNAB_BUDGET_ID = prevBudget;
+    }
+  });
+
+  it('imports to session.budgetId when it matches getBudgetId(), and falls back to getBudgetId() for legacy sessions without budgetId', async () => {
+    const prevBudget = process.env.YNAB_BUDGET_ID;
+    process.env.YNAB_BUDGET_ID = 'budget-match';
+    try {
+      answered();
+      inYnab({
+        budgetId: 'budget-match',
+        newTransactions: [secretRow()],
+      });
+      const res1 = await callImport();
+      expect(res1.status).toBe(200);
+      expect(mocks.createTransactions).toHaveBeenCalledWith('budget-match', expect.any(Array));
+
+      mocks.createTransactions.mockClear();
+      answered();
+      inYnab({
+        newTransactions: [secretRow()],
+      });
+      delete mocks.session!.budgetId;
+      const res2 = await callImport();
+      expect(res2.status).toBe(200);
+      expect(mocks.createTransactions).toHaveBeenCalledWith('budget-match', expect.any(Array));
+    } finally {
+      if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
+      else process.env.YNAB_BUDGET_ID = prevBudget;
+    }
+  });
 });

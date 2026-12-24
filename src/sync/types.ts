@@ -407,6 +407,8 @@ export interface SyncSession {
   createdAt: string;
   /** Bank/card provider name */
   provider: string;
+  /** YNAB budget ID this session was synced against (UUID or 'last-used'). Absent on legacy sessions. */
+  budgetId?: string;
   /** YNAB account UUID */
   ynabAccountId: string;
   /** Human-readable YNAB account name */

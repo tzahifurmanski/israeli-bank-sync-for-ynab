@@ -77,6 +77,7 @@ export function jobDeps(overrides: Partial<SyncJobDeps> = {}): SyncJobDeps {
     loadDecisionLookup: () => Promise.resolve(EMPTY_DECISION_LOOKUP),
     loadLoginOutcomes: () => Promise.resolve(new Map()),
     writeSession: (session) => Promise.resolve(`/tmp/${session.id}.json`),
+    closeSupersededSessions: () => Promise.resolve([]),
     logDiag: (): void => {},
     sleep: () => Promise.resolve(),
     now: () => JOB_NOW,

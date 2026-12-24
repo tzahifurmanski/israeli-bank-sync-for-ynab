@@ -1,6 +1,6 @@
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { writeJsonAtomic } from './write-json-atomic.js';
-import { logEvent } from './log-file.js';
+import { logEvent, NO_WORKER_LOG, type WorkerLog } from './log-file.js';
 import { PRODUCT_NAME } from './product.js';
 import path from 'node:path';
 import {
@@ -20,7 +20,12 @@ import { ignoreReason, type DecisionLookup } from './sync-decisions.js';
 import { isIgnoredBankRow } from './match-criteria.js';
 import { isUnassignableCategory, isLockedSplit, buildSplitSuggestion } from './splits.js';
 import { lookupAlias } from './payee-aliases.js';
-import { countWaitingRows, waitingCountsOf, type WaitingCounts } from './waiting-session.js';
+import {
+  belongsToAccount,
+  countWaitingRows,
+  waitingCountsOf,
+  type WaitingCounts,
+} from './waiting-session.js';
 import { categoryAllowedForAmount, type CategoryDirection } from './category-policy.js';
 import {
   compileCategoryRules,
@@ -29,7 +34,7 @@ import {
   type CategoryRules,
   type CompiledCategoryRules,
 } from './category-rules.js';
-import { SESSION_SCHEMA_VERSION } from './types.js';
+import { isSessionDone, SESSION_SCHEMA_VERSION } from './types.js';
 import type {
   IgnoredRow,
   IgnoreReason,
@@ -134,6 +139,8 @@ export interface CreateSyncSessionParams {
   now?: Date;
   /** The run this session comes from. Absent → the file names none. */
   origin?: SessionOrigin;
+  /** YNAB budget ID this session was synced against. Absent → omitted on the session. */
+  budgetId?: string;
 }
 
 /**
@@ -568,6 +575,7 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     ignores,
     now,
     origin,
+    budgetId,
   } = params;
 
   /**
@@ -730,6 +738,7 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     id,
     createdAt,
     provider,
+    ...(budgetId !== undefined ? { budgetId } : {}),
     ynabAccountId,
     ynabAccountName,
     fetchDateRange,
@@ -1065,4 +1074,48 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
     });
   }
   return { entries, signature, skipped };
+}
+
+/**
+ * Close any older open sessions of the same account when a new session is written.
+ * A superseded session was never reviewed, so its skipped rows must NOT become ignores:
+ * `ledgerCaptured` is set to `true` so a later close call will not record ignores for them.
+ * Never throws on individual session read/write errors (logs and continues).
+ */
+export async function closeSupersededSessions(
+  newer: SyncSession,
+  sessionsDir?: string,
+  nowMs = Date.now(),
+  log: WorkerLog = NO_WORKER_LOG
+): Promise<string[]> {
+  const { entries } = await readSessionDirectory(sessionsDir);
+  const account = { id: newer.ynabAccountId, name: newer.ynabAccountName };
+  const finishedAt = new Date(nowMs).toISOString();
+  const closedIds: string[] = [];
+
+  for (const entry of entries) {
+    if (entry.fileId === newer.id) continue;
+    if (!belongsToAccount(entry.summary, account)) continue;
+    if (isSessionDone(entry.summary.status)) continue;
+    if (entry.summary.createdAt.localeCompare(newer.createdAt) > 0) continue;
+
+    try {
+      const old = await loadSyncSession(entry.fileId, sessionsDir);
+      if (isSessionDone(old.status)) continue;
+      old.status = 'closed';
+      old.finishedAt = finishedAt;
+      old.ledgerCaptured = true;
+      await writeSyncSession(old, sessionsDir);
+      closedIds.push(entry.fileId);
+    } catch (error) {
+      log('worker.superseded_close_failed', {
+        msg: `[sync] failed to close superseded session ${entry.fileId}`,
+        sessionId: entry.fileId,
+        accountId: newer.ynabAccountId,
+        error,
+        code: 'SESSION_NOT_SAVED',
+      });
+    }
+  }
+  return closedIds;
 }

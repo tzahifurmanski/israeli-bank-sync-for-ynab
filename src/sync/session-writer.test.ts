@@ -12,6 +12,7 @@ import {
   removeSyncSessionFiles,
   readSessionDirectory,
   sessionDirectorySignature,
+  closeSupersededSessions,
   SESSION_SCHEMA_VERSION,
   SessionSchemaError,
 } from './session-writer.js';
@@ -2139,5 +2140,83 @@ describe("readSessionDirectory and its signature (the retention rule's view, DEC
       signature: new Map(),
       skipped: [],
     });
+  });
+});
+
+describe('closeSupersededSessions', () => {
+  it('closes older open sessions of the same account and leaves newer, done, and other-account sessions untouched', async () => {
+    const olderOpen = session({
+      id: 's-old-open',
+      ynabAccountId: 'acct-1',
+      createdAt: '2026-05-01T10:00:00.000Z',
+      status: 'pending_review',
+    });
+    const olderPartial = session({
+      id: 's-old-partial',
+      ynabAccountId: 'acct-1',
+      createdAt: '2026-05-02T10:00:00.000Z',
+      status: 'partially_imported',
+    });
+    const olderImported = session({
+      id: 's-old-imported',
+      ynabAccountId: 'acct-1',
+      createdAt: '2026-04-30T10:00:00.000Z',
+      status: 'imported',
+      finishedAt: '2026-04-30T12:00:00.000Z',
+    });
+    const otherAccount = session({
+      id: 's-other-acct',
+      ynabAccountId: 'acct-2',
+      ynabAccountName: 'Other Account',
+      createdAt: '2026-05-01T10:00:00.000Z',
+      status: 'pending_review',
+    });
+    const newer = session({
+      id: 's-newer',
+      ynabAccountId: 'acct-1',
+      createdAt: '2026-05-03T10:00:00.000Z',
+      status: 'pending_review',
+    });
+
+    for (const s of [olderOpen, olderPartial, olderImported, otherAccount, newer]) {
+      await writeSyncSession(s, tmpDir);
+    }
+
+    const nowMs = Date.parse('2026-05-03T10:00:05.000Z');
+    const closed = await closeSupersededSessions(newer, tmpDir, nowMs);
+    expect(closed.sort()).toEqual(['s-old-open', 's-old-partial']);
+
+    const reloadedOldOpen = await loadSyncSession('s-old-open', tmpDir);
+    expect(reloadedOldOpen.status).toBe('closed');
+    expect(reloadedOldOpen.finishedAt).toBe('2026-05-03T10:00:05.000Z');
+    expect(reloadedOldOpen.ledgerCaptured).toBe(true);
+
+    const reloadedOldPartial = await loadSyncSession('s-old-partial', tmpDir);
+    expect(reloadedOldPartial.status).toBe('closed');
+    expect(reloadedOldPartial.finishedAt).toBe('2026-05-03T10:00:05.000Z');
+    expect(reloadedOldPartial.ledgerCaptured).toBe(true);
+
+    const reloadedImported = await loadSyncSession('s-old-imported', tmpDir);
+    expect(reloadedImported.status).toBe('imported');
+    expect(reloadedImported.finishedAt).toBe('2026-04-30T12:00:00.000Z');
+
+    expect((await loadSyncSession('s-other-acct', tmpDir)).status).toBe('pending_review');
+    expect((await loadSyncSession('s-newer', tmpDir)).status).toBe('pending_review');
+  });
+});
+
+describe('session budgetId', () => {
+  it('records budgetId when provided to createSyncSession', () => {
+    const s = createSyncSession({ ...makeBaseParams(), budgetId: 'budget-123' });
+    expect(s.budgetId).toBe('budget-123');
+  });
+
+  it('loads a session file written before budgetId existed', async () => {
+    const legacy = session({ id: 'legacy-no-budget' });
+    delete legacy.budgetId;
+    await writeFile(path.join(tmpDir, 'legacy-no-budget.json'), JSON.stringify(legacy), 'utf-8');
+    const loaded = await loadSyncSession('legacy-no-budget', tmpDir);
+    expect(loaded.id).toBe('legacy-no-budget');
+    expect(loaded.budgetId).toBeUndefined();
   });
 });

@@ -49,7 +49,7 @@ import type {
 } from './types.js';
 import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
 import { captureForCheck, type CheckCapture } from './sync-check-capture.js';
-import type { SessionOrigin } from './session-writer.js';
+import { closeSupersededSessions, type SessionOrigin } from './session-writer.js';
 import { runCheckBody } from './run-account-check.js';
 import type { ReconcileCheck } from './reconcile-check.js';
 import { NO_WORKER_LOG, type WorkerLog } from './log-file.js';
@@ -911,6 +911,8 @@ export interface SyncJobDeps {
   loadLoginOutcomes(): Promise<Map<string, SpanOutcome>>;
   /** Persist a session; matches `writeSyncSession`'s own signature so the shell can pass it straight through. */
   writeSession(session: SyncSession, sessionsDir?: string): Promise<string>;
+  /** Close older open sessions of the same account after writing a new one; defaults to `closeSupersededSessions`. */
+  closeSupersededSessions?: typeof closeSupersededSessions;
   /** Server-side diagnostic sink (stderr in the real worker) — the fetch-window summary log and unresolved-transfer-target notices. Never carries the NDJSON event stream. */
   logDiag(line: string): void;
   /**
@@ -1214,7 +1216,13 @@ async function runJobBody(
         categoryRules,
         splitShapes,
         decisions,
-        writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
+        budgetId: spec.budgetId,
+        writeSession: async (session) => {
+          const filePath = await deps.writeSession(session, spec.sessionsDir);
+          const closeSuperseded = deps.closeSupersededSessions ?? closeSupersededSessions;
+          await closeSuperseded(session, spec.sessionsDir, now, deps.log);
+          return filePath;
+        },
         // Diagnostic only → the injected sink (stderr in the real worker), so it
         // never corrupts the NDJSON event stream on stdout.
         logWindow: (line) => deps.logDiag(line),

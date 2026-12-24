@@ -26,6 +26,19 @@ afterEach(() => {
 });
 
 describe('useKeyboardNav', () => {
+  it('uses Ctrl/Cmd+Z for review undo while leaving text undo and redo alone', () => {
+    const onUndo = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onUndo }));
+    expect(pressKey('z', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(pressKey('z', { metaKey: true }).defaultPrevented).toBe(true);
+    pressKey('z', { ctrlKey: true, shiftKey: true });
+    pressKey('z', {
+      metaKey: true,
+      target: document.body.appendChild(document.createElement('input')),
+    });
+    expect(onUndo).toHaveBeenCalledTimes(2);
+  });
+
   it('starts with nothing focused', () => {
     const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
     expect(result.current.focusedIndex).toBe(-1);

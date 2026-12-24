@@ -412,8 +412,9 @@ paths:
             import may already be in YNAB, so it cannot be edited. Import again, or sync this
             account again.` (an edit other than `reviewStatus` to a row with
             `createOutcomeUnknown`, an agent proposal included), `This row changed since you
-            loaded it; reload` (an approval without the row's current `agentRevision`), `An agent
-            may propose only on a row that is still pending review`, `This row is a transfer: an
+            loaded it; reload` (an approval without the row's current `agentRevision` or a mismatch
+            with `undoIfUnchanged`), `An agent may propose only on a row that is still pending
+            review`, `This row is a transfer: an
             agent may not change its payee or its category`, `This row is a split: an agent may
             not give it a single category`, or a session file this version will not open (the
             texts are under `SessionSchemaRefused`).
@@ -2285,6 +2286,11 @@ components:
           type: string
           description: Never `imported`. `approved` approves the row for import.
           enum: [pending, approved, skipped]
+        undoIfUnchanged:
+          description: >-
+            For review Undo, the row as it was after the action. The server compares the entire
+            row under the session lock before applying the status change. A mismatch returns 409.
+          $ref: '#/components/schemas/ReviewRow'
         categorySuggestion:
           description: >-
             Where a category came from. An object that is not a valid suggestion is stored as

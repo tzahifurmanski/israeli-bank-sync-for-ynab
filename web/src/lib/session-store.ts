@@ -211,10 +211,11 @@ export async function mutateSession<T>(
 export async function updateTransaction(
   sessionId: string,
   rowId: string,
-  updates: RowUpdate
+  updates: RowUpdate,
+  undoIfUnchanged?: unknown
 ): Promise<SyncSession> {
   return mutateSession(sessionId, (session) => {
-    applyRowPatch(session, rowId, updates);
+    applyRowPatch(session, rowId, updates, undoIfUnchanged);
     return session;
   });
 }

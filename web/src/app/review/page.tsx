@@ -64,6 +64,7 @@ function ReviewScreen() {
   const refreshLoadedSessions = useSessionStore((s) => s.refreshLoadedSessions);
   const setAccountFilter = useSessionStore((s) => s.setAccountFilter);
   const updateTransaction = useSessionStore((s) => s.updateTransaction);
+  const onUndo = useSessionStore((s) => (s.lastStatus ? s.undoLastStatus : undefined));
   const closeSessions = useSessionStore((s) => s.closeSessions);
   const restoreIgnoredRow = useSessionStore((s) => s.restoreIgnoredRow);
   const setLastImportedScope = useJourneyStore((s) => s.setLastImportedScope);
@@ -152,6 +153,7 @@ function ReviewScreen() {
   }, []);
 
   const { focusedRowId: focusedGid } = useKeyboardNav(gids, {
+    onUndo,
     onToggleApprove: handleToggleApprove,
     onToggleSkip: handleToggleSkip,
     onOpenCategoryPicker: setCategoryPickerGid,

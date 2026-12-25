@@ -70,9 +70,19 @@ type StoreRead<T> =
   | { status: 'unusable'; reason: string }
   | { status: 'ok'; value: T; dropped?: string };
 
+export class StoreUnusableError extends Error {
+  constructor(
+    readonly file: string,
+    readonly reason: string
+  ) {
+    super(`${file} could not be used: ${reason}. It was left as it is, and nothing was written.`);
+    this.name = 'StoreUnusableError';
+  }
+}
+
 async function readStoreFile<T>(
   filePath: string,
-  validate: (parsed: unknown) => Usable<T>
+  validate: (parsed: unknown) => Usable<T> | Promise<Usable<T>>
 ): Promise<StoreRead<T>> {
   let text: string;
   try {
@@ -89,7 +99,7 @@ async function readStoreFile<T>(
     // silent-ok: the caller logs the reason, without the text the parser quotes.
     return { status: 'unusable', reason: 'it is not valid JSON' };
   }
-  const verdict = validate(parsed);
+  const verdict = await validate(parsed);
   return verdict.ok
     ? {
         status: 'ok',
@@ -266,14 +276,23 @@ async function snapshotBeforeWrite(filePath: string, now: number): Promise<void>
  *   (so a write that then fails still leaves its caller knowing where the copy went). The daily
  *   snapshot is routine and is not reported. It must not throw.
  */
+export interface UpdateStoreOptions {
+  onKept?: KeptListener;
+  /** When true, an unusable file throws `StoreUnusableError` instead of being moved aside. */
+  strict?: boolean;
+}
+
 export async function updateStoreFile<T>(
   filePath: string,
-  validate: (parsed: unknown) => Usable<T>,
+  validate: (parsed: unknown) => Usable<T> | Promise<Usable<T>>,
   empty: () => T,
-  update: (store: T) => T,
+  update: (store: T) => T | Promise<T>,
   now: number = Date.now(),
-  onKept?: KeptListener
+  onKeptOrOptions?: KeptListener | UpdateStoreOptions
 ): Promise<T> {
+  const onKept = typeof onKeptOrOptions === 'function' ? onKeptOrOptions : onKeptOrOptions?.onKept;
+  const strict = typeof onKeptOrOptions === 'object' ? (onKeptOrOptions?.strict ?? false) : false;
+
   const name = path.basename(filePath);
   const read = await readStoreFile(filePath, validate);
   if (read.status === 'unreadable') {
@@ -282,9 +301,12 @@ export async function updateStoreFile<T>(
       { cause: read.error }
     );
   }
+  if (read.status === 'unusable' && strict) {
+    throw new StoreUnusableError(name, read.reason);
+  }
 
   const before = read.status === 'ok' ? read.value : empty();
-  const after = update(before);
+  const after = await update(before);
   if (after === before) return after;
 
   if (read.status === 'unusable') {

@@ -35,7 +35,12 @@ import {
 } from '@sync/category-propagation';
 import { waitingSession, type WaitingCounts } from '@sync/waiting-session';
 import type { FailedClose } from '@sync/review-notices';
+import { normalizePayeeName } from '@sync/payee-names';
 import { apiFetch, failureText } from '@/lib/api-fetch';
+import {
+  categoryRuleOfferFromRow,
+  type CategoryRuleOfferInput,
+} from '@/hooks/use-category-rule-offer';
 
 /** Summary returned by GET /api/sessions */
 export interface SessionSummary {
@@ -80,6 +85,8 @@ export interface BulkCategoryOutcome {
   applied: Array<{ sessionId: string; rowId: string }>;
   /** Selected rows that cannot take a category this way (`bulkCategoryFor`). */
   skipped: number;
+  /** Eligible category-rule offers from the applied rows, before deduplication. */
+  offers?: CategoryRuleOfferInput[];
   /** Restore every set row to the category + suggestion it had before. */
   undo: () => void;
 }
@@ -289,15 +296,34 @@ interface SessionState {
   };
 }
 
+/**
+ * Apply an optimistic row update, mirroring `applyRowUpdate`'s `resolvedPayeeName` capture so
+ * a hand-edited payee is detected immediately in the browser without waiting for a refetch.
+ */
+function applyOptimisticRowUpdate<T extends SyncSessionCandidate | SyncSessionPendingUpdate>(
+  t: T,
+  updates: RowUpdate
+): T {
+  const resolvedPayeeName =
+    updates.payeeName !== undefined &&
+    t.resolvedPayeeName === undefined &&
+    normalizePayeeName(updates.payeeName) !== normalizePayeeName(t.payeeName)
+      ? t.payeeName
+      : t.resolvedPayeeName;
+  return resolvedPayeeName !== t.resolvedPayeeName
+    ? { ...t, ...updates, resolvedPayeeName }
+    : { ...t, ...updates };
+}
+
 /** Helper to find and update a row in the active session locally */
 function updateRowInSession(session: SyncSession, rowId: string, updates: RowUpdate): SyncSession {
   return {
     ...session,
     newTransactions: session.newTransactions.map((t) =>
-      t.rowId === rowId ? { ...t, ...updates } : t
+      t.rowId === rowId ? applyOptimisticRowUpdate(t, updates) : t
     ),
     pendingUpdates: session.pendingUpdates.map((t) =>
-      t.rowId === rowId ? { ...t, ...updates } : t
+      t.rowId === rowId ? applyOptimisticRowUpdate(t, updates) : t
     ),
   };
 }
@@ -830,10 +856,22 @@ async function setCategoryOnRows(
   picks: Array<{ sessionId: string; rowId: string }>,
   category: { categoryId: string; categoryName: string }
 ): Promise<BulkCategoryOutcome> {
-  const outcome = await writeCategoryWithUndo(get, picks, (row, session) =>
-    bulkCategoryFor(row, category, session.categories)
-  );
-  return { categoryName: category.categoryName, ...outcome };
+  const offerByKey = new Map<string, CategoryRuleOfferInput>();
+  const outcome = await writeCategoryWithUndo(get, picks, (row, session, pick) => {
+    const patch = bulkCategoryFor(row, category, session.categories);
+    if (!patch) return null;
+    const offer = categoryRuleOfferFromRow({
+      row,
+      updates: patch,
+      hasSplitSuggestion: Boolean(row.splitSuggestion),
+    });
+    if (offer) offerByKey.set(toGid(pick.sessionId, pick.rowId), offer);
+    return patch;
+  });
+  const offers = outcome.applied
+    .map((a) => offerByKey.get(toGid(a.sessionId, a.rowId)))
+    .filter((o): o is CategoryRuleOfferInput => o !== undefined);
+  return { categoryName: category.categoryName, ...outcome, offers };
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({

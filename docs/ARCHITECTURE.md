@@ -353,8 +353,9 @@ and counts each pause down. [105][d105]
 **Stopping.** "Cancel sync" calls `POST /api/sync/cancel`. The server sends SIGTERM to the
 worker's process group, and SIGKILL five seconds later. The worker gives the current step 1.5
 seconds and then exits. It also watches its parent process, and stops when the server dies.
-[36][d36] [52][d52] The screen says "Sync cancelled" only once the server has confirmed it. A hard
-refresh of the page does not cancel.
+[36][d36] [52][d52] The screen says "Sync cancelled" only once the server has confirmed it. Leaving
+the screen, closing the tab or reloading does not cancel: the header shows the running job, found
+through `GET /api/sync/current`, and the sync screen re-attaches to it. [1089][d1089]
 
 A finished worker ends itself once its stdout and stderr have flushed. It does not wait for its
 event loop to drain, because the scraper library leaves timers armed after a sign-in (120 s
@@ -750,6 +751,7 @@ has both. [68][d68]
 | GET | `/api/notifications/settings` | Whether macOS notifications (when no tab is open) are enabled | nothing |
 | POST | `/api/notifications/settings` | Persists the macOS notifications setting | notification settings file |
 | GET | `/api/notifications/stream` | Server-Sent Events stream for open app tabs; tracks tab presence | nothing |
+| POST | `/api/category-rules` | Adds or updates an exact-payee rule in `config/category-rules.json` from a review correction | `config/category-rules.json` |
 | GET | `/api/preferences` | Per-user review preferences (`detailsInMemo`, off by default) | nothing |
 | PATCH | `/api/preferences` | Updates per-user review preferences | preferences file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
@@ -763,6 +765,7 @@ has both. [68][d68]
 | POST | `/api/sessions/[id]/ignored/[rowId]/restore` | Un-ignores a row | ledger, session file |
 | POST | `/api/sync` | Starts a sync job | spawns the worker |
 | GET | `/api/sync/status` | The job's state | nothing |
+| GET | `/api/sync/current` | The job running now, if any | nothing |
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
 | GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance; `?accountId=` gives one account and reads no other | nothing |
 | POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
@@ -836,10 +839,10 @@ is ignored by git.
 | `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window, the row differences, and what it compared, the bank rows and a card's bills and off-cycle debits, which the server compares again and never returns as kept) | The worker, in a check job or beside a sync's session | Server (`GET /api/reconcile`, and the two routes that change YNAB for it) | The account shows "Not checked" until the next sync or check |
 | `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
-| `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
+| `data/backups/`, `config/backups/` | For the ledger, the learned aliases and category rules: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
 | `config/accounts.json` | Which YNAB account maps to which provider and card | The user, by hand | Server | No account can be synced |
 | `config/provider-rules.json` | Provider rules: the only copy (the committed example is a template no loader reads) | The user | Worker; the server reads its state for the dashboard | No row is classified; the dashboard's "Configuration files" list and the worker's stderr say so |
-| `config/category-rules.json` | Category rules: the only copy | The user | Worker; the server reads its state for the dashboard | No convention suggests a category; the dashboard's "Configuration files" list and the worker's stderr say so |
+| `config/category-rules.json` | Category rules: the only copy | The user, and the server from review corrections | Worker; the server reads its state for the dashboard | No convention suggests a category; the dashboard's "Configuration files" list and the worker's stderr say so. Restore from `config/backups/` |
 | `config/payee-aliases.json` | Learned payee aliases: the only copy | Server, on import | Worker | Renames must be made again. Restore from `config/backups/` |
 | `data/logs/` | `events.jsonl` and up to nine rotated copies (`.1` is the newest): the server's records and the worker's stderr, redacted | Server only | The user | Only the history of what went wrong |
 
@@ -870,8 +873,11 @@ is ignored by git.
   file whose name is not its id (`src/sync/session-retention.ts`). The server prunes at boot
   and after an import or a close, in the background. It logs how many it will remove first;
   each removal is then decided again, against the directory as it is, and done under that
-  session's lock, with any temp file a crash left beside it. A GET never prunes. Superseded open
-  sessions are not reached by this rule and stay on disk. [125][d125]
+  session's lock, with any temp file a crash left beside it. A GET never prunes. When a newer
+  sync writes a session for an account, older open sessions of that account are closed
+  (`superseded: true`, `finishedAt` set) and become eligible for retention; un-imported
+  superseded sessions do not count toward the three newest finished slots. [125][d125]
+  [1084][d1084]
 - Credentials are never on disk. They live in 1Password and in the server's memory.
 
 ## 11. Security model
@@ -964,7 +970,7 @@ they stop:
 
 | Gap | Planned fix |
 |---|---|
-| Session files hold full bank rows in plain text, and are kept until the user sets a retention period. Even then open ones, and superseded open ones, stay until they are finished | none yet |
+| Session files hold full bank rows in plain text, and are kept until the user sets a retention period. Even then open ones stay until they are finished | none yet |
 | Next.js's own console output is not redacted and not in the log file | none yet |
 
 ## 12. Invariants
@@ -1125,6 +1131,7 @@ account.
 [d47]: decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md
 [d48]: decisions/0048-match-bank-rows-that-ynab-merged-into-a-scheduled.md
 [d52]: decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md
+[d1089]: decisions/1089-a-sync-runs-until-cancel-or-the-app-stops.md
 [d54]: decisions/0054-treat-a-refused-login-page-as-blocked-all-failed-sync-is-a-failure.md
 [d55]: decisions/0055-keep-every-credential-in-one-1password-note-read-once-at-boot.md
 [d56]: decisions/0056-guard-every-mutating-route-with-a-same-origin-check.md
@@ -1186,3 +1193,4 @@ account.
 [d176]: decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md
 [d177]: decisions/0177-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md
 [d178]: decisions/0178-a-sync-saves-the-balance-or-bill-that-a-reconcile-needs.md
+[d1084]: decisions/1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md

@@ -204,9 +204,13 @@ describe('notifications server store and dispatch', () => {
             import: vi.fn(),
             registerSubclass({
               methods,
+              protocols,
             }: {
               methods: Record<string, { implementation: typeof activate }>;
+              protocols?: string[];
             }) {
+              // What macOS 26 answers for NSUserNotificationCenterDelegate.
+              if (protocols?.length) throw new Error('protocol does not exist');
               activate =
                 methods['userNotificationCenter:didActivateNotification:']?.implementation ??
                 activate;

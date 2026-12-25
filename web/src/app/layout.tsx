@@ -9,6 +9,7 @@ import { AppFooter } from '@/components/app-footer';
 import { BrowserErrorReporter } from '@/components/browser-error-reporter';
 import { CredentialsGate } from '@/components/credentials-gate';
 import { DemoBanner } from '@/components/demo-banner';
+import { RunningSyncBar } from '@/components/running-sync-bar';
 import { SyncNotifications } from '@/components/sync-notifications';
 import { YnabAcknowledgementGate } from '@/components/ynab-acknowledgement-gate';
 import './fonts.css';
@@ -31,7 +32,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <CredentialsGate>
           {/* YNAB's third-party notice, once (DECISIONS #158): inside the credentials gate so it
               shows after 1Password is unlocked, and reads the demo flag that gate provides. */}
-          <YnabAcknowledgementGate>{children}</YnabAcknowledgementGate>
+          <YnabAcknowledgementGate>
+            <RunningSyncBar />
+            {children}
+          </YnabAcknowledgementGate>
           <SyncNotifications />
         </CredentialsGate>
         <AppFooter />

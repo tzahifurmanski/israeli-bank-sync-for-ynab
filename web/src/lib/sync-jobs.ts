@@ -135,7 +135,7 @@ import { accountFailureCode } from '@sync/failure-code';
 import { maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
-import { listSessions } from './session-store';
+import { closeSupersededSessionsFor, listSessions } from './session-store';
 import { hasWaitingRows } from './waiting-rows';
 import { dispatchSyncNotifications } from './notifications';
 import type { JobKind } from './sync-runner';
@@ -213,6 +213,8 @@ interface JobEntry {
   browserTmpDir?: string | undefined;
   /** `Date.now()` when the start reserved the slot: the job's `startedAt`, and the JobSpec's `requestedAt`. */
   startedAt: number;
+  /** A sync's lookback in months, so a screen that re-attaches can retry with the same window. */
+  months?: number;
 }
 
 // Back the registry with globalThis: in Next.js dev, separate route segments
@@ -868,13 +870,8 @@ export async function startSyncJob(
   const running = findRunningJob();
   if (running) throw new SyncAlreadyRunningError(running.state.jobId, running.state.kind ?? 'sync');
   const isCheck = opts.kind === 'check';
-  let jobMonths: number | undefined;
   // A sync's state carries no kind (absent means a sync), so a sync start is unchanged.
-  const withKind = (state: JobState): JobState => ({
-    ...state,
-    ...(isCheck ? { kind: 'check' as const } : {}),
-    ...(!isCheck && jobMonths !== undefined ? { months: jobMonths } : {}),
-  });
+  const withKind = (state: JobState): JobState => (isCheck ? { ...state, kind: 'check' } : state);
 
   // Reserve the slot NOW — before the first await — so a second request arriving while
   // accounts/credentials resolve sees this job as running. Checking and then registering
@@ -899,7 +896,7 @@ export async function startSyncJob(
       ? SYNC_MONTHS_MAX
       : (opts.months ??
         envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX }));
-    if (!isCheck) jobMonths = months;
+    if (!isCheck) entry.months = months;
     const loaded = await loadSyncAccounts();
     if (abandoned()) return { jobId };
     if (!loaded.ok) {
@@ -1250,7 +1247,13 @@ export async function startSyncJob(
       }
       try {
         // Stamped on receipt: a `waiting` line's pause ends `waitMs` from now (DECISIONS #105).
-        commit(entry, applyEvent(entry.state, parsed as SyncEvent, { receivedAt: Date.now() }));
+        const event = parsed as SyncEvent;
+        commit(entry, applyEvent(entry.state, event, { receivedAt: Date.now() }));
+        if (event.type === 'session' && typeof event.sessionId === 'string') {
+          void closeSupersededSessionsFor(event.sessionId).catch(() => {
+            // silent-ok: closeSupersededSessionsFor logs its own failures.
+          });
+        }
       } catch (error) {
         // silent-ok: `diagnostic` logs it, the first few times in a job.
         diagnostic('reducer', '[sync-cli event error]', () => describeError(error));
@@ -1541,9 +1544,18 @@ export function getJob(jobId: string): JobState | null {
   return {
     ...entry.state,
     startedAt: entry.startedAt,
+    ...(entry.months !== undefined ? { months: entry.months } : {}),
     ...(entry.terminalAt !== undefined ? { finishedAt: entry.terminalAt } : {}),
     ...(logFile !== null ? { logFile } : {}),
   };
+}
+
+/** The job running now, as `getJob` gives it, with a sync's lookback; null when none runs. */
+export function getRunningJob(): { job: JobState; months?: number } | null {
+  const entry = findRunningJob();
+  const job = entry ? getJob(entry.state.jobId) : null;
+  if (!entry || !job) return null;
+  return { job, ...(entry.months !== undefined ? { months: entry.months } : {}) };
 }
 
 /**

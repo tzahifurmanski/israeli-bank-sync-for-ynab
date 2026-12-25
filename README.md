@@ -319,7 +319,7 @@ Everything the app stores is a file in the checkout you run it from, and git ign
 | `data/logs/` | `events.jsonl`, one JSON record per line, rotated, credentials redacted, readable only by you |
 | `data/sync-timings/` | A timing report per sync |
 | `data/service/` | The login service's links to `node` and `op`, if you installed it |
-| `config/backups/`, `data/backups/` | Daily snapshots of the ledger and the learned renames |
+| `config/backups/`, `data/backups/` | Daily snapshots of the ledger, the learned renames and the category rules |
 | `data/ynab-acknowledgement.json` | When you acknowledged YNAB's notice, and for which text; remove it to see the notice again |
 
 Session files are kept until you set `YNAB_SYNC_SESSION_RETENTION_DAYS` (for example `90`); then

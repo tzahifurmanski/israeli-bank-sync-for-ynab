@@ -92,6 +92,8 @@ export interface AccountSyncDeps {
   decisions: DecisionLookup;
   /** Persist the session; returns its path. */
   writeSession(session: SyncSession): Promise<string>;
+  /** YNAB budget ID this sync targets. */
+  budgetId?: string;
   /**
    * Optional server-side diagnostic sink for the fetch-window summary (stderr in
    * the CLI). Secrets-free; lets a real run prove ≤6-month windowing in its logs.
@@ -454,6 +456,7 @@ async function syncAccountBody(
     skippedTransactions,
     ignores: deps.decisions,
     ...(deps.origin ? { origin: deps.origin } : {}),
+    ...(deps.budgetId !== undefined ? { budgetId: deps.budgetId } : {}),
     ...(deps.includeDetailsInMemo !== undefined
       ? { includeDetailsInMemo: deps.includeDetailsInMemo }
       : {}),

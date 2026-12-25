@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   registerSecretValues: vi.fn(),
   prepareOneZeroClientCert: vi.fn(),
   listSessions: vi.fn(),
+  closeSupersededSessionsFor: vi.fn(),
   requireYnabAcknowledged: vi.fn(),
 }));
 
@@ -43,7 +44,10 @@ vi.mock('./accounts-config', () => ({ loadSyncAccounts: mocks.loadSyncAccounts }
 vi.mock('./onezero-client-cert', () => ({
   prepareOneZeroClientCert: mocks.prepareOneZeroClientCert,
 }));
-vi.mock('./session-store', () => ({ listSessions: mocks.listSessions }));
+vi.mock('./session-store', () => ({
+  listSessions: mocks.listSessions,
+  closeSupersededSessionsFor: mocks.closeSupersededSessionsFor,
+}));
 // YNAB's third-party notice (DECISIONS #158): acknowledged unless a test says otherwise.
 vi.mock('./ynab-acknowledgement', () => ({
   requireYnabAcknowledged: mocks.requireYnabAcknowledged,
@@ -63,6 +67,7 @@ vi.mock('@sync/redact', () => ({
 import {
   startSyncJob,
   getJob,
+  getRunningJob,
   cancelJob,
   buildJobCredentials,
   orderAccountsForSync,
@@ -206,6 +211,8 @@ beforeEach(() => {
   mocks.prepareOneZeroClientCert.mockReset();
   mocks.listSessions.mockReset();
   mocks.listSessions.mockResolvedValue([]);
+  mocks.closeSupersededSessionsFor.mockReset();
+  mocks.closeSupersededSessionsFor.mockResolvedValue([]);
   mocks.requireYnabAcknowledged.mockReset();
 });
 
@@ -810,6 +817,47 @@ describe('startSyncJob — worker exit while the job is still running', () => {
     expect(JSON.stringify(job)).not.toContain('exited unexpectedly');
   });
 
+  it('closes superseded sessions when the worker emits a session event', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    emitEvents(child, [
+      { v: 1, accountId: 'acct-1', type: 'session', sessionId: 's-new-1' },
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-done',
+        fetched: 2,
+        matched: 1,
+        sessionId: 's-new-1',
+      },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(mocks.closeSupersededSessionsFor).toHaveBeenCalledTimes(1);
+    expect(mocks.closeSupersededSessionsFor).toHaveBeenCalledWith('s-new-1');
+    expect(getJob(jobId)?.status).toBe('done');
+  });
+
+  it('keeps the job healthy if closing superseded sessions rejects', async () => {
+    mocks.closeSupersededSessionsFor.mockRejectedValueOnce(new Error('disk full'));
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    emitEvents(child, [
+      { v: 1, accountId: 'acct-1', type: 'session', sessionId: 's-new-2' },
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-done',
+        fetched: 1,
+        matched: 0,
+        sessionId: 's-new-2',
+      },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(mocks.closeSupersededSessionsFor).toHaveBeenCalledWith('s-new-2');
+    await Promise.resolve();
+    expect(getJob(jobId)?.status).toBe('done');
+  });
+
   it('a worker that exits non-zero WITHOUT a job-error is still a worker death', async () => {
     const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
 
@@ -1231,6 +1279,14 @@ describe('startSyncJob — one job at a time', () => {
     expect((err as SyncAlreadyRunningError).message).toBe('A sync is already running');
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
     expect(mocks.loadSyncAccounts).toHaveBeenCalledTimes(1); // the guard runs before any I/O
+  });
+
+  it('getRunningJob names the running job and its window, and nothing once it ended', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+
+    expect(getRunningJob()).toMatchObject({ job: { jobId, status: 'running' }, months: 1 });
+    finishJob(child, ['acct-1']);
+    expect(getRunningJob()).toBeNull();
   });
 
   it('allows a new start once the running job has ended', async () => {
@@ -1864,6 +1920,23 @@ describe('startSyncJob — a previous worker that is still shutting down', () =>
 });
 
 describe('startSyncJob — a worker that goes silent', () => {
+  it('by default, stops a stuck worker after 40 minutes of silence, not before', async () => {
+    vi.useFakeTimers();
+    try {
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const { jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 769 });
+
+      await vi.advanceTimersByTimeAsync(40 * 60_000 - 1);
+      expect(getJob(jobId)?.status).toBe('running');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(killSpy).toHaveBeenCalledWith(-769, 'SIGTERM');
+      expect(getJob(jobId)?.status).toBe('error');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a worker silent from birth (the initial arm) is killed after the bound', async () => {
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
     __setLifecycleTimingsForTests({ workerSilenceLimitMs: 200 });

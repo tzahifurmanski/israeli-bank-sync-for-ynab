@@ -194,10 +194,10 @@ export function SyncProgress({
   onComplete,
   onCancel,
   runner,
-  rerunRunner,
-  onJobId,
-  onRunningChange,
   kind = 'sync',
+  attachJobId,
+  onJob,
+  onGone,
 }: {
   plan: SyncPlanItem[];
   onComplete: (accountsWithWork: string[]) => void;
@@ -207,14 +207,14 @@ export function SyncProgress({
    */
   onCancel: (outcome: Promise<CancelOutcome>) => void;
   runner?: SyncRunner | undefined;
-  /** Runner used when retrying or re-syncing failed rows from an attached view. */
-  rerunRunner?: SyncRunner | undefined;
-  /** Called with the server's jobId once the runner receives a snapshot carrying it. */
-  onJobId?: (jobId: string) => void;
-  /** Called with `true` when a run starts and `false` when it finishes or fails. */
-  onRunningChange?: (running: boolean) => void;
   /** A balance check reads each balance and writes nothing; it reviews and imports nothing. */
   kind?: JobKind;
+  /** Re-attach the first run to this job instead of starting one. */
+  attachJobId?: string | undefined;
+  /** A run's job id, with the rows that job runs. */
+  onJob?: (jobId: string, rows: SyncPlanItem[]) => void;
+  /** The server no longer knows the job to re-attach to. */
+  onGone?: () => void;
 }) {
   const demo = useDemoMode();
   const isCheck = kind === 'check';
@@ -222,10 +222,6 @@ export function SyncProgress({
   const steps = isCheck ? CHECK_STEPS : SYNC_STEPS;
   // Default to the simulated runner; memoize so the effect doesn't restart each render.
   const activeRunner = useMemo(() => runner ?? createSimulatedRunner(), [runner]);
-  const onJobIdRef = useRef(onJobId);
-  onJobIdRef.current = onJobId;
-  const onRunningChangeRef = useRef(onRunningChange);
-  onRunningChangeRef.current = onRunningChange;
   const [snapshot, setSnapshot] = useState<SyncSnapshot>(() => ({
     statuses: plan.map(() => QUEUED),
     overall: 0,
@@ -252,47 +248,47 @@ export function SyncProgress({
   // The in-flight run's cancel — the same fn the effect cleanup calls, so the "Stop sync"
   // button and the unmount that follows it cancel once (the fn is idempotent).
   const stopRef = useRef<CancelSync | null>(null);
-  const effectiveRunner = rerun && rerunRunner ? rerunRunner : activeRunner;
+
+  // Kept in a ref: a new callback each render must not restart the run.
+  const callbacks = useRef({ onJob, onGone });
+  useEffect(() => {
+    callbacks.current = { onJob, onGone };
+  });
 
   useEffect(() => {
-    const handleProgress = (sub: SyncSnapshot) => {
-      if (sub.jobId) onJobIdRef.current?.(sub.jobId);
-      if (rerun) {
-        setSnapshot((prev) => {
-          const statuses = [...prev.statuses];
-          rerun.forEach(({ index }, k) => {
-            const next = sub.statuses[k];
-            if (next) statuses[index] = next;
-          });
-          // Every account outside the re-run already finished its first run.
-          const others = plan.length - rerun.length;
-          // The re-run's own snapshot (its start and elapsed time included), with the
-          // other accounts' first-run rows put back.
-          return {
-            ...sub,
-            statuses,
-            overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
-          };
-        });
-      } else {
-        setSnapshot(sub);
-      }
-    };
-    onRunningChangeRef.current?.(true);
-    const stop = effectiveRunner.start(rerun ? rerun.map((r) => r.item) : plan, {
-      onProgress: handleProgress,
-      onDone: () => {
-        onRunningChangeRef.current?.(false);
-        setAllDone(true);
+    const rows = rerun ? rerun.map((r) => r.item) : plan;
+    const stop = activeRunner.start(
+      rows,
+      {
+        onJob: (id) => callbacks.current.onJob?.(id, rows),
+        onGone: () => callbacks.current.onGone?.(),
+        onProgress: rerun
+          ? (sub) =>
+              setSnapshot((prev) => {
+                const statuses = [...prev.statuses];
+                rerun.forEach(({ index }, k) => {
+                  const next = sub.statuses[k];
+                  if (next) statuses[index] = next;
+                });
+                // Every account outside the re-run already finished its first run.
+                const others = plan.length - rerun.length;
+                // The re-run's own snapshot (its start and elapsed time included), with the
+                // other accounts' first-run rows put back.
+                return {
+                  ...sub,
+                  statuses,
+                  overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
+                };
+              })
+          : setSnapshot,
+        onDone: () => setAllDone(true),
+        onError: setFailure,
       },
-      onError: (msg) => {
-        onRunningChangeRef.current?.(false);
-        setFailure(msg);
-      },
-    });
+      { jobId: rerun ? undefined : attachJobId }
+    );
     stopRef.current = stop;
-    return () => void stop(); // React's cleanup: a plain cancel, no options
-  }, [effectiveRunner, plan, rerun]);
+    return () => void stop(); // React's cleanup: a plain cancel, the job runs on
+  }, [activeRunner, plan, rerun, attachJobId]);
 
   const stopSync = () => {
     // evenBeforeStart: a click before the start POST returned must still cancel that job.
@@ -323,8 +319,8 @@ export function SyncProgress({
 
   const syncExpiredAgain = () => rerunRows(failedRows((s) => s.errorType === 'tokenExpired'));
 
-  // Retry (DECISIONS #154): only once the job is over, since a new job's start cancels the one in
-  // flight and the server runs one at a time, and never after a job-level failure, which a
+  // Retry (DECISIONS #154): only once the job is over, since the server runs one at a time, and
+  // never after a job-level failure, which a
   // per-account retry cannot fix. A person starts each one; nothing retries on its own.
   const retryOpen = allDone && !failure && !snapshot.jobError;
   const retryable = retryOpen ? failedRows((s) => offersManualRetry(s.errorType)) : [];
@@ -379,8 +375,12 @@ export function SyncProgress({
   // The job finished but no account got through (e.g. Isracard refused its login page):
   // that is a failure to the user, not a green "Sync complete" with "Review 0 transactions".
   // Partial failures stay "done" — the per-row chips say which account failed.
+  // A job that failed before any account began has no row at all, only its own error.
   const everyAccountFailed =
-    allDone && statuses.length > 0 && statuses.every((s) => s.phase === 'error');
+    allDone &&
+    (statuses.length > 0
+      ? statuses.every((s) => s.phase === 'error')
+      : snapshot.jobError !== undefined);
   // Once the run is over, a failure the SERVER reported points at the log file it is writing
   // (DECISIONS #125). The server names the file in its job state only while it writes one, and a
   // failure the client saw on its own (no job, lost polls) carries no name, so the screen never
@@ -834,8 +834,8 @@ export function SyncProgress({
       <TokenRefreshDialog
         open={tokenDialogOpen}
         onOpenChange={setTokenDialogOpen}
-        // Only once the job has finished: a re-run's cleanup cancels the previous job, which
-        // would kill the accounts still syncing in it (the server runs one job at a time).
+        // Only once the job has finished: the server runs one job at a time, so a re-run
+        // before then would attach to the job still running.
         onSyncAgain={allDone && !failure ? syncExpiredAgain : undefined}
       />
     </div>

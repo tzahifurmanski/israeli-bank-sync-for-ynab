@@ -34,9 +34,9 @@ function run(argv) {
   note.title = argv[1];
   note.identifier = $.NSUUID.UUID.UUIDString;
   let clicked = false;
+  // No 'protocols': macOS 26 answers "protocol does not exist" and no banner is posted.
   ObjC.registerSubclass({
     name: 'SyncBannerDelegate',
-    protocols: ['NSUserNotificationCenterDelegate'],
     methods: {
       'userNotificationCenter:didActivateNotification:': {
         types: ['void', ['id', 'id']],

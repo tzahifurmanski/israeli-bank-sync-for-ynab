@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { SyncNotification } from '@sync/notifications';
-import { useJourneyStore } from '@/stores/journey-store';
 
 export const NOTIFICATION_PERMISSION_EVENT = 'israeli-bank-sync:notification-permission-changed';
 export const NOTIFICATION_PERMISSION_CHANNEL = 'israeli-bank-sync-notifications';
@@ -104,17 +103,17 @@ export function SyncNotifications() {
         const item = parseNotification(data);
         if (!item) return;
 
-        const note = new Notification(item.title, {
+        // `renotify` (not in TypeScript's DOM types): a second alert under one tag, such as another
+        // sign-in of the same account, alerts again instead of silently replacing the first.
+        const options: NotificationOptions & { renotify: boolean } = {
           body: item.body,
           tag: item.id,
-        });
+          renotify: true,
+        };
+        const note = new Notification(item.title, options);
         note.onclick = () => {
           window.focus();
-          if (useJourneyStore.getState().syncRunning && item.href.startsWith('/review')) {
-            window.open(item.href, '_blank', 'noopener');
-          } else {
-            router.push(item.href);
-          }
+          router.push(item.href); // leaving /sync never cancels its job (DECISIONS #1089)
           note.close();
         };
       };

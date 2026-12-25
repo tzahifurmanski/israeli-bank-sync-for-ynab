@@ -1,18 +1,15 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
-import { SyncProgress, type SyncPlanItem } from '@/components/dashboard/sync-progress';
-import { apiFetch } from '@/lib/api-fetch';
-import {
-  createRealSyncRunner,
-  planItemsFromJobState,
-  type CancelOutcome,
-  type JobKind,
-} from '@/lib/sync-runner';
+import { SyncProgress } from '@/components/dashboard/sync-progress';
+import { createRealSyncRunner, type CancelOutcome, type JobKind } from '@/lib/sync-runner';
 import { useJourneyStore } from '@/stores/journey-store';
+import { apiFetch, failureText } from '@/lib/api-fetch';
+import { fetchRunningJob, planFromJob } from '@/lib/running-job';
 import type { JobState } from '@sync/sync-events';
+import type { SyncPlanItem } from '@sync/sync-plan';
 
 /** What the dashboard says about a cancel, once the server has answered it. */
 function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
@@ -21,6 +18,8 @@ function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
       ? ['check', 'keep their results on the dashboard']
       : ['sync', 'are ready to review on the dashboard'];
   switch (outcome) {
+    case 'detached':
+      return; // nothing was asked of the server
     case 'cancelled':
       toast(`${name === 'check' ? 'Check' : 'Sync'} cancelled`, {
         description: `Accounts that finished before the cancel ${results}.`,
@@ -55,185 +54,139 @@ function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
  *   otherwise (default)     → the simulated timer, so CI + the Playwright journey
  *                             never hit real banks.
  *
- * A direct visit or refresh has no plan (the store is in-memory) → return home.
+ * Leaving this screen never cancels the job. A return attaches to it by id and starts nothing.
+ * A direct visit or refresh has no plan (the store is in-memory) → the running job, else home.
+ * `?job=<id>` (a notification's click) shows that job, running or over, and starts nothing.
  */
-function SyncScreen() {
-  const router = useRouter();
-  const routerRef = useRef(router);
-  routerRef.current = router;
-  const searchParams = useSearchParams();
-  const rawJob = searchParams.get('job')?.trim();
-  const attachJobId = rawJob && rawJob.length > 0 ? rawJob : undefined;
-  // A notification can change the query while the launch runner is mounted.
-  // Changing its kind would dispose (and cancel) the current run and POST another.
-  const [launchKind] = useState<JobKind>(() =>
-    searchParams.get('kind') === 'check' ? 'check' : 'sync'
-  );
-  const plan = useJourneyStore((s) => s.plan);
-  // The lookback snapshotted by setSyncPlan at launch time — stable for the life
-  // of this screen (only the dashboard's launch gesture writes it), so a dropdown
-  // change elsewhere can never recreate the runner and cancel the in-flight job.
-  const launchMonths = useJourneyStore((s) => s.launchMonths);
+/** What this visit to /sync shows: a launch to start, or (`jobId`) a job to re-attach to. */
+interface Visit {
+  plan: SyncPlanItem[];
+  kind: JobKind;
+  jobId?: string;
+  months: number;
+  launch: number;
+}
 
-  const [launchJobIds, setLaunchJobIds] = useState<Set<string>>(() => new Set());
-  const [liveRunning, setLiveRunning] = useState(false);
-  const [attached, setAttached] = useState<{
-    jobId: string;
-    kind: JobKind;
-    months?: number | undefined;
-    plan: SyncPlanItem[];
-  } | null>(null);
+/**
+ * The visit the journey store describes, or null when this page load launched nothing, or
+ * follows another job than the one the address names (`linkedId`).
+ */
+function visitFromStore(urlKind: JobKind, linkedId?: string): Visit | null {
+  const { plan, job, launchMonths: months, launch } = useJourneyStore.getState();
+  if (linkedId !== undefined && job?.id !== linkedId) return null;
+  if (job) return { plan: job.plan, kind: job.kind, jobId: job.id, months, launch };
+  if (plan.length > 0) return { plan, kind: urlKind, months, launch };
+  return null;
+}
 
-  const matchesLiveLaunch = Boolean(attachJobId && !attached && launchJobIds.has(attachJobId));
-  // Keep an attached session mounted when a retry started from it is running or when ?job=
-  // names a job this screen started, so clicking its notification does not unmount and cancel it.
-  const keepAttachedSession = Boolean(
-    attachJobId &&
-    attached &&
-    attachJobId !== attached.jobId &&
-    (launchJobIds.has(attachJobId) || liveRunning)
-  );
-  // Ignore a stale notification for an older job while the live launch is still running, so
-  // clicking it does not unmount SyncProgress and cancel the active job.
-  const ignoreStaleNotification = Boolean(
-    attachJobId && !matchesLiveLaunch && !attached && liveRunning
-  );
-  const effectiveAttachJobId = ignoreStaleNotification
-    ? undefined
-    : keepAttachedSession
-      ? attached?.jobId
-      : attachJobId;
+/** How long to wait before asking again for a job whose accounts are not resolved yet. */
+const RESOLVING_RETRY_MS = 500;
 
-  useEffect(() => {
-    if (ignoreStaleNotification) {
-      routerRef.current.replace(launchKind === 'check' ? '/sync?kind=check' : '/sync');
-      return;
+/** The job is no longer on the server: it was restarted, or the job ended long ago. */
+function announceGone(): void {
+  toast('That sync is no longer available', {
+    description: 'Accounts that finished are on the dashboard.',
+  });
+}
+
+const CANNOT_OPEN = 'Could not open that sync';
+
+/** The job a notification named, or null once the person has been told why it cannot be shown. */
+async function openLinkedJob(id: string, isStale: () => boolean): Promise<JobState | null> {
+  try {
+    const res = await apiFetch(`/api/sync/status?job=${encodeURIComponent(id)}`);
+    if (res.ok) return (await res.json()) as JobState;
+    if (isStale()) return null;
+    if (res.status === 404) {
+      announceGone();
+      return null;
     }
-    if (keepAttachedSession && attached) {
-      routerRef.current.replace(
-        attached.kind === 'check'
-          ? `/sync?kind=check&job=${encodeURIComponent(attached.jobId)}`
-          : `/sync?job=${encodeURIComponent(attached.jobId)}`
-      );
-    }
-  }, [ignoreStaleNotification, keepAttachedSession, attached, launchKind]);
-
-  const fetchedAttachJobIdRef = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!effectiveAttachJobId || matchesLiveLaunch) {
-      if (!effectiveAttachJobId) {
-        fetchedAttachJobIdRef.current = undefined;
-        setAttached(null);
-      }
-      return;
-    }
-    if (fetchedAttachJobIdRef.current === effectiveAttachJobId) return;
-    fetchedAttachJobIdRef.current = effectiveAttachJobId;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const res = await apiFetch(
-          `/api/sync/status?job=${encodeURIComponent(effectiveAttachJobId)}`
-        );
-        if (!res.ok) {
-          if (!cancelled) routerRef.current.replace('/');
-          return;
-        }
-        const job = (await res.json()) as JobState;
-        if (!cancelled) {
-          setAttached({
-            jobId: effectiveAttachJobId,
-            kind: job.kind ?? 'sync',
-            months: job.months,
-            plan: planItemsFromJobState(job),
-          });
-        }
-      } catch {
-        /* silent-ok: status attach failed or server unreachable; return to dashboard */
-        if (!cancelled) routerRef.current.replace('/');
-      }
-    })();
-    return () => {
-      cancelled = true;
-      fetchedAttachJobIdRef.current = undefined;
-    };
-  }, [effectiveAttachJobId, matchesLiveLaunch]);
-
-  const isAttaching = Boolean(effectiveAttachJobId && !matchesLiveLaunch);
-  const activeKind: JobKind = isAttaching ? (attached?.kind ?? launchKind) : launchKind;
-  const activePlan = isAttaching ? attached?.plan : plan;
-
-  const observedJobId = attached?.jobId;
-  const handleJobId = useCallback(
-    (jobId: string) => {
-      // Polling an existing job does not make it ours. A manual retry gets a fresh id.
-      if (jobId === observedJobId) return;
-      setLaunchJobIds((prev) => {
-        if (prev.has(jobId)) return prev;
-        const next = new Set(prev);
-        next.add(jobId);
-        return next;
-      });
-    },
-    [observedJobId]
-  );
-
-  const handleRunningChange = useCallback((running: boolean) => {
-    setLiveRunning(running);
-  }, []);
-
-  const setSyncRunning = useJourneyStore((s) => s.setSyncRunning);
-  useEffect(() => {
-    setSyncRunning(liveRunning);
-    return () => setSyncRunning(false);
-  }, [liveRunning, setSyncRunning]);
-
-  // Memoize launch and attach runners separately so switching to ?job=<current> keeps the
-  // launch runner instance stable and never triggers SyncProgress's unmount cancel.
-  const launchRunner = useMemo(
-    () =>
-      process.env.NEXT_PUBLIC_REAL_SYNC === '1'
-        ? createRealSyncRunner({ months: launchMonths, kind: launchKind })
-        : undefined,
-    [launchMonths, launchKind]
-  );
-
-  const attachRunner = useMemo(
-    () =>
-      isAttaching && effectiveAttachJobId
-        ? createRealSyncRunner({ attachJobId: effectiveAttachJobId, kind: activeKind })
-        : undefined,
-    [isAttaching, effectiveAttachJobId, activeKind]
-  );
-
-  const realRunner = isAttaching ? attachRunner : launchRunner;
-
-  const retryMonths = attached?.months ?? launchMonths;
-  const retryRunner = useMemo(
-    () =>
-      isAttaching ? createRealSyncRunner({ months: retryMonths, kind: activeKind }) : undefined,
-    [isAttaching, retryMonths, activeKind]
-  );
-
-  // Mount-only guard for normal launches (no `?job=`): if the store has no plan, go home.
-  useEffect(() => {
-    if (!effectiveAttachJobId && useJourneyStore.getState().plan.length === 0) router.replace('/');
-  }, [effectiveAttachJobId, router]);
-
-  if (isAttaching) {
-    if (attached?.jobId !== effectiveAttachJobId) return null;
-  } else if (plan.length === 0) {
-    return null;
+    // silent-ok: without a readable body, the status and the reference still say what failed.
+    const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+    if (!isStale()) toast.error(failureText(res, body.error, CANNOT_OPEN));
+  } catch {
+    // silent-ok: no answer, or none that can be read, and the toast says so.
+    if (!isStale()) toast.error(CANNOT_OPEN);
   }
+  return null;
+}
 
-  const effectivePlan = activePlan ?? [];
+/** Follow `job` from now on, and describe the visit that shows it. */
+function visitJob(job: JobState): Visit {
+  const { adoptJob } = useJourneyStore.getState();
+  adoptJob({ job, ...(job.months !== undefined ? { months: job.months } : {}) });
+  const kind = job.kind ?? 'sync';
+  const { launchMonths: months, launch } = useJourneyStore.getState();
+  // A job that failed before any account began has no row, and still has its reason to show.
+  return { plan: planFromJob(job), kind, jobId: job.jobId, months, launch };
+}
+
+function SyncScreen({ linkedId }: { linkedId: string | undefined }) {
+  const router = useRouter();
+  const urlKind = useSearchParams().get('kind') === 'check' ? 'check' : 'sync';
+  // Read once: a later change to the store (the job id arriving, the plan cleared on the way
+  // out) must neither recreate the runner nor restart the run.
+  const [visit, setVisit] = useState(() => visitFromStore(urlKind, linkedId));
+  const [askAgain, setAskAgain] = useState(0);
+
+  // Opened for a job this page does not follow yet.
+  useEffect(() => {
+    if (visit || linkedId === undefined) return;
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void openLinkedJob(linkedId, () => stale).then((job) => {
+      if (stale) return;
+      if (!job) return router.replace('/');
+      const resolving = job.status === 'running' && planFromJob(job).length === 0;
+      if (resolving) timer = setTimeout(() => setAskAgain((n) => n + 1), RESOLVING_RETRY_MS);
+      else setVisit(visitJob(job));
+    });
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [visit, linkedId, askAgain, router]);
+
+  // Nothing launched here (a reload, a direct visit): follow the running job, else go home.
+  useEffect(() => {
+    if (visit || linkedId !== undefined) return;
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void fetchRunningJob()
+      // silent-ok: going home is the answer, and the dashboard shows what it cannot read.
+      .catch(() => null)
+      .then((running) => {
+        if (stale) return;
+        if (!running) return router.replace('/');
+        useJourneyStore.getState().adoptJob(running);
+        const adopted = visitFromStore(running.job.kind ?? 'sync');
+        if (adopted) setVisit(adopted);
+        else timer = setTimeout(() => setAskAgain((n) => n + 1), RESOLVING_RETRY_MS);
+      });
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [visit, linkedId, askAgain, router]);
+
+  // Memoize so the SyncProgress effect doesn't restart each render.
+  const realRunner = useMemo(
+    () =>
+      visit && process.env.NEXT_PUBLIC_REAL_SYNC === '1'
+        ? createRealSyncRunner({ months: visit.months, kind: visit.kind })
+        : undefined,
+    [visit]
+  );
+
+  if (!visit) return null;
+  const { plan, kind, launch } = visit;
 
   // `accountsWithWork` is computed inside <SyncProgress> from the live snapshot
   // (real runner) or the plan seeds (simulated) — so this navigates to exactly the
   // accounts that actually produced reviewable transactions.
   const handleComplete = (accountsWithWork: string[]) => {
     const { clearSync } = useJourneyStore.getState();
-    if (activeKind === 'check' || accountsWithWork.length === 0) {
+    if (kind === 'check' || accountsWithWork.length === 0) {
       router.replace('/'); // nothing to triage — calm dashboard
     } else {
       router.replace(`/review?accounts=${accountsWithWork.map(encodeURIComponent).join(',')}`);
@@ -246,31 +199,40 @@ function SyncScreen() {
   const handleCancel = (outcome: Promise<CancelOutcome>) => {
     router.replace('/');
     useJourneyStore.getState().clearSync();
-    void outcome.then((how) => announceCancel(activeKind, how));
+    // Or a launch made before the next ask would be shown the job just cancelled.
+    useJourneyStore.getState().setRunning(null);
+    void outcome.then((how) => announceCancel(kind, how));
   };
-
-  const progressKey = matchesLiveLaunch ? 'launch' : (effectiveAttachJobId ?? 'launch');
 
   return (
     <SyncProgress
-      key={progressKey}
-      plan={effectivePlan}
+      plan={plan}
+      attachJobId={visit.jobId}
+      onJob={(id, rows) => useJourneyStore.getState().setJob(launch, { id, kind, plan: rows })}
+      onGone={() => {
+        useJourneyStore.getState().clearSync();
+        router.replace('/');
+        announceGone();
+      }}
       onComplete={handleComplete}
       onCancel={handleCancel}
       runner={realRunner}
-      rerunRunner={retryRunner}
-      onJobId={handleJobId}
-      onRunningChange={handleRunningChange}
-      kind={activeKind}
+      kind={kind}
     />
   );
+}
+
+/** Another job in the address is another visit. Leaving the last one cancels nothing. */
+function LinkedSyncScreen() {
+  const linkedId = useSearchParams().get('job')?.trim() ?? '';
+  return <SyncScreen key={linkedId} linkedId={linkedId === '' ? undefined : linkedId} />;
 }
 
 export default function SyncPage() {
   // useSearchParams() must sit under a Suspense boundary in the app router.
   return (
     <Suspense fallback={null}>
-      <SyncScreen />
+      <LinkedSyncScreen />
     </Suspense>
   );
 }

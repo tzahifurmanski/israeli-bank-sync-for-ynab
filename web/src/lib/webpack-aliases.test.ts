@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { transformWithOxc } from 'vite';
 import { describe, expect, it } from 'vitest';
 import nextConfig from '../../next.config';
 
@@ -13,70 +14,14 @@ import nextConfig from '../../next.config';
 const WEB_SRC = path.resolve(__dirname, '..');
 const SYNC = path.resolve(WEB_SRC, '../../src/sync');
 
-/** The modules a file imports at runtime (excluding type-only imports and exports). */
-function runtimeImports(file: string, needle?: string): string[] {
+/** Strip types with Vite's native transformer. Creating a TS program per file timed out under coverage. */
+async function runtimeImports(file: string, needle?: string): Promise<string[]> {
   const source = readFileSync(file, 'utf8');
   if (needle !== undefined && !source.includes(needle)) return [];
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.ESNext, false);
-  const out: string[] = [];
-
-  for (const stmt of sf.statements) {
-    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
-      const ic = stmt.importClause;
-      if (ic?.isTypeOnly) continue;
-      if (
-        ic &&
-        !ic.name &&
-        ic.namedBindings &&
-        ts.isNamedImports(ic.namedBindings) &&
-        ic.namedBindings.elements.every((e) => e.isTypeOnly)
-      ) {
-        continue;
-      }
-      out.push(stmt.moduleSpecifier.text);
-    } else if (
-      ts.isExportDeclaration(stmt) &&
-      stmt.moduleSpecifier &&
-      ts.isStringLiteral(stmt.moduleSpecifier)
-    ) {
-      if (stmt.isTypeOnly) continue;
-      if (
-        stmt.exportClause &&
-        ts.isNamedExports(stmt.exportClause) &&
-        stmt.exportClause.elements.every((e) => e.isTypeOnly)
-      ) {
-        continue;
-      }
-      out.push(stmt.moduleSpecifier.text);
-    } else if (
-      ts.isImportEqualsDeclaration(stmt) &&
-      !stmt.isTypeOnly &&
-      ts.isExternalModuleReference(stmt.moduleReference) &&
-      ts.isStringLiteral(stmt.moduleReference.expression)
-    ) {
-      out.push(stmt.moduleReference.expression.text);
-    }
-  }
-
-  if (source.includes('import(') || source.includes('require(')) {
-    const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node)) {
-        const firstArg = node.arguments[0];
-        if (
-          firstArg !== undefined &&
-          ts.isStringLiteral(firstArg) &&
-          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-            (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
-        ) {
-          out.push(firstArg.text);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    ts.forEachChild(sf, visit);
-  }
-
-  return out;
+  const { code } = await transformWithOxc(source, file, { sourcemap: false });
+  // Include literal require() calls alongside static imports, re-exports and dynamic imports.
+  const { importedFiles } = ts.preProcessFile(code, true, true);
+  return importedFiles.map((entry) => entry.fileName);
 }
 
 function webAliases(): Record<string, string> {
@@ -91,13 +36,24 @@ function webAliases(): Record<string, string> {
 const COMPILE_LIMIT_MS = 30_000;
 
 describe('web/next.config.ts aliases', () => {
+  it('follows the server notification import and skips the browser type-only import', async () => {
+    const server = path.join(WEB_SRC, 'lib/notifications.ts');
+    const browser = path.join(WEB_SRC, 'components/sync-notifications.tsx');
+    expect(await runtimeImports(server)).toContain('@sync/notifications');
+    expect(await runtimeImports(browser)).not.toContain('@sync/notifications');
+  });
+
   it(
     'cover every .js import in the src/sync modules the web app bundles',
-    () => {
-      const queue = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
+    async () => {
+      const files = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
         // `scenarios/` is the test harness: it drives the worker, which the app does not bundle.
-        .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|^scenarios\//.test(name))
-        .flatMap((name) => runtimeImports(path.join(WEB_SRC, name), '@sync/'))
+        .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|^scenarios\//.test(name));
+      const imports = await Promise.all(
+        files.map((name) => runtimeImports(path.join(WEB_SRC, name), '@sync/'))
+      );
+      const queue = imports
+        .flat()
         .filter((from) => from.startsWith('@sync/'))
         .map((from) => path.join(SYNC, `${from.slice('@sync/'.length)}.ts`));
       const aliases = webAliases();
@@ -107,7 +63,7 @@ describe('web/next.config.ts aliases', () => {
       for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
         if (seen.has(file) || !existsSync(file)) continue;
         seen.add(file);
-        for (const from of runtimeImports(file, '.js')) {
+        for (const from of await runtimeImports(file, '.js')) {
           if (!from.startsWith('.') || !from.endsWith('.js')) continue;
           const asWritten = path.resolve(path.dirname(file), from);
           if (!(asWritten in aliases)) missing.add(path.relative(SYNC, asWritten));

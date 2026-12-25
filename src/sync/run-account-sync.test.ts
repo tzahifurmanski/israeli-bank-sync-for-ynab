@@ -95,13 +95,16 @@ function freshState(): DepsState {
 
 // A partly synced session with nothing fetched yet, for tests of a retry that need only a named
 // prior: the retry must always name the session it completes (and its exact missing dates).
-function emptyPrior(missing: DateWindow[]): Partial<AccountSyncDeps> {
+function emptyPrior(
+  missing: DateWindow[],
+  succeededWindows: DateWindow[] = []
+): Partial<AccountSyncDeps> {
   return {
     loadPriorSession: async () => ({
       status: 'ok',
       session: sessionOf({
         id: 'prior',
-        partialSync: { succeededWindows: [], missingWindows: missing, fetchedRows: [] },
+        partialSync: { succeededWindows, missingWindows: missing, fetchedRows: [] },
       }),
     }),
   };
@@ -861,82 +864,93 @@ describe('runAccountSync', () => {
     expect(res.stats?.neu).toBe(1);
   });
 
-  it('does not release a fallback-keyed ledger owner dated outside the retried windows', async () => {
-    const state = freshState();
-    const settledOutsideRetry = makeIdLessTx({
-      date: '2025-10-01',
-      amount: -100,
-      description: 'Earlier Window Charge',
-    });
-    expect(isFallbackKey(providerKey(settledOutsideRetry))).toBe(true);
-    const decisions = buildDecisionLookup({
-      schemaVersion: DECISION_SCHEMA_VERSION,
-      decisions: [
-        {
-          ynabAccountId: 'acct-1',
-          providerKey: providerKey(settledOutsideRetry),
-          ynabTransactionId: 'ynab-settled',
-          bankAmount: -100_000,
-          at: '2025-10-02T00:00:00.000Z',
-        },
-      ],
-      ignored: [],
-    });
-
-    const deps = makeDeps(
-      {
-        ...emptyPrior([{ start: '2025-10-02', end: '2026-02-01' }]),
-        decisions,
-        fetchWindow: async (_input, start, end) => {
-          state.fetchCalls.push({ start, end });
-          return [
-            providerTx({
-              date: '2025-10-02',
-              amount: -100,
-              description: 'Different Merchant In Retry',
-              identifier: 'id-oct-2',
-            }),
-          ];
-        },
-        getYnabTransactions: async () => [
+  it.each([
+    ['does not release', 'outside every fetched window', [], 1],
+    [
+      'releases',
+      'inside a window the partial sync fetched',
+      [{ start: '2025-06-02', end: '2025-10-01' }],
+      0,
+    ],
+  ])(
+    'on a retry %s a fallback-keyed ledger owner dated %s',
+    async (_does, _where, fetched, neu) => {
+      const state = freshState();
+      const settledOutsideRetry = makeIdLessTx({
+        date: '2025-10-01',
+        amount: -100,
+        description: 'Earlier Window Charge',
+      });
+      expect(isFallbackKey(providerKey(settledOutsideRetry))).toBe(true);
+      const decisions = buildDecisionLookup({
+        schemaVersion: DECISION_SCHEMA_VERSION,
+        decisions: [
           {
-            id: 'ynab-settled',
-            account_id: 'acct-1',
-            date: '2025-10-01',
-            amount: -100_000,
-            payee_id: null,
-            payee_name: 'Earlier Window Charge',
-            category_id: null,
-            category_name: null,
-            memo: null,
-            cleared: 'cleared',
-            approved: false,
-            import_id: null,
-            deleted: false,
+            ynabAccountId: 'acct-1',
+            providerKey: providerKey(settledOutsideRetry),
+            ynabTransactionId: 'ynab-settled',
+            bankAmount: -100_000,
+            at: '2025-10-02T00:00:00.000Z',
           },
         ],
-      },
-      state
-    );
+        ignored: [],
+      });
 
-    const res = await runAccountSync(
-      makeInput({
-        startDate: '2025-10-02',
-        endDate: '2026-02-01',
-        maxMonths: 4,
-        windows: [{ start: '2025-10-02', end: '2026-02-01' }],
-        priorSessionId: 'prior',
-      }),
-      deps,
-      collect().onEvent
-    );
+      const deps = makeDeps(
+        {
+          ...emptyPrior([{ start: '2025-10-02', end: '2026-02-01' }], fetched),
+          decisions,
+          fetchWindow: async (_input, start, end) => {
+            state.fetchCalls.push({ start, end });
+            return [
+              providerTx({
+                date: '2025-10-02',
+                amount: -100,
+                description: 'Different Merchant In Retry',
+                identifier: 'id-oct-2',
+              }),
+            ];
+          },
+          getYnabTransactions: async () => [
+            {
+              id: 'ynab-settled',
+              account_id: 'acct-1',
+              date: '2025-10-01',
+              amount: -100_000,
+              payee_id: null,
+              payee_name: 'Earlier Window Charge',
+              category_id: null,
+              category_name: null,
+              memo: null,
+              cleared: 'cleared',
+              approved: false,
+              import_id: null,
+              deleted: false,
+            },
+          ],
+        },
+        state
+      );
 
-    expect(res.stats?.matched).toBe(0);
-    expect(res.stats?.neu).toBe(1);
-    expect(itemAt(state.written, 0).newTransactions.map((r) => r.provider.date)).toEqual([
-      '2025-10-02',
-    ]);
-  });
+      const res = await runAccountSync(
+        makeInput({
+          startDate: '2025-10-02',
+          endDate: '2026-02-01',
+          maxMonths: 4,
+          windows: [{ start: '2025-10-02', end: '2026-02-01' }],
+          priorSessionId: 'prior',
+        }),
+        deps,
+        collect().onEvent
+      );
+
+      expect(res.stats?.neu).toBe(neu);
+      expect(res.stats?.matched).toBe(1 - neu);
+      expect(itemAt(state.written, 0).newTransactions.map((r) => r.provider.date)).toEqual(
+        neu ? ['2025-10-02'] : []
+      );
+    }
+  );
 
   it('emits missingWindows when a windows-limited retry fails completely', async () => {
     const state = freshState();

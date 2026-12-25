@@ -1,4 +1,4 @@
-# 1082. One route writes config/accounts.json as the only config writer
+# 1082. Only POST /api/accounts writes config/accounts.json
 
 - **Status:** Active
 - **Date:** 2026-12-24
@@ -32,9 +32,15 @@ other config file. The app's other writes to `config/` have their own routes:
   `SYNC_PROVIDERS`, and with `planCredentialSources`, before `writeJsonAtomic` writes it with mode
   `0600`. A credential plan refusal names places by position (`/logins (entry 2)`), never a name
   from the file.
-- A OneZero token is saved and restored by `itemName` alone, so `setLogin` and `removeLogin` refuse
-  to change that login's source while a token is saved under the name, or while the token item
-  has not been read.
+- A OneZero token is saved and restored by `itemName` alone, so every mutation is checked, a
+  mapping one too: each OneZero login of the result must read from where the current file or the
+  loaded credentials already have it, or have no token saved under its name. While the token item
+  has not been read, which includes a load with no OneZero account, a new or changed OneZero source
+  is refused, so the first OneZero account is added by hand.
+- A login name that every object inherits (`constructor`, `toString`) is refused, on a mapping and
+  on a `logins` entry, because the credential load keys plain objects by it.
+- A validator refusal names a `logins` entry, and a name under its `fields`, by position
+  (`/logins/(entry 2)/vault`).
 - `loadSyncAccounts` and `loadAccountsConfig` read `config/accounts.json` from disk on each call,
   so the next sync uses the new mappings; `reloadNeeded` is true unless the loaded credential
   bundle holds every configured login for the same provider, read from the same references.

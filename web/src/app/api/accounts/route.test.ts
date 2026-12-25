@@ -296,4 +296,30 @@ describe('POST /api/accounts', () => {
       expect(serialized).not.toContain(secret);
     }
   });
+
+  it.each([
+    ['an invalid mutation', { vault: 'Finance' }, { vault: 'A&B' }],
+    ['an invalid existing file', { vault: 'A&B' }, { vault: 'Finance' }],
+  ])('names a login by position in the answer to %s', async (_what, saved, sent) => {
+    writeFileSync(
+      accountsFile,
+      JSON.stringify({
+        mappings: [
+          {
+            ynabAccountId: ID_1,
+            ynabAccountName: SECRET_NAME,
+            provider: 'max',
+            itemName: SECRET_ITEM,
+          },
+        ],
+        logins: { [SECRET_ITEM]: saved },
+      })
+    );
+
+    const res = await post({ action: 'setLogin', itemName: SECRET_ITEM, login: sent });
+
+    const { error } = (await res.json()) as { error: string };
+    expect(error).toContain('/logins/(entry 1)/vault');
+    expect(error).not.toContain(SECRET_ITEM);
+  });
 });

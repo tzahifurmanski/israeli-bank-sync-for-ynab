@@ -17,8 +17,9 @@
  *   an entry-level problem there is a warning too, and only a broken file is unusable.
  * - A message never repeats a value from the file (a value can be an account or card number):
  *   it names the file, JSON-pointer paths (at most `MAX_REPORTED_PATHS`), what is wrong in the
- *   schema's own terms, and what to do. An alias key is a bank description, so it is shown as
- *   its entry number. A JSON syntax error gives a line and column, never the text around it.
+ *   schema's own terms, and what to do. An alias key is a bank description and a login's name
+ *   (or a name under its `fields`) is the user's, so each is shown as its entry number. A JSON
+ *   syntax error gives a line and column, never the text around it.
  *
  * The schemas are loaded with a dynamic `import()` of the committed JSON files and compiled
  * once, with the options `config-schemas.test.ts` compiles them with. A static JSON import is
@@ -301,15 +302,32 @@ export const ENUM_WORDS: Readonly<Record<string, (allowed: readonly string[]) =>
 const decodePointer = (segment: string): string => segment.replace(/~1/g, '/').replace(/~0/g, '~');
 const encodePointer = (segment: string): string => segment.replace(/~/g, '~0').replace(/\//g, '~1');
 
-/** An alias key is a bank description, so it is shown as "(entry N)", 1-based in file order. */
+/** `(entry N)`: where `key` is in `object`, 1-based in file order. */
+function entryOf(object: unknown, key: string): string {
+  const keys = object && typeof object === 'object' ? Object.keys(object) : [];
+  return `(entry ${keys.indexOf(key) + 1})`;
+}
+
+/**
+ * A key the file chose is shown as its entry number: an alias (a bank description), a login's
+ * name, and a name under its `fields`.
+ */
 function displayPath(kind: ConfigFileKind, doc: unknown, instancePath: string): string {
   if (instancePath === '') return '(top level)';
   const segments = instancePath.split('/').slice(1).map(decodePointer);
-  if (kind === 'payee-aliases' && segments[0] === 'aliases' && segments.length > 1) {
-    const aliases = (doc as { aliases?: unknown }).aliases;
-    const keys = aliases && typeof aliases === 'object' ? Object.keys(aliases) : [];
-    const entry = `(entry ${keys.indexOf(segments[1] as string) + 1})`;
-    return ['', 'aliases', entry, ...segments.slice(2).map(encodePointer)].join('/');
+  const [top, key, inner, field, ...rest] = segments;
+  if (kind === 'payee-aliases' && top === 'aliases' && key !== undefined) {
+    const entry = entryOf((doc as { aliases?: unknown }).aliases, key);
+    return ['', top, entry, ...segments.slice(2).map(encodePointer)].join('/');
+  }
+  if (kind === 'accounts' && top === 'logins' && key !== undefined) {
+    const { logins } = doc as { logins: Record<string, { fields?: unknown }> };
+    const shown = ['', top, entryOf(logins, key)];
+    if (inner !== undefined) shown.push(encodePointer(inner));
+    if (field !== undefined) {
+      shown.push(inner === 'fields' ? entryOf(logins[key]?.fields, field) : encodePointer(field));
+    }
+    return [...shown, ...rest.map(encodePointer)].join('/');
   }
   return instancePath;
 }

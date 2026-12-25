@@ -382,8 +382,9 @@ paths:
           description: >-
             A sync or balance check job is running, `config/accounts.json` is broken, a mapping
             with that `ynabAccountId` already exists or is duplicated, `config/accounts.json`
-            is missing for a login change, or a OneZero login's source would change while a token
-            is saved under its name or the saved tokens have not been read.
+            is missing for a login change, or a mapping or login change would give a OneZero login
+            a new source while a token is saved under its name or the saved tokens have not been
+            read.
           content:
             application/json:
               schema:

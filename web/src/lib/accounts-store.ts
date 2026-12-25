@@ -95,6 +95,18 @@ function assertSafeKey(value: unknown, field: string): string {
   return value;
 }
 
+/**
+ * A login's name is a key of plain objects (`logins`, the credential bundle), so a name every
+ * object inherits (`constructor`, `toString`) would break the next credential load.
+ */
+function assertLoginName(value: unknown, field: string): string {
+  const name = assertSafeKey(value, field);
+  if (name in Object.prototype) {
+    throw new ApiError(400, `${field} is a reserved name; choose another`);
+  }
+  return name;
+}
+
 function parseMapping(raw: unknown, fallbackAccountId?: string): AccountMappingInput {
   if (!isPlainObject(raw)) {
     throw new ApiError(400, 'mapping (object) is required');
@@ -118,10 +130,7 @@ function parseMapping(raw: unknown, fallbackAccountId?: string): AccountMappingI
     provider: raw.provider,
   };
   if (raw.itemName !== undefined) {
-    if (typeof raw.itemName !== 'string') {
-      throw new ApiError(400, 'mapping.itemName must be a string');
-    }
-    out.itemName = raw.itemName;
+    out.itemName = assertLoginName(raw.itemName, 'mapping.itemName');
   }
   if (raw.providerAccountNumber !== undefined) {
     if (typeof raw.providerAccountNumber !== 'string') {
@@ -204,14 +213,14 @@ export function parseAccountsMutation(body: Record<string, unknown>): AccountsMu
       assertAllowedKeys(body, new Set(['action', 'itemName', 'login']), 'body');
       return {
         action: 'setLogin',
-        itemName: assertSafeKey(body.itemName, 'itemName'),
+        itemName: assertLoginName(body.itemName, 'itemName'),
         login: parseLogin(body.login),
       };
     case 'removeLogin':
       assertAllowedKeys(body, new Set(['action', 'itemName']), 'body');
       return {
         action: 'removeLogin',
-        itemName: assertSafeKey(body.itemName, 'itemName'),
+        itemName: assertLoginName(body.itemName, 'itemName'),
       };
     default:
       throw new ApiError(400, 'action must be one of: add, edit, remove, setLogin, removeLogin');
@@ -356,39 +365,54 @@ function isReloadNeeded(next: readonly PlannedLogin[]): boolean {
 }
 
 /**
- * A OneZero login's token is saved and restored by its `itemName` alone, so a new source under
- * the same name could be handed the previous person's token. Refused unless none is saved.
+ * A OneZero login's token is saved and restored by its `itemName` alone, so another source under
+ * the same name could be handed the previous person's token. Every mutation is held to this, not
+ * only a `logins` one: a provider can be changed away and back over several writes. A OneZero
+ * login must read from where the current file or the loaded credentials already have it, or have
+ * no token saved under its name.
  */
 function assertNoTokenReuse(
   mutation: AccountsMutation,
   currentDoc: Record<string, unknown>,
   next: readonly PlannedLogin[]
 ): void {
-  if (mutation.action !== 'setLogin' && mutation.action !== 'removeLogin') return;
-  const after = next.find((login) => login.itemName === mutation.itemName);
-  if (after?.provider !== 'oneZero') return;
-  let before: PlannedLogin | undefined;
+  let current: PlannedLogin[] = [];
   try {
-    before = plannedLogins(currentDoc).find((login) => login.itemName === mutation.itemName);
+    current = plannedLogins(currentDoc);
   } catch (error) {
-    // silent-ok: a file whose plan already fails has no source to compare, so the change counts
-    // as a new one, and the checks below refuse it or let it through.
+    // silent-ok: a file whose plan already fails has no source to compare, so every OneZero login
+    // counts as a new one, and the checks below refuse it or let it through.
     if (!(error instanceof CredentialConfigError)) throw error;
   }
-  if (before && sameRefs(before.refs, after.refs)) return;
+  const known = [...current, ...(getLoadedLogins() ?? [])];
+  const moved = next.filter(
+    (after) =>
+      after.provider === 'oneZero' &&
+      !known.some(
+        (before) =>
+          before.itemName === after.itemName &&
+          before.provider === 'oneZero' &&
+          before.refs !== undefined &&
+          sameRefs(before.refs, after.refs)
+      )
+  );
+  if (moved.length === 0) return;
+
+  const at =
+    mutation.action === 'setLogin' || mutation.action === 'removeLogin' ? '/logins' : '/mappings';
   const saved = getSavedOneZeroLogins();
   if (saved === null) {
     throw new ApiError(
       409,
-      'config/accounts.json: /logins: the saved OneZero tokens have not been read, so this ' +
-        "login's source cannot change here. Reload the credentials and retry; if they cannot " +
-        'load, edit "logins" by hand.'
+      `config/accounts.json: ${at}: the saved OneZero tokens have not been read, so a OneZero ` +
+        "login's source cannot be added or changed here. Reload the credentials and retry; if " +
+        'they then hold no OneZero account or cannot load, edit config/accounts.json by hand.'
     );
   }
-  if (saved.has(mutation.itemName)) {
+  if (moved.some(({ itemName }) => saved.has(itemName))) {
     throw new ApiError(
       409,
-      "config/accounts.json: /logins: the app keeps a OneZero token saved under this login's " +
+      `config/accounts.json: ${at}: the app keeps a OneZero token saved under this login's ` +
         'name, so its source cannot change here. Give the new login a new "itemName" and sign ' +
         'in again.'
     );

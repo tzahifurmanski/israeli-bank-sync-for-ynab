@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadConfiguredCredentials } from '@credentials/credential-load';
 import { planCredentialSources, type PlannedLogin } from '@credentials/credential-plan';
 import type { JobKind } from './sync-runner';
 
@@ -670,5 +671,79 @@ describe('mutateAccountsConfig', () => {
     const text = readFileSync(accountsFile, 'utf8');
     expect(text.match(/"__proto__"/g)).toHaveLength(2);
     expect(text).not.toContain('logins');
+  });
+
+  it('never hands a saved OneZero token to another source across several writes', async () => {
+    const household = { ...ONEZERO, itemName: 'Household' };
+    const initial = { mappings: [household], logins: { Household: { item: 'Another-Item' } } };
+    writeRaw(initial);
+    load(initial);
+    mocks.savedOneZero = new Set(['Household']);
+    const editProvider = (provider: string) =>
+      mutateAccountsConfig(
+        parseAccountsMutation({
+          action: 'edit',
+          ynabAccountId: ID_3,
+          mapping: { ...household, provider },
+        })
+      );
+
+    await editProvider('max');
+    await mutateAccountsConfig(
+      parseAccountsMutation({ action: 'removeLogin', itemName: 'Household' })
+    );
+    const before = readFileSync(accountsFile, 'utf8');
+    await expect(editProvider('oneZero')).rejects.toThrow(/\/mappings: .*new "itemName"/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+
+    // After a reload nothing loaded is OneZero, so the saved tokens are not read.
+    load({ mappings: [{ provider: 'max', itemName: 'Household' }] });
+    mocks.savedOneZero = null;
+    await expect(editProvider('oneZero')).rejects.toThrow(/by hand/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses adding a removed OneZero mapping back under its saved token from another source', async () => {
+    const initial = {
+      mappings: [MAPPING_1, ONEZERO],
+      logins: { 'Sam-Login': { item: 'Another-Item' } },
+    };
+    writeRaw({ mappings: [MAPPING_1] });
+    load(initial);
+    mocks.savedOneZero = new Set(['Sam-Login']);
+
+    await expect(
+      mutateAccountsConfig(parseAccountsMutation({ action: 'add', mapping: ONEZERO }))
+    ).rejects.toThrow(/new "itemName"/);
+  });
+
+  it.each(['constructor', 'toString', '__proto__', 'prototype'])(
+    'refuses the reserved login name %s on a mapping or a login',
+    (name) => {
+      expect(() =>
+        parseAccountsMutation({ action: 'add', mapping: { ...MAPPING_1, itemName: name } })
+      ).toThrow(ApiError);
+      expect(() =>
+        parseAccountsMutation({
+          action: 'edit',
+          ynabAccountId: ID_1,
+          mapping: { ...MAPPING_1, itemName: name },
+        })
+      ).toThrow(ApiError);
+      expect(() =>
+        parseAccountsMutation({ action: 'setLogin', itemName: name, login: {} })
+      ).toThrow(ApiError);
+    }
+  );
+
+  it('writes a file the credential load reads, with stubbed values', async () => {
+    await mutateAccountsConfig(
+      parseAccountsMutation({ action: 'add', mapping: { ...MAPPING_1, itemName: 'Max-Alex' } })
+    );
+    const { bundle } = await loadConfiguredCredentials(configDir, {
+      // `op inject` answers its template with each reference replaced by a value.
+      exec: (_file, _args, input) => String(input).replace(/\{\{ op:[^}]*\}\}/g, 'stub-value'),
+    });
+    expect(Object.keys(bundle.banks)).toEqual(['Max-Alex']);
   });
 });

@@ -389,7 +389,7 @@ describe('the logins of accounts.json (where each login is in 1Password)', () =>
     const { reason } = await readError('accounts');
 
     expect(reason).toBe(
-      `does not match config/accounts.schema.json at /logins/Max/${key}: must be a 1Password ` +
+      `does not match config/accounts.schema.json at /logins/(entry 1)/${key}: must be a 1Password ` +
         'name of letters, digits, spaces and . _ ( ) - only; for any other name, use the ID'
     );
   });
@@ -398,7 +398,7 @@ describe('the logins of accounts.json (where each login is in 1Password)', () =>
     await writeLive('accounts', logins({ fields: { username: 'user name' } }));
 
     expect((await readError('accounts')).reason).toBe(
-      'does not match config/accounts.schema.json at /logins/Max/fields/username: must be a ' +
+      'does not match config/accounts.schema.json at /logins/(entry 1)/fields/(entry 1): must be a ' +
         '1Password field name or ID of letters, digits and _ only'
     );
   });

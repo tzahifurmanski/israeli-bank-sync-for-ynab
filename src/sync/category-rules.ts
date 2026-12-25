@@ -288,8 +288,19 @@ export function upsertPayeeCategoryRule(
 
   if (idx !== -1) {
     const existing = store.rules[idx] as PayeeCategoryRule;
-    if (existing.categoryName === categoryName && existing.payee === payee) {
+    const compiledEarlier = compileCategoryRules({ ...store, rules: store.rules.slice(0, idx) });
+    const shadowIdx = compiledEarlier.findIndex(({ rule, re, normalizedPayee }) => {
+      if (rule.sign !== undefined && rule.sign !== input.sign) return false;
+      if (re) return re.test(payee);
+      return normalizedPayee !== undefined && normalizedPayee === normPayee;
+    });
+    if (existing.categoryName === categoryName && existing.payee === payee && shadowIdx === -1) {
       return store;
+    }
+    if (shadowIdx !== -1) {
+      const nextRules = store.rules.filter((_, i) => i !== idx);
+      nextRules.splice(shadowIdx, 0, newRule);
+      return { ...store, rules: nextRules };
     }
     const nextRules = store.rules.map((r, i) => (i === idx ? newRule : r));
     return { ...store, rules: nextRules };

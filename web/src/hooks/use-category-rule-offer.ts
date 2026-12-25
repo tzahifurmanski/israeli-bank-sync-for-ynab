@@ -60,7 +60,12 @@ async function saveCategoryRule(payload: {
  * - an unlearned hand-edited payee (`payeeHandEdited`) will not match an exact-payee rule
  *   until an import captures its alias.
  */
-export function offerCategoryRule(input: CategoryRuleOfferInput): void {
+function prepareCategoryRuleOffer(input: CategoryRuleOfferInput): {
+  payee: string;
+  sign: CategoryRuleSign;
+  categoryName: string;
+  normPayee: string;
+} | null {
   const {
     previousCategoryId,
     previousSuggestionSource,
@@ -72,17 +77,27 @@ export function offerCategoryRule(input: CategoryRuleOfferInput): void {
     payeeName,
     amount,
   } = input;
-  if (previousCategoryId !== null && categoryId === previousCategoryId) return;
-  if (previousSuggestionSource === 'payee_history') return;
-  if (previousSuggestionSource === 'rule' && previousSuggestionRuleKind === 'provider') return;
-  if (hasSplitSuggestion) return;
-  if (payeeHandEdited) return;
-  if (amount === 0) return;
+  if (previousCategoryId !== null && categoryId === previousCategoryId) return null;
+  if (previousSuggestionSource === 'payee_history') return null;
+  if (previousSuggestionSource === 'rule' && previousSuggestionRuleKind === 'provider') return null;
+  if (hasSplitSuggestion) return null;
+  if (payeeHandEdited) return null;
+  if (amount === 0) return null;
   const payee = payeeName.trim();
-  if (!normalizePayeeName(payee) || isTransferPayeeName(payee)) return;
-  if (!categoryAllowedForAmount(categoryName, amount)) return;
+  const normPayee = normalizePayeeName(payee);
+  if (!normPayee || isTransferPayeeName(payee)) return null;
+  if (!categoryAllowedForAmount(categoryName, amount)) return null;
 
   const sign: CategoryRuleSign = amount < 0 ? 'outflow' : 'inflow';
+  return { payee, sign, categoryName, normPayee };
+}
+
+function showCategoryRuleOfferToast(offer: {
+  payee: string;
+  sign: CategoryRuleSign;
+  categoryName: string;
+}): void {
+  const { payee, sign, categoryName } = offer;
   toast(`Always categorise ${payee} as ${categoryName}`, {
     action: {
       label: 'Always',
@@ -91,6 +106,65 @@ export function offerCategoryRule(input: CategoryRuleOfferInput): void {
       },
     },
   });
+}
+
+export function offerCategoryRule(input: CategoryRuleOfferInput): void {
+  const offer = prepareCategoryRuleOffer(input);
+  if (offer) showCategoryRuleOfferToast(offer);
+}
+
+/**
+ * Offer once per distinct eligible `(normalizedPayee, sign)` — used by the bulk
+ * "Set category" action so selecting multiple rows for the same merchant shows one toast.
+ */
+export function offerCategoryRules(inputs: readonly CategoryRuleOfferInput[]): void {
+  const seen = new Set<string>();
+  for (const input of inputs) {
+    const offer = prepareCategoryRuleOffer(input);
+    if (!offer) continue;
+    const key = `${offer.normPayee}:${offer.sign}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    showCategoryRuleOfferToast(offer);
+  }
+}
+
+/**
+ * Build a {@link CategoryRuleOfferInput} from a row's pre-pick state and the category
+ * update that was saved, or `null` when the update does not set a category.
+ */
+export function categoryRuleOfferFromRow(params: {
+  row: Pick<
+    SyncSessionCandidate | SyncSessionPendingUpdate,
+    'payeeName' | 'categoryId' | 'categorySuggestion' | 'provider'
+  > & {
+    resolvedPayeeName?: string | undefined;
+    payeeAutoResolved?: boolean | undefined;
+  };
+  updates: RowUpdate;
+  hasSplitSuggestion: boolean;
+}): CategoryRuleOfferInput | null {
+  const { row, updates, hasSplitSuggestion } = params;
+  if (!('categoryId' in updates) || !updates.categoryId || !updates.categoryName) return null;
+
+  const payeeName = row.payeeName;
+  const payeeHandEdited =
+    row.resolvedPayeeName !== undefined
+      ? normalizePayeeName(payeeName) !== normalizePayeeName(row.resolvedPayeeName)
+      : row.payeeAutoResolved === false &&
+        normalizePayeeName(payeeName) !== normalizePayeeName(row.provider.description);
+
+  return {
+    previousCategoryId: row.categoryId,
+    previousSuggestionSource: row.categorySuggestion?.source ?? null,
+    previousSuggestionRuleKind: row.categorySuggestion?.ruleKind,
+    hasSplitSuggestion,
+    payeeHandEdited,
+    categoryId: updates.categoryId,
+    categoryName: updates.categoryName,
+    payeeName,
+    amount: row.provider.amount,
+  };
 }
 
 /**
@@ -109,25 +183,6 @@ export function offerCategoryRuleForRow(params: {
   updates: RowUpdate;
   hasSplitSuggestion: boolean;
 }): void {
-  const { row, updates, hasSplitSuggestion } = params;
-  if (!('categoryId' in updates) || !updates.categoryId || !updates.categoryName) return;
-
-  const payeeName = row.payeeName;
-  const payeeHandEdited =
-    row.resolvedPayeeName !== undefined
-      ? normalizePayeeName(payeeName) !== normalizePayeeName(row.resolvedPayeeName)
-      : row.payeeAutoResolved === false &&
-        normalizePayeeName(payeeName) !== normalizePayeeName(row.provider.description);
-
-  offerCategoryRule({
-    previousCategoryId: row.categoryId,
-    previousSuggestionSource: row.categorySuggestion?.source ?? null,
-    previousSuggestionRuleKind: row.categorySuggestion?.ruleKind,
-    hasSplitSuggestion,
-    payeeHandEdited,
-    categoryId: updates.categoryId,
-    categoryName: updates.categoryName,
-    payeeName,
-    amount: row.provider.amount,
-  });
+  const input = categoryRuleOfferFromRow(params);
+  if (input) offerCategoryRule(input);
 }

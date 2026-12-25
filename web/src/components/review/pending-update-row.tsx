@@ -361,6 +361,7 @@ export function PendingUpdateRow({
                   const snapshot = {
                     payeeName: row.payeeName,
                     resolvedPayeeName: row.resolvedPayeeName,
+                    payeeAutoResolved: row.payeeAutoResolved,
                     categoryId: row.categoryId,
                     categorySuggestion: row.categorySuggestion,
                     provider: row.provider,

@@ -658,6 +658,32 @@ describe('exact-payee category rules (sign-aware, source: review)', () => {
     ]);
   });
 
+  it('upsertPayeeCategoryRule moves an updated review rule ahead of an earlier rule that shadows it', () => {
+    const existing: CategoryRules = {
+      rules: [
+        { pattern: 'unrelated', categoryName: 'Fuel' },
+        { pattern: 'aroma', categoryName: 'Groceries' },
+        { pattern: 'other', categoryName: 'Medical' },
+        { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Groceries', source: 'review' },
+        { pattern: 'last', categoryName: 'Transport' },
+      ],
+    };
+
+    const updated = upsertPayeeCategoryRule(existing, {
+      payee: 'Cafe Aroma',
+      sign: 'outflow',
+      categoryName: 'Dining Out',
+    });
+
+    expect(updated.rules).toEqual([
+      { pattern: 'unrelated', categoryName: 'Fuel' },
+      { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out', source: 'review' },
+      { pattern: 'aroma', categoryName: 'Groceries' },
+      { pattern: 'other', categoryName: 'Medical' },
+      { pattern: 'last', categoryName: 'Transport' },
+    ]);
+  });
+
   it('upsertPayeeCategoryRule refuses an income-only category for an expense (outflow)', () => {
     expect(() =>
       upsertPayeeCategoryRule(
@@ -769,9 +795,9 @@ describe('updateCategoryRulesStore', () => {
     expect(await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')).toBe(broken);
   });
 
-  it('never overwrites a non-JSON rules file', async () => {
+  it('never overwrites a non-JSON rules file and reports line and column grammatically', async () => {
     const { readFile } = await import('node:fs/promises');
-    const broken = '{ not json';
+    const broken = '{\n  not json';
     await writeFile(path.join(tmpDir, 'category-rules.json'), broken, 'utf-8');
 
     await expect(
@@ -784,9 +810,40 @@ describe('updateCategoryRulesStore', () => {
           }),
         tmpDir
       )
-    ).rejects.toThrow(/config\/category-rules\.json/);
+    ).rejects.toThrow(/config\/category-rules\.json is not valid JSON at line 2, column 3/);
 
     expect(await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')).toBe(broken);
+  });
+
+  it('does not report a write failure on a valid file as ConfigFileError', async () => {
+    const { chmod } = await import('node:fs/promises');
+    const { isConfigFileError } = await import('./config-files.js');
+    await writeFile(
+      path.join(tmpDir, 'category-rules.json'),
+      JSON.stringify({ rules: [] }),
+      'utf-8'
+    );
+    await chmod(tmpDir, 0o555);
+    try {
+      let caught: unknown;
+      try {
+        await updateCategoryRulesStore(
+          (s) =>
+            upsertPayeeCategoryRule(s, {
+              payee: 'Cafe Aroma',
+              sign: 'outflow',
+              categoryName: 'Dining Out',
+            }),
+          tmpDir
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeDefined();
+      expect(isConfigFileError(caught)).toBe(false);
+    } finally {
+      await chmod(tmpDir, 0o755);
+    }
   });
 
   it('preserves unknown top-level keys (such as _comment) in a hand-edited rules file', async () => {

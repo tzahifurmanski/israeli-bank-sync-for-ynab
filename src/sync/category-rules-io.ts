@@ -126,9 +126,10 @@ export async function updateCategoryRulesStore(
     );
   } catch (error) {
     if (isConfigFileError(error)) throw error;
+    await readCategoryRulesFile(dir);
     if (error instanceof StoreUnusableError) {
       throw new ConfigFileError('category-rules', error.reason, { cause: error });
     }
-    throw new ConfigFileError('category-rules', 'could not be read', { cause: error });
+    throw error;
   }
 }

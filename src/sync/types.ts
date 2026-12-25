@@ -647,6 +647,8 @@ export interface SyncSessionPendingUpdate {
   payeeName: string;
   /** Sync-resolved payee before any in-review edit (set on first payee edit). */
   resolvedPayeeName?: string;
+  /** Whether payee was auto-resolved from known mappings (present on rows from session-writer). */
+  payeeAutoResolved?: boolean;
   /** Provenance of payeeName. 'rule' = provider-rule rewrite of a generic bank
    *  description — excluded from alias capture (see SyncSessionCandidate). */
   payeeSource?: 'rule';

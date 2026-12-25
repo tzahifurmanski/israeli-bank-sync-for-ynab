@@ -768,5 +768,33 @@ describe('PendingUpdateRow', () => {
         ro.unmount();
       }
     });
+
+    it('suppresses the category-rule offer when payeeAutoResolved is false and payee differs from description', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <PendingUpdateRow
+          row={makePending({
+            payeeName: 'Edited Payee',
+            payeeAutoResolved: false,
+            categoryId: null,
+            categoryName: null,
+            provider: {
+              ...makePending().provider,
+              description: 'RAW BANK DESC',
+              amount: -50,
+            },
+          })}
+          editorRequest={{ key: 'p1', kind: 'category' }}
+          {...PROPS_DATA}
+        />
+      );
+
+      await screen.findByPlaceholderText('Search categories...');
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalledTimes(1));
+      expect(mocks.toast).not.toHaveBeenCalled();
+    });
   });
 });

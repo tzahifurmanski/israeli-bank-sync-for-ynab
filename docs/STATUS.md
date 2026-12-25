@@ -256,7 +256,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   ([patches/UPSTREAM.md](patches/UPSTREAM.md)).
 - **A review on every push:** have the automated review read each new push of a pull request,
   not only the first.
-- **Packaging the MCP servers:** publish them as npm packages and list them in the MCP registry.
+- **MCP distribution:** publish `israeli-bank-sync-review` to npm and list its four tools and
+  annotations in the MCP registry. The bank server stays private until the maintainer decides
+  how to ship the patch to `israeli-bank-scrapers`.
 
 ## Changelog
 

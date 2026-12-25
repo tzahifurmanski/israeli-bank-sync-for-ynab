@@ -183,7 +183,7 @@ this is the local half, for what only you know.
 - `child_process` and `writeFile`/`writeFileSync` imports are restricted to the allow-lists in
   `eslint.config.mjs`; an exception is an entry with a one-line reason. `src` and `web/src` carry
   no `eslint-disable`, hook dependencies included: an effect that answers a request reads the rest
-  of the component through `useEffectEvent` (`use-split-editor-request.ts`), and a memo calls a
+  of the component through `useEffectEvent` (`use-row-editor-request.ts`), and a memo calls a
   pure view on its real inputs (`getSessionView`). `scripts/` gets `no-console` off and nothing
   else.
 - `eslint --fix` can drop a needed type assertion, so an auto-fix pass is committed only with a

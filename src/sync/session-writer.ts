@@ -1,5 +1,6 @@
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { writeJsonAtomic } from './write-json-atomic.js';
+import { appendMemoDetails, formatTransactionDetails } from './money-format.js';
 import { logEvent } from './log-file.js';
 import { PRODUCT_NAME } from './product.js';
 import path from 'node:path';
@@ -132,6 +133,8 @@ export interface CreateSyncSessionParams {
    *  pinned clock gets a deterministic, controllable session id instead of an uncontrolled
    *  second `new Date()` call inside session creation. */
   now?: Date;
+  /** Put original currency/amount and instalment position into new row memos (off by default). */
+  includeDetailsInMemo?: boolean;
   /** The run this session comes from. Absent → the file names none. */
   origin?: SessionOrigin;
   /** YNAB budget ID this session was synced against. Absent → omitted on the session. */
@@ -620,6 +623,9 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
       rowId: `new-${index + 1}`,
       provider: tx,
       ...fields,
+      ...(params.includeDetailsInMemo
+        ? { memo: appendMemoDetails(fields.memo, formatTransactionDetails(tx).detailText) }
+        : {}),
       reviewStatus: 'pending' as const,
     };
   });

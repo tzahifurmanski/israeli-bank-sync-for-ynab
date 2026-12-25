@@ -13,7 +13,7 @@ import { MemoInput } from './memo-input';
 import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
-import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
+import { useRowEditorRequest, type RowEditorRequest } from '@/hooks/use-row-editor-request';
 import { RowAccountTile } from './row-account-tile';
 import {
   expectedTotalMilliunits,
@@ -28,7 +28,7 @@ import {
   isSplitTransaction,
   PENDING_SPLIT_CONVERSION_SUPPORTED,
 } from '@sync/splits';
-import { formatAmount } from '@sync/money-format';
+import { formatAmount, formatTransactionDetails } from '@sync/money-format';
 import {
   formatReviewDate,
   confidenceMeterClass,
@@ -70,19 +70,14 @@ interface PendingUpdateRowProps {
   /** This row's own YNAB account id — excluded from the transfer picker (no self-transfer).
    *  Omitted on the single-session path → falls back to `activeSession.ynabAccountId`. */
   currentAccountId?: string | undefined;
-  /** See `TransactionRow`'s doc — same keyboard-`Enter` seam, gated by
-   *  `PENDING_SPLIT_CONVERSION_SUPPORTED` (via `allowSplitConversion`) same as everything else
-   *  split-related on a pending row. */
-  openEditorKey?: string | null | undefined;
-  onEditorConsumed?: (() => void) | undefined;
+  editorRequest?: RowEditorRequest | null | undefined;
+  onEditorRequestConsumed?: (() => void) | undefined;
   /** Whether converting this EXISTING pending transaction into a split via the update API is
    *  allowed. Defaults to the module constant `PENDING_SPLIT_CONVERSION_SUPPORTED` — taken as a
    *  prop (rather than read directly inside the component) for the same reason
    *  `toYnabUpdateTransactions`'s `allowSplitConversion` option is: both the allowed and
    *  disallowed UI are unit-testable without mocking a module. */
   allowSplitConversion?: boolean | undefined;
-  onOpenCategoryPicker?: ((rowId: string) => void) | undefined;
-  onEditPayee?: ((rowId: string) => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
   /** A category was picked on this row and saved: the screen spreads it to the other rows of
@@ -104,8 +99,8 @@ export function PendingUpdateRow({
   existingPayees: existingPayeesProp,
   payeeCategoryMap: payeeCategoryMapProp,
   currentAccountId: currentAccountIdProp,
-  openEditorKey,
-  onEditorConsumed,
+  editorRequest,
+  onEditorRequestConsumed,
   allowSplitConversion,
   onToggleApprove,
   onToggleSkip,
@@ -145,6 +140,7 @@ export function PendingUpdateRow({
   const currentAccountId = currentAccountIdProp ?? activeSession?.ynabAccountId;
   const isTransfer = !!row.transferPayeeId;
   const amount = formatAmount(toMilliunits(row.provider.amount));
+  const details = formatTransactionDetails(row.provider);
   const existing = formatAmount(row.ynabTransaction.amount);
   const descDiffers = row.provider.description !== row.payeeName;
 
@@ -178,22 +174,35 @@ export function PendingUpdateRow({
     ynabMemo: row.ynabTransaction.memo,
   });
 
-  // The keyboard `Enter` seam, as on `TransactionRow`: a split decision or suggestion is only
-  // offered while conversion is supported (`splitLines`/`splitSuggestion` above).
-  useSplitEditorRequest({
-    requestedKey: openEditorKey,
+  const {
+    categoryOpen,
+    setCategoryOpen,
+    payeeOpen,
+    payeeMode,
+    handlePayeeOpenChange,
+    memoRef,
+    rowRef,
+    restoreFocus,
+  } = useRowEditorRequest({
+    editorRequest,
     rowKey: key,
-    canOpen: !frozen && (!!splitLines?.length || !!splitSuggestion),
-    open: () => setExpanded('split'),
-    onConsumed: onEditorConsumed,
+    locked: frozen,
+    canOpenCategory: !isTransfer && !isSplit && !!categories,
+    canEditPayee: !!(existingPayees && payeeCategoryMap),
+    canOpenSplitOnEnter: !!splitLines?.length,
+    canOpenSplit: !isReadonlySplit && offerSplitEditor,
+    onOpenSplit: () => setExpanded('split'),
+    onConsumed: onEditorRequestConsumed,
   });
 
   return (
     <>
       <tr
+        ref={rowRef}
+        tabIndex={-1}
         data-row-id={key}
         className={cn(
-          'border-b border-border transition-colors row-pending-update',
+          'border-b border-border transition-colors row-pending-update focus:outline-none',
           focused && 'outline outline-2 -outline-offset-2 outline-primary/50',
           isSkipped && 'opacity-60 line-through'
         )}
@@ -252,6 +261,22 @@ export function PendingUpdateRow({
               was {existing.text}
             </div>
           )}
+          {details.originalAmountText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Original currency and amount"
+            >
+              {details.originalAmountText}
+            </div>
+          )}
+          {details.installmentText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Instalment"
+            >
+              {details.installmentText}
+            </div>
+          )}
         </td>
 
         {/* Payee — editable autocomplete (static label as a fallback without payee data) */}
@@ -268,6 +293,10 @@ export function PendingUpdateRow({
               transferAccounts={transferAccounts}
               currentAccountId={currentAccountId}
               suppressCategoryHint={isSplit}
+              open={payeeOpen}
+              mode={payeeMode}
+              onOpenChange={handlePayeeOpenChange}
+              onRestoreFocus={restoreFocus}
               onOpen={fetchTransferAccounts}
               onUpdate={(updates) => updateTransaction(sessionId, row.rowId, updates)}
             />
@@ -321,6 +350,9 @@ export function PendingUpdateRow({
                 onRemoveSplit={() =>
                   void updateTransaction(sessionId, row.rowId, { ...CLEAR_SPLIT })
                 }
+                categoryPickerOpen={categoryOpen}
+                onCategoryPickerOpenChange={setCategoryOpen}
+                onRestoreFocus={restoreFocus}
                 // CategoryCell calls this only for a picked category: once it is saved, spread it
                 // to the other rows of the same expense (`@sync/category-propagation`). Not after
                 // a refused save: the row is back on its old category, which must not spread.
@@ -366,6 +398,8 @@ export function PendingUpdateRow({
             <MemoInput
               memo={row.memo}
               hint={memoHint}
+              inputRef={memoRef}
+              onExitFocus={restoreFocus}
               onCommit={(memo) => void updateTransaction(sessionId, row.rowId, { memo })}
             />
           )}
@@ -444,7 +478,10 @@ export function PendingUpdateRow({
           initialLines={splitLines ?? splitSuggestion?.lines ?? []}
           categories={categories ?? []}
           payeeName={row.payeeName}
-          onCancel={() => setExpanded('none')}
+          onCancel={() => {
+            setExpanded('none');
+            restoreFocus();
+          }}
           onSave={(lines) => {
             void updateTransaction(sessionId, row.rowId, {
               splitLines: lines,
@@ -452,6 +489,7 @@ export function PendingUpdateRow({
               ...CLEAR_TRANSFER,
             });
             setExpanded('none');
+            restoreFocus();
           }}
         />
       )}

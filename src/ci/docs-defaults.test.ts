@@ -138,12 +138,22 @@ describe('documented defaults match the code', () => {
       expect(example.mcpServers['israeli-banks']?.env.ISRAELI_BANKS_VAULT).toBe(WEB_VAULT);
     });
 
-    it('uses relative paths to the built servers that exist as sources', () => {
-      for (const [name, server] of Object.entries(example.mcpServers)) {
-        expect(server.command).toBe('node');
-        expect(server.args).toEqual([`mcp-servers/${name}/dist/index.js`]);
-        expect(fs.existsSync(path.join(ROOT, `mcp-servers/${name}/src/index.ts`))).toBe(true);
-      }
+    it('runs the bank server from its built relative path and the review server from its package bin', () => {
+      const reviewPkg = JSON.parse(read('mcp-servers/review/package.json')) as {
+        bin?: Record<string, string>;
+      };
+      const [reviewBin] = Object.keys(reviewPkg.bin ?? {});
+      expect(reviewBin).toBe('israeli-bank-sync-review');
+
+      const banks = example.mcpServers['israeli-banks'];
+      expect(banks?.command).toBe('node');
+      expect(banks?.args).toEqual(['mcp-servers/israeli-banks/dist/index.js']);
+      expect(fs.existsSync(path.join(ROOT, 'mcp-servers/israeli-banks/src/index.ts'))).toBe(true);
+
+      const review = example.mcpServers.review;
+      expect(review?.command).toBe(reviewBin);
+      expect(review?.args).toEqual([]);
+      expect(fs.existsSync(path.join(ROOT, 'mcp-servers/review/src/index.ts'))).toBe(true);
     });
 
     it("carries the same values as the README's example block", () => {

@@ -82,8 +82,12 @@ export interface DoctorDeps {
   nodeRequirement(): { engines: string | null; nvmrc: string | null };
 }
 
-/** The real effects for the checkout at `rootDir`. `port` is for tests: the app's is 3141. */
-export function nodeDoctorDeps(rootDir: string, options: { port?: number } = {}): DoctorDeps {
+/** The real effects for the checkout at `rootDir`. The web app can have a separate data root. */
+export function nodeDoctorDeps(
+  rootDir: string,
+  options: { port?: number; dataRoot?: string } = {}
+): DoctorDeps {
+  const dataRoot = options.dataRoot ?? rootDir;
   const port = options.port ?? DOCTOR_PORT;
   return {
     rootDir,
@@ -93,14 +97,14 @@ export function nodeDoctorDeps(rootDir: string, options: { port?: number } = {})
     port,
     probe: () => probeStatus(port, ALREADY_RUNNING_PROBE_MS),
     exec: defaultExec,
-    credentialPlan: () => planConfiguredCredentials(join(rootDir, 'config')),
+    credentialPlan: () => planConfiguredCredentials(join(dataRoot, 'config')),
     appVault: () => resolveAppLocation().vault,
     launchChrome: () => launchPinnedChrome(rootDir),
-    readConfig: (kind) => readConfigFile(join(rootDir, 'config'), kind),
+    readConfig: (kind) => readConfigFile(join(dataRoot, 'config'), kind),
     // Pinned from this root, as every process that talks to OneZero pins it (DECISIONS #119).
-    oneZeroPemPath: () => pinOneZeroClientPemPath(rootDir),
+    oneZeroPemPath: () => pinOneZeroClientPemPath(dataRoot),
     loadOneZeroPem: (): void => {
-      pinOneZeroClientPemPath(rootDir);
+      pinOneZeroClientPemPath(dataRoot);
       loadOneZeroClientCertForApp();
     },
     pemOpenMode: (path) => oneZeroClientPemOpenMode(path),
@@ -196,12 +200,17 @@ export function doctorChecks(deps: DoctorDeps, options: { skipOp: boolean }): Do
         });
       },
     },
-    onePasswordCheck({
-      skip: options.skipOp,
-      demo: deps.demo,
-      exec: deps.exec,
-      plan: () => deps.credentialPlan(),
-      appVault: deps.appVault(),
-    }),
+    doctorOnePasswordCheck(deps, options.skipOp),
   ];
+}
+
+/** A separate request can run just this check without launching Chrome again. */
+export function doctorOnePasswordCheck(deps: DoctorDeps, skipOp: boolean): DoctorCheck {
+  return onePasswordCheck({
+    skip: skipOp,
+    demo: deps.demo,
+    exec: deps.exec,
+    plan: () => deps.credentialPlan(),
+    appVault: deps.appVault(),
+  });
 }

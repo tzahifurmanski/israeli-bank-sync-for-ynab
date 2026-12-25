@@ -156,6 +156,50 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api/preferences:
+    get:
+      operationId: getPreferences
+      tags: [Review]
+      summary: Read per-user review preferences
+      description: Returns the per-user review preferences (`detailsInMemo`, off by default).
+      responses:
+        '200':
+          description: The current preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPreferences'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read preferences`.'
+    patch:
+      operationId: updatePreferences
+      tags: [Review]
+      summary: Update per-user review preferences
+      description: Persists `detailsInMemo` for future syncs and review hints.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserPreferences'
+      responses:
+        '200':
+          description: The updated preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPreferences'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to update preferences`.'
+
   /api/acknowledgement:
     get:
       operationId: getYnabAcknowledgement
@@ -249,6 +293,53 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
           description: '`Failed to build dashboard`, for example when the project root cannot be found.'
+
+  /api/setup:
+    get:
+      operationId: getSetup
+      tags: [Dashboard]
+      summary: Check what a real sync needs on this machine
+      description: >-
+        Runs the checks from `npm run doctor -- --no-op`, including a headless Chrome launch.
+        Requests that overlap share one launch, and one that worked counts for a minute.
+        Only the Check 1Password button sends the opt-in header. That request runs just the
+        1Password check, which can prompt for approval to list item titles and read each login
+        item in full. The doctor discards field values during parsing and checks field IDs and
+        labels. The 1Password result omits vault, login, item and field names and values. A problem in
+        a configuration file is named by its place in the file, as `/api/dashboard` names it, which
+        can include a login's key. Neither request signs in to a bank or YNAB. The response is never
+        cached.
+      parameters:
+        - in: header
+          name: X-Check-1Password
+          description: Send 1 to request only the 1Password check.
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: One result per check in doctor order, including skipped checks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, status, detail]
+                      properties:
+                        name: { type: string }
+                        status: { type: string, enum: [ok, warning, problem] }
+                        detail: { type: string }
+                        fix: { type: string }
+                        skipped: { type: string }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /api/sessions:
     get:
@@ -2347,7 +2438,7 @@ components:
             - skip-selected
         rowIds:
           type: array
-          description: Required for `approve-selected` and `skip-selected`; ignored otherwise.
+          description: Required for `approve-selected` and `skip-selected`; optional for other actions to restrict them to the listed rows.
           maxItems: 5000
           items:
             type: string
@@ -3169,3 +3260,11 @@ components:
         transferPayeeId:
           type: string
           description: Set a row's `transferPayeeId` to this to make it a transfer to this account.
+
+    UserPreferences:
+      type: object
+      required: [detailsInMemo]
+      properties:
+        detailsInMemo:
+          type: boolean
+          description: Put original currency/amount and instalment position into new review row memos (off by default).

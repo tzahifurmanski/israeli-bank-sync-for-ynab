@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { WORKER_BROWSER_ARGS } from '../sync/sync-cli-core.js';
 import {
   CHROME_CLOSE_TIMEOUT_MS,
@@ -115,7 +116,12 @@ describe('launchPinnedChrome', () => {
       },
     }));
     expect(calls).toEqual([
-      { headless: true, args: [...WORKER_BROWSER_ARGS], timeout: CHROME_LAUNCH_TIMEOUT_MS },
+      {
+        headless: true,
+        args: [...WORKER_BROWSER_ARGS],
+        timeout: CHROME_LAUNCH_TIMEOUT_MS,
+        signal: expect.any(AbortSignal),
+      },
     ]);
     expect(WORKER_BROWSER_ARGS).toContain('--remote-debugging-pipe');
     expect(closed).toBe(true);
@@ -130,17 +136,58 @@ describe('launchPinnedChrome', () => {
     ).rejects.toThrow('the launched browser has no close function');
   });
 
-  it('a close that never answers is given up on at its bound', async () => {
+  it('a close that never answers is given up on at its bound, and Chrome is stopped', async () => {
     const began = performance.now();
+    let signal: AbortSignal | undefined;
     await expect(
       launchPinnedChrome(
         ROOT,
-        () => ({ launch: () => Promise.resolve({ close: () => new Promise(() => undefined) }) }),
-        50
+        () => ({
+          launch: (options: { signal?: AbortSignal }) => {
+            signal = options.signal;
+            return Promise.resolve({ close: () => new Promise(() => undefined) });
+          },
+        }),
+        { closeMs: 50 }
       )
     ).rejects.toThrow('Chrome did not close within 0.05 s');
+    expect(signal?.aborted).toBe(true);
     expect(performance.now() - began).toBeLessThan(2000);
     expect(CHROME_CLOSE_TIMEOUT_MS).toBe(10_000);
+  });
+
+  // The real Puppeteer with a program that starts and never speaks: over a pipe its own `timeout`
+  // does not apply, so without the signal this waits for three minutes and leaves the program.
+  it('a Chrome that starts and then hangs is given up on at the bound, and stopped', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ibs-doctor-hung-chrome-'));
+    const pidFile = join(dir, 'pid');
+    const hung = join(dir, 'chrome');
+    writeFileSync(hung, `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`, { mode: 0o755 });
+    const puppeteer = loadPuppeteer(ROOT) as { launch(options: object): Promise<unknown> };
+    try {
+      await expect(
+        launchPinnedChrome(
+          ROOT,
+          () => ({
+            launch: (options: object) => puppeteer.launch({ ...options, executablePath: hung }),
+          }),
+          { launchMs: 1000 }
+        )
+      ).rejects.toThrow('Chrome did not start within 1 s');
+      expect(existsSync(pidFile)).toBe(true);
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      const alive = (): boolean => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      };
+      for (let i = 0; i < 100 && alive(); i++) await sleep(20);
+      expect(alive()).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

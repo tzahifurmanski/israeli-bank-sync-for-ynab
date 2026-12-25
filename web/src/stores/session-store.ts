@@ -767,16 +767,30 @@ async function writeCategoryWithUndo<P extends { sessionId: string; rowId: strin
  */
 const propagationRuns = new Map<string, Promise<void>>();
 
-function afterEarlierRun<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const result = (propagationRuns.get(key) ?? Promise.resolve()).then(run);
+/**
+ * The PATCH of each row still unanswered, by its `gid`: the next one for that row is sent only
+ * after it. The server judges a PATCH against the row as it then stands, so an Approve that
+ * overtook the category pick before it was demoted to `pending` under a screen saying approved.
+ * A map of its own: a propagation run writes rows, so sharing one would deadlock it.
+ */
+const rowWrites = new Map<string, Promise<void>>();
+
+/** Run `run` once the run queued before it under `key` in `queue` has ended; at once if none. */
+function afterEarlierRun<T>(
+  queue: Map<string, Promise<void>>,
+  key: string,
+  run: () => Promise<T>
+): Promise<T> {
+  const earlier = queue.get(key);
+  const result = earlier ? earlier.then(run) : run();
   const done = result.then(
     () => undefined,
     // silent-ok: the caller gets the failure from `result`; this only marks the end.
     () => undefined
   );
-  propagationRuns.set(key, done);
+  queue.set(key, done);
   void done.then(() => {
-    if (propagationRuns.get(key) === done) propagationRuns.delete(key);
+    if (queue.get(key) === done) queue.delete(key);
   });
   return result;
 }
@@ -1034,19 +1048,22 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     let conflict = false;
     try {
-      await trackWrite(async () => {
-        const res = await apiFetch(`/api/sessions/${sessionId}/transaction/${rowId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...wireBody, undoIfUnchanged: undo?.ifUnchanged }),
-        });
-        if (!res.ok) {
-          conflict = res.status === 409;
-          throw new Error(
-            failureText(res, await serverErrorText(res), 'Failed to update transaction')
-          );
-        }
-      });
+      // Tracked from now, not from when it is sent: a queued write is in flight too.
+      await trackWrite(() =>
+        afterEarlierRun(rowWrites, toGid(sessionId, rowId), async () => {
+          const res = await apiFetch(`/api/sessions/${sessionId}/transaction/${rowId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...wireBody, undoIfUnchanged: undo?.ifUnchanged }),
+          });
+          if (!res.ok) {
+            conflict = res.status === 409;
+            throw new Error(
+              failureText(res, await serverErrorText(res), 'Failed to update transaction')
+            );
+          }
+        })
+      );
     } catch (err) {
       // Revert + report happen together, in this one place — never `error`: on the
       // single-session screen a truthy `error` IS the full-page "Failed to load session",
@@ -1088,7 +1105,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     const stale = new Map<string, string>();
     await Promise.all(
       action.touches.map(({ sessionId, rowId, before, after }) =>
-        afterEarlierRun(toGid(sessionId, rowId), async () => {
+        afterEarlierRun(propagationRuns, toGid(sessionId, rowId), async () => {
           const live = liveRow(get(), sessionId, rowId);
           // A focus refresh may have replaced even unchanged rows with fresh objects.
           if (
@@ -1130,7 +1147,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   propagateCategoryToSiblings: (sessionId, rowId) =>
-    afterEarlierRun(toGid(sessionId, rowId), () => propagateFromRow(get, sessionId, rowId)),
+    afterEarlierRun(propagationRuns, toGid(sessionId, rowId), () =>
+      propagateFromRow(get, sessionId, rowId)
+    ),
 
   bulkSetCategorySelected: async (sessionId, categoryId, categoryName) => {
     const { activeSession } = get();

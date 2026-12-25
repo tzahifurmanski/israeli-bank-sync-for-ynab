@@ -1222,3 +1222,46 @@ describe('setDetailsInMemo', () => {
     expect(store().notification).toBe('Could not save memo preference (network down)');
   });
 });
+
+// ── updateTransaction — write order ─────────────────────────────────────────
+
+describe('updateTransaction — write order', () => {
+  // The server judges each PATCH against the row as it stands: an approval that overtakes the
+  // category it depends on is demoted to `pending`, while the screen keeps saying approved.
+  it('sends an approval only after the category save of the same row has answered', async () => {
+    useSessionStore.setState({
+      activeSession: session({
+        newTransactions: [candidateRow({ rowId: 'new-1' }), candidateRow({ rowId: 'new-2' })],
+      }),
+    });
+    const sent: string[] = [];
+    const answers: Array<() => void> = [];
+    global.fetch = vi.fn((input: unknown, init?: { body?: string }) => {
+      sent.push(`${String(input).split('/').at(-1)} ${init?.body}`);
+      return new Promise<Response>((resolve) => {
+        answers.push(() => resolve({ ok: true, status: 200 } as Response));
+      });
+    }) as unknown as typeof fetch;
+
+    const category = store().updateTransaction('s1', 'new-1', {
+      categoryId: 'cat-1',
+      categoryName: 'Groceries',
+    });
+    const approval = store().updateTransaction('s1', 'new-1', { reviewStatus: 'approved' });
+    const other = store().updateTransaction('s1', 'new-2', { memo: 'x' });
+
+    // The screen is optimistic and another row does not wait.
+    expect(store().activeSession!.newTransactions[0]?.reviewStatus).toBe('approved');
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map((s) => s.split(' ')[0])).toEqual(['new-1', 'new-2']);
+    expect(sent[0]).toContain('cat-1');
+
+    answers[0]!();
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toBe('new-1 {"reviewStatus":"approved"}');
+
+    answers[1]!();
+    answers[2]!();
+    await expect(Promise.all([category, approval, other])).resolves.toEqual([true, true, true]);
+  });
+});

@@ -137,6 +137,8 @@ export interface CreateSyncSessionParams {
   includeDetailsInMemo?: boolean;
   /** The run this session comes from. Absent → the file names none. */
   origin?: SessionOrigin;
+  /** YNAB budget ID this session was synced against. Absent → omitted on the session. */
+  budgetId?: string;
 }
 
 /**
@@ -571,6 +573,7 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     ignores,
     now,
     origin,
+    budgetId,
   } = params;
 
   /**
@@ -736,6 +739,7 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     id,
     createdAt,
     provider,
+    ...(budgetId !== undefined ? { budgetId } : {}),
     ynabAccountId,
     ynabAccountName,
     fetchDateRange,
@@ -939,6 +943,10 @@ export interface SessionFileEntry {
   summary: SyncSessionSummary;
   /** The session's own record of when it finished, when it has one. */
   finishedAt?: string;
+  /** True when closed because a newer sync for the same account wrote a session. */
+  superseded?: boolean;
+  /** True when at least one row was imported before the session finished. */
+  hasImportedRows?: boolean;
   /** The file's modification time, read before its content. */
   mtimeMs: number;
 }
@@ -1054,6 +1062,11 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
       continue;
     }
     const session = parsed;
+    const hasImportedRows =
+      (Array.isArray(session.newTransactions) &&
+        session.newTransactions.some((r) => r.reviewStatus === 'imported')) ||
+      (Array.isArray(session.pendingUpdates) &&
+        session.pendingUpdates.some((r) => r.reviewStatus === 'imported'));
     entries.push({
       fileId: sessionId,
       summary: {
@@ -1067,6 +1080,8 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
         waiting: summarizeWaiting(session),
       },
       ...(typeof session.finishedAt === 'string' ? { finishedAt: session.finishedAt } : {}),
+      ...(session.superseded === true ? { superseded: true } : {}),
+      ...(hasImportedRows ? { hasImportedRows: true } : {}),
       mtimeMs: st.mtimeMs,
     });
   }

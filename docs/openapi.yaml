@@ -648,7 +648,8 @@ paths:
           description: >-
             `Session has already been imported`: the session is finished (imported or closed).
             Or a session file this version will not open (the texts are under
-            `SessionSchemaRefused`); nothing was sent to YNAB.
+            `SessionSchemaRefused`). Or the session was synced against a different YNAB budget than
+            the current `YNAB_BUDGET_ID`. In every case, nothing was sent to YNAB.
         '500':
           description: >-
             `Failed to import transactions` when nothing reached YNAB. When YNAB accepted some

@@ -21,10 +21,15 @@ import {
 } from '@sync/session-retention';
 import { logEvent } from '@sync/log-file';
 import { PRODUCT_NAME } from '@sync/product';
-import type { SyncSession, RowUpdate } from '@sync/types';
+import { belongsToAccount } from '@sync/waiting-session';
+import { decisionsForSession } from '@sync/sync-decisions';
+import { providerKey, toMilliunits } from '@sync/matcher';
+import { isSessionDone, type SyncSession, type RowUpdate, type StoreNotice } from '@sync/types';
 import { getProjectRoot } from './project-root';
 import { ApiError } from './api-errors';
 import { applyRowPatch } from './row-patch';
+import { captureWithNotices } from './store-notices';
+import { captureDecisions } from './sync-decisions-store';
 import { sharedWriteLock } from './write-lock';
 
 const VALID_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
@@ -222,7 +227,13 @@ function planRemovals(
   now: number,
   days: number
 ): { ids: string[]; strays: number; finishedDays: string[] } {
-  const entries = snapshot.entries.map((e) => ({ ...e.summary, fileId: e.fileId, entry: e }));
+  const entries = snapshot.entries.map((e) => ({
+    ...e.summary,
+    fileId: e.fileId,
+    ...(e.superseded ? { superseded: true } : {}),
+    ...(e.hasImportedRows ? { hasImportedRows: true } : {}),
+    entry: e,
+  }));
   const { candidates, strays } = retentionCandidates(entries);
   const due = candidates.filter((c) =>
     isPastRetention(finishedAtMs(c.entry, c.entry.mtimeMs), now, days)
@@ -395,4 +406,87 @@ export function whenSessionPruneSettled(): Promise<void> {
 /** Tests only: how many prune runs the scheduler has started in this process. */
 export function __sessionPruneRunsForTests(): number {
   return pruneSchedule().runs;
+}
+
+/**
+ * Close any older open sessions of the same account when a new session is written.
+ * Runs in the server through `mutateSession` so each close holds the per-session lock
+ * and never races an in-flight import or row PATCH.
+ *
+ * A superseded session was never reviewed, so its skipped rows must NOT become ignores:
+ * `superseded: true` tells `POST /api/sessions/[id]/close` to skip `captureIgnores` while
+ * still allowing `captureDecisions` retry for any `partially_imported` rows.
+ *
+ * Never throws: directory/newer-session read failures and per-session errors each log
+ * `session.superseded_close_failed` and continue so remaining sessions still close.
+ */
+export async function closeSupersededSessionsFor(
+  newerId: string,
+  nowMs: number = Date.now()
+): Promise<string[]> {
+  const dir = getSessionsDir();
+  let newer: SyncSession;
+  let entries: SessionDirectory['entries'];
+  try {
+    newer = await loadSession(newerId);
+    ({ entries } = await readSessionDirectory(dir));
+  } catch (error) {
+    logEvent('session.superseded_close_failed', {
+      msg: `[sessions] failed to close superseded sessions for ${newerId}`,
+      sessionId: newerId,
+      error,
+      code: 'SESSION_NOT_SAVED',
+    });
+    return [];
+  }
+
+  const account = { id: newer.ynabAccountId, name: newer.ynabAccountName };
+  const finishedAt = new Date(nowMs).toISOString();
+  const closedIds: string[] = [];
+
+  for (const entry of entries) {
+    if (entry.fileId === newer.id) continue;
+    if (!belongsToAccount(entry.summary, account)) continue;
+    if (isSessionDone(entry.summary.status)) continue;
+    if (entry.summary.createdAt.localeCompare(newer.createdAt) > 0) continue;
+
+    try {
+      const didClose = await mutateSession(entry.fileId, async (old, ctx) => {
+        if (isSessionDone(old.status)) {
+          ctx.skipWrite();
+          return false;
+        }
+        if (old.status === 'partially_imported' && old.ledgerCaptured !== true) {
+          const drafts = decisionsForSession(old, providerKey, toMilliunits);
+          if (drafts.length > 0) {
+            const notices: StoreNotice[] = [];
+            const captured = await captureWithNotices(
+              'ledger',
+              notices,
+              {
+                msg: '[sessions] capturing decisions for superseded session failed (non-fatal)',
+                sessionId: old.id,
+              },
+              (onKept) => captureDecisions(drafts, nowMs, onKept)
+            );
+            old.ledgerCaptured = captured !== undefined;
+          }
+        }
+        old.status = 'closed';
+        old.finishedAt = finishedAt;
+        old.superseded = true;
+        return true;
+      });
+      if (didClose) closedIds.push(entry.fileId);
+    } catch (error) {
+      logEvent('session.superseded_close_failed', {
+        msg: `[sessions] failed to close superseded session ${entry.fileId}`,
+        sessionId: entry.fileId,
+        accountId: newer.ynabAccountId,
+        error,
+        code: 'SESSION_NOT_SAVED',
+      });
+    }
+  }
+  return closedIds;
 }

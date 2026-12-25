@@ -83,15 +83,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           (onKept) =>
             captureDecisions(decisionsForSession(session, providerKey, toMilliunits), now, onKept)
         );
-        // Same best-effort contract: a lost ignore costs one row offered once more, whereas
-        // blocking "Finish review" over it would recreate the stuck review.
-        const ignores = await captureWithNotices(
-          'ledger',
-          notices,
-          { msg: '[close] recording ignored rows failed (non-fatal)', sessionId: session.id },
-          (onKept) =>
-            captureIgnores(ignoresForSession(session, providerKey, toMilliunits), now, onKept)
-        );
+        // A superseded session was never reviewed, so its skipped rows must NOT become ignores
+        // (DECISIONS #1084). `captureDecisions` above still retries any uncaptured reconciliations.
+        const ignores = session.superseded
+          ? 0
+          : await captureWithNotices(
+              'ledger',
+              notices,
+              { msg: '[close] recording ignored rows failed (non-fatal)', sessionId: session.id },
+              (onKept) =>
+                captureIgnores(ignoresForSession(session, providerKey, toMilliunits), now, onKept)
+            );
         const recorded = (decisions ?? 0) + (ignores ?? 0);
         const captureFailed = decisions === undefined || ignores === undefined;
         const said = storeNoticesField(notices);

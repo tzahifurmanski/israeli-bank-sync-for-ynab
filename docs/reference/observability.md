@@ -83,7 +83,7 @@ build than the code you read is a common reason for a puzzle.
    `tokenExpired` is OneZero's token. `auth` is the bank refusing the sign-in, but it is also the
    type of every failure before the sign-in, YNAB being down included: with a
    `worker.setup_failed` record in the job, go by that. `network` is a bank that did not answer in
-   time, and `unknown` is anything else: read the error. The bank rules are in `AGENTS.md` under "Banks and their
+   time, `stale` is a retry of missing dates whose session has moved on, and `unknown` is anything else: read the error. The bank rules are in `AGENTS.md` under "Banks and their
    limits".
 6. `worker.setup_failed` means no bank was contacted: its `stage` is `rules` (a file in
    `config/`) or `ynab`. Every account of the job then failed with that one error.
@@ -535,6 +535,7 @@ takes one of those names must really tell.
 | `ONEZERO_TOKEN_EXPIRED` | OneZero no longer accepts the saved token. | A sign-in on the OneZero phone app, or the token was revoked. | Refresh the token on the sync screen. |
 | `BANK_UNREACHABLE` | A bank's site or service did not answer in time. | The internet connection, or trouble on the bank's side. | Read bank.fetch_failed of the same job. |
 | `ACCOUNT_SETUP_NEEDED` | An account needs a change here before it can be synced or checked. | A file in config/ needs a fix, or a waiting review has to be finished. | Read the message: it says what to change. npm run doctor checks the config files. |
+| `RETRY_OUT_OF_DATE` | A retry of missing dates was refused: its partly synced session has moved on. | The review was finished, or a newer sync replaced it, in another tab. | Open the review: it shows what still waits. |
 | `WORKER_SPAWN_FAILED` | The server could not start the sync worker or hand it its job. | The install is incomplete, or the worker ended before it read its job. | Run npm install, then read the worker lines of the same job. |
 | `WORKER_DIED` | The worker process ended before it reported the end of its job. | It crashed (an exitCode), or something killed it (a signal; SIGKILL can be a machine out of memory). | Find the job's last worker.step_started with no worker.step_ended: it ended there. |
 | `WORKER_SILENT` | The worker reported nothing for too long, so the server stopped it. | A browser window waited for a person who did not answer, or a page hung. | Find the job's last worker.step_started with no worker.step_ended: it hung there. |

@@ -495,9 +495,6 @@ describe('propagateCategoryToSiblings — after a pick (row still pending)', () 
     first!.undo();
     const siblings = store().activeSession!.newTransactions.filter((r) => r.rowId !== 'new-3');
     expect(siblings.map((r) => r.categoryId)).toEqual([null, null]);
-    // Answer the undo's writes: an unanswered one holds back the next write of its row.
-    for (const release of held.splice(0)) release();
-    await tick();
   });
 });
 

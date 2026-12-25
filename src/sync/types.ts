@@ -506,6 +506,9 @@ export interface SyncSession {
   /** Present on a partly synced session so a retry can re-match all fetched bank rows together
    *  with the union of succeeded windows and verify the missing dates. */
   partialSync?: PartialSyncState;
+  /** The partly synced session this retry completes: the server carries the edits saved to it
+   *  meanwhile into this one when it closes it (DECISIONS #1088). */
+  retryOf?: string;
 }
 
 /** What one press of Import did. */

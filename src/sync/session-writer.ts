@@ -882,13 +882,12 @@ export async function removeSyncSessionFiles(id: string, sessionsDir?: string): 
 }
 
 /**
- * Stable bank-row identity key for carrying review edits across re-matching. A row with no bank
- * identifier is told apart by its memo as well, so two lookalike charges are two identities.
+ * Bank-row identity for carrying review edits across re-matching: every field the bank sent, so
+ * two charges that differ in anything (an original currency, a memo) never share an edit. Both
+ * sides hold the row as `partialSync.fetchedRows` stored it, so the text is stable.
  */
 function bankRowIdentityKey(tx: ProviderTransaction): string {
-  return tx.identifier
-    ? `id:${tx.date}|${tx.amount}|${tx.identifier}`
-    : `fb:${tx.date}|${tx.amount}|${tx.description}|${tx.memo ?? ''}`;
+  return JSON.stringify(tx);
 }
 
 /**
@@ -909,9 +908,10 @@ export function mergeFetchedRows(
  * Carry user review edits from `prior` onto `next` by bank-row identity (and YNAB transaction id
  * for pending updates), while keeping `next`'s fresh unique `rowId`s. Pure.
  *
- * A carried edit must belong to the same row: a no-identifier row is carried only while as many
- * lookalikes remain as there were (otherwise it is unclear which one is gone), and a pending
- * update only while its YNAB row is unchanged. Anything else comes back fresh, to be reviewed again.
+ * A carried edit must belong to the same row: a new row is carried only while there are exactly as
+ * many identical rows as there were (otherwise it is unclear which of them was reviewed), and a
+ * pending update only while its YNAB row is unchanged. Anything else comes back fresh, to be
+ * reviewed again.
  */
 export function preserveReviewEdits(prior: SyncSession, next: SyncSession): SyncSession {
   const priorNewByKey = new Map<string, SyncSessionCandidate[]>();
@@ -929,12 +929,11 @@ export function preserveReviewEdits(prior: SyncSession, next: SyncSession): Sync
   const newTransactions = next.newTransactions.map((row) => {
     const k = bankRowIdentityKey(row.provider);
     const priorRows = priorNewByKey.get(k);
-    // A lookalike went elsewhere (a new YNAB match): which one is unknown, so none is carried.
-    if (priorRows && priorRows.length > (nextNewCount.get(k) ?? 0)) {
-      return row;
-    }
-    const prev = priorRows?.shift();
-    if (!prev) return row;
+    // An identical row came or went (a YNAB match moved): which was reviewed is unknown.
+    const prev = priorRows?.[0];
+    if (!priorRows || !prev || priorRows.length !== nextNewCount.get(k)) return row;
+    priorRows.shift();
+    nextNewCount.set(k, priorRows.length);
     return {
       ...prev,
       rowId: row.rowId,

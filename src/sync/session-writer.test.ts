@@ -2216,16 +2216,25 @@ describe('preserveReviewEdits', () => {
       ],
     });
     const next = session({
-      newTransactions: ['new-1', 'new-2', 'new-3'].map((rowId) =>
-        candidateRow({ rowId, provider: tx })
-      ),
+      newTransactions: ['new-1', 'new-2'].map((rowId) => candidateRow({ rowId, provider: tx })),
     });
 
     expect(preserveReviewEdits(prior, next).newTransactions.map((r) => r.memo)).toEqual([
       'one',
       'two',
-      null,
     ]);
+  });
+
+  it('carries nothing onto lookalikes when there are more of them than were reviewed', () => {
+    const tx = providerTx({ description: 'Twice' });
+    const prior = session({
+      newTransactions: [candidateRow({ rowId: 'new-1', provider: tx, reviewStatus: 'approved' })],
+    });
+    const next = session({
+      newTransactions: ['new-1', 'new-2'].map((rowId) => candidateRow({ rowId, provider: tx })),
+    });
+
+    expect(preserveReviewEdits(prior, next).newTransactions).toEqual(next.newTransactions);
   });
 
   it('carries a pending update only while YNAB row and bank row are both the same', () => {
@@ -2294,6 +2303,26 @@ describe('preserveReviewEdits — what is never carried', () => {
     ).newTransactions;
 
     expect(row).toEqual(remaining);
+  });
+
+  // A and B differ only in their original amount. A held a pending YNAB row and B was approved
+  // as new; a retry then gave that YNAB row to another charge, so A is new too.
+  it('never moves an approval to a lookalike that differs in any bank field', () => {
+    const a = { ...idLess('same'), originalAmount: -20, originalCurrency: 'USD' };
+    const b = { ...idLess('same'), originalAmount: -30, originalCurrency: 'USD' };
+    const prior = session({
+      newTransactions: [candidateRow({ rowId: 'b', provider: b, reviewStatus: 'approved' })],
+    });
+    const freshA = candidateRow({ rowId: 'x', provider: a });
+    const freshB = candidateRow({ rowId: 'y', provider: b });
+
+    const rows = preserveReviewEdits(
+      prior,
+      session({ newTransactions: [freshA, freshB] })
+    ).newTransactions;
+
+    expect(rows[0]).toEqual(freshA);
+    expect(rows[1]).toMatchObject({ rowId: 'y', reviewStatus: 'approved' });
   });
 
   it('tells two charges that differ in memo apart', () => {

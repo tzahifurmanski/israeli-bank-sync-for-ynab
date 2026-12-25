@@ -3,6 +3,7 @@ import {
   healLegacyPendingMemos,
   listSyncSessions,
   loadSyncSession,
+  preserveReviewEdits,
   readSessionDirectory,
   removeSyncSessionFiles,
   sessionDirectorySignature,
@@ -417,6 +418,9 @@ export function __sessionPruneRunsForTests(): number {
  * `superseded: true` tells `POST /api/sessions/[id]/close` to skip `captureIgnores` while
  * still allowing `captureDecisions` retry for any `partially_imported` rows.
  *
+ * The session a retry completes (`newer.retryOf`) hands its latest edits to the retry's session
+ * first, under both locks: the worker read it earlier, and it may have been edited since.
+ *
  * Never throws: directory/newer-session read failures and per-session errors each log
  * `session.superseded_close_failed` and continue so remaining sessions still close.
  */
@@ -471,6 +475,13 @@ export async function closeSupersededSessionsFor(
             );
             old.ledgerCaptured = captured !== undefined;
           }
+        }
+        if (old.id === newer.retryOf) {
+          await mutateSession(newer.id, (latest) => {
+            const merged = preserveReviewEdits(old, latest);
+            latest.newTransactions = merged.newTransactions;
+            latest.pendingUpdates = merged.pendingUpdates;
+          });
         }
         old.status = 'closed';
         old.finishedAt = finishedAt;

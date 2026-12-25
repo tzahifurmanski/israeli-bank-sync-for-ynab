@@ -3188,9 +3188,10 @@ components:
       description: >-
         `config` comes only from the app's own checks (a config file, a mapping, the OneZero
         certificate file), never from a bank's text. `tokenExpired` means OneZero needs a new
-        code. `blocked` means the bank refused automated access; wait. `requires2FA` is kept for
+        code. `blocked` means the bank refused automated access; wait. `stale` is a retry of missing
+        dates whose partly synced session was finished or superseded. `requires2FA` is kept for
         compatibility and is no longer produced.
-      enum: [requires2FA, auth, blocked, network, tokenExpired, config, unknown]
+      enum: [requires2FA, auth, blocked, network, tokenExpired, config, stale, unknown]
 
     SyncError:
       type: object

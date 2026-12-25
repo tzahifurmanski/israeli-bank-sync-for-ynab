@@ -174,6 +174,12 @@ export const ERROR_CODES = {
     check: 'Read the message: it says what to change. npm run doctor checks the config files.',
     todo: 'Do what the message says, then start it again from the dashboard.',
   },
+  RETRY_OUT_OF_DATE: {
+    meaning: 'A retry of missing dates was refused: its partly synced session has moved on.',
+    likelyCause: 'The review was finished, or a newer sync replaced it, in another tab.',
+    check: 'Open the review: it shows what still waits.',
+    todo: 'Open the review, or sync this account again from the dashboard.',
+  },
   WORKER_SPAWN_FAILED: {
     meaning: 'The server could not start the sync worker or hand it its job.',
     likelyCause: 'The install is incomplete, or the worker ended before it read its job.',

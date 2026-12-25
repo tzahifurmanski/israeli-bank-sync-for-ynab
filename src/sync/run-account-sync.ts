@@ -33,6 +33,7 @@ import {
   type PriorSessionResult,
   type SessionOrigin,
 } from './session-writer.js';
+import { countWaitingRows } from './waiting-session.js';
 import type { WorkerLog } from './log-file.js';
 import { isIgnoredBankRow } from './match-criteria.js';
 import { type CategoryRules } from './category-rules.js';
@@ -258,8 +259,9 @@ export async function runAccountSync(
   // emitted as a single `account-error`, and returned — never re-thrown — so a
   // failure can never land between two emitted events undetected, and this account
   // can never both emit `account-error` and `account-done`.
+  const retry: RetryState = {};
   try {
-    return await syncAccountBody(input, deps, emit, accountId);
+    return await syncAccountBody(input, deps, emit, accountId, retry);
   } catch (err) {
     const error = classifyError(err);
     deps.log?.('worker.account_failed', {
@@ -270,9 +272,32 @@ export async function runAccountSync(
       code: 'ACCOUNT_FAILED',
       attrs: { errorType: error.type },
     });
-    emit({ type: 'account-error', errorType: error.type, message: error.message });
-    return { accountId, error };
+    // A retry that got nowhere leaves its partly synced session as it was. Say which, with its
+    // dates and counts: a page opened while the retry ran knows none of them.
+    const left = retry.prior && input.windows?.length ? retry.prior : undefined;
+    const waiting = left && countWaitingRows(left);
+    emit({
+      type: 'account-error',
+      errorType: error.type,
+      message: error.message,
+      ...(left && waiting
+        ? {
+            sessionId: left.id,
+            missingWindows: input.windows,
+            fetched: left.stats.totalFetched,
+            matched: left.stats.matched,
+            neu: waiting.new,
+            pending: waiting.pendingUpdates,
+          }
+        : {}),
+    });
+    return { accountId, error, ...(left ? { missingWindows: input.windows } : {}) };
   }
+}
+
+/** The session a retry completes, while it is still the one to retry. */
+interface RetryState {
+  prior?: SyncSession | undefined;
 }
 
 /**
@@ -286,7 +311,8 @@ async function syncAccountBody(
   input: AccountSyncInput,
   deps: AccountSyncDeps,
   emit: (e: Omit<SyncEvent, 'v' | 'accountId'>) => void,
-  accountId: string
+  accountId: string,
+  retry: RetryState
 ): Promise<AccountSyncResult> {
   const now = deps.now ?? Date.now();
   const maxMonths = input.maxMonths ?? 4;
@@ -318,14 +344,19 @@ async function syncAccountBody(
     if (!deps.loadPriorSession) throw new Error('A retry needs the partial sync session to load');
     const priorRes = await deps.loadPriorSession(accountId, input.priorSessionId, input.windows);
     if (priorRes.status !== 'ok') {
-      throw new Error(
-        priorRes.status === 'superseded' ? priorRes.reason : 'The partial sync session is missing.'
+      retry.prior = undefined; // nothing left to retry
+      const reason =
+        priorRes.status === 'superseded' ? priorRes.reason : 'The partial sync session is missing.';
+      throw Object.assign(
+        new Error(`${reason} Open the review, or sync this account again from the dashboard.`),
+        { syncErrorType: 'stale' satisfies SyncErrorType }
       );
     }
+    retry.prior = priorRes.session;
     return priorRes.session;
   };
 
-  if (isRetry) await resolvePriorSession();
+  const firstPrior = await resolvePriorSession();
 
   // Fetch — windowed.
   emit({ type: 'phase', phase: 'fetch' });
@@ -367,31 +398,14 @@ async function syncAccountBody(
     windowErrors[0];
 
   if (succeededWindows.length === 0) {
-    if (input.windows?.length && reportedError) {
-      deps.log?.('worker.account_failed', {
-        msg: `[sync] ${input.provider}/${accountId}: failed (${reportedError.error.type})`,
-        provider: input.provider,
-        accountId,
-        error: reportedError.rawError,
-        code: 'ACCOUNT_FAILED',
-        attrs: { errorType: reportedError.error.type },
-      });
-      emit({
-        type: 'account-error',
-        errorType: reportedError.error.type,
-        message: reportedError.error.message,
-        missingWindows: windows,
-      });
-      return { accountId, error: reportedError.error, missingWindows: windows };
-    }
     throw reportedError?.rawError;
   }
 
   const finishSync = async (): Promise<AccountSyncResult> => {
-    const prior = await resolvePriorSession();
+    // Its fetched rows and windows never change; its review edits do, and are read again below.
     const combinedWindows = (
-      prior
-        ? [...(prior.partialSync?.succeededWindows ?? []), ...succeededWindows]
+      firstPrior
+        ? [...(firstPrior.partialSync?.succeededWindows ?? []), ...succeededWindows]
         : succeededWindows
     ).sort((a, b) => a.start.localeCompare(b.start));
     const firstWindow = combinedWindows[0];
@@ -410,7 +424,7 @@ async function syncAccountBody(
     // one, and merging them would silently drop a real transaction. Everything
     // downstream (classification, matching, the final fetched count) uses this deduped
     // array.
-    const combinedGroups = mergeFetchedRows(prior, fetchedGroups);
+    const combinedGroups = mergeFetchedRows(firstPrior, fetchedGroups);
     const rawCombinedTxs = combinedGroups.flatMap((g) => g.rows);
     const { rows: dedupedTxs, dropped: droppedDuplicates } = dedupeAcrossWindows(rawCombinedTxs);
     if (droppedDuplicates > 0) {
@@ -434,6 +448,8 @@ async function syncAccountBody(
     const ynabTxs = await timed(span, 'ynab.history', () =>
       deps.getYnabTransactions(input, historySince)
     );
+    // After the last wait before the write: an edit saved during the reads above is kept.
+    const prior = await resolvePriorSession();
     const matchSpan = span.child('match');
     const isPartialFetch = missingWindows.length > 0 || Boolean(input.windows?.length);
     const matchResult = matchTransactions(dedupedTxs, ynabTxs, {
@@ -520,7 +536,9 @@ async function syncAccountBody(
         : {}),
       now: new Date(now),
     });
-    let session = prior ? preserveReviewEdits(prior, freshSession) : freshSession;
+    let session: SyncSession = prior
+      ? { ...preserveReviewEdits(prior, freshSession), retryOf: prior.id }
+      : freshSession;
     if (missingWindows.length > 0) {
       session = {
         ...session,

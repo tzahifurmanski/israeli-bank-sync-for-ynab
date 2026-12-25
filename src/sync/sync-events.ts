@@ -41,15 +41,23 @@ export type SyncErrorType =
   // A live config file, or a mapping in it, needs a fix before a sync can work. Set only by the
   // app's own producers, never by `classifyScraperError` from a bank's text (DECISIONS #122).
   | 'config'
+  // A retry whose partly synced session is no longer the one to complete: the same request is
+  // refused every time.
+  | 'stale'
   | 'unknown';
 
 /**
  * The failures with no Retry button on the sync screen (DECISIONS #154): a block, whose only fix
  * is waiting and whose every new sign-in feeds the bank's bot score; a configuration error, which
- * fails the same way until the file is fixed; and an expired OneZero token, which has its own
- * Refresh token → Sync again flow.
+ * fails the same way until the file is fixed; an expired OneZero token, which has its own
+ * Refresh token → Sync again flow; and a retry that is out of date (DECISIONS #1088).
  */
-const NO_MANUAL_RETRY: ReadonlySet<SyncErrorType> = new Set(['blocked', 'config', 'tokenExpired']);
+const NO_MANUAL_RETRY: ReadonlySet<SyncErrorType> = new Set([
+  'blocked',
+  'config',
+  'tokenExpired',
+  'stale',
+]);
 
 /**
  * Whether the sync screen offers a person a Retry for an account that failed this way. A person

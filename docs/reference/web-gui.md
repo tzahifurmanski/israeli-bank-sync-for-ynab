@@ -364,7 +364,9 @@ never ran. A 409 carrying a `jobId` is not a failure: the runner attaches to tha
 and with two or more, "Retry failed (N)" sits beside the main button. A retry runs through the same
 path as the OneZero "Sync again" (`rerunRows`): a new job for those accounts alone, whose snapshots
 fold back into their rows while the others keep their last result. `blocked`, `config` and
-`tokenExpired` get no Retry; nothing retries on its own.
+`tokenExpired` get no Retry; nothing retries on its own. Nor does `stale`, a retry whose partly
+synced session was finished or superseded: its row drops the old dates and counts and links to
+the review.
 
 **Balance checks** (DECISIONS #155). The dashboard shows each account's balance chip from
 `GET /api/reconcile` (`loadReconcile`) and a "Check balances" button that starts a job of

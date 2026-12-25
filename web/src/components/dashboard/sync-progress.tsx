@@ -78,6 +78,7 @@ const ERROR_CHIP_LABEL: Partial<Record<SyncErrorType, string>> = {
   tokenExpired: 'OneZero needs a new code',
   blocked: 'Blocked or rate-limited',
   config: 'Configuration error',
+  stale: 'Retry out of date',
 };
 
 /** One configuration problem to show, with the accounts it stopped (none for a job-level one). */
@@ -194,6 +195,8 @@ function keepMissingDates(status: AccountStatus, item: SyncPlanItem | undefined)
   if (status.phase !== 'error' || status.missingWindows?.length || !item?.windows?.length) {
     return status;
   }
+  // Out of date: its session moved on, so neither its dates nor its counts stand.
+  if (status.errorType === 'stale') return { ...status, matched: 0, neu: 0, pending: 0 };
   return { ...status, missingWindows: item.windows };
 }
 
@@ -291,7 +294,10 @@ export function SyncProgress({
                   const next = sub.statuses[k];
                   if (!next) return;
                   const restoreSaved =
-                    next.phase === 'error' && next.sessionId === undefined && saved !== undefined;
+                    next.phase === 'error' &&
+                    next.errorType !== 'stale' &&
+                    next.sessionId === undefined &&
+                    saved !== undefined;
                   statuses[index] = {
                     ...keepMissingDates(next, item),
                     ...(restoreSaved
@@ -834,6 +840,14 @@ export function SyncProgress({
                     >
                       <RotateCw className="size-3" strokeWidth={2.6} /> Retry
                     </button>
+                  )}
+                  {s.errorType === 'stale' && (
+                    <Link
+                      href="/review"
+                      className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                    >
+                      Open review
+                    </Link>
                   )}
                   {s.errorType === 'tokenExpired' && (
                     <button

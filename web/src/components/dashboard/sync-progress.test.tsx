@@ -1459,6 +1459,47 @@ describe('SyncProgress — a re-attached retry of missing dates', () => {
   });
 });
 
+describe('SyncProgress — a retry that is out of date', () => {
+  it('offers no retry and no saved counts, and links to the review', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item({ neu: 0, pending: 0 })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const first: AccountStatus[] = [
+      {
+        ...statusFor('error'),
+        errorType: 'network',
+        neu: 3,
+        pending: 1,
+        sessionId: 'prior',
+        missingWindows: [{ start: '2025-10-02', end: '2026-02-01' }],
+      },
+    ];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({ statuses: first, overall: 100 });
+      itemAt(starts, 0).handlers.onDone();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress({
+        statuses: [{ ...statusFor('error'), errorType: 'stale', error: 'A newer sync' }],
+        overall: 100,
+      });
+      itemAt(starts, 1).handlers.onDone();
+    });
+
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull();
+    expect(screen.queryByText(/Partly synced/)).toBeNull();
+    expect(screen.queryByText('3 new')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open review' })).toHaveAttribute('href', '/review');
+  });
+});
+
 describe('SyncProgress — a balance check (kind: check)', () => {
   const NO_BANK = { phase: 'error', stepIdx: SYNC_STEPS.length, fetched: 0 } as const;
 
@@ -1711,6 +1752,7 @@ describe('SyncProgress — what a failed account says', () => {
     network: 0,
     tokenExpired: 0,
     config: 0,
+    stale: 0,
     unknown: 0,
   } satisfies Record<SyncErrorType, 0>) as SyncErrorType[];
 

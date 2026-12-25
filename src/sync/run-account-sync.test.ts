@@ -10,7 +10,7 @@ import {
 } from './sync-decisions.js';
 import type { SyncEvent, SyncErrorType } from './sync-events.js';
 import type { DateWindow } from './sync-windows.js';
-import { itemAt, providerTx, session as sessionOf } from './test-support/index.js';
+import { candidateRow, itemAt, providerTx, session as sessionOf } from './test-support/index.js';
 import { indexAccounts } from './account-names.js';
 import type {
   ProviderTransaction,
@@ -1007,6 +1007,101 @@ describe('runAccountSync', () => {
       missingWindows: [{ start: '2025-10-02', end: '2026-02-01' }],
     });
   });
+
+  const MISSING = { start: '2025-10-02', end: '2026-02-01' };
+  const retryInput = () =>
+    makeInput({
+      startDate: MISSING.start,
+      endDate: MISSING.end,
+      windows: [MISSING],
+      priorSessionId: 'prior',
+    });
+  const priorWith = (memo: string | null): SyncSession =>
+    sessionOf({
+      id: 'prior',
+      stats: { totalFetched: 4, matched: 3, pendingMatches: 0, new: 1, skipped: 0 },
+      newTransactions: [candidateRow({ rowId: 'new-1', provider: makeTx(), memo })],
+      partialSync: {
+        succeededWindows: [{ start: '2026-02-02', end: '2026-05-31' }],
+        missingWindows: [MISSING],
+        fetchedRows: [{ window: { start: '2026-02-02', end: '2026-05-31' }, rows: [makeTx()] }],
+      },
+    });
+
+  it('carries an edit saved while the retry was reading YNAB', async () => {
+    const state = freshState();
+    let onDisk = priorWith(null);
+    const deps = makeDeps(
+      {
+        loadPriorSession: async () => ({ status: 'ok', session: structuredClone(onDisk) }),
+        fetchWindow: async () => [makeTx({ identifier: 'tx-2', date: '2025-12-01' })],
+        getYnabTransactions: async () => {
+          onDisk = priorWith('typed meanwhile');
+          return [];
+        },
+      },
+      state
+    );
+
+    await runAccountSync(retryInput(), deps, collect().onEvent);
+
+    expect(itemAt(state.written, 0).newTransactions.map((r) => r.memo)).toContain(
+      'typed meanwhile'
+    );
+    expect(itemAt(state.written, 0).retryOf).toBe('prior');
+  });
+
+  it.each([
+    ['fetch', { fetchWindow: async () => Promise.reject(new Error('Request timed out')) }],
+    ['YNAB read', { getYnabTransactions: async () => Promise.reject(new Error('timed out')) }],
+  ])(
+    'a retry whose %s fails still names its session, its dates and its counts',
+    async (_what, failing: Partial<AccountSyncDeps>) => {
+      const { events, onEvent } = collect();
+      const deps = makeDeps(
+        { loadPriorSession: async () => ({ status: 'ok', session: priorWith(null) }), ...failing },
+        freshState()
+      );
+
+      await runAccountSync(retryInput(), deps, onEvent);
+
+      expect(events.find((e) => e.type === 'account-error')).toMatchObject({
+        sessionId: 'prior',
+        missingWindows: [MISSING],
+        fetched: 4,
+        matched: 3,
+        neu: 1,
+        pending: 0,
+      });
+    }
+  );
+
+  it.each(['before the sign-in', 'while the retry ran'])(
+    'refuses a retry whose session was superseded %s as stale, naming nothing to retry',
+    async (when) => {
+      const state = freshState();
+      const { events, onEvent } = collect();
+      let loads = 0;
+      const deps = makeDeps(
+        {
+          loadPriorSession: async () =>
+            when === 'before the sign-in' || ++loads > 1
+              ? { status: 'superseded', reason: 'A newer sync session superseded it.' }
+              : { status: 'ok', session: priorWith(null) },
+        },
+        state
+      );
+
+      await runAccountSync(retryInput(), deps, onEvent);
+
+      expect(state.written).toEqual([]);
+      const error = events.find((e) => e.type === 'account-error');
+      expect(error?.errorType).toBe('stale');
+      expect(error?.message).toContain('superseded');
+      expect(error).not.toHaveProperty('missingWindows');
+      expect(error).not.toHaveProperty('sessionId');
+    }
+  );
 
   it('merges a prior waiting session into the new session on a windows-limited retry', async () => {
     const state = freshState();

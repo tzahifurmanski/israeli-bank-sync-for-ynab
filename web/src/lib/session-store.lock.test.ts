@@ -174,6 +174,33 @@ describe('closeSupersededSessionsFor', () => {
       await readFile(path.join(current.root, 'data', 'sessions', `${id}.json`), 'utf-8')
     ) as SyncSession;
 
+  it('carries the latest edits of the session a retry completes into the retry’s session', async () => {
+    const row = () => candidateRow({ rowId: 'new-1', memo: null });
+    await writeSession(
+      session({
+        id: 's-partial',
+        createdAt: '2026-05-01T10:00:00.000Z',
+        newTransactions: [{ ...row(), memo: 'saved late', reviewStatus: 'approved' }],
+      })
+    );
+    await writeSession(
+      session({
+        id: 's-retry',
+        createdAt: '2026-05-03T10:00:00.000Z',
+        retryOf: 's-partial',
+        newTransactions: [row()],
+      })
+    );
+
+    await closeSupersededSessionsFor('s-retry');
+
+    expect((await readSession('s-retry')).newTransactions[0]).toMatchObject({
+      memo: 'saved late',
+      reviewStatus: 'approved',
+    });
+    expect((await readSession('s-partial')).status).toBe('closed');
+  });
+
   it('closes older open sessions of the same account via mutateSession and leaves newer, done, and other-account sessions untouched', async () => {
     await writeSession(
       session({

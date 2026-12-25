@@ -918,7 +918,7 @@ export function preserveReviewEdits(prior: SyncSession, next: SyncSession): Sync
     const k = bankRowIdentityKey(row.provider);
     const priorRows = priorNewByKey.get(k);
     // A lookalike went elsewhere (a new YNAB match): which one is unknown, so none is carried.
-    if (priorRows && !row.provider.identifier && priorRows.length > (nextNewCount.get(k) ?? 0)) {
+    if (priorRows && priorRows.length > (nextNewCount.get(k) ?? 0)) {
       return row;
     }
     const prev = priorRows?.shift();

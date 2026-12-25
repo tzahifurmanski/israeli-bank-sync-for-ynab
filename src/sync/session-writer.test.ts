@@ -2270,6 +2270,31 @@ describe('preserveReviewEdits — what is never carried', () => {
     expect(row).toEqual(remaining);
   });
 
+  it('starts identifier-bearing lookalikes over when one of two disappears', () => {
+    const recurring = (memo: string) =>
+      providerTx({
+        date: '2026-01-10',
+        amount: -50,
+        description: 'Gym',
+        identifier: 'hp-rec',
+        memo,
+      });
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'a', provider: recurring('first'), reviewStatus: 'approved' }),
+        candidateRow({ rowId: 'b', provider: recurring('second') }),
+      ],
+    });
+    const remaining = candidateRow({ rowId: 'x', provider: recurring('second') });
+
+    const [row] = preserveReviewEdits(
+      prior,
+      session({ newTransactions: [remaining] })
+    ).newTransactions;
+
+    expect(row).toEqual(remaining);
+  });
+
   it('tells two charges that differ in memo apart', () => {
     const shop = idLess;
     const prior = session({

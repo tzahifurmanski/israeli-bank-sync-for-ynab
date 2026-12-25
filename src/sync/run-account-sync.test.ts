@@ -1949,18 +1949,14 @@ describe('runAccountSync — partly synced accounts', () => {
       makeIdLessTx({ date: '2025-09-10', amount: -75, description: 'Shop', memo });
     const ynab: YnabTransaction = {
       id: 'ynab-shop',
-      account_id: 'acct-1',
       date: '2025-09-10',
       amount: -75_000,
-      payee_id: null,
       payee_name: 'Shop',
       category_id: null,
       category_name: null,
       memo: null,
       cleared: 'cleared',
-      approved: true,
       import_id: null,
-      deleted: false,
     };
     const septWindow = { start: '2025-09-01', end: '2025-09-30' };
     const octWindow = { start: '2025-10-01', end: '2025-10-31' };

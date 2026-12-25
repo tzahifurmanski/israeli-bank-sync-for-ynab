@@ -27,6 +27,7 @@ import {
 } from './sync-timings.js';
 import type { AccountSyncInput } from './run-account-sync.js';
 import type { SyncEvent } from './sync-events.js';
+import type { SyncSession } from './types.js';
 import { accountInput, jobDeps, jobSpec, ynabPort } from './test-support/index.js';
 
 /** Measured cost of one login + download, per bank (see the header). */
@@ -261,6 +262,7 @@ describe('Long lookback with a middle-window failure and missing-window retry', 
 
     const logins: string[] = [];
     const events: SyncEvent[] = [];
+    const writtenSessions = new Map<string, SyncSession>();
     let callIndex = 0;
     const bank: ScraperPort = {
       fetchTransactions: async (provider, _start, _end, itemName) => {
@@ -294,6 +296,10 @@ describe('Long lookback with a middle-window failure and missing-window retry', 
         }),
         scraperFor: () => bank,
         loadLoginOutcomes: () => Promise.resolve(new Map()),
+        writeSession: (s) => {
+          writtenSessions.set(s.id, s);
+          return Promise.resolve(`sessions/${s.id}.json`);
+        },
         sleep: (ms) => after(ms, undefined),
         timer,
       }),
@@ -332,7 +338,14 @@ describe('Long lookback with a middle-window failure and missing-window retry', 
     };
     const retryRun = runSyncJob(
       jobSpec({
-        accounts: isracardAccounts.map((a) => ({ ...a, ...(missing ? { windows: missing } : {}) })),
+        accounts: isracardAccounts.map((a) => {
+          const priorSessionId = errors.find((e) => e.accountId === a.ynabAccountId)?.sessionId;
+          return {
+            ...a,
+            ...(missing ? { windows: missing } : {}),
+            ...(priorSessionId ? { priorSessionId } : {}),
+          };
+        }),
         staggerMs: STAGGER_MS,
       }),
       jobDeps({
@@ -347,6 +360,12 @@ describe('Long lookback with a middle-window failure and missing-window retry', 
         }),
         scraperFor: () => retryBank,
         loadLoginOutcomes: () => Promise.resolve(new Map()),
+        loadPriorSession: async (_accountId, priorSessionId) => {
+          const s = priorSessionId ? writtenSessions.get(priorSessionId) : undefined;
+          return s
+            ? { status: 'ok', session: s }
+            : { status: 'superseded', reason: 'missing session' };
+        },
         sleep: (ms) => after(ms, undefined),
         timer: retryTimer,
       }),

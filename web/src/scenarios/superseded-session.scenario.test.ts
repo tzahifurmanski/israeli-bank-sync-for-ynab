@@ -31,6 +31,7 @@ import {
   listSessions,
   patchRow,
 } from './harness/routes';
+import { itemAt } from '@sync/test-support';
 import { waitingSession } from '@sync/waiting-session';
 import type { DashAccount } from '@sync/dashboard-view';
 import type { SyncPlanItem } from '@sync/sync-plan';
@@ -218,7 +219,9 @@ describe('scenario: a newer session supersedes an older open one', () => {
           ignored?: unknown[];
         };
         return (raw.ignored ?? []).length;
-      } catch {
+      } catch (error) {
+        // No ledger yet means no ignore. One that cannot be read must not pass for that.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         return 0;
       }
     };
@@ -245,9 +248,8 @@ describe('scenario: a newer session supersedes an older open one', () => {
       const syncedSession = await s.readSession(sessionId ?? '');
       expect(syncedSession.budgetId).toBe('budget-a');
 
-      const row = syncedSession.newTransactions[0];
-      expect(row).toBeDefined();
-      await patchRow(sessionId ?? '', row!.rowId, {
+      const { rowId } = itemAt(syncedSession.newTransactions, 0);
+      await patchRow(sessionId ?? '', rowId, {
         categoryId: 'cat-dining',
         categoryName: 'Going out/Dining Out',
         reviewStatus: 'approved',

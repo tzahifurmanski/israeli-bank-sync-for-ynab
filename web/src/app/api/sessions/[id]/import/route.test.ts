@@ -2653,7 +2653,7 @@ describe('POST /api/sessions/[id]/import — what an import leaves behind (DECIS
       inYnab({
         newTransactions: [secretRow()],
       });
-      delete mocks.session!.budgetId;
+      expect(mocks.session).not.toHaveProperty('budgetId');
       const res2 = await callImport();
       expect(res2.status).toBe(200);
       expect(mocks.createTransactions).toHaveBeenCalledWith('budget-match', expect.any(Array));

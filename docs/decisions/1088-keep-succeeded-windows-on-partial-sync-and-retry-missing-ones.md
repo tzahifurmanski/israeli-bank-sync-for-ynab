@@ -3,7 +3,7 @@
 - **Status:** Active
 - **Date:** 2026-12-24
 - **Area:** Sync and matching
-- **Amends:** [#104](0104-a-pending-charge-s-reconciliation-releases-its-row-once-the-charge-posts.md)
+- **Amends:** [#104](0104-a-pending-charge-s-reconciliation-releases-its-row-once-the-charge-posts.md), [#1084](1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md)
 
 **Context.** A lookback longer than a provider's per-request limit is split into several windows, each its own bank sign-in (`splitDateRange`, [#82](0082-anchor-every-fetch-window-to-the-lookback-start-not-the-previous-window.md)). Previously, if one window failed, `runAccountSync` threw and discarded the rows from every window that had already succeeded. A new user's first sync is often a long lookback, so a single timeout or transient error hid all their fetched transactions.
 
@@ -19,4 +19,6 @@
 
 **Consequences.**
 - `SyncProgress` shows "Partly synced · missing …" alongside any error-type chip (`blocked`, `config`, `tokenExpired`, `auth`) and offers Retry only when `offersManualRetry` allows it.
+- A partly synced session does not close an older open one ([#1084](1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md)) that still holds rows of the missing dates, because no other session has them. The older one keeps only those rows and what it already imported: its other rows are in the new session, and a row without a bank identifier could be imported from both. It is opened from `/sessions`, and the next sync without missing dates closes it.
+- A cancelled account saves nothing, even when some of its windows had succeeded.
 - Fallback-keyed owners in unfetched windows stay held until a sync fetches their dates.

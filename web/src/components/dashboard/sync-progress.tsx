@@ -457,9 +457,9 @@ export function SyncProgress({
   // A job that failed before any account began has no row at all, only its own error.
   const everyAccountFailed =
     allDone &&
-    (statuses.length > 0
-      ? statuses.every((s) => s.phase === 'error' && !s.missingWindows?.length)
-      : snapshot.jobError !== undefined);
+    (snapshot.jobError !== undefined ||
+      (statuses.length > 0 &&
+        statuses.every((s) => s.phase === 'error' && !s.missingWindows?.length)));
   // Once the run is over, a failure the SERVER reported points at the log file it is writing
   // (DECISIONS #125). The server names the file in its job state only while it writes one, and a
   // failure the client saw on its own (no job, lost polls) carries no name, so the screen never

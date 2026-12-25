@@ -1,9 +1,10 @@
 # 1084. Close superseded sessions and bind each session to its budget
 
-- **Status:** Active
+- **Status:** Amended by [#1088](1088-keep-succeeded-windows-on-partial-sync-and-retry-missing-ones.md)
 - **Date:** 2026-12-24
 - **Area:** Web app and review
 - **Amends:** [#72](0072-one-rule-decides-which-session-is-waiting-for-an-account.md), [#101](0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md)
+- **Since then:** [#1088](1088-keep-succeeded-windows-on-partial-sync-and-retry-missing-ones.md) leaves an older session open, with only those rows, when the newer one is partly synced and the older one still holds rows of its missing dates.
 
 **Context.** Two gaps in what a session file records and how its lifecycle ends:
 1. `waitingSession` ([#72](0072-one-rule-decides-which-session-is-waiting-for-an-account.md)) hid older open sessions from the dashboard, sync plan and `/review`, but left them `pending_review` on disk and active on `/sessions`. Every re-sync ([#101](0101-every-sync-writes-its-own-session-never-reusing-an-open-one.md)) left another open file behind.

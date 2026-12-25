@@ -954,7 +954,7 @@ describe('runAccountSync', () => {
     }
   );
 
-  it('records the budget on a partly synced session, which closes older sessions like any other', async () => {
+  it('records the budget on a partly synced session, and what a later retry needs', async () => {
     const state = freshState();
     const deps = makeDeps(
       {
@@ -975,6 +975,52 @@ describe('runAccountSync', () => {
 
     expect(itemAt(state.written, 0).partialSync).toBeDefined();
     expect(itemAt(state.written, 0).budgetId).toBe('budget-123');
+  });
+
+  it('a retry that is partly synced itself keeps the rows of the first sync for the next', async () => {
+    const state = freshState();
+    const windows = [
+      { start: '2025-06-01', end: '2025-09-30' },
+      { start: '2025-10-01', end: '2026-01-31' },
+    ];
+    const first = [makeTx({ date: '2026-02-10', identifier: 'first' })];
+    await runAccountSync(
+      makeInput({
+        startDate: '2025-06-01',
+        endDate: '2026-01-31',
+        windows,
+        priorSessionId: 'prior',
+      }),
+      makeDeps(
+        {
+          loadPriorSession: async () => ({
+            status: 'ok',
+            session: sessionOf({
+              id: 'prior',
+              provider: 'max',
+              partialSync: {
+                succeededWindows: [{ start: '2026-02-01', end: '2026-05-31' }],
+                missingWindows: windows,
+                fetchedRows: [{ window: { start: '2026-02-01', end: '2026-05-31' }, rows: first }],
+              },
+            }),
+          }),
+          fetchWindow: async (_input, start) => {
+            if (start === '2025-10-01') throw new Error('Request timed out');
+            return [makeTx({ date: '2025-06-10', identifier: 'second' })];
+          },
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    const { partialSync } = itemAt(state.written, 0);
+    expect(partialSync?.missingWindows).toEqual([windows[1]]);
+    expect(partialSync?.fetchedRows?.flatMap((g) => g.rows.map((r) => r.identifier))).toEqual([
+      'second',
+      'first',
+    ]);
   });
 
   it('emits missingWindows when a windows-limited retry fails completely', async () => {

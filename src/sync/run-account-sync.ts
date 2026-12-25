@@ -145,6 +145,8 @@ export interface AccountSyncDeps {
    * DECISIONS #106). Absent → the next window is tried.
    */
   mayTryNextWindow?: () => boolean;
+  /** Asked after a failed window: a cancelled account ends there and saves nothing. */
+  isCancelled?: () => boolean;
   /** Put original currency/amount and instalment position into new row memos (off by default). */
   includeDetailsInMemo?: boolean;
   /** Injected clock (ms epoch) — defaults to the wall clock in production. */
@@ -417,6 +419,7 @@ async function syncAccountBody(
       // out lower once cross-window duplicates are dropped.
       emit({ type: 'counts', fetched: fetchedGroups.reduce((n, g) => n + g.rows.length, 0) });
     } catch (err) {
+      if (deps.isCancelled?.()) throw err;
       const classified = classifyError(err);
       windowErrors.push({ error: classified, rawError: err });
       missingWindows.push(w);

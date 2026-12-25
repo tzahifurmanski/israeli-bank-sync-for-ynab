@@ -1459,6 +1459,30 @@ describe('SyncProgress — a re-attached retry of missing dates', () => {
   });
 });
 
+describe('SyncProgress — a retry of missing dates that could not start', () => {
+  it('is a failure, not "Done"', () => {
+    const manual = makeManualRunner();
+    const message = 'credentials not loaded';
+    render(
+      <SyncProgress
+        plan={[item({ windows: [{ start: '2025-10-02', end: '2026-02-01' }] })]}
+        runner={manual.runner}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    manual.snap({
+      statuses: [{ ...statusFor('error'), error: message, errorType: 'auth' }],
+      overall: 100,
+      jobError: { type: 'auth', message },
+    });
+    manual.done();
+
+    expect(screen.getByText(/^Failed$/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Done$/)).toBeNull();
+  });
+});
+
 describe('SyncProgress — a retry that is out of date', () => {
   it('offers no retry and no saved counts, and links to the review', () => {
     const { runner, starts } = recordingRunner();

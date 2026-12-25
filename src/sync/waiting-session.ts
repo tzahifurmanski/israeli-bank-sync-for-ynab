@@ -13,6 +13,7 @@
  * Pure and dependency-free (no fs / Date.now), so the web app imports it via `@sync/*`.
  */
 
+import type { DateWindow } from './sync-windows.js';
 import { isSessionDone, type SyncSession, type SyncSessionStatus } from './types.js';
 
 /** The fields the rule reads from a session summary. */
@@ -111,6 +112,35 @@ export function countWaitingRows(
     new: session.newTransactions.filter(waits).length,
     pendingUpdates: session.pendingUpdates.filter(waits).length,
   };
+}
+
+/**
+ * What stays of an older open session once a partly synced one, missing `windows`, exists: its
+ * waiting rows dated in them, which no other session has, and what it already imported. Its other
+ * waiting rows are in the newer session, and a row without a bank identifier has no `import_id`
+ * to stop YNAB taking it twice. Null when no waiting row stays. Pure.
+ */
+export function onlyRowsMissingElsewhere(
+  session: SyncSession,
+  windows: readonly DateWindow[]
+): SyncSession | null {
+  const stays = (r: { reviewStatus: string; provider: { date: string } }): boolean =>
+    r.reviewStatus === 'imported' ||
+    windows.some((w) => r.provider.date >= w.start && r.provider.date <= w.end);
+  const newTransactions = session.newTransactions.filter(stays);
+  const pendingUpdates = session.pendingUpdates.filter(stays);
+  const kept = {
+    ...session,
+    newTransactions,
+    pendingUpdates,
+    stats: {
+      ...session.stats,
+      new: newTransactions.length,
+      pendingMatches: pendingUpdates.length,
+    },
+  };
+  const waiting = countWaitingRows(kept);
+  return waiting.new + waiting.pendingUpdates > 0 ? kept : null;
 }
 
 /**

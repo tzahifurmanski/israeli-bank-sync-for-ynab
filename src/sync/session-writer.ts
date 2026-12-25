@@ -21,12 +21,8 @@ import { ignoreReason, type DecisionLookup } from './sync-decisions.js';
 import { isIgnoredBankRow } from './match-criteria.js';
 import { isUnassignableCategory, isLockedSplit, buildSplitSuggestion } from './splits.js';
 import { lookupAlias } from './payee-aliases.js';
-import {
-  countWaitingRows,
-  waitingCountsOf,
-  waitingSession,
-  type WaitingCounts,
-} from './waiting-session.js';
+import { countWaitingRows, waitingCountsOf, type WaitingCounts } from './waiting-session.js';
+import { withIgnoredRowRestored } from './review-merge.js';
 import { categoryAllowedForAmount, type CategoryDirection } from './category-policy.js';
 import {
   compileCategoryRules,
@@ -904,6 +900,24 @@ export function mergeFetchedRows(
   );
 }
 
+/** `fresh` with every ignored row that `prior` offers for review moved back into review. Pure. */
+function withUnignoredSince(prior: SyncSession, fresh: SyncSession): SyncSession {
+  const rowsOf = (
+    s: SyncSession,
+    side: IgnoredRow['side']
+  ): Pick<IgnoredRow['row'], 'provider'>[] =>
+    side === 'new' ? s.newTransactions : s.pendingUpdates;
+  let next = fresh;
+  for (const { side, row } of fresh.ignoredRows ?? []) {
+    const key = bankRowIdentityKey(row.provider);
+    const offered = (s: SyncSession): number =>
+      rowsOf(s, side).filter((r) => bankRowIdentityKey(r.provider) === key).length;
+    if (offered(next) >= offered(prior)) continue;
+    next = withIgnoredRowRestored(next, row.rowId)?.session ?? next;
+  }
+  return next;
+}
+
 /**
  * Carry user review edits from `prior` onto `next` by bank-row identity (and YNAB transaction id
  * for pending updates), while keeping `next`'s fresh unique `rowId`s. Pure.
@@ -911,9 +925,11 @@ export function mergeFetchedRows(
  * A carried edit must belong to the same row: a new row is carried only while there are exactly as
  * many identical rows as there were (otherwise it is unclear which of them was reviewed), and a
  * pending update only while its YNAB row is unchanged. Anything else comes back fresh, to be
- * reviewed again.
+ * reviewed again. A row `prior` offers and `next` still ignores was un-ignored since `next` read
+ * the ledger: it goes back into review first.
  */
-export function preserveReviewEdits(prior: SyncSession, next: SyncSession): SyncSession {
+export function preserveReviewEdits(prior: SyncSession, fresh: SyncSession): SyncSession {
+  const next = withUnignoredSince(prior, fresh);
   const priorNewByKey = new Map<string, SyncSessionCandidate[]>();
   for (const row of prior.newTransactions) {
     const k = bankRowIdentityKey(row.provider);
@@ -1029,24 +1045,6 @@ export async function loadPriorSyncSession(
     };
   }
   return { status: 'ok', session: prior };
-}
-
-/**
- * Load the latest waiting (not done) session for `accountId`, or null if none exists.
- */
-export async function loadWaitingSyncSession(
-  accountId: string,
-  sessionsDir?: string
-): Promise<SyncSession | null> {
-  const summaries = await listSyncSessions(sessionsDir);
-  const found = waitingSession(summaries, { id: accountId });
-  if (!found) return null;
-  try {
-    return await loadSyncSession(found.id, sessionsDir);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw err;
-  }
 }
 
 /**

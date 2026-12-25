@@ -1282,6 +1282,7 @@ async function runJobBody(
             : (await ctx.fetchWindow(input, start, end)).rows,
         ...(ctx.betweenWindows ? { betweenWindows: ctx.betweenWindows } : {}),
         mayTryNextWindow: ctx.mayTryNextWindow,
+        isCancelled: () => deps.isCancelled(),
         getYnabTransactions: async (input, sinceDate) =>
           mapYnabTransactions(
             (

@@ -14,9 +14,9 @@ const WEB_SRC = path.resolve(__dirname, '..');
 const SYNC = path.resolve(WEB_SRC, '../../src/sync');
 
 /** The modules a file still imports once transpiled, so type-only imports are gone. */
-function runtimeImports(file: string, needle: string): string[] {
+function runtimeImports(file: string, needle?: string): string[] {
   const source = readFileSync(file, 'utf8');
-  if (!source.includes(needle)) return [];
+  if (needle !== undefined && !source.includes(needle)) return [];
   const { outputText } = ts.transpileModule(source, {
     fileName: file,
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },

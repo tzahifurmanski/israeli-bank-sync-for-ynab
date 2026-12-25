@@ -748,6 +748,8 @@ has both. [68][d68]
 | POST | `/api/credentials/persist` | Retries a failed save of the OneZero token | 1Password |
 | GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
+| GET | `/api/preferences` | Per-user review preferences (`detailsInMemo`, off by default) | nothing |
+| PATCH | `/api/preferences` | Updates per-user review preferences | preferences file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
 | GET | `/api/setup` | The doctor's checks with 1Password skipped, or just 1Password on an explicit click (`X-Check-1Password: 1`) | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |

@@ -142,6 +142,8 @@ interface SessionState {
   error: string | null;
   /** Global transfer-target accounts for the review picker (fetched once). */
   transferAccounts: AccountOption[];
+  /** Per-user preference: offer/fill original currency & instalment details in new row memos. */
+  detailsInMemo: boolean;
 
   // Filter / sort / search
   filter: FilterState;
@@ -168,6 +170,8 @@ interface SessionState {
   fetchSession: (id: string) => Promise<void>;
   /** Load YNAB accounts for the transfer picker (idempotent — fetched once). */
   fetchTransferAccounts: () => Promise<void>;
+  fetchPreferences: () => Promise<void>;
+  setDetailsInMemo: (detailsInMemo: boolean) => Promise<void>;
   /**
    * Reload every session on screen (the single-session one, or /review's) and replace it in
    * place: no loading state, filter, sort, search and selection kept. The window-focus refresh
@@ -839,6 +843,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   loading: false,
   error: null,
   transferAccounts: [],
+  detailsInMemo: false,
   ...defaultView,
   viewKey: null,
   collapsedSections: new Set(),
@@ -916,6 +921,44 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     } catch {
       // silent-ok: the notice says it.
       notify(set, `${NO_TRANSFER_ACCOUNTS}. ${REOPEN_TO_RETRY}`, FAILURE_NOTICE_MS);
+    }
+  },
+
+  fetchPreferences: async () => {
+    try {
+      const res = await apiFetch('/api/preferences');
+      if (!res.ok) {
+        notify(set, failureText(res, null, 'Could not load memo preference'), FAILURE_NOTICE_MS);
+        return;
+      }
+      const prefs = (await res.json()) as { detailsInMemo?: unknown };
+      if (typeof prefs.detailsInMemo === 'boolean') {
+        set({ detailsInMemo: prefs.detailsInMemo });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(set, `Could not load memo preference (${message})`, FAILURE_NOTICE_MS);
+    }
+  },
+
+  setDetailsInMemo: async (detailsInMemo) => {
+    const prev = get().detailsInMemo;
+    set({ detailsInMemo });
+    try {
+      const res = await apiFetch('/api/preferences', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ detailsInMemo }),
+      });
+      if (!res.ok) {
+        set({ detailsInMemo: prev });
+        const text = await serverErrorText(res);
+        notify(set, failureText(res, text, 'Could not save memo preference'), FAILURE_NOTICE_MS);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ detailsInMemo: prev });
+      notify(set, `Could not save memo preference (${message})`, FAILURE_NOTICE_MS);
     }
   },
 

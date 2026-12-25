@@ -835,13 +835,20 @@ same expense; see
 they address a row in the DOM (`rowId` or `gid`), which is the `keyOf` argument to
 `useCategoryPropagation`.
 
-### Keyboard Enter and the single-session view
+### Review shortcuts and the single-session view
 
-Both review rows open their split editor from the table's `openEditorKey` through one hook,
-`web/src/hooks/use-split-editor-request.ts`. It runs only when the request (or the row's key)
-changes and reads the row's state through `useEffectEvent`, so an editor the person closed is not
-reopened by a re-render while the table still holds the request, and no dependency list is cut by
-hand (no `eslint-disable`).
+On both review screens, `useKeyboardNav` moves focus with j/k or the arrow keys. The highlight belongs
+to a row, not to a place in the list: it goes along when an edit re-sorts the table, and it follows
+the focus that an editor gives back to its row. Pressing
+`?` or activating the toolbar’s `?` button opens the shortcut list. Escape returns focus
+to the control or row that opened it.
+
+The page passes an `editorRequest` through the table to `TransactionRow` and `PendingUpdateRow`.
+`web/src/hooks/use-row-editor-request.ts` consumes the request on the matching row and checks
+whether it allows the edit. Enter opens category search, or the split editor for an existing
+editable split. The other requests edit the payee (`e`), memo (`m`), transfer account (`t`) or
+split (`s`). Choosing a category or pressing Escape in the picker returns focus to the row.
+Clicking another field leaves focus there.
 
 The single-session screen and `TransactionTable` memoise
 `getSessionView(activeSession, { filter, sort, search })` (`src/sync/review-merge.ts`, the same

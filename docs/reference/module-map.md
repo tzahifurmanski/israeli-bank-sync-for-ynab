@@ -59,6 +59,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `payee-aliases.ts` | Learned payee aliases: lookup, upsert, a load that only looks, and an update of the live file | files | no |
 | `payee-history.ts` | What YNAB history says about a payee: its usual category overall and per direction (`buildPayeeCategoryMap`, `findPayeeCategory`, sign-aware) and its usual split shape (`buildSplitShapeMap`, `findSplitShape`); transfer-shaped rows are never learned | none | yes |
 | `payee-names.ts` | Payee names: normalisation, the substring match and its minimum length (`payeeNamesMatch`, `findMatchingPayee`), and the transfer-payee label's parser and one producer (`isTransferPayeeName`, `transferPayeeLabel`) | none | yes |
+| `preferences.ts` | Load and save per-user review preferences (`detailsInMemo`, off by default) | files | no |
 | `product.ts` | The product display name and tagline (`PRODUCT_NAME`, `PRODUCT_TAGLINE`): the one place a user-visible string in code takes the name from; `src/ci/product-name.test.ts` enforces it | none | yes |
 | `provider-balance.ts` | What a provider's reported balance means: its basis per provider (`BALANCE_BASIS`), and `providerBalance`, the balance in milliunits (or none) with its Israel date | none | no |
 | `provider-rules.ts` | Provider-rules classifier, transfer-target resolver, and the rules loader (the schema check through `config-files.ts`, then every rule compiled) | files, in the loader only | no |
@@ -247,6 +248,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `onezero-token-freshness.ts` | Decides whether a OneZero sync may log in: a stored `idToken` always, a single-use OTP token once | server |
 | `origin-guard.ts` | `requireSameOrigin`, the first statement of every route handler, GET included; it logs a refusal | server |
 | `payee-aliases-store.ts` | Writes learned aliases to the live alias file, under a lock | server |
+| `preferences-store.ts` | Reads and updates per-user review preferences under a lock | server |
 | `project-root.ts` | Finds the project root from the environment or by walking up from the working directory; in demo mode, checks it is the launcher's temporary root, and finds the code root (the checkout) apart from it | server |
 | `redact-job-state.ts` | `redactJobState`: the last redaction of a job's messages before a read route answers | server |
 | `running-job.ts` | `fetchRunningJob`, the browser's one reader of `GET /api/sync/current`; `planFromJob`, the sync screen's rows for a job this page did not launch; `syncHref` | client |
@@ -319,7 +321,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/browser-error-reporter.tsx` | Mounted in the root layout: reports the errors and rejected promises nothing in the page caught (DECISIONS #172) |
 | `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and a reference, never an error's message |
-| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-error-reference.ts` (the reference an error screen shows: Next's, or that of the page's own report), `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |
+| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-error-reference.ts` (the reference an error screen shows: Next's, or that of the page's own report), `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-row-editor-request.ts` (both review rows: dispatch keyboard requests to the matching row’s editor and restore row focus) |
 | `web/src/scenarios/` | The cross-layer scenario suite and its harness |
 | `web/e2e/` | Playwright specs |
 

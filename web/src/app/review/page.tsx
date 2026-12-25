@@ -18,6 +18,7 @@ import { rowIsApprovable } from '@sync/matcher';
 import { isSessionDone } from '@sync/types';
 import { rowIsReadOnly } from '@sync/review-table-view';
 import { useKeyboardNav } from '@/hooks/use-keyboard-nav';
+import type { RowEditorKind, RowEditorRequest } from '@/hooks/use-row-editor-request';
 import { useRefreshOnFocus } from '@/hooks/use-refresh-on-focus';
 import { useCategoryPropagation } from '@/hooks/use-category-propagation';
 import { ReviewContextHeader } from '@/components/review/review-context-header';
@@ -28,6 +29,7 @@ import { ImportFooter } from '@/components/review/import-footer';
 import { FinishReviewDialog } from '@/components/review/finish-review-dialog';
 import { IgnoredRowsSection } from '@/components/review/ignored-rows-section';
 import { ReviewNotices } from '@/components/review/review-notices';
+import { ShortcutsDialog } from '@/components/review/shortcuts-dialog';
 import { ImportDialog } from '@/components/import/import-dialog';
 import { Button } from '@/components/ui/button';
 import { fromFailedCloses, fromStoreNotices } from '@sync/review-notices';
@@ -72,14 +74,8 @@ function ReviewScreen() {
 
   const [importOpen, setImportOpen] = useState(false);
   const [finishOpen, setFinishOpen] = useState(false);
-  // Keyboard navigation state, as on the single-session screen. A new row's category and
-  // payee are edited inline in the row; the keyboard does not edit a pending row, here or
-  // there. `categoryPickerGid` has one consumer: the keyboard's `Enter` opens a split row's
-  // editor (a no-op for every other row), passed to the table below as `openEditorKey` and
-  // cleared through `onEditorConsumed`. The payee value has none, so the edit-payee key
-  // does nothing.
-  const [categoryPickerGid, setCategoryPickerGid] = useState<string | null>(null);
-  const [, setPayeeEditGid] = useState<string | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [editorRequest, setEditorRequest] = useState<RowEditorRequest | null>(null);
 
   // Load the scope's non-imported sessions on mount / when the scope changes.
   useEffect(() => {
@@ -152,12 +148,27 @@ function ReviewScreen() {
     document.querySelector<HTMLInputElement>('[data-search-input]')?.focus();
   }, []);
 
+  const requestEditor = useCallback(
+    (g: string, kind: RowEditorKind) => {
+      const { row, session } = findRow(g);
+      if (!row || !session || rowIsReadOnly(row.reviewStatus, isSessionDone(session.status))) {
+        return;
+      }
+      setEditorRequest({ key: g, kind });
+    },
+    [findRow]
+  );
+
   const { focusedRowId: focusedGid } = useKeyboardNav(gids, {
     onUndo,
     onToggleApprove: handleToggleApprove,
     onToggleSkip: handleToggleSkip,
-    onOpenCategoryPicker: setCategoryPickerGid,
-    onEditPayee: setPayeeEditGid,
+    onOpenCategoryPicker: (g) => requestEditor(g, 'category'),
+    onEditPayee: (g) => requestEditor(g, 'payee'),
+    onEditMemo: (g) => requestEditor(g, 'memo'),
+    onMakeTransfer: (g) => requestEditor(g, 'transfer'),
+    onOpenSplitEditor: (g) => requestEditor(g, 'split'),
+    onOpenShortcutsHelp: () => setShortcutsOpen(true),
     onFocusSearch: handleFocusSearch,
   });
 
@@ -272,15 +283,13 @@ function ReviewScreen() {
         accountFilter={accountFilter}
         onSelect={setAccountFilter}
       />
-      <ReviewToolbar counts={counts} />
+      <ReviewToolbar counts={counts} onOpenShortcuts={() => setShortcutsOpen(true)} />
       <AggregatedTransactionTable
         newTransactions={newTransactions}
         pendingUpdates={pendingUpdates}
         focusedGid={focusedGid}
-        openEditorKey={categoryPickerGid}
-        onEditorConsumed={() => setCategoryPickerGid(null)}
-        onOpenCategoryPicker={setCategoryPickerGid}
-        onEditPayee={setPayeeEditGid}
+        editorRequest={editorRequest}
+        onEditorRequestConsumed={() => setEditorRequest(null)}
         onToggleApprove={handleToggleApprove}
         onToggleSkip={handleToggleSkip}
         onCategoryPicked={propagateCategory}
@@ -322,6 +331,7 @@ function ReviewScreen() {
           router.push('/');
         }}
       />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );
 }

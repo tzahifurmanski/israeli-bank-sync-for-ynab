@@ -22,7 +22,7 @@ import { isPlainObject } from './sanitize-row-update';
 export const NOTIFICATION_SETTINGS_RELATIVE_PATH = path.join('data', 'notification-settings.json');
 
 // AppleScript's display notification cannot report clicks. Use the built-in
-// JavaScript bridge to AppKit and keep the delegate alive for the banner's lifetime.
+// JavaScript bridge to AppKit and keep the delegate alive while a click can still open the app.
 // Only the fixed activation result crosses back to Node. The URL stays out of the banner.
 const OSASCRIPT_TIMEOUT_MS = 125_000;
 const DISPLAY_NOTIFICATION_SCRIPT = `
@@ -56,8 +56,10 @@ function run(argv) {
   while (!clicked && deadline.timeIntervalSinceNow > 0) {
     $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.25));
   }
+  // One nobody clicked stays in Notification Center, for a person who was away.
+  if (!clicked) return 'expired';
   center.removeDeliveredNotification(note);
-  return clicked ? 'clicked' : 'expired';
+  return 'clicked';
 }
 `;
 

@@ -227,7 +227,10 @@ describe('notifications server store and dispatch', () => {
         { timeout: 1000 }
       );
       expect(output).toBe(result);
-      expect(center.removeDeliveredNotification).toHaveBeenCalledWith(note);
+      // One nobody clicked stays in Notification Center for a person who was away.
+      expect(center.removeDeliveredNotification.mock.calls).toEqual(
+        result === 'clicked' ? [[note]] : []
+      );
     }
   );
 

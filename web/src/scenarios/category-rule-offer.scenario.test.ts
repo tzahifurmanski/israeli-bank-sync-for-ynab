@@ -27,6 +27,7 @@ import { routeRequest } from '@/lib/test-support/route-request';
 import { POST as postCategoryRule } from '@/app/api/category-rules/route';
 import { offerCategoryRuleForRow } from '@/hooks/use-category-rule-offer';
 import type { CategoryRules } from '@sync/category-rules';
+import { itemAt } from '@sync/test-support';
 
 describe('scenario: review category pick → category rule saved → suggested on next sync', () => {
   let s: Scenario;
@@ -152,7 +153,7 @@ describe('scenario: review category pick → category rule saved → suggested o
     ]);
 
     const first = await s.sync();
-    const sessionId1 = first.sessionIds[0]!;
+    const sessionId1 = itemAt(first.sessionIds, 0);
     const session1 = await s.readSession(sessionId1);
     expect(session1.newTransactions[0]).toMatchObject({
       categoryId: 'cat-groceries',
@@ -187,7 +188,7 @@ describe('scenario: review category pick → category rule saved → suggested o
     ]);
 
     const second = await s.sync();
-    const session2 = await s.readSession(second.sessionIds[0]!);
+    const session2 = await s.readSession(itemAt(second.sessionIds, 0));
     expect(session2.newTransactions[0]).toMatchObject({
       categoryId: 'cat-dining',
       categoryName: 'Going out/Dining Out',
@@ -224,7 +225,7 @@ describe('scenario: review category pick → category rule saved → suggested o
       }),
     ]);
     const synced = await s.sync();
-    const session = await s.readSession(synced.sessionIds[0]!);
+    const session = await s.readSession(itemAt(synced.sessionIds, 0));
     expect(session.newTransactions[0]).toMatchObject({
       payeeName: 'Super-Pharm',
       categoryId: 'cat-pharmacy',
@@ -256,8 +257,8 @@ describe('scenario: review category pick → category rule saved → suggested o
     ]);
 
     const synced = await s.sync();
-    const session = await s.readSession(synced.sessionIds[0]!);
-    const row = session.newTransactions[0]!;
+    const session = await s.readSession(itemAt(synced.sessionIds, 0));
+    const row = itemAt(session.newTransactions, 0);
     expect(row.categorySuggestion).toMatchObject({
       source: 'rule',
       ruleKind: 'provider',
@@ -296,7 +297,7 @@ describe('scenario: review category pick → category rule saved → suggested o
     ]);
 
     const first = await s.sync();
-    const sessionId1 = first.sessionIds[0]!;
+    const sessionId1 = itemAt(first.sessionIds, 0);
     const session1 = await s.readSession(sessionId1);
     expect(session1.newTransactions[0]).toMatchObject({
       payeeName: 'Payee A',
@@ -312,7 +313,7 @@ describe('scenario: review category pick → category rule saved → suggested o
       reviewStatus: 'approved',
     });
     const updatedSession = await s.readSession(sessionId1);
-    const editedRow = updatedSession.newTransactions[0]!;
+    const editedRow = itemAt(updatedSession.newTransactions, 0);
     expect(editedRow.resolvedPayeeName).toBe('Payee A');
     expect(editedRow.payeeName).toBe('Payee B');
 
@@ -332,7 +333,7 @@ describe('scenario: review category pick → category rule saved → suggested o
       }),
     ]);
     const second = await s.sync();
-    const session2 = await s.readSession(second.sessionIds[0]!);
+    const session2 = await s.readSession(itemAt(second.sessionIds, 0));
     expect(session2.newTransactions[0]).toMatchObject({
       payeeName: 'Payee A',
       payeeSource: 'rule',

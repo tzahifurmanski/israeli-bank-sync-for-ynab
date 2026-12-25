@@ -25,6 +25,11 @@ vi.mock('@/lib/credentials', () => ({
   getBankCredentialsMap: mocks.getBankCredentialsMap,
   updateBankField: mocks.updateBankField,
 }));
+// `onezero-login-source.test.ts` covers a login that changed.
+vi.mock('@/lib/login-source', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/login-source')>()),
+  unchangedLogin: (itemName: string) => Promise.resolve({ itemName, provider: 'oneZero' }),
+}));
 vi.mock('@sync/onezero-otp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sync/onezero-otp')>()),
   requestOneZeroOtp: mocks.requestOneZeroOtp,

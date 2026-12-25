@@ -36,7 +36,7 @@ export interface PlannedLogin {
 export interface CredentialPlan {
   logins: PlannedLogin[];
   ynabTokenRef: string;
-  /** The app's own token item (DECISIONS #162); null when no account is OneZero. */
+  /** The app's own token item (DECISIONS #162); null when nothing needs it read. */
   tokenItemRef: string | null;
 }
 
@@ -45,6 +45,8 @@ export interface CredentialPlanLocation {
   vault: string;
   item: string;
   ynabTokenRef?: string | undefined;
+  /** Read the token item even with no OneZero account, which otherwise needs none. */
+  readSavedTokens?: boolean | undefined;
 }
 
 /** The YNAB token's item and field when `YNAB_TOKEN_REF` does not say otherwise. */
@@ -198,17 +200,18 @@ export function planCredentialSources(
           : parseOpRef(custom)
       )
     ),
-    tokenItemRef: logins.some((login) => login.provider === 'oneZero')
-      ? refFor(
-          'The OneZero token item (YNAB_SYNC_OP_VAULT and YNAB_SYNC_OP_ITEM)',
-          'The OneZero token item (YNAB_SYNC_OP_VAULT and YNAB_SYNC_OP_ITEM)',
-          () =>
-            opFieldRef({
-              vault: loc.vault,
-              item: tokenItemTitle(loc.item),
-              field: TOKEN_ITEM_FIELD,
-            })
-        )
-      : null,
+    tokenItemRef:
+      loc.readSavedTokens === true || logins.some((login) => login.provider === 'oneZero')
+        ? refFor(
+            'The OneZero token item (YNAB_SYNC_OP_VAULT and YNAB_SYNC_OP_ITEM)',
+            'The OneZero token item (YNAB_SYNC_OP_VAULT and YNAB_SYNC_OP_ITEM)',
+            () =>
+              opFieldRef({
+                vault: loc.vault,
+                item: tokenItemTitle(loc.item),
+                field: TOKEN_ITEM_FIELD,
+              })
+          )
+        : null,
   };
 }

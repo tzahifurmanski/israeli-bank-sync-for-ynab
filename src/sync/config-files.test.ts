@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import fs from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -169,6 +169,7 @@ describe('readConfigFile', () => {
     await expect(readConfigFile(dir, 'accounts')).resolves.toEqual({
       status: 'ok',
       doc: { comment: 'mine', mappings: [{ ...MAPPING, nickname: 'x' }] },
+      text: await readFile(path.join(dir, 'accounts.json'), 'utf8'),
       warnings: ['(top level): unknown key "comment"', '/mappings/0: unknown key "nickname"'],
     });
   });

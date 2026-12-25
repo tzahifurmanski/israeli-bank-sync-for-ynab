@@ -407,8 +407,11 @@ export async function checkConfigDocument(
 
 export type ConfigFileRead =
   | { status: 'missing' }
-  /** `warnings`: what the app passes over, in words, at most `MAX_REPORTED_PATHS` + a count. */
-  | { status: 'ok'; doc: unknown; warnings: string[] };
+  /**
+   * `text`: the file as written, whose names can be in an order `doc` cannot keep. `warnings`:
+   * what the app passes over, in words, at most `MAX_REPORTED_PATHS` + a count.
+   */
+  | { status: 'ok'; doc: unknown; text: string; warnings: string[] };
 
 /** The warnings as display lines, capped like the errors. */
 function warningLines(issues: readonly ConfigIssue[]): string[] {
@@ -461,7 +464,7 @@ export async function readConfigFile(
       `does not match config/${kind}.schema.json at ${summarizeIssues(errors)}`
     );
   }
-  return { status: 'ok', doc: parsed.value, warnings: warningLines(warnings) };
+  return { status: 'ok', doc: parsed.value, text: read.text, warnings: warningLines(warnings) };
 }
 
 // ---------------------------------------------------------------------------

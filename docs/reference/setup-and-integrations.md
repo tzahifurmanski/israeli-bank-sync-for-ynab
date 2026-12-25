@@ -898,7 +898,8 @@ field, `tokens`, holds
 `{ schemaVersion: 1, updatedAt, oneZero: { [itemName]: { otpLongTermToken?, phone? } } }`, keyed
 by the OneZero login's `itemName` (`src/credentials/op-token-item.ts`).
 
-- It is one more reference in the boot call, planned only when an account is OneZero, and its
+- It is one more reference in the boot call, planned only when an account is OneZero, or once
+  `POST /api/accounts` has refused a OneZero change for want of it (DECISIONS #1082), and its
   values are laid over that login's fields. Values for a login that is not configured, or not
   OneZero, are ignored.
 - A missing item, or no entry for the login, is "nothing saved yet": the first OneZero sync asks
@@ -941,7 +942,9 @@ anything else (DECISIONS #162). It edits the entry in memory, then writes the wh
 `op item list` of the vault; with no item of that title, `op item create --template /dev/stdin`;
 with one, `op item get <id>` → patch its `tokens` field → `op item edit <id> --template
 /dev/stdin` (`setOpItemField`); with two, it refuses and names them. Values travel only on stdin,
-and a login item is never written. A failed write sets the `dirty` flag; `persistPendingChanges`
+and a login item is never written. The sign-in saves only while `config/accounts.json`, the loaded
+login and the login the code was asked for are the same one (`web/src/lib/login-source.ts`,
+DECISIONS #1082). A failed write sets the `dirty` flag; `persistPendingChanges`
 (the gate's "Retry save", and the reload guard) writes the token item again.
 
 ### Every `op` call is bounded

@@ -37,6 +37,7 @@ vi.mock('@/lib/sync-jobs', () => ({ runningJobKind: () => mocks.runningJob }));
 vi.mock('@/lib/credentials', () => ({
   getLoadedLogins: () => mocks.logins,
   getSavedOneZeroLogins: () => mocks.savedOneZero,
+  readSavedTokensOnNextLoad: () => {},
 }));
 
 import { loadSyncAccounts } from './accounts-config';
@@ -699,7 +700,7 @@ describe('mutateAccountsConfig', () => {
     // After a reload nothing loaded is OneZero, so the saved tokens are not read.
     load({ mappings: [{ provider: 'max', itemName: 'Household' }] });
     mocks.savedOneZero = null;
-    await expect(editProvider('oneZero')).rejects.toThrow(/by hand/);
+    await expect(editProvider('oneZero')).rejects.toThrow(/Reload the credentials/);
     expect(readFileSync(accountsFile, 'utf8')).toBe(before);
   });
 
@@ -715,6 +716,65 @@ describe('mutateAccountsConfig', () => {
     await expect(
       mutateAccountsConfig(parseAccountsMutation({ action: 'add', mapping: ONEZERO }))
     ).rejects.toThrow(/new "itemName"/);
+  });
+
+  it('never overwrites a file whose credential plan already fails, even to repair it', async () => {
+    writeRaw({ mappings: [MAPPING_1], logins: { 'Gone-Login': { vault: 'Finance' } } });
+    const before = readFileSync(accountsFile, 'utf8');
+
+    const refused = mutateAccountsConfig(
+      parseAccountsMutation({ action: 'removeLogin', itemName: 'Gone-Login' })
+    );
+
+    await expect(refused).rejects.toMatchObject({ status: 409 });
+    await expect(refused).rejects.toThrow(/config\/accounts\.json: \/logins \(entry 1\)/);
+    await expect(refused).rejects.not.toThrow(/Gone-Login/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  const rawLogins = (logins: string): string =>
+    `{"mappings":[${JSON.stringify(MAPPING_1)},` +
+    `${JSON.stringify({ ...MAPPING_2, itemName: '1234' })}],"logins":${logins}}`;
+
+  it.each([
+    ['a whole-number name after another', '{"Max":{"vault":"A"},"1234":{"vault":"B"}}'],
+    ['a repeated name', '{"Max":{"vault":"A"},"Max":{"vault":"B"}}'],
+  ])('refuses a file with %s, which a save would reorder or drop', async (_what, logins) => {
+    writeRaw(rawLogins(logins));
+    const before = readFileSync(accountsFile, 'utf8');
+
+    await expect(
+      mutateAccountsConfig(
+        parseAccountsMutation({
+          action: 'edit',
+          ynabAccountId: ID_1,
+          mapping: { ...MAPPING_1, owner: 'Sam' },
+        })
+      )
+    ).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('by hand') as unknown,
+    });
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('edits a file whose whole-number names come first, escapes, numbers and spacing included', async () => {
+    writeRaw(
+      `{ "note" : [1.50, -2e1, true, null, "\\u0041\\/ \\"x\\" 7"],\n\t` +
+        rawLogins('{"1234":{"vault":"B"},"Max":{"vault":"A"}}').slice(1)
+    );
+
+    await mutateAccountsConfig(
+      parseAccountsMutation({
+        action: 'edit',
+        ynabAccountId: ID_1,
+        mapping: { ...MAPPING_1, owner: 'Sam' },
+      })
+    );
+
+    expect(readFileSync(accountsFile, 'utf8').replace(/\s/g, '')).toContain(
+      '"logins":{"1234":{"vault":"B"},"Max":{"vault":"A"}}'
+    );
   });
 
   it.each(['constructor', 'toString', '__proto__', 'prototype'])(

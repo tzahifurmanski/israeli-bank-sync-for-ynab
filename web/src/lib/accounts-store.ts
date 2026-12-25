@@ -11,12 +11,7 @@
  * existing mapping (allowed as warnings by the loader) are preserved in their original order.
  */
 import path from 'node:path';
-import {
-  planCredentialSources,
-  type AccountsCredentialConfig,
-  type PlannedLogin,
-} from '@credentials/credential-plan';
-import { resolveAppLocation } from '@credentials/op-location';
+import type { PlannedLogin } from '@credentials/credential-plan';
 import { CredentialConfigError } from '@credentials/types';
 import {
   checkConfigDocument,
@@ -28,7 +23,13 @@ import {
 import { writeJsonAtomic } from '@sync/write-json-atomic';
 import { getConfigDir } from './accounts-config';
 import { ApiError } from './api-errors';
-import { getLoadedLogins, getSavedOneZeroLogins } from './credentials';
+import {
+  getLoadedLogins,
+  getSavedOneZeroLogins,
+  readSavedTokensOnNextLoad,
+  type LoadedLogin,
+} from './credentials';
+import { plannedLogins, sameLogin } from './login-source';
 import { isPlainObject } from './sanitize-row-update';
 import { runningJobKind } from './sync-jobs';
 import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
@@ -335,33 +336,17 @@ function applyMutation(
   return { ...doc, logins: nextLogins };
 }
 
-/** The logins a document calls for, planned as the next credential load would plan them. */
-function plannedLogins(doc: Record<string, unknown>): PlannedLogin[] {
-  // The schema has accepted `doc`, so `mappings` and `logins` match the plan's shape.
-  const config: AccountsCredentialConfig = {
-    mappings: Array.isArray(doc.mappings)
-      ? (doc.mappings as AccountsCredentialConfig['mappings'])
-      : [],
-    logins: isPlainObject(doc.logins)
-      ? (doc.logins as AccountsCredentialConfig['logins'])
-      : undefined,
-  };
-  return planCredentialSources(config, resolveAppLocation()).logins;
-}
-
-function sameRefs(a: Record<string, string>, b: Record<string, string>): boolean {
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
-}
+/** A login as a fake or demo bundle holds it: read from nowhere. */
+const unsourced = ({ itemName, provider }: PlannedLogin): LoadedLogin => ({ itemName, provider });
 
 /** Whether the running bundle lacks a login of `next`, or read it from somewhere else. */
 function isReloadNeeded(next: readonly PlannedLogin[]): boolean {
   const loaded = getLoadedLogins();
   if (loaded === null) return true;
-  return next.some(({ itemName, provider, refs }) => {
-    const held = loaded.find((login) => login.itemName === itemName);
-    return held?.provider !== provider || (held.refs !== undefined && !sameRefs(held.refs, refs));
-  });
+  return next.some(
+    (login) =>
+      !loaded.some((held) => sameLogin(held, held.refs === undefined ? unsourced(login) : login))
+  );
 }
 
 /**
@@ -373,28 +358,12 @@ function isReloadNeeded(next: readonly PlannedLogin[]): boolean {
  */
 function assertNoTokenReuse(
   mutation: AccountsMutation,
-  currentDoc: Record<string, unknown>,
+  current: readonly PlannedLogin[],
   next: readonly PlannedLogin[]
 ): void {
-  let current: PlannedLogin[] = [];
-  try {
-    current = plannedLogins(currentDoc);
-  } catch (error) {
-    // silent-ok: a file whose plan already fails has no source to compare, so every OneZero login
-    // counts as a new one, and the checks below refuse it or let it through.
-    if (!(error instanceof CredentialConfigError)) throw error;
-  }
   const known = [...current, ...(getLoadedLogins() ?? [])];
   const moved = next.filter(
-    (after) =>
-      after.provider === 'oneZero' &&
-      !known.some(
-        (before) =>
-          before.itemName === after.itemName &&
-          before.provider === 'oneZero' &&
-          before.refs !== undefined &&
-          sameRefs(before.refs, after.refs)
-      )
+    (after) => after.provider === 'oneZero' && !known.some((before) => sameLogin(before, after))
   );
   if (moved.length === 0) return;
 
@@ -402,11 +371,12 @@ function assertNoTokenReuse(
     mutation.action === 'setLogin' || mutation.action === 'removeLogin' ? '/logins' : '/mappings';
   const saved = getSavedOneZeroLogins();
   if (saved === null) {
+    readSavedTokensOnNextLoad();
     throw new ApiError(
       409,
       `config/accounts.json: ${at}: the saved OneZero tokens have not been read, so a OneZero ` +
-        "login's source cannot be added or changed here. Reload the credentials and retry; if " +
-        'they then hold no OneZero account or cannot load, edit config/accounts.json by hand.'
+        "login's source cannot be added or changed yet. Reload the credentials and retry: the " +
+        'reload reads them.'
     );
   }
   if (moved.some(({ itemName }) => saved.has(itemName))) {
@@ -430,6 +400,45 @@ function assertNoRunningJob(): void {
 }
 
 /**
+ * The document's credential plan. A file whose plan fails is broken, as one its schema refuses is:
+ * `status` is 409 for the file on disk, which is left alone, and 400 for what the request makes.
+ */
+function planOrRefuse(doc: Record<string, unknown>, status: 400 | 409): PlannedLogin[] {
+  try {
+    return plannedLogins(doc);
+  } catch (error) {
+    if (!(error instanceof CredentialConfigError)) throw error;
+    // The planner's own message quotes names from the file; `safeMessage` does not.
+    throw new ApiError(
+      status,
+      error.safeMessage ?? 'config/accounts.json has an invalid credential configuration',
+      {},
+      { logAs: 'config/accounts.json has an invalid credential configuration' }
+    );
+  }
+}
+
+/** The JSON tokens whose spelling can differ for one value, and the space between tokens. */
+const RESPELLED = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\s+/g;
+
+/**
+ * Refuse a file that a save would change beyond the edit: a parsed object puts whole-number names
+ * first and keeps only the last of a repeated name.
+ */
+function assertSavesAsWritten(text: string, doc: Record<string, unknown>): void {
+  const compact = text.replace(RESPELLED, (token) =>
+    token.trim() === '' ? '' : JSON.stringify(JSON.parse(token))
+  );
+  if (compact === JSON.stringify(doc)) return;
+  throw new ApiError(
+    409,
+    'config/accounts.json: a name in it is repeated, or is a whole number written after another ' +
+      'name, so saving would change entries you did not edit. Correct it by hand: remove the ' +
+      'repeat, or move the whole-number names first, in ascending order.'
+  );
+}
+
+/**
  * Apply one validated mutation to `config/accounts.json` under the process-wide lock.
  * Refuses while a sync or check job is running, never overwrites a broken file, and validates
  * the resulting document with `config/accounts.schema.json` and `planCredentialSources` before
@@ -443,6 +452,7 @@ export async function mutateAccountsConfig(
 
     const configDir = getConfigDir();
     let currentDoc: Record<string, unknown>;
+    let current: PlannedLogin[] = [];
     try {
       const read = await readConfigFile(configDir, 'accounts');
       if (read.status === 'missing') {
@@ -458,6 +468,8 @@ export async function mutateAccountsConfig(
           throw new ApiError(409, 'config/accounts.json must be a JSON object');
         }
         currentDoc = read.doc;
+        assertSavesAsWritten(read.text, currentDoc);
+        current = planOrRefuse(currentDoc, 409);
       }
     } catch (error) {
       if (isConfigFileError(error)) {
@@ -490,22 +502,8 @@ export async function mutateAccountsConfig(
       );
     }
 
-    let next: PlannedLogin[];
-    try {
-      next = plannedLogins(nextDoc);
-    } catch (error) {
-      if (error instanceof CredentialConfigError) {
-        // The planner's own message quotes names from the file; `safeMessage` does not.
-        throw new ApiError(
-          400,
-          error.safeMessage ?? 'config/accounts.json has an invalid credential configuration',
-          {},
-          { logAs: 'config/accounts.json has an invalid credential configuration' }
-        );
-      }
-      throw error;
-    }
-    assertNoTokenReuse(mutation, currentDoc, next);
+    const next = planOrRefuse(nextDoc, 400);
+    assertNoTokenReuse(mutation, current, next);
 
     // Re-check after async read/validation in case a job started while this request waited.
     assertNoRunningJob();

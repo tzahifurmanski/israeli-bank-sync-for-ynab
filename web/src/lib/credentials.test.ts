@@ -185,7 +185,9 @@ describe('loadCredentials', () => {
 
     await loadCredentials();
 
-    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledWith(getConfigDir());
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledWith(getConfigDir(), {
+      readSavedTokens: false,
+    });
   });
 
   it('an unexpected error -> status error, errorKind unknown', async () => {

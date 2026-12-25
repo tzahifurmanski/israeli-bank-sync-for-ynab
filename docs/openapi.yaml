@@ -380,11 +380,13 @@ paths:
                 $ref: '#/components/schemas/ErrorBody'
         '409':
           description: >-
-            A sync or balance check job is running, `config/accounts.json` is broken, a mapping
+            A sync or balance check job is running, `config/accounts.json` is broken (its credential
+            plan included) or has names a save would reorder or drop, a mapping
             with that `ynabAccountId` already exists or is duplicated, `config/accounts.json`
             is missing for a login change, or a mapping or login change would give a OneZero login
             a new source while a token is saved under its name or the saved tokens have not been
-            read.
+            read. In the last case the next `POST /api/credentials/reload` reads them, and the
+            same request can then be sent again.
           content:
             application/json:
               schema:
@@ -1374,8 +1376,8 @@ paths:
         '400':
           description: >-
             Malformed JSON, a body that is not an object, or a missing `flowId` or a code that
-            is not 4 to 8 digits; an expired or unknown request (`errorKind: flowExpired`); a
-            code OneZero did not accept (`errorKind: badCode`); or, as for the request, no usable
+            is not 4 to 8 digits; an expired or unknown request, or one whose
+            OneZero login has changed since (`errorKind: flowExpired`); a code OneZero did not accept (`errorKind: badCode`); or, as for the request, no usable
             OneZero account or credentials item.
           content:
             application/json:

@@ -25,6 +25,7 @@ describe('POST /api/credentials/reload', () => {
   it('re-runs the load (the ONE op read) and returns ready on success', async () => {
     mocks.loadConfiguredCredentials.mockResolvedValue({
       tokens: null,
+      logins: [],
       bundle: {
         schemaVersion: 1,
         updatedAt: '2026-01-01T00:00:00.000Z',
@@ -60,6 +61,7 @@ describe('POST /api/credentials/reload', () => {
 
     mocks.loadConfiguredCredentials.mockResolvedValueOnce({
       tokens: null,
+      logins: [],
       bundle: {
         schemaVersion: 1,
         updatedAt: '2026-01-01T00:00:00.000Z',

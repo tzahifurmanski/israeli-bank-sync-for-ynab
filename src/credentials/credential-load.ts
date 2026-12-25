@@ -30,13 +30,18 @@ import {
 
 export interface LoadedCredentials {
   bundle: CredentialBundle;
-  /** The token item's content; null when there is no OneZero login or no item yet. */
+  /** The token item's content; null when it was not asked for or there is no item yet. */
   tokens: TokenItemContent | null;
   /** The logins the bundle was read for, with the references each was read from. */
   logins: PlannedLogin[];
 }
 
-export interface LoadOptions extends AppLocationOptions {
+export interface PlanOptions extends AppLocationOptions {
+  /** Read the app's token item even with no OneZero account (DECISIONS #1082). */
+  readSavedTokens?: boolean;
+}
+
+export interface LoadOptions extends PlanOptions {
   /** Injectable `op` runner (tests supply a fake). Defaults to the bounded `defaultExec`. */
   exec?: OpExec;
   now?: () => Date;
@@ -256,7 +261,7 @@ export function readPlannedCredentials(
  */
 export async function planConfiguredCredentials(
   configDir: string,
-  opts: AppLocationOptions = {}
+  opts: PlanOptions = {}
 ): Promise<CredentialPlan> {
   let config: AccountsCredentialConfig = { mappings: [] };
   try {
@@ -273,6 +278,7 @@ export async function planConfiguredCredentials(
     vault,
     item,
     ynabTokenRef: custom === '' ? undefined : custom,
+    readSavedTokens: opts.readSavedTokens,
   });
 }
 

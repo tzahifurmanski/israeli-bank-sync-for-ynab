@@ -56,6 +56,8 @@ vi.mock('./credentials', () => ({
   getYnabToken: mocks.getYnabToken,
   getBankCredentialsMap: mocks.getBankCredentialsMap,
 }));
+// Only the two code routes ask it, and it reaches `op`'s runner, which needs `child_process`.
+vi.mock('./login-source', () => ({ unchangedLogin: vi.fn() }));
 vi.mock('@sync/redact', () => ({
   redact: mocks.redact,
   registerSecretValues: mocks.registerSecretValues,

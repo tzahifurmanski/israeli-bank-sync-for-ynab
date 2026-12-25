@@ -243,6 +243,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `import-readiness.ts` | Splits approved rows into ready and not ready, so the footer and the dialog agree on "Import N" | browser |
 | `observed-route.ts` | `observeRoute`: runs a route handler in the page's trace and writes one record for each write and each failed request (DECISIONS #172) | server |
 | `onezero-client-cert.ts` | `prepareOneZeroClientCert`: pins the OneZero certificate file to the project root and loads it, before the two code routes call OneZero and before a sync job takes a OneZero token (DECISIONS #119) | server |
+| `login-source.ts` | Plans the logins of `config/accounts.json` and says whether a loaded login still reads from where the file says, which ties a OneZero sign-in to the login it began with (DECISIONS #1082) | server |
 | `onezero-credentials.ts` | Finds the OneZero mapping and its credential item for the two code routes | server |
 | `onezero-otp-failure.ts` | The text a OneZero OTP route shows when the identity API fails: a fixed string per error kind, never the error's own message, which goes to the log as the cause; and the setup text for a certificate file that cannot be used | server |
 | `onezero-otp-api.ts` | The typed request and response contract for the OneZero code routes | both |

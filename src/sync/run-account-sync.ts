@@ -112,6 +112,8 @@ export interface AccountSyncDeps {
    * `account-error` path, so no further window is fetched.
    */
   betweenWindows?: () => Promise<void>;
+  /** Put original currency/amount and instalment position into new row memos (off by default). */
+  includeDetailsInMemo?: boolean;
   /** Injected clock (ms epoch) — defaults to the wall clock in production. */
   now?: number;
   /**
@@ -452,6 +454,9 @@ async function syncAccountBody(
     skippedTransactions,
     ignores: deps.decisions,
     ...(deps.origin ? { origin: deps.origin } : {}),
+    ...(deps.includeDetailsInMemo !== undefined
+      ? { includeDetailsInMemo: deps.includeDetailsInMemo }
+      : {}),
     // Same injected clock the windowing/future-date logic above already uses — so the
     // session id is deterministic under a pinned/fake clock instead of a second,
     // uncontrolled `new Date()` read inside session creation.

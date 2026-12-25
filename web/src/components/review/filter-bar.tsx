@@ -14,6 +14,7 @@ import {
 import { Progress } from '@/components/ui/progress';
 import { useSessionStore, type FilterState, type SortState } from '@/stores/session-store';
 import { tabPredicate } from '@sync/review-merge';
+import { DetailsInMemoToggle } from './details-in-memo-toggle';
 
 import { ReviewFilters } from './review-filters';
 
@@ -101,17 +102,20 @@ export function FilterBar({
           </span>
         </div>
 
-        {/* Approve All — not on a finished review */}
+        {/* Approve All and memo toggle — not on a finished review */}
         {!readOnly && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="ml-2 h-8 text-xs gap-1.5 text-success border-success/40 hover:bg-success/10 hover:text-success"
-            onClick={() => bulkApproveCategorized(activeSession.id)}
-          >
-            <CheckCheck className="h-3.5 w-3.5" />
-            Approve All
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-2 h-8 text-xs gap-1.5 text-success border-success/40 hover:bg-success/10 hover:text-success"
+              onClick={() => bulkApproveCategorized(activeSession.id)}
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              Approve All
+            </Button>
+            <DetailsInMemoToggle />
+          </>
         )}
 
         <div className="flex-1" />

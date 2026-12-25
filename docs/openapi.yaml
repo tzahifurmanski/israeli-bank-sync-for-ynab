@@ -156,6 +156,50 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api/preferences:
+    get:
+      operationId: getPreferences
+      tags: [Review]
+      summary: Read per-user review preferences
+      description: Returns the per-user review preferences (`detailsInMemo`, off by default).
+      responses:
+        '200':
+          description: The current preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPreferences'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read preferences`.'
+    patch:
+      operationId: updatePreferences
+      tags: [Review]
+      summary: Update per-user review preferences
+      description: Persists `detailsInMemo` for future syncs and review hints.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserPreferences'
+      responses:
+        '200':
+          description: The updated preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPreferences'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to update preferences`.'
+
   /api/acknowledgement:
     get:
       operationId: getYnabAcknowledgement
@@ -3215,3 +3259,11 @@ components:
         transferPayeeId:
           type: string
           description: Set a row's `transferPayeeId` to this to make it a transfer to this account.
+
+    UserPreferences:
+      type: object
+      required: [detailsInMemo]
+      properties:
+        detailsInMemo:
+          type: boolean
+          description: Put original currency/amount and instalment position into new review row memos (off by default).

@@ -28,7 +28,7 @@ import {
   isSplitTransaction,
   PENDING_SPLIT_CONVERSION_SUPPORTED,
 } from '@sync/splits';
-import { formatAmount } from '@sync/money-format';
+import { formatAmount, formatTransactionDetails } from '@sync/money-format';
 import {
   formatReviewDate,
   confidenceMeterClass,
@@ -140,6 +140,7 @@ export function PendingUpdateRow({
   const currentAccountId = currentAccountIdProp ?? activeSession?.ynabAccountId;
   const isTransfer = !!row.transferPayeeId;
   const amount = formatAmount(toMilliunits(row.provider.amount));
+  const details = formatTransactionDetails(row.provider);
   const existing = formatAmount(row.ynabTransaction.amount);
   const descDiffers = row.provider.description !== row.payeeName;
 
@@ -258,6 +259,22 @@ export function PendingUpdateRow({
               title="YNAB amount, corrected on import"
             >
               was {existing.text}
+            </div>
+          )}
+          {details.originalAmountText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Original currency and amount"
+            >
+              {details.originalAmountText}
+            </div>
+          )}
+          {details.installmentText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Instalment"
+            >
+              {details.installmentText}
             </div>
           )}
         </td>

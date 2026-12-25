@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useSessionStore, type FilterState, type SortState } from '@/stores/session-store';
+import { DetailsInMemoToggle } from './details-in-memo-toggle';
 
 import { ReviewFilters } from './review-filters';
 
@@ -94,6 +95,8 @@ export function ReviewToolbar({ counts, onOpenShortcuts }: ReviewToolbarProps) {
           <CheckCheck className="h-3.5 w-3.5" />
           Approve high-confidence
         </Button>
+
+        <DetailsInMemoToggle />
 
         <div className="flex-1" />
 

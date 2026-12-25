@@ -16,7 +16,7 @@ import { useRowEditorRequest, type RowEditorRequest } from '@/hooks/use-row-edit
 import { RowAccountTile } from './row-account-tile';
 import { rowIsApprovable, expectedTotalMilliunits, generateImportId } from '@sync/matcher';
 import { CLEAR_CATEGORY, CLEAR_TRANSFER, CLEAR_SPLIT } from '@sync/splits';
-import { formatAmount } from '@sync/money-format';
+import { appendMemoDetails, formatAmount, formatTransactionDetails } from '@sync/money-format';
 import { toMilliunits } from '@sync/milliunits';
 import {
   formatReviewDate,
@@ -93,6 +93,8 @@ interface TransactionRowProps {
    * Ignore and no selection, since the server would refuse them all (DECISIONS #71).
    */
   readOnly?: boolean | undefined;
+  /** Override the store's `detailsInMemo` preference (used by unit tests). */
+  detailsInMemo?: boolean | undefined;
 }
 
 export function TransactionRow({
@@ -112,6 +114,7 @@ export function TransactionRow({
   onToggleSkip,
   onCategoryPicked,
   readOnly = false,
+  detailsInMemo: detailsInMemoProp,
 }: TransactionRowProps) {
   // Globally-unique key for selection / focus / DOM hooks; bare rowId on the
   // single-session path. Category/payee/memo edits intentionally keep the bare
@@ -181,6 +184,17 @@ export function TransactionRow({
   const isSkipped = row.reviewStatus === 'skipped';
 
   const amount = formatAmount(toMilliunits(row.provider.amount));
+  const details = formatTransactionDetails(row.provider);
+  const storeDetailsInMemo = useSessionStore((s) => s.detailsInMemo);
+  const detailsInMemo = detailsInMemoProp ?? storeDetailsInMemo;
+  const detailsMemo =
+    detailsInMemo && !locked && details.detailText
+      ? appendMemoDetails(row.memo, details.detailText)
+      : null;
+  const detailsHint =
+    detailsMemo && detailsMemo !== (row.memo ?? null)
+      ? { label: 'Details', value: detailsMemo }
+      : null;
   const outcomeNote = importOutcomeNote({
     reviewStatus: row.reviewStatus,
     duplicateImportId: row.duplicateImportId,
@@ -249,6 +263,22 @@ export function TransactionRow({
           >
             {amount.text}
           </span>
+          {details.originalAmountText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Original currency and amount"
+            >
+              {details.originalAmountText}
+            </div>
+          )}
+          {details.installmentText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Instalment"
+            >
+              {details.installmentText}
+            </div>
+          )}
         </td>
 
         {/* Payee — dir="auto" + bidi isolation so Hebrew renders RTL in the LTR table */}
@@ -349,6 +379,7 @@ export function TransactionRow({
               inputRef={memoRef}
               onExitFocus={restoreFocus}
               onCommit={(memo) => void updateTransaction(sessionId, row.rowId, { memo })}
+              hint={detailsHint}
             />
           )}
           {agentOwnsMemo(row) && <AgentProposalChip reason={row.agentMemo?.reason} />}

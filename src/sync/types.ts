@@ -26,6 +26,12 @@ export interface ProviderTransaction {
    * sync's; it has no part in the `import_id`.
    */
   billingDate?: string;
+  /** Original transaction amount in `originalCurrency` (currency units, negative for outflow). */
+  originalAmount?: number;
+  /** Original transaction currency (e.g. `'USD'`, `'EUR'`, `'ILS'`). */
+  originalCurrency?: string;
+  /** Instalment position (`{ number, total }`) when the transaction is an instalment. */
+  installments?: { number: number; total: number };
 }
 
 /**

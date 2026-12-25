@@ -2750,3 +2750,78 @@ describe('runSyncJob: the check a sync saves', () => {
     }
   );
 });
+
+describe('runSyncJob — original currency/amount, instalments, and detailsInMemo wiring', () => {
+  it('forwards foreign currency, instalments, chargedCurrency, and loadPreferences into the written session', async () => {
+    const written: SyncSession[] = [];
+    const usdTxn = scrapedTxn({
+      date: '2026-05-15T00:00:00.000Z',
+      chargedAmount: -148,
+      chargedCurrency: 'ILS',
+      originalAmount: -40,
+      originalCurrency: 'USD',
+      description: 'Foreign Shop',
+      type: 'installments',
+      installments: { number: 4, total: 12 },
+    });
+    const sameCurrencyTxn = scrapedTxn({
+      date: '2026-05-16T00:00:00.000Z',
+      chargedAmount: -25,
+      chargedCurrency: 'USD',
+      originalAmount: -25,
+      originalCurrency: 'USD',
+      description: 'Same Currency Shop',
+    });
+
+    const scraper = scriptedScraper([
+      {
+        success: true,
+        accounts: [{ accountNumber: '7101', txns: [usdTxn, sameCurrencyTxn] }],
+      },
+    ]);
+
+    const acct = makeInput({ provider: 'max', providerAccountNumber: '7101' });
+    const deps = makeJobDeps({
+      scraperFor: () => scraper,
+      ynab: makeYnabPort({
+        getAccounts: () =>
+          Promise.resolve({
+            accounts: [
+              {
+                id: acct.ynabAccountId,
+                name: acct.ynabAccountName,
+                transfer_payee_id: 'tp-1',
+                cleared_balance: 0,
+                deleted: false,
+                closed: false,
+              },
+            ],
+          }),
+      }),
+      loadPreferences: () => Promise.resolve({ detailsInMemo: true }),
+      writeSession: (s) => {
+        written.push(s);
+        return Promise.resolve(`sessions/${s.id}.json`);
+      },
+    });
+
+    await runSyncJob(makeJobSpec({ accounts: [acct] }), deps, () => {});
+
+    expect(written).toHaveLength(1);
+    const session = itemAt(written, 0);
+    const foreign = session.newTransactions.find((r) => r.provider.description === 'Foreign Shop');
+    const same = session.newTransactions.find(
+      (r) => r.provider.description === 'Same Currency Shop'
+    );
+
+    expect(foreign).toBeDefined();
+    expect(foreign?.provider.originalAmount).toBe(-40);
+    expect(foreign?.provider.originalCurrency).toBe('USD');
+    expect(foreign?.provider.installments).toEqual({ number: 4, total: 12 });
+    expect(foreign?.memo).toBe('USD 40.00 · 4 of 12');
+
+    expect(same).toBeDefined();
+    expect(same?.provider.originalAmount).toBeUndefined();
+    expect(same?.provider.originalCurrency).toBeUndefined();
+  });
+});

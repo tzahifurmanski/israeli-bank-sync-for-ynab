@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { candidateRow, pendingRow, session } from '@sync/test-support';
 import { resetSessionStore } from '@/stores/test-support/session-store';
 import type { SyncSession, SyncSessionStatus } from '@sync/types';
@@ -136,5 +136,62 @@ describe('/session/[id] — a finished review is read-only', () => {
       'title',
       'Put this row back into review'
     );
+  });
+
+  it('loads the memo preference and lets the user toggle Details in memo', async () => {
+    const patchCalls: Array<{ url: string; body: string }> = [];
+    global.fetch = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/preferences' && init?.method === 'PATCH') {
+        patchCalls.push({ url, body: typeof init.body === 'string' ? init.body : '' });
+        return { ok: true, status: 200, json: async () => ({ detailsInMemo: false }) } as Response;
+      }
+      if (url === '/api/preferences') {
+        return { ok: true, status: 200, json: async () => ({ detailsInMemo: true }) } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => makeSession('partially_imported'),
+      } as Response;
+    });
+
+    render(<SessionPage />);
+    await screen.findByText('Corner Bakery');
+
+    const toggle = screen.getByRole('checkbox', { name: 'Details in memo' });
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(patchCalls).toEqual([
+      { url: '/api/preferences', body: JSON.stringify({ detailsInMemo: false }) },
+    ]);
+  });
+
+  it('ignores every editing shortcut on a read-only row and opens/closes the shortcuts dialog', async () => {
+    stubServer(makeSession('partially_imported'));
+    render(<SessionPage />);
+    await screen.findByText('Corner Bakery');
+
+    // First row is `imported` (read-only): Enter, e, m, t, s, Space, x do nothing.
+    fireEvent.keyDown(window, { key: 'j' });
+    for (const key of ['Enter', 'e', 'm', 't', 's', ' ', 'x']) {
+      fireEvent.keyDown(window, { key });
+    }
+    expect(screen.queryByPlaceholderText('Search categories...')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search payees...')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search accounts...')).not.toBeInTheDocument();
+    expect(patches).toEqual([]);
+
+    // Toolbar `?` button opens the shortcuts dialog; Esc closes it and restores focus.
+    const helpBtn = screen.getByRole('button', { name: 'Keyboard shortcuts' });
+    helpBtn.focus();
+    fireEvent.click(helpBtn);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Open category picker');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(helpBtn).toHaveFocus());
   });
 });

@@ -97,7 +97,7 @@ test('approving a categorized row fills the other rows for the same expense', as
 
   // Categorize ONE row…
   await page.locator(row('n3')).getByText('Select category...').click();
-  await page.getByRole('option', { name: GROCERIES }).click();
+  await page.getByRole('dialog').getByRole('option', { name: GROCERIES }).click();
   await expect(page.locator(row('n3')).getByText(GROCERIES)).toBeVisible();
 
   // …and approve it.
@@ -156,13 +156,16 @@ test('the toast undoes the whole propagation', async ({ page }) => {
   await expect(page.locator(row('n3'))).toBeVisible({ timeout: 30_000 });
 
   await page.locator(row('n3')).getByText('Select category...').click();
-  await page.getByRole('option', { name: GROCERIES }).click();
+  await page.getByRole('dialog').getByRole('option', { name: GROCERIES }).click();
   await page.locator(`${row('n3')} button[aria-label="Approve"]`).click();
 
   const toast = page.getByText(`Applied ${GROCERIES} to 2 more transactions`);
   await expect(toast).toBeVisible();
 
-  // Approval has its own Undo. Exercise the propagation action specifically.
+  // Approval has its own Undo. Exercise the propagation action specifically. The two notices come
+  // in either order and the later one covers the other: wait for both, then fan the stack out.
+  await expect(page.getByText('Approved 1', { exact: true })).toBeVisible();
+  await page.locator('[data-sonner-toast][data-front="true"]').hover();
   await page
     .locator('[data-sonner-toast]')
     .filter({ has: toast })
@@ -232,7 +235,7 @@ test.describe('multi-account review', () => {
     await expect(page.locator(inB)).toBeVisible();
 
     await page.locator(inA).getByText('Select category...').click();
-    await page.getByRole('option', { name: GROCERIES }).click();
+    await page.getByRole('dialog').getByRole('option', { name: GROCERIES }).click();
     await page.locator(`${inA} button[aria-label="Approve"]`).click();
 
     // The other ACCOUNT's row is filled, and stays pending.

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { transformWithOxc } from 'vite';
 import { describe, expect, it } from 'vitest';
 import nextConfig from '../../next.config';
 
@@ -13,15 +14,12 @@ import nextConfig from '../../next.config';
 const WEB_SRC = path.resolve(__dirname, '..');
 const SYNC = path.resolve(WEB_SRC, '../../src/sync');
 
-/** The modules a file still imports once transpiled, so type-only imports are gone. */
-function runtimeImports(file: string, needle: string): string[] {
+/** Strip types with Vite's native transformer. Creating a TS program per file timed out under coverage. */
+async function runtimeImports(file: string, needle?: string): Promise<string[]> {
   const source = readFileSync(file, 'utf8');
-  if (!source.includes(needle)) return [];
-  const { outputText } = ts.transpileModule(source, {
-    fileName: file,
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext },
-  });
-  return ts.preProcessFile(outputText).importedFiles.map((i) => i.fileName);
+  if (needle !== undefined && !source.includes(needle)) return [];
+  const { code } = await transformWithOxc(source, file, { sourcemap: false });
+  return ts.preProcessFile(code).importedFiles.map((i) => i.fileName);
 }
 
 function webAliases(): Record<string, string> {
@@ -38,11 +36,15 @@ const COMPILE_LIMIT_MS = 30_000;
 describe('web/next.config.ts aliases', () => {
   it(
     'cover every .js import in the src/sync modules the web app bundles',
-    () => {
-      const queue = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
+    async () => {
+      const files = readdirSync(WEB_SRC, { recursive: true, encoding: 'utf8' })
         // `scenarios/` is the test harness: it drives the worker, which the app does not bundle.
-        .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|^scenarios\//.test(name))
-        .flatMap((name) => runtimeImports(path.join(WEB_SRC, name), '@sync/'))
+        .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|^scenarios\//.test(name));
+      const imports = await Promise.all(
+        files.map((name) => runtimeImports(path.join(WEB_SRC, name), '@sync/'))
+      );
+      const queue = imports
+        .flat()
         .filter((from) => from.startsWith('@sync/'))
         .map((from) => path.join(SYNC, `${from.slice('@sync/'.length)}.ts`));
       const aliases = webAliases();
@@ -52,7 +54,7 @@ describe('web/next.config.ts aliases', () => {
       for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
         if (seen.has(file) || !existsSync(file)) continue;
         seen.add(file);
-        for (const from of runtimeImports(file, '.js')) {
+        for (const from of await runtimeImports(file, '.js')) {
           if (!from.startsWith('.') || !from.endsWith('.js')) continue;
           const asWritten = path.resolve(path.dirname(file), from);
           if (!(asWritten in aliases)) missing.add(path.relative(SYNC, asWritten));

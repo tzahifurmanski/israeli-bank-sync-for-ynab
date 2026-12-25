@@ -99,7 +99,12 @@ export async function POST(request: Request) {
 
     try {
       const { otpContext } = await requestOneZeroOtp({ factorValue: phone });
-      const flowId = createFlow({ otpContext, phone, phoneFromClient });
+      const flowId = createFlow({
+        login: resolution.login,
+        otpContext,
+        phone,
+        phoneFromClient,
+      });
       return NextResponse.json({
         flowId,
         // Only for a stored value that is a real E.164 number: the stored field is never

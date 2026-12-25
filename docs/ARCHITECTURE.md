@@ -748,6 +748,10 @@ has both. [68][d68]
 | POST | `/api/credentials/persist` | Retries a failed save of the OneZero token | 1Password |
 | GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
+| GET | `/api/notifications/settings` | Whether macOS notifications (when no tab is open) are enabled | nothing |
+| POST | `/api/notifications/settings` | Persists the macOS notifications setting | notification settings file |
+| GET | `/api/notifications/stream` | Server-Sent Events stream for open app tabs; tracks tab presence | nothing |
+| POST | `/api/accounts` | Adds, edits, or removes an account mapping or `logins` entry under the lock | `config/accounts.json` |
 | POST | `/api/category-rules` | Adds or updates an exact-payee rule in `config/category-rules.json` from a review correction | `config/category-rules.json` |
 | GET | `/api/preferences` | Per-user review preferences (`detailsInMemo`, off by default) | nothing |
 | PATCH | `/api/preferences` | Updates per-user review preferences | preferences file |
@@ -837,7 +841,7 @@ is ignored by git.
 | `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
 | `data/backups/`, `config/backups/` | For the ledger, the learned aliases and category rules: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
-| `config/accounts.json` | Which YNAB account maps to which provider and card | The user, by hand | Server | No account can be synced |
+| `config/accounts.json` | Which YNAB account maps to which provider and card | The user, or the server (`POST /api/accounts`) | Server | No account can be synced |
 | `config/provider-rules.json` | Provider rules: the only copy (the committed example is a template no loader reads) | The user | Worker; the server reads its state for the dashboard | No row is classified; the dashboard's "Configuration files" list and the worker's stderr say so |
 | `config/category-rules.json` | Category rules: the only copy | The user, and the server from review corrections | Worker; the server reads its state for the dashboard | No convention suggests a category; the dashboard's "Configuration files" list and the worker's stderr say so. Restore from `config/backups/` |
 | `config/payee-aliases.json` | Learned payee aliases: the only copy | Server, on import | Worker | Renames must be made again. Restore from `config/backups/` |

@@ -30,6 +30,7 @@ describe('GET /api/credentials/status', () => {
   it('returns the ready projection (bank item names only) — never a secret value', async () => {
     mocks.loadConfiguredCredentials.mockResolvedValue({
       tokens: null,
+      logins: [],
       bundle: {
         schemaVersion: 1,
         updatedAt: '2026-01-01T00:00:00.000Z',

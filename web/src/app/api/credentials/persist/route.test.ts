@@ -28,6 +28,7 @@ function req() {
 function loadBundleWithSentinel() {
   mocks.loadConfiguredCredentials.mockResolvedValue({
     tokens: null,
+    logins: [],
     bundle: {
       schemaVersion: 1,
       updatedAt: '2026-01-01T00:00:00.000Z',

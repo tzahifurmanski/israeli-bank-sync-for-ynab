@@ -308,12 +308,14 @@ const nextConfig: NextConfig = {
         '../src/sync/calendar.ts'
       ),
       // sync-windows is PURE (only imports calendar); sync-events imports its
-      // ISRACARD_FAMILY, and sync-events reaches client bundles.
+      // ISRACARD_FAMILY, and sync-events reaches client bundles (and is imported
+      // with `.js` by notifications.ts).
       [path.resolve(__dirname, '../src/sync/sync-windows.js')]: path.resolve(
         __dirname,
         '../src/sync/sync-windows.ts'
       ),
-      // failure-code imports sync-events relatively (DECISIONS #180).
+      // failure-code imports sync-events relatively (DECISIONS #180); sync-events is also
+      // imported with `.js` by notifications.ts.
       [path.resolve(__dirname, '../src/sync/sync-events.js')]: path.resolve(
         __dirname,
         '../src/sync/sync-events.ts'

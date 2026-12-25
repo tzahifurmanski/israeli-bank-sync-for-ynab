@@ -81,6 +81,7 @@ export interface SyncEvent {
     | 'all-done'
     | 'cancelled'
     | 'waiting'
+    | 'sign-in-waiting'
     // The whole job failed before any account ran (e.g. a rules file it cannot use): carries
     // `errorType` + `message`, and nothing follows it (DECISIONS #122).
     | 'job-error';
@@ -106,6 +107,8 @@ export interface SyncEvent {
   waitMs?: number;
   /** Date windows that failed when other windows of this account succeeded (partly synced). */
   missingWindows?: DateWindow[];
+  /** On `sign-in-waiting`: `true` (or omitted) when waiting, `false` once the sign-in settles. */
+  signInWaiting?: boolean;
 }
 
 /**
@@ -158,6 +161,8 @@ export interface AccountProgress {
   waitUntil?: number;
   /** Date windows that failed when other windows of this account succeeded (partly synced). */
   missingWindows?: DateWindow[];
+  /** True while an interactive sign-in has been waiting past the threshold without LOGIN_SUCCESS. */
+  signInWaiting?: boolean;
 }
 
 /** The full job snapshot returned by `GET /api/sync/status`. */
@@ -165,6 +170,8 @@ export interface JobState {
   jobId: string;
   /** What the job does; absent means a sync. */
   kind?: 'sync' | 'check';
+  /** Lookback window in months for a sync job (omitted for a check). */
+  months?: number;
   status: 'running' | 'done' | 'cancelled' | 'error';
   accounts: AccountProgress[];
   /**

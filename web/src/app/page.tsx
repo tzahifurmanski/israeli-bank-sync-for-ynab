@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Setup } from '@/components/dashboard/setup';
 import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
+import { NotificationSettings } from '@/components/dashboard/notification-settings';
 import { ReviewNotices } from '@/components/review/review-notices';
 import { apiFetch, failureText } from '@/lib/api-fetch';
 import type { DashAccount } from '@sync/dashboard-view';
@@ -202,6 +203,7 @@ export default function Home() {
         onReviewAll={(ids) => reviewScope(ids)}
         footer={
           <>
+            <NotificationSettings />
             <button
               type="button"
               onClick={() => setShowSetup(true)}

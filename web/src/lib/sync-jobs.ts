@@ -137,6 +137,7 @@ import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
 import { closeSupersededSessionsFor, listSessions } from './session-store';
 import { hasWaitingRows } from './waiting-rows';
+import { dispatchSyncNotifications } from './notifications';
 import type { JobKind } from './sync-runner';
 import type {
   JobState,
@@ -172,6 +173,7 @@ import {
 } from '@sync/onezero-client-pem';
 import { prepareOneZeroClientCert } from './onezero-client-cert';
 import { requireYnabAcknowledged } from './ynab-acknowledgement';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 
 interface JobEntry {
   state: JobState;
@@ -311,6 +313,7 @@ function commit(entry: JobEntry, next: JobState): void {
   const previous = entry.state;
   entry.state = next;
   logTransitions(entry, previous, entry.terminalAt === undefined);
+  dispatchSyncNotifications(previous, next);
   if (next.status === 'running') return;
   entry.terminalAt ??= Date.now();
   armLinger(entry);
@@ -900,7 +903,11 @@ export async function startSyncJob(
       ? SYNC_MONTHS_MAX
       : (opts.months ??
         envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX }));
+    // Before the first await, so a screen re-attaching during it gets the window too.
     if (!isCheck) entry.months = months;
+    // An account write that passed its job check before the slot was reserved may still be on
+    // its way to disk: wait for it, so this job never reads the mappings it replaces.
+    await sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(async () => {});
     const loaded = await loadSyncAccounts();
     if (abandoned()) return { jobId };
     if (!loaded.ok) {
@@ -1552,6 +1559,7 @@ export function getJob(jobId: string): JobState | null {
   return {
     ...entry.state,
     startedAt: entry.startedAt,
+    ...(entry.months !== undefined ? { months: entry.months } : {}),
     ...(entry.terminalAt !== undefined ? { finishedAt: entry.terminalAt } : {}),
     ...(logFile !== null ? { logFile } : {}),
   };

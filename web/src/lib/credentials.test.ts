@@ -45,6 +45,8 @@ import {
   getBankCredentialsMap,
   updateBankField,
   persistPendingChanges,
+  getLoadedLogins,
+  getSavedOneZeroLogins,
   __resetCredentialStateForTests,
 } from './credentials';
 import { logCapture } from './test-support/log-capture';
@@ -69,7 +71,12 @@ function loaded(
   bundle: CredentialBundle,
   tokens: TokenItemContent | null = null
 ): LoadedCredentials {
-  return { bundle, tokens };
+  const logins = Object.entries(bundle.banks).map(([itemName, { provider }]) => ({
+    itemName,
+    provider,
+    refs: { password: `op://Vault/${itemName}/password` },
+  }));
+  return { bundle, tokens, logins };
 }
 
 /** The default bundle plus a OneZero login, the only kind whose fields the app saves. */
@@ -178,7 +185,9 @@ describe('loadCredentials', () => {
 
     await loadCredentials();
 
-    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledWith(getConfigDir());
+    expect(mocks.loadConfiguredCredentials).toHaveBeenCalledWith(getConfigDir(), {
+      readSavedTokens: false,
+    });
   });
 
   it('an unexpected error -> status error, errorKind unknown', async () => {
@@ -771,5 +780,39 @@ describe('what the log keeps of a load and a save (DECISIONS #174)', () => {
       ['credentials.save_failed', undefined, 'CREDENTIALS_SAVE_FAILED', 'op refused [redacted]'],
       ['credentials.saved', undefined, undefined, undefined],
     ]);
+  });
+});
+
+describe('what the account route asks about the loaded bundle', () => {
+  it('knows nothing before a load', () => {
+    expect(getLoadedLogins()).toBeNull();
+    expect(getSavedOneZeroLogins()).toBeNull();
+  });
+
+  it('gives the logins with their references, and no token item without a OneZero login', async () => {
+    mocks.loadConfiguredCredentials.mockResolvedValue(loaded(makeBundle()));
+    await loadCredentials();
+
+    expect(getLoadedLogins()).toEqual([
+      {
+        itemName: 'BankHapoalim',
+        provider: 'hapoalim',
+        refs: { password: 'op://Vault/BankHapoalim/password' },
+      },
+    ]);
+    expect(getSavedOneZeroLogins()).toBeNull();
+  });
+
+  it('names the OneZero logins with a saved token', async () => {
+    mocks.loadConfiguredCredentials.mockResolvedValue(
+      loaded(withOneZero(), {
+        schemaVersion: 1,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        oneZero: { 'OneZero-Alex': { otpLongTermToken: 'SENTINEL' } },
+      })
+    );
+    await loadCredentials();
+
+    expect(getSavedOneZeroLogins()).toEqual(new Set(['OneZero-Alex']));
   });
 });

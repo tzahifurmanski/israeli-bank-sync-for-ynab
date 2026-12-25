@@ -316,6 +316,85 @@ paths:
           $ref: '#/components/responses/ServerError'
           description: '`Failed to record the acknowledgement`.'
 
+  /api/accounts:
+    post:
+      operationId: updateAccountsConfig
+      tags: [Dashboard]
+      summary: Add, edit or remove an account mapping or login entry
+      description: >-
+        Updates `config/accounts.json` under the process-wide write lock: adds, edits or removes
+        an account mapping, or sets or removes a `logins` entry. Refuses while a sync or balance
+        check job is running, validates the resulting document against
+        `config/accounts.schema.json`, and writes atomically (mode 0600). Creates a missing
+        `config/accounts.json` on the first `add`, and never overwrites a broken file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [add, edit, remove, setLogin, removeLogin]
+                ynabAccountId:
+                  type: string
+                mapping:
+                  type: object
+                itemName:
+                  type: string
+                login:
+                  type: object
+      responses:
+        '200':
+          description: The configuration was updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, reloadNeeded]
+                properties:
+                  ok:
+                    type: boolean
+                    enum: [true]
+                  reloadNeeded:
+                    type: boolean
+                    description: >-
+                      True when the in-memory credential bundle is not loaded, or holds a
+                      configured login for another provider, from other 1Password references or not
+                      at all, so `POST /api/credentials/reload` or a restart is needed before
+                      syncing it.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, invalid action or fields, provider outside `SYNC_PROVIDERS`, or
+            `config/accounts.schema.json` validation failure.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Target mapping or login entry not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: >-
+            A sync or balance check job is running, `config/accounts.json` is broken (its credential
+            plan included) or has names or numbers a save would change, a mapping
+            with that `ynabAccountId` already exists or is duplicated, `config/accounts.json`
+            is missing for a login change, or a mapping or login change would give a OneZero login
+            a new source while a token is saved under its name or the saved tokens have not been
+            read. In the last case the next `POST /api/credentials/reload` reads them, and the
+            same request can then be sent again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to update accounts configuration`.'
+
   /api/dashboard:
     get:
       operationId: getDashboard
@@ -1297,8 +1376,8 @@ paths:
         '400':
           description: >-
             Malformed JSON, a body that is not an object, or a missing `flowId` or a code that
-            is not 4 to 8 digits; an expired or unknown request (`errorKind: flowExpired`); a
-            code OneZero did not accept (`errorKind: badCode`); or, as for the request, no usable
+            is not 4 to 8 digits; an expired or unknown request, or one whose
+            OneZero login has changed since (`errorKind: flowExpired`); a code OneZero did not accept (`errorKind: badCode`); or, as for the request, no usable
             OneZero account or credentials item.
           content:
             application/json:
@@ -1360,6 +1439,79 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
           description: '`Failed to record the error`.'
+
+  /api/notifications/settings:
+    get:
+      operationId: getNotificationSettings
+      tags: [Notifications]
+      summary: Read notification settings
+      description: >-
+        Returns whether macOS notifications (when no app tab is open) are enabled. Off by default.
+      responses:
+        '200':
+          description: Current notification settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [macOsNotifications]
+                properties:
+                  macOsNotifications:
+                    type: boolean
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read notification settings`.'
+    post:
+      operationId: updateNotificationSettings
+      tags: [Notifications]
+      summary: Update notification settings
+      description: >-
+        Persists whether macOS notifications (when no app tab is open) are enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [macOsNotifications]
+              properties:
+                macOsNotifications:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated notification settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [macOsNotifications]
+                properties:
+                  macOsNotifications:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`macOsNotifications (boolean) is required`.'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to save notification settings`.'
+
+  /api/notifications/stream:
+    get:
+      operationId: streamNotifications
+      tags: [Notifications]
+      summary: Subscribe to sync notifications (SSE)
+      description: >-
+        Server-Sent Events stream while an app tab is open. Tracks tab presence so the server
+        posts macOS notifications only when no tab is connected.
+      responses:
+        '200':
+          description: Event stream (`text/event-stream`).
+        '403':
+          $ref: '#/components/responses/Forbidden'
 
   /api/ynab/accounts:
     get:
@@ -3261,6 +3413,9 @@ components:
         kind:
           $ref: '#/components/schemas/JobKind'
           description: Absent on a sync job; `check` on a balance check.
+        months:
+          type: integer
+          description: Lookback window in months for a sync job; absent on a balance check.
         status:
           type: string
           description: >-

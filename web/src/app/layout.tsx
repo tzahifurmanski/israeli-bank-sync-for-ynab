@@ -10,6 +10,7 @@ import { BrowserErrorReporter } from '@/components/browser-error-reporter';
 import { CredentialsGate } from '@/components/credentials-gate';
 import { DemoBanner } from '@/components/demo-banner';
 import { RunningSyncBar } from '@/components/running-sync-bar';
+import { SyncNotifications } from '@/components/sync-notifications';
 import { YnabAcknowledgementGate } from '@/components/ynab-acknowledgement-gate';
 import './fonts.css';
 import './globals.css';
@@ -35,6 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <RunningSyncBar />
             {children}
           </YnabAcknowledgementGate>
+          <SyncNotifications />
         </CredentialsGate>
         <AppFooter />
         <Toaster />

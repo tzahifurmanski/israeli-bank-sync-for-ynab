@@ -56,6 +56,8 @@ vi.mock('./credentials', () => ({
   getYnabToken: mocks.getYnabToken,
   getBankCredentialsMap: mocks.getBankCredentialsMap,
 }));
+// Only the two code routes ask it, and it reaches `op`'s runner, which needs `child_process`.
+vi.mock('./login-source', () => ({ unchangedLogin: vi.fn() }));
 vi.mock('@sync/redact', () => ({
   redact: mocks.redact,
   registerSecretValues: mocks.registerSecretValues,
@@ -87,11 +89,14 @@ import {
   STDOUT_LINE_CAP_CHARS,
   WAITING_SESSION_REFUSAL,
 } from './sync-jobs';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 import {
   markOneZeroTokenFresh,
   oneZeroTokenState,
   __resetOneZeroTokenFreshnessForTests,
 } from './onezero-token-freshness';
+import { subscribeNotifications, __resetNotificationSubscribersForTests } from './notifications';
+import type { SyncNotification } from '@sync/notifications';
 
 interface FakeChild extends EventEmitter {
   /** An EventEmitter so a test can raise the stream's 'error' event, plus the `end` spy the spec assertions read. */
@@ -173,7 +178,7 @@ function finishJob(child: FakeChild, accountIds: string[]) {
  */
 async function startJobWithFakeChild(
   mappings: SyncAccountMapping[],
-  opts: { pid?: number; months?: number } = {}
+  opts: { pid?: number; months?: number; kind?: 'sync' | 'check' } = {}
 ) {
   mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings });
   mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
@@ -188,7 +193,10 @@ async function startJobWithFakeChild(
   mocks.spawn.mockReturnValue(child);
   const { jobId } = await startSyncJob(
     mappings.map((m) => m.ynabAccountId),
-    opts.months === undefined ? {} : { months: opts.months }
+    {
+      ...(opts.months === undefined ? {} : { months: opts.months }),
+      ...(opts.kind === undefined ? {} : { kind: opts.kind }),
+    }
   );
   return { child, jobId };
 }
@@ -1306,6 +1314,20 @@ describe('startSyncJob — one job at a time', () => {
     expect(getRunningJob()).toMatchObject({ job: { jobId, status: 'running' }, months: 1 });
     finishJob(child, ['acct-1']);
     expect(getRunningJob()).toBeNull();
+  });
+
+  it('getRunningJob has the window while the start still waits for an account write', async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const write = sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(() => held);
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [] });
+    const start = startSyncJob(['acct-1'], { months: 3 });
+
+    const running = getRunningJob();
+    release();
+    await Promise.all([write, start]);
+
+    expect(running).toMatchObject({ job: { status: 'running' }, months: 3 });
   });
 
   it('allows a new start once the running job has ended', async () => {
@@ -3410,5 +3432,57 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     await second;
     expect(mocks.spawn).toHaveBeenCalledTimes(2);
     expect(tracker.maxLive()).toBe(1);
+  });
+});
+
+describe('sync notifications integration', () => {
+  afterEach(() => {
+    __resetNotificationSubscribersForTests();
+  });
+
+  it('dispatches sign-in-waiting and review-waiting notifications from worker stdout events', async () => {
+    const received: SyncNotification[] = [];
+    const unsubscribe = subscribeNotifications((n) => received.push(n));
+    try {
+      const { jobId, child } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+      const send = (ev: SyncEvent) => child.stdout.emit('data', `${JSON.stringify(ev)}\n`);
+
+      send({ v: 1, accountId: 'acct-1', type: 'phase', phase: 'connect' });
+      send({ v: 1, accountId: 'acct-1', type: 'phase', phase: 'fetch' });
+      expect(received).toEqual([]);
+
+      send({ v: 1, accountId: 'acct-1', type: 'sign-in-waiting' });
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({
+        kind: 'sign-in-waiting',
+        href: `/sync?job=${encodeURIComponent(jobId)}`,
+      });
+
+      send({ v: 1, accountId: 'acct-1', type: 'account-done', fetched: 5, neu: 4, pending: 1 });
+      send({ v: 1, accountId: '', type: 'all-done' });
+
+      expect(received).toHaveLength(2);
+      expect(received[1]).toMatchObject({
+        kind: 'review-waiting',
+        body: '5 transactions waiting to review (Bank Hapoalim).',
+        href: '/review?accounts=acct-1',
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('records months on JobState for sync jobs and omits it for check jobs', async () => {
+    const { jobId: syncId, child: syncChild } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      months: 3,
+    });
+    expect(getJob(syncId)?.months).toBe(3);
+    finishJob(syncChild, ['acct-1']);
+
+    const { jobId: checkId, child: checkChild } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      kind: 'check',
+    });
+    expect(getJob(checkId)?.months).toBeUndefined();
+    finishJob(checkChild, ['acct-1']);
   });
 });

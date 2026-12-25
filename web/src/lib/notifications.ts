@@ -1,0 +1,176 @@
+/**
+ * Server-side notification settings and dispatch.
+ *
+ * - While at least one app tab is connected to `GET /api/notifications/stream`,
+ *   notifications are pushed over SSE so the browser posts them via the
+ *   Notifications API.
+ * - When no tab is open, macOS notifications are posted via `osascript`
+ *   ONLY if the user enabled the setting (off by default).
+ *
+ * Settings live in `data/notification-settings.json` (gitignored with `data/`).
+ */
+import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { logEvent } from '@sync/log-file';
+import { collectSyncNotifications, type SyncNotification } from '@sync/notifications';
+import type { JobState } from '@sync/sync-events';
+import { writeJsonAtomic } from '@sync/write-json-atomic';
+import { getProjectRoot } from './project-root';
+import { isPlainObject } from './sanitize-row-update';
+
+export const NOTIFICATION_SETTINGS_RELATIVE_PATH = path.join('data', 'notification-settings.json');
+
+// The title and body arrive as arguments, never as script text. macOS shows this kind only: a banner
+// posted through AppKit has osascript as its app, and macOS 26 drops it without an error. This kind
+// cannot report a click.
+const OSASCRIPT_TIMEOUT_MS = 10_000;
+const DISPLAY_NOTIFICATION_SCRIPT =
+  'on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run';
+
+export interface NotificationSettingsRecord {
+  schemaVersion: 1;
+  macOsNotifications: boolean;
+}
+
+export type NotificationSubscriber = (notification: SyncNotification) => void;
+
+const SUBSCRIBERS_KEY = '__ynabSyncNotificationSubscribers' as const;
+
+function getSubscribers(): Set<NotificationSubscriber> {
+  const g = globalThis as unknown as Record<string, Set<NotificationSubscriber> | undefined>;
+  g[SUBSCRIBERS_KEY] ??= new Set<NotificationSubscriber>();
+  return g[SUBSCRIBERS_KEY];
+}
+
+/** Register an active tab's SSE listener. Returns its unsubscribe function. */
+export function subscribeNotifications(listener: NotificationSubscriber): () => void {
+  const subscribers = getSubscribers();
+  subscribers.add(listener);
+  return () => {
+    subscribers.delete(listener);
+  };
+}
+
+/** True while at least one app tab holds an open notification stream. */
+export function hasOpenTab(): boolean {
+  return getSubscribers().size > 0;
+}
+
+/** Test-only: clear all active notification stream subscribers. */
+export function __resetNotificationSubscribersForTests(): void {
+  getSubscribers().clear();
+}
+
+function settingsPath(root: string): string {
+  return path.join(root, NOTIFICATION_SETTINGS_RELATIVE_PATH);
+}
+
+/**
+ * Whether macOS notifications (when no tab is open) are enabled.
+ * Defaults to `false` when the file is missing, unreadable, or malformed.
+ */
+export function isMacOsNotificationsEnabled(root: string = getProjectRoot()): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(settingsPath(root), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    logEvent('store.file_unusable', {
+      msg: `[notifications] could not read ${NOTIFICATION_SETTINGS_RELATIVE_PATH}, defaulting to off`,
+      // A JSON parse error can quote the settings file.
+      error: 'unreadable',
+      code: 'STORE_FILE_UNUSABLE',
+      attrs: { file: NOTIFICATION_SETTINGS_RELATIVE_PATH, problem: 'unreadable' },
+    });
+    return false;
+  }
+  return (
+    isPlainObject(parsed) &&
+    parsed.schemaVersion === 1 &&
+    typeof parsed.macOsNotifications === 'boolean' &&
+    parsed.macOsNotifications
+  );
+}
+
+/** Persist the macOS notifications setting atomically. */
+export async function saveNotificationSettings(
+  macOsNotifications: boolean,
+  root: string = getProjectRoot()
+): Promise<NotificationSettingsRecord> {
+  const record: NotificationSettingsRecord = {
+    schemaVersion: 1,
+    macOsNotifications,
+  };
+  await writeJsonAtomic(settingsPath(root), record);
+  return record;
+}
+
+export interface DispatchNotificationDeps {
+  root?: string;
+  platform?: string;
+}
+
+function postMacOsNotification(notification: SyncNotification): void {
+  // execFile errors include the full command line and stderr.
+  function reportFailure(reason: string): void {
+    logEvent('notification.failed', {
+      msg: '[notifications] macOS notification failed',
+      error: reason,
+      code: 'MACOS_NOTIFICATION_FAILED',
+      attrs: { kind: notification.kind },
+    });
+  }
+
+  try {
+    execFile(
+      '/usr/bin/osascript',
+      ['-e', DISPLAY_NOTIFICATION_SCRIPT, notification.body, notification.title],
+      { timeout: OSASCRIPT_TIMEOUT_MS, killSignal: 'SIGKILL' },
+      (error) => {
+        if (error) {
+          reportFailure(typeof error.code === 'number' ? `exit ${error.code}` : 'command failed');
+        }
+      }
+    );
+  } catch {
+    reportFailure('launch failed');
+  }
+}
+
+/**
+ * Emit notifications for any `JobState` transition (`previous` → `next`):
+ * to connected browser tabs if any are open, or via macOS `osascript` when
+ * no tab is open and the setting is enabled.
+ */
+export function dispatchSyncNotifications(
+  previous: JobState | null,
+  next: JobState,
+  deps: DispatchNotificationDeps = {}
+): void {
+  const notifications = collectSyncNotifications(previous, next);
+  if (notifications.length === 0) return;
+
+  const subscribers = getSubscribers();
+  let macOsEnabled: boolean | undefined;
+  for (const notification of notifications) {
+    let delivered = false;
+    for (const listener of [...subscribers]) {
+      try {
+        listener(notification);
+        delivered = true;
+      } catch {
+        subscribers.delete(listener);
+        logEvent('notification.failed', {
+          msg: '[notifications] failed to deliver to a browser tab',
+          error: 'stream write failed',
+          code: 'TAB_NOTIFICATION_FAILED',
+          attrs: { kind: notification.kind },
+        });
+      }
+    }
+    if (delivered || (deps.platform ?? process.platform) !== 'darwin') continue;
+    macOsEnabled ??= isMacOsNotificationsEnabled(deps.root);
+    if (macOsEnabled) postMacOsNotification(notification);
+  }
+}

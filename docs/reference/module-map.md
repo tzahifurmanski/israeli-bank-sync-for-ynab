@@ -52,6 +52,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `match-transactions.ts` | `matchTransactions`: the order of the tiers (two passes, in one screen), the indexes it builds, and the reservation of every exact import id before any tier runs (DECISIONS #70); it alone places a claim | none | yes |
 | `matcher.ts` | A re-export of the modules that hold the matching, import-id, payee, payload and approval code, so existing importers keep their path; it holds no code of its own (DECISIONS #133) | none | yes |
 | `milliunits.ts` | Currency units to YNAB milliunits and back, half away from zero (`toMilliunits`, `fromMilliunits`) | none | yes |
+| `notifications.ts` | Pure notification model and text builders (`collectSyncNotifications`, `providerLabel`, `formatProviderNames`): counts and provider names only (DECISIONS #125) | none | yes |
 | `money-format.ts` | The one module that makes an amount's text (DECISIONS #136): `formatAmount` (signed display text, its magnitude, sign and tone: `−₪1,234.50`), `formatShekels` (size only: `₪412.36`), `formatAmountForInput` (the amount box's `-1234.50`), `parseAmountText` (typed or pasted text back to milliunits) and `roundToAgora`, all from milliunits with exact whole-agora arithmetic, half away from zero | none | yes |
 | `onezero-client-pem.ts` | The app's side of OneZero's client certificate file: the path pin (re-exported from the israeli-banks workspace), a load that registers the key with `redact()`, `isOneZeroClientCertError` (DECISIONS #119), and the check for a file open to other users, by its mode only (DECISIONS #130) | files, at a OneZero call only | no |
 | `onezero-mtls-fetch.ts` | HTTPS POST that presents the OneZero client certificate, loaded from the user's PEM file before any socket opens | network | no |
@@ -223,6 +224,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | Module | What it does | Runs on |
 |---|---|---|
 | `accounts-config.ts` | Loads `config/accounts.json` for the dashboard (with the file's state) and for a sync, through the shared validator. A missing or invalid file is an empty config, never the example and never a partial read | server |
+| `accounts-store.ts` | Parses and applies `POST /api/accounts` mutations to `config/accounts.json` under the process-wide lock, refusing while a job runs, validating with `config/accounts.schema.json`, and writing atomically (DECISIONS #1082) | server |
 | `client-error-limit.ts` | How many error reports the server takes a minute | server |
 | `client-error-report.ts` | What a page may say about an error, never its message, and the one check of it (DECISIONS #172) | both |
 | `config-status.ts` | The state of the optional live files (provider rules, category rules, payee aliases) for the dashboard's notice, judged as the worker judges them | server |
@@ -242,6 +244,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `import-readiness.ts` | Splits approved rows into ready and not ready, so the footer and the dialog agree on "Import N" | browser |
 | `observed-route.ts` | `observeRoute`: runs a route handler in the page's trace and writes one record for each write and each failed request (DECISIONS #172) | server |
 | `onezero-client-cert.ts` | `prepareOneZeroClientCert`: pins the OneZero certificate file to the project root and loads it, before the two code routes call OneZero and before a sync job takes a OneZero token (DECISIONS #119) | server |
+| `login-source.ts` | Plans the logins of `config/accounts.json` and says whether a loaded login still reads from where the file says, which ties a OneZero sign-in to the login it began with (DECISIONS #1082) | server |
 | `onezero-credentials.ts` | Finds the OneZero mapping and its credential item for the two code routes | server |
 | `onezero-otp-failure.ts` | The text a OneZero OTP route shows when the identity API fails: a fixed string per error kind, never the error's own message, which goes to the log as the cause; and the setup text for a certificate file that cannot be used | server |
 | `onezero-otp-api.ts` | The typed request and response contract for the OneZero code routes | both |
@@ -275,6 +278,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `write-lock.ts` | A promise-chain lock for a store that is one file, kept once per store name for the whole process | server |
 | `ynab.ts` | Builds the YNAB client from the loaded token; in demo mode, aimed at the stand-in | server |
 | `ynab-acknowledgement.ts` | YNAB's third-party notice, acknowledged once: `isYnabAcknowledged` (the file under `data/`, matched to the notice's hash; always true in demo mode), `recordYnabAcknowledgement`, and `requireYnabAcknowledged`, the 428 `getYnabToken` and `startSyncJob` throw before it (DECISIONS #158) | server |
+| `notifications.ts` | Server-side notification settings (`data/notification-settings.json`, off by default), SSE subscriber registry for open tabs, and macOS `osascript` dispatch when no tab is open | server |
 
 ### `web/src/lib/import/`
 
@@ -318,6 +322,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/ui/` | shadcn primitives, vendored |
 | `web/src/components/credentials-gate.tsx` | The overlay that blocks the app until credentials are loaded |
 | `web/src/components/ynab-acknowledgement-gate.tsx` | YNAB's third-party notice over every page until it is acknowledged, once; none in demo mode (DECISIONS #158) |
+| `web/src/components/sync-notifications.tsx` | Mounted in the root layout: connects to `/api/notifications/stream` and posts browser notifications when permitted |
 | `web/src/components/running-sync-bar.tsx` | The header that says a sync or a check is running, with the way back to its progress (DECISIONS #1089) |
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/browser-error-reporter.tsx` | Mounted in the root layout: reports the errors and rejected promises nothing in the page caught (DECISIONS #172) |

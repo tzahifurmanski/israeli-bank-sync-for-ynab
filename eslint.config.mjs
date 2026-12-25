@@ -224,6 +224,8 @@ export default tseslint.config(
       // The build stamp's commit: one bounded `git rev-parse` (argv only), from the web build and
       // the launcher (DECISIONS #140).
       'src/launcher/git-head.ts',
+      // Bounded argv-only macOS banners (osascript).
+      'web/src/lib/notifications.ts',
     ],
     rules: { 'no-restricted-imports': restrictedImports({ childProcess: false, fsWrite: true }) },
   },

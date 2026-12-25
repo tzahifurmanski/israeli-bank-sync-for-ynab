@@ -356,6 +356,39 @@ describe('applyEvent — a job-level error (DECISIONS #122)', () => {
     expect(s.error).toEqual({ type: 'unknown', message: '' });
   });
 
+  it('marks signInWaiting on sign-in-waiting and clears it on match or terminal events', () => {
+    let s = applyEvent(initJobState('j', ACCTS), ev({ type: 'sign-in-waiting', accountId: 'a1' }));
+    expect(s.accounts[0]?.signInWaiting).toBe(true);
+
+    s = applyEvent(s, ev({ type: 'phase', accountId: 'a1', phase: 'match' }));
+    expect(s.accounts[0]?.signInWaiting).toBeUndefined();
+
+    s = applyEvent(s, ev({ type: 'sign-in-waiting', accountId: 'a1' }));
+    expect(s.accounts[0]?.signInWaiting).toBe(true);
+    s = applyEvent(s, ev({ type: 'account-done', accountId: 'a1' }));
+    expect(s.accounts[0]?.signInWaiting).toBeUndefined();
+  });
+
+  it('clears signInWaiting when a sign-in settles or pauses between windows', () => {
+    let s = applyEvent(initJobState('j', ACCTS), ev({ type: 'sign-in-waiting', accountId: 'a1' }));
+    expect(s.accounts[0]?.signInWaiting).toBe(true);
+
+    s = applyEvent(s, ev({ type: 'sign-in-waiting', accountId: 'a1', signInWaiting: false }));
+    expect(s.accounts[0]?.signInWaiting).toBeUndefined();
+
+    s = applyEvent(s, ev({ type: 'sign-in-waiting', accountId: 'a1' }));
+    expect(s.accounts[0]?.signInWaiting).toBe(true);
+
+    s = applyEvent(s, ev({ type: 'waiting', accountId: 'a1', waitMs: 5000 }));
+    expect(s.accounts[0]?.signInWaiting).toBeUndefined();
+
+    s = applyEvent(s, ev({ type: 'sign-in-waiting', accountId: 'a1' }));
+    expect(s.accounts[0]?.signInWaiting).toBe(true);
+
+    s = applyEvent(s, ev({ type: 'phase', accountId: 'a1', phase: 'connect' }));
+    expect(s.accounts[0]?.signInWaiting).toBeUndefined();
+  });
+
   it('never mutates its input', () => {
     const s0 = initJobState('j', ACCTS);
     const snapshot = JSON.stringify(s0);

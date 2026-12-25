@@ -2440,6 +2440,22 @@ describe('loading the session a retry completes', () => {
   });
 });
 
+describe('session budgetId', () => {
+  it('records budgetId when provided to createSyncSession', () => {
+    const s = createSyncSession({ ...makeBaseParams(), budgetId: 'budget-123' });
+    expect(s.budgetId).toBe('budget-123');
+  });
+
+  it('loads a session file written before budgetId existed', async () => {
+    const legacy = session({ id: 'legacy-no-budget' });
+    delete legacy.budgetId;
+    await writeFile(path.join(tmpDir, 'legacy-no-budget.json'), JSON.stringify(legacy), 'utf-8');
+    const loaded = await loadSyncSession('legacy-no-budget', tmpDir);
+    expect(loaded.id).toBe('legacy-no-budget');
+    expect(loaded.budgetId).toBeUndefined();
+  });
+});
+
 describe('createSyncSession — includeDetailsInMemo', () => {
   const foreignTx = providerTx({
     amount: -146.8,

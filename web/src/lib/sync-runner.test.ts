@@ -684,7 +684,7 @@ describe('createRealSyncRunner', () => {
     const runner = createRealSyncRunner({ fetcher: fetcher, schedule, pollMs: 0 });
     const cancel = runner.start(plan, NOOP_HANDLERS);
     await flush(); // POST + first poll → jobId set, next poll scheduled
-    void cancel();
+    void cancel({ evenBeforeStart: true });
     expect(fetcher).toHaveBeenCalledWith(
       expect.stringContaining('/api/sync/cancel'),
       expect.objectContaining({ method: 'POST' })
@@ -866,6 +866,44 @@ describe('createRealSyncRunner', () => {
     expect(isScheduled()).toBe(true);
   });
 
+  it('a plain cancel() (leaving the screen) stops polling and sends nothing: the job goes on', async () => {
+    const fetcher = fetcherFor(jsonRes({ jobId: 'j1' }), jsonRes(job({ status: 'running' })));
+    const { schedule, isScheduled } = manualSchedule();
+    const cancel = createRealSyncRunner({ fetcher, schedule, pollMs: 0 }).start(
+      [item()],
+      NOOP_HANDLERS
+    );
+    await flush();
+
+    await expect(cancel()).resolves.toBe('detached');
+
+    expect(isScheduled()).toBe(false);
+    expect(fetcher.mock.calls.map(([u]) => u)).toEqual(['/api/sync', '/api/sync/status?job=j1']);
+  });
+
+  it('tells the job id even when the screen was left before the start answered', async () => {
+    const ids: string[] = [];
+    const fetcher = fetcherFor(jsonRes({ jobId: 'j1' }), jsonRes(job({})));
+    const { schedule } = manualSchedule();
+    const cancel = createRealSyncRunner({ fetcher, schedule, pollMs: 0 }).start([item()], {
+      ...NOOP_HANDLERS,
+      onJob: (id) => ids.push(id),
+    });
+    void cancel();
+    await flush();
+    expect(ids).toEqual(['j1']);
+  });
+
+  it('given a job id, attaches: polls it and never POSTs a start', async () => {
+    const fetcher = fetcherFor(jsonRes({ jobId: 'other' }), jsonRes(job({ status: 'running' })));
+    const { schedule } = manualSchedule();
+    createRealSyncRunner({ fetcher, schedule, pollMs: 0 }).start([item()], NOOP_HANDLERS, {
+      jobId: 'j1',
+    });
+    await flush();
+    expect(fetcher.mock.calls.map(([u]) => u)).toEqual(['/api/sync/status?job=j1']);
+  });
+
   it('cancel() after the job reached a terminal status does not POST cancel', async () => {
     const fetcher = fetcherFor(jsonRes({ jobId: 'j1' }), jsonRes(job({ status: 'done' })));
     const { schedule } = manualSchedule();
@@ -875,7 +913,7 @@ describe('createRealSyncRunner', () => {
     );
     await flush(); // POST + first poll → terminal → onDone
 
-    void cancel();
+    void cancel({ evenBeforeStart: true });
 
     expect(fetcher).not.toHaveBeenCalledWith(
       expect.stringContaining('/api/sync/cancel'),
@@ -899,7 +937,7 @@ describe('createRealSyncRunner', () => {
     for (let i = 1; i < POLL_FAILURE_LIMIT; i++) await fire();
     expect(errors).toHaveLength(1); // gave up
 
-    void cancel();
+    void cancel({ evenBeforeStart: true });
 
     expect(fetcher).toHaveBeenCalledWith(
       '/api/sync/cancel?job=j1',
@@ -1190,7 +1228,7 @@ describe('createRealSyncRunner — requests that never settle', () => {
     }).start([item()], NOOP_HANDLERS);
     await flush();
 
-    const outcome = cancel();
+    const outcome = cancel({ evenBeforeStart: true });
 
     await vi.waitFor(() => expect(cancelSignals[0]?.aborted).toBe(true), { timeout: 2000 });
     await expect(outcome).resolves.toBe('failed');

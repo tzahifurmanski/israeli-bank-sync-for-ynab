@@ -952,6 +952,29 @@ describe('runAccountSync', () => {
     }
   );
 
+  it('records the budget on a partly synced session, which closes older sessions like any other', async () => {
+    const state = freshState();
+    const deps = makeDeps(
+      {
+        budgetId: 'budget-123',
+        fetchWindow: async (_input, start) => {
+          if (start === '2025-05-01') throw new Error('Request timed out');
+          return [makeTx({ date: '2025-02-10' })];
+        },
+      },
+      state
+    );
+
+    await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      collect().onEvent
+    );
+
+    expect(itemAt(state.written, 0).partialSync).toBeDefined();
+    expect(itemAt(state.written, 0).budgetId).toBe('budget-123');
+  });
+
   it('emits missingWindows when a windows-limited retry fails completely', async () => {
     const state = freshState();
     const { events, onEvent } = collect();

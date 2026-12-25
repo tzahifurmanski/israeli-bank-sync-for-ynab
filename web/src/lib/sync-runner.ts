@@ -106,34 +106,51 @@ export interface SyncRunnerHandlers {
    * so the screen shows a failure — never "Sync complete" over a job that never ran.
    */
   onError: (message: string) => void;
+  /**
+   * The id of the job this run follows, once the server has given it, so the screen can be left
+   * and re-attached. Told even after a cancel(): leaving before the start answered must not
+   * lose the job.
+   */
+  onJob?: (jobId: string) => void;
+  /**
+   * Fired INSTEAD of the others when a run that attached to an earlier job finds the server no
+   * longer knows it. Absent → such a run counts failed polls like any other.
+   */
+  onGone?: () => void;
+}
+
+export interface StartOptions {
+  /** Attach to this job and poll it. Nothing is started, so no bank is signed in to. */
+  jobId?: string | undefined;
 }
 
 export interface CancelOptions {
   /**
-   * The user asked to stop the sync (the "Cancel sync" button). A plain cancel — React's
-   * effect cleanup — sends nothing while the start POST is still in flight, because a
-   * Strict-Mode remount re-attaches to that same job via the 409. A deliberate stop must
-   * still reach the server, so with this set the cancel POST is sent once the job id arrives.
+   * The user asked to stop the sync (the "Cancel sync" button). Only this cancels the job. A
+   * plain cancel — React's effect cleanup: navigating away, a Strict-Mode remount — stops
+   * following it and sends nothing. With this set before the start POST returned, the cancel
+   * POST is sent once the job id arrives.
    */
   evenBeforeStart?: boolean;
 }
 
 /**
- * How a cancel ended: `cancelled` (the server stopped the job, or nothing was started),
+ * How a cancel ended: `detached` (a plain cancel: nothing was asked of the server), `cancelled` (the server stopped the job, or nothing was started),
  * `finished` (the job was already over, or this server does not know it) or `failed` (no answer,
  * or an error: the job may still be running).
  */
-export type CancelOutcome = 'cancelled' | 'finished' | 'failed';
+export type CancelOutcome = 'detached' | 'cancelled' | 'finished' | 'failed';
 
 /**
- * Idempotent: stops emissions and (real runner) asks the server to cancel the job. The promise
+ * Idempotent: stops emissions and, with `evenBeforeStart` (real runner), asks the server to
+ * cancel the job. The promise
  * says how that ended and never rejects; every call gives the first call's outcome.
  */
 export type CancelSync = (opts?: CancelOptions) => Promise<CancelOutcome>;
 
 export interface SyncRunner {
   /** Begin driving `plan`; returns an idempotent cancel fn that stops emissions. */
-  start(plan: SyncPlanItem[], handlers: SyncRunnerHandlers): CancelSync;
+  start(plan: SyncPlanItem[], handlers: SyncRunnerHandlers, options?: StartOptions): CancelSync;
 }
 
 /**
@@ -375,7 +392,8 @@ export const START_REQUEST_TIMEOUT_MS = 30_000;
 export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): SyncRunner {
   const deps: RealRunnerDeps = { ...defaultRealDeps, ...overrides };
   return {
-    start(plan, { onProgress, onDone, onError }) {
+    start(plan, { onProgress, onDone, onError, onJob, onGone }, options) {
+      const attachTo = options?.jobId;
       const kind: JobKind = deps.kind ?? 'sync';
       const startLabel = kind === 'check' ? 'Balance check' : 'Sync';
       let cancelled = false;
@@ -390,6 +408,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
       let outcome: 'running' | 'done' | 'lost' = 'running';
       let jobId: string | null = null;
       let pollFailures = 0;
+      let seen = false; // a status answer has described the job
       let cancelSchedule = () => {};
 
       const finish = (): void => {
@@ -419,6 +438,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
         const polledJobId = jobId; // the closure below cannot rely on the narrowing
         let ok = false;
         try {
+          let gone = false;
           // The deadline covers the body read too: a response that stalls mid-body is as dead as no response.
           const job = await withTimeout(
             deps.pollTimeoutMs ?? STATUS_POLL_TIMEOUT_MS,
@@ -429,12 +449,20 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
                   signal,
                 }
               );
+              // Only an attach's FIRST answer: a job lost later is "Lost contact" below.
+              gone = attachTo !== undefined && !seen && res.status === 404;
               return res.ok ? ((await res.json()) as JobState) : null;
             }
           );
           if (cancelled) return; // a late response after cancel() must emit nothing
+          if (gone && onGone) {
+            outcome = 'done'; // nothing left to poll or cancel
+            onGone();
+            return;
+          }
           if (job) {
             ok = true;
+            seen = true;
             onProgress(mapJobStateToSnapshot(plan, job));
             if (isJobTerminal(job)) {
               finish();
@@ -533,6 +561,7 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
             return;
           }
           jobId = body.jobId;
+          onJob?.(jobId);
           if (settleEarlyCancel) settleEarlyCancel(sendCancel(jobId));
           else if (!cancelled) void poll();
           return;
@@ -568,18 +597,24 @@ export function createRealSyncRunner(overrides: Partial<RealRunnerDeps> = {}): S
         }
       };
 
-      void startJob();
+      if (attachTo === undefined) void startJob();
+      else {
+        jobId = attachTo;
+        void poll();
+      }
 
       return (opts) => {
         if (cancelling) return cancelling;
         cancelled = true;
         cancelSchedule();
+        // Leaving the screen: the job runs on.
+        if (!opts?.evenBeforeStart) return (cancelling = Promise.resolve('detached'));
         // A terminal job has nothing left to cancel (and the server would refuse anyway —
         // cancelJob guards on status). A job we merely lost contact with may still be
         // running, so the best-effort cancel is still sent for it.
         if (jobId)
           cancelling = outcome === 'done' ? Promise.resolve('finished') : sendCancel(jobId);
-        else if (outcome === 'running' && opts?.evenBeforeStart) {
+        else if (outcome === 'running') {
           cancelling = new Promise((resolve) => {
             settleEarlyCancel = resolve;
           });

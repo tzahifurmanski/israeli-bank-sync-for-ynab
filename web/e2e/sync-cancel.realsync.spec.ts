@@ -2,33 +2,15 @@ import { test, expect, type Page } from '@playwright/test';
 import { seedRealSyncAccounts, installOneZeroSafetyNet, launchSyncAll } from './realsync-fixtures';
 
 /**
- * Cancel-on-navigate-away. `createRealSyncRunner` (web/src/lib/sync-runner.ts)
- * returns a `cancel` function from `start()` that the <SyncProgress> screen's
- * `useEffect` cleanup calls on unmount — it stops polling and POSTs
- * `/api/sync/cancel?job=<id>`. Two ways trigger it: navigating away from
- * `/sync` while a job is still running (the first two tests), and the explicit
- * "Cancel sync" button → "Stop sync" confirm (the last two tests).
+ * Only the "Cancel sync" button → "Stop sync" confirm cancels a job (the last two
+ * tests). Leaving `/sync` never does (DECISIONS #1089): in-app, where the screen's
+ * cleanup runs (`page.goBack()`, the first test), and by a full-document navigation,
+ * where it does not (`page.goto('/')`, the second). Both find the job again through
+ * `GET /api/sync/current`.
  *
  * Needs the real-events runner (see hapoalim-banner.realsync.spec.ts /
  * token-refresh.realsync.spec.ts for the same reasoning) — the simulated
  * runner never calls the sync API at all.
- *
- * ⚠️ MEASURED, not assumed: "navigate away" for the PRIMARY test below is
- * `page.goBack()`, not `page.goto('/')`. Tried `page.goto('/')` first (a
- * genuine top-level browser navigation, same as typing a URL into the address
- * bar) and it left `POST /api/sync/cancel` at 0 hits every time — React's
- * `useEffect` cleanup never runs, because a full-document navigation tears
- * down the whole JS realm (React included) before React's own unmount
- * lifecycle gets a chance to fire; nothing in this app wires a
- * `beforeunload`/`pagehide` handler to force it. `page.goBack()` instead pops
- * the history entry Next's App Router itself pushed for `router.push('/sync')`
- * (see `web/src/app/page.tsx`'s `startSync`) — the SAME client-side-navigation
- * machinery a `<Link>` click or `router.push` uses — so React unmounts
- * `<SyncProgress>` properly and its cleanup (the runner's `cancel`) actually
- * fires. This is the real, working mechanism for "leaving `/sync` mid-run" in
- * this SPA; a raw `page.goto` would silently under-test the very thing this
- * spec exists to cover. The SECOND test below pins the `page.goto('/')`
- * behavior deliberately, as documented fact rather than a comment only.
  *
  * Route layering matches the other realsync specs in this suite:
  * installOneZeroSafetyNet first, blockRealSync (armed inside
@@ -81,22 +63,33 @@ async function stubCancellableJob(page: Page, jobId: string, opts: { holdStart?:
     });
   });
 
+  const state = {
+    jobId,
+    status: 'running',
+    accounts: [
+      {
+        accountId: ID.visaCal,
+        name: 'Visa - Card',
+        provider: 'visaCal',
+        phase: 'fetch',
+        fetched: 2,
+      },
+    ],
+  };
+
+  await page.route('**/api/sync/current', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        job: counts.syncPost > 0 && cancelJobs.length === 0 ? state : null,
+      }),
+    })
+  );
+
   await page.route('**/api/sync/status**', async (route) => {
     counts.statusGet++;
     if (cancelJobs.length > 0) statusGetAfterCancel++;
-    const state = {
-      jobId,
-      status: 'running',
-      accounts: [
-        {
-          accountId: ID.visaCal,
-          name: 'Visa - Card',
-          provider: 'visaCal',
-          phase: 'fetch',
-          fetched: 2,
-        },
-      ],
-    };
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -123,67 +116,32 @@ async function confirmCancel(page: Page) {
   await page.getByRole('button', { name: 'Stop sync' }).click();
 }
 
-test('navigating away from /sync while a job is still running cancels it exactly once, and polling stops', async ({
-  page,
-}) => {
-  const jobId = 'e2e-cncl-job-1';
-  const wire = await stubCancellableJob(page, jobId);
+for (const [how, leave] of [
+  ['in-app (the screen cleans up)', (page: Page) => page.goBack()],
+  ['by a full-document navigation', (page: Page) => page.goto('/')],
+] as const) {
+  test(`leaving /sync ${how} keeps the job running, and the header leads back`, async ({
+    page,
+  }) => {
+    const wire = await stubCancellableJob(page, 'e2e-cncl-job-1');
 
-  // Dashboard → Sync all accounts → /sync (real runner, stubbed wire) → at
-  // least one status poll lands, proving the job is genuinely in flight.
-  await launchSyncAll(page);
-  await expect.poll(() => wire.counts.statusGet).toBeGreaterThanOrEqual(1);
-  expect(wire.counts.syncPost).toBe(1);
+    await launchSyncAll(page);
+    await expect.poll(() => wire.counts.statusGet).toBeGreaterThanOrEqual(1);
 
-  // Navigate away mid-run — this is the interaction under test. `goBack()`
-  // pops Next's own client-side-routed history entry (see the file header
-  // comment for why `page.goto('/')` does NOT exercise this), which properly
-  // unmounts <SyncProgress> and runs its effect cleanup — the runner's `cancel`.
-  await page.goBack();
-  await expect(page).toHaveURL('/');
+    await leave(page);
+    await expect(page).toHaveURL('/');
+    await expect(page.getByText('A sync is running')).toBeVisible();
 
-  await expect.poll(() => wire.cancelJobs.length).toBe(1);
-  expect(wire.cancelJobs).toEqual([jobId]);
+    await page.getByRole('link', { name: 'View progress' }).click();
+    await expect(page).toHaveURL('/sync');
+    await expect(page.getByRole('button', { name: /cancel sync/i })).toBeVisible();
+    await expect(page.getByText('Visa - Card', { exact: true })).toBeVisible();
 
-  // No status poll slipped through after the cancel landed — give any
-  // straggler a bounded real window to show up (the runner's own poll
-  // interval is 1s; a broken cancel would still schedule a next poll then).
-  await page
-    .waitForRequest((req) => req.url().includes('/api/sync/status'), { timeout: 1500 })
-    .catch(() => null);
-  expect(wire.statusGetAfterCancel()).toBe(0);
-
-  // Nothing reached the hard safety net.
-  expect(wire.counts.safetyNet).toBe(0);
-});
-
-test('KNOWN BEHAVIOUR: a hard navigation away from /sync does not cancel the running job', async ({
-  page,
-}) => {
-  const wire = await stubCancellableJob(page, 'e2e-cncl-job-2');
-
-  await launchSyncAll(page);
-  await expect.poll(() => wire.counts.statusGet).toBeGreaterThanOrEqual(1);
-  expect(wire.counts.syncPost).toBe(1);
-
-  // A HARD navigation this time — a genuine top-level reload, not the in-app
-  // goBack() the primary test above uses. Per the file header: this tears
-  // down React (and the runner's cleanup) before it gets a chance to run, so
-  // cancel is NOT called. This is documented, deliberate behavior — see "The real
-  // sync pipeline" in docs/reference/web-gui.md — not a bug this test is chasing.
-  await page.goto('/');
-  await expect(page).toHaveURL('/');
-
-  // Give the runner's 1s poll interval a bounded window (same technique as
-  // the primary test's negative proof above) — long enough to show a cancel
-  // WOULD have landed if the cleanup had run. It doesn't.
-  await page
-    .waitForRequest((req) => req.url().includes('/api/sync/cancel'), { timeout: 1500 })
-    .catch(() => null);
-  expect(wire.cancelJobs).toEqual([]);
-
-  expect(wire.counts.safetyNet).toBe(0);
-});
+    expect(wire.counts.syncPost).toBe(1); // re-attached, never started again
+    expect(wire.cancelJobs).toEqual([]);
+    expect(wire.counts.safetyNet).toBe(0);
+  });
+}
 
 test('the Cancel sync button, once confirmed, cancels the job exactly once and returns to the dashboard', async ({
   page,

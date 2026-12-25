@@ -189,12 +189,23 @@ const HERO: Record<
   },
 };
 
+/** A retry of missing dates that failed without naming any still lacks the ones it asked for. */
+function keepMissingDates(status: AccountStatus, item: SyncPlanItem | undefined): AccountStatus {
+  if (status.phase !== 'error' || status.missingWindows?.length || !item?.windows?.length) {
+    return status;
+  }
+  return { ...status, missingWindows: item.windows };
+}
+
 export function SyncProgress({
   plan,
   onComplete,
   onCancel,
   runner,
   kind = 'sync',
+  attachJobId,
+  onJob,
+  onGone,
 }: {
   plan: SyncPlanItem[];
   onComplete: (accountsWithWork: string[]) => void;
@@ -206,6 +217,12 @@ export function SyncProgress({
   runner?: SyncRunner | undefined;
   /** A balance check reads each balance and writes nothing; it reviews and imports nothing. */
   kind?: JobKind;
+  /** Re-attach the first run to this job instead of starting one. */
+  attachJobId?: string | undefined;
+  /** A run's job id, with the rows that job runs. */
+  onJob?: (jobId: string, rows: SyncPlanItem[]) => void;
+  /** The server no longer knows the job to re-attach to. */
+  onGone?: () => void;
 }) {
   const demo = useDemoMode();
   const isCheck = kind === 'check';
@@ -253,54 +270,67 @@ export function SyncProgress({
   // button and the unmount that follows it cancel once (the fn is idempotent).
   const stopRef = useRef<CancelSync | null>(null);
 
+  // Kept in a ref: a new callback each render must not restart the run.
+  const callbacks = useRef({ onJob, onGone });
   useEffect(() => {
-    const stop = activeRunner.start(rerun ? rerun.map((r) => r.item) : plan, {
-      onProgress: rerun
-        ? (sub) =>
-            setSnapshot((prev) => {
-              const statuses = [...prev.statuses];
-              rerun.forEach(({ index, item, saved }, k) => {
-                const next = sub.statuses[k];
-                if (!next) return;
-                const restoredMissing =
-                  next.phase === 'error' && !next.missingWindows?.length && item.windows?.length
-                    ? item.windows
-                    : next.missingWindows;
-                const restoreSaved =
-                  next.phase === 'error' && next.sessionId === undefined && saved !== undefined;
-                statuses[index] = {
-                  ...next,
-                  ...(restoredMissing ? { missingWindows: restoredMissing } : {}),
-                  ...(restoreSaved
-                    ? {
-                        ...(saved.sessionId !== undefined ? { sessionId: saved.sessionId } : {}),
-                        ...(saved.matched !== undefined ? { matched: saved.matched } : {}),
-                        ...(saved.neu !== undefined ? { neu: saved.neu } : {}),
-                        ...(saved.pending !== undefined ? { pending: saved.pending } : {}),
-                        ...(saved.fetched !== undefined && next.fetched === 0
-                          ? { fetched: saved.fetched }
-                          : {}),
-                      }
-                    : {}),
+    callbacks.current = { onJob, onGone };
+  });
+
+  useEffect(() => {
+    const rows = rerun ? rerun.map((r) => r.item) : plan;
+    const stop = activeRunner.start(
+      rows,
+      {
+        onJob: (id) => callbacks.current.onJob?.(id, rows),
+        onGone: () => callbacks.current.onGone?.(),
+        onProgress: rerun
+          ? (sub) =>
+              setSnapshot((prev) => {
+                const statuses = [...prev.statuses];
+                rerun.forEach(({ index, item, saved }, k) => {
+                  const next = sub.statuses[k];
+                  if (!next) return;
+                  const restoreSaved =
+                    next.phase === 'error' && next.sessionId === undefined && saved !== undefined;
+                  statuses[index] = {
+                    ...keepMissingDates(next, item),
+                    ...(restoreSaved
+                      ? {
+                          ...(saved.sessionId !== undefined ? { sessionId: saved.sessionId } : {}),
+                          ...(saved.matched !== undefined ? { matched: saved.matched } : {}),
+                          ...(saved.neu !== undefined ? { neu: saved.neu } : {}),
+                          ...(saved.pending !== undefined ? { pending: saved.pending } : {}),
+                          ...(saved.fetched !== undefined && next.fetched === 0
+                            ? { fetched: saved.fetched }
+                            : {}),
+                        }
+                      : {}),
+                  };
+                });
+                // Every account outside the re-run already finished its first run.
+                const others = plan.length - rerun.length;
+                // The re-run's own snapshot (its start and elapsed time included), with the
+                // other accounts' first-run rows put back.
+                return {
+                  ...sub,
+                  statuses,
+                  overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
                 };
-              });
-              // Every account outside the re-run already finished its first run.
-              const others = plan.length - rerun.length;
-              // The re-run's own snapshot (its start and elapsed time included), with the
-              // other accounts' first-run rows put back.
-              return {
-                ...sub,
-                statuses,
-                overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
-              };
-            })
-        : setSnapshot,
-      onDone: () => setAllDone(true),
-      onError: setFailure,
-    });
+              })
+          : (next) =>
+              // A run attached to after leaving the screen can be a retry of missing dates.
+              setSnapshot({
+                ...next,
+                statuses: next.statuses.map((status, i) => keepMissingDates(status, plan[i])),
+              }),
+        onDone: () => setAllDone(true),
+        onError: setFailure,
+      },
+      { jobId: rerun ? undefined : attachJobId }
+    );
     stopRef.current = stop;
-    return () => void stop(); // React's cleanup: a plain cancel, no options
-  }, [activeRunner, plan, rerun]);
+    return () => void stop(); // React's cleanup: a plain cancel, the job runs on
+  }, [activeRunner, plan, rerun, attachJobId]);
 
   const stopSync = () => {
     // evenBeforeStart: a click before the start POST returned must still cancel that job.
@@ -362,8 +392,8 @@ export function SyncProgress({
 
   const syncExpiredAgain = () => rerunRows(failedRows((s) => s.errorType === 'tokenExpired'));
 
-  // Retry (DECISIONS #154): only once the job is over, since a new job's start cancels the one in
-  // flight and the server runs one at a time, and never after a job-level failure, which a
+  // Retry (DECISIONS #154): only once the job is over, since the server runs one at a time, and
+  // never after a job-level failure, which a
   // per-account retry cannot fix. A person starts each one; nothing retries on its own.
   const retryOpen = allDone && !failure && !snapshot.jobError;
   const retryable = retryOpen ? failedRows((s) => offersManualRetry(s.errorType)) : [];
@@ -895,8 +925,8 @@ export function SyncProgress({
       <TokenRefreshDialog
         open={tokenDialogOpen}
         onOpenChange={setTokenDialogOpen}
-        // Only once the job has finished: a re-run's cleanup cancels the previous job, which
-        // would kill the accounts still syncing in it (the server runs one job at a time).
+        // Only once the job has finished: the server runs one job at a time, so a re-run
+        // before then would attach to the job still running.
         onSyncAgain={allDone && !failure ? syncExpiredAgain : undefined}
       />
     </div>

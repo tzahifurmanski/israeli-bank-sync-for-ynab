@@ -435,4 +435,29 @@ describe('POST /api/sessions/[id]/close — the capture is recorded on the sessi
     expect(body).toMatchObject({ captureFailed: true, alreadyDone: true });
     expect(mocks.saved).toBeNull();
   });
+
+  it('skips recording ignores for a superseded session while still retrying reconciliations', async () => {
+    mocks.captureDecisions.mockResolvedValue(1);
+    mocks.session = makeSession({
+      status: 'closed',
+      superseded: true,
+      ledgerCaptured: false,
+      newTransactions: [newRow()],
+      pendingUpdates: [pendingRow({ reviewStatus: 'imported' })],
+    });
+
+    const res = await callClose();
+    const body = (await res.json()) as CloseRouteResponse;
+
+    expect(res.status).toBe(200);
+    expect(mocks.captureIgnores).not.toHaveBeenCalled();
+    expect(mocks.captureDecisions).toHaveBeenCalledTimes(1);
+    expect(body).toMatchObject({
+      status: 'closed',
+      recorded: 1,
+      captureFailed: false,
+      alreadyDone: true,
+    });
+    expect(mocks.saved).toMatchObject({ ledgerCaptured: true });
+  });
 });

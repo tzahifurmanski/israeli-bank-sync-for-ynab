@@ -38,6 +38,7 @@ export const DO_NOT_REIMPORT_TEXT =
 /** The fields of an import route error body this dialog reads. */
 interface ImportErrorBody {
   error?: string;
+  reason?: string;
   ynabWritten?: boolean;
   ynabMayHaveWritten?: boolean;
 }
@@ -208,21 +209,23 @@ export function ImportDialog({
               error: e.error,
             });
           }
-        } else if (res.status === 409 && setMode) {
-          // Benign re-entry: this account was already imported — skip, don't fail.
-          agg.alreadyImported++;
         } else {
           // silent-ok: an answer that is not JSON has no text; failureText words it from the status.
           const data = (await res.json().catch(() => ({}))) as ImportErrorBody;
-          if (wroteUnsaved(data)) setUnsavedWrite(true);
-          if (setMode) {
-            agg.errors.push({
-              label: accountName,
-              error: failureText(res, data.error, 'Import failed'),
-            });
+          if (res.status === 409 && setMode && data.reason === 'alreadyImported') {
+            // Benign re-entry: this account was already imported — skip, don't fail.
+            agg.alreadyImported++;
           } else {
-            // Single-session: preserve the original hard-error behavior.
-            throw new Error(failureText(res, data.error, 'Import failed'));
+            if (wroteUnsaved(data)) setUnsavedWrite(true);
+            if (setMode) {
+              agg.errors.push({
+                label: accountName,
+                error: failureText(res, data.error, 'Import failed'),
+              });
+            } else {
+              // Single-session: preserve the original hard-error behavior.
+              throw new Error(failureText(res, data.error, 'Import failed'));
+            }
           }
         }
         setProgress(Math.round(((i + 1) / ids.length) * 100));

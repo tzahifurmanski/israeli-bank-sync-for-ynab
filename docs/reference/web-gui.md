@@ -422,8 +422,8 @@ date, all from a snapshot of the plan taken when its dialog opened (DECISIONS #1
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce
-home silently. `Dashboard` has no `busy` prop: wiring one needs a `GET /api/sync/current`, which
-does not exist.
+home silently. While a job runs, a launch from the dashboard shows that job instead of starting
+one, and the dashboard reads everything again when it ends.
 
 ## The real sync pipeline
 
@@ -459,9 +459,8 @@ The worker emits NDJSON `SyncEvent`s. The route folds them into a `JobState` hel
 ### Cancel
 
 The client cancels through `POST /api/sync/cancel`: a SIGTERM to the worker's process group, then
-a SIGKILL after 5 s (`KILL_GRACE_MS`). It does so on the **"Cancel sync"** button or an in-app
-navigation away from `/sync` (the `SyncProgress` effect cleanup calls the runner's `cancel`: a
-link, `router.push`, or the Back button), and only while the job is not terminal.
+a SIGKILL after 5 s (`KILL_GRACE_MS`). It does so only on the **"Cancel sync"** button, and only
+while the job is not terminal. Stopping the app ends the job too.
 
 - Puppeteer runs Chromium in a process group of its own and closes it from the worker's SIGTERM
   and exit handlers.
@@ -479,18 +478,24 @@ ended, and the toast waits for that: "Sync cancelled", "The sync was already ove
 still be running" when the server did not confirm it (DECISIONS #172). Accounts that
 finished before the cancel keep their `pending_review` sessions on the dashboard.
 
-- `evenBeforeStart` matters only when the click beats the start POST: the runner remembers it and
-  POSTs the cancel once the job id (or a 409 attach id) arrives.
-- The effect cleanup's plain `cancel()` still sends nothing in that window, because a Strict-Mode
-  remount re-attaches to that job through the 409.
+- If the click beats the start POST, the runner remembers it and POSTs the cancel once the job
+  id (or a 409 attach id) arrives.
+- The effect cleanup's plain `cancel()` sends nothing, ever: it only stops polling.
 - The cancel function is idempotent, so the unmount after Stop sync sends no second POST; every
   call gives the first one's outcome.
 
-**A hard refresh or a tab close does not cancel.** The page is torn down before React's cleanup
-runs, and nothing wires `beforeunload`/`pagehide`, so the detached worker (and its Chromium, for
-an interactive account) keeps running until it finishes or its own timeout elapses. This is
-deliberate: an accidental refresh must not kill an in-flight Hapoalim 2FA sign-in
-(`web/e2e/sync-cancel.realsync.spec.ts`).
+**Leaving does not cancel** (DECISIONS #1089): navigating away, closing the tab or reloading leaves
+the job running (`web/e2e/sync-cancel.realsync.spec.ts`).
+
+- The journey store keeps the job's id, so a return to `/sync` attaches to it
+  (`start(plan, handlers, { jobId })`: polls only, no start POST) and shows a finished job as
+  finished. If the server no longer knows the job, the screen goes home.
+- A page that did not launch the job (a reload, another tab) reads `GET /api/sync/current`:
+  `/sync` builds its rows from the job's accounts (`planFromJob`).
+- `RunningSyncBar`, in the root layout, asks that route every 3 s and shows "A sync is running"
+  (or a balance check) with "View progress" on every page but `/sync`.
+- A launch while a job runs (the dashboard, or a reconcile page's check) starts nothing and shows
+  that job instead (`useShowRunning`).
 
 ### One job at a time
 

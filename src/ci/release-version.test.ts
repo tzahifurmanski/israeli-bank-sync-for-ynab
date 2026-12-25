@@ -132,3 +132,39 @@ describe('release version: the repository', () => {
     expect(stated.filter(([, value]) => value !== version)).toEqual([]);
   });
 });
+
+/** The text of a `## <title>` section: from its heading to the next `## ` heading or the end. */
+function markdownSection(markdown: string, title: string): string | null {
+  const lines = markdown.split('\n');
+  const start = lines.findIndex((line) => line.trim() === `## ${title}`);
+  if (start === -1) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith('## '));
+  return (end === -1 ? rest : rest.slice(0, end)).join('\n');
+}
+
+describe('release procedure: the docs', () => {
+  it('docs/reference/dev-process.md has a Release section listing every versioned file', () => {
+    const release = markdownSection(read('docs/reference/dev-process.md'), 'Release');
+    expect(release).not.toBeNull();
+    const versionedFiles = new Set([
+      'CHANGELOG.md',
+      ...statedVersions().map(([label]) => label.replace(/ \(.*\)$/, '')),
+    ]);
+    for (const file of versionedFiles) {
+      expect(release).toContain(file);
+    }
+  });
+
+  it('the Release section states who does each step, the real-sync gate, and no private references', () => {
+    const release = markdownSection(read('docs/reference/dev-process.md'), 'Release') ?? '';
+    expect(release.toLowerCase()).toContain('agent');
+    expect(release.toLowerCase()).toContain('maintainer');
+    expect(release.toLowerCase()).toContain('real sync');
+    expect(release.toLowerCase()).toContain('private reference');
+  });
+
+  it('CONTRIBUTING.md links to the Release section in docs/reference/dev-process.md', () => {
+    expect(read('CONTRIBUTING.md')).toContain('docs/reference/dev-process.md#release');
+  });
+});

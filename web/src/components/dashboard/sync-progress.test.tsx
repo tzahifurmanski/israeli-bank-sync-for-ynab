@@ -1435,6 +1435,30 @@ describe('SyncProgress — a partly synced account and what failed', () => {
   });
 });
 
+describe('SyncProgress — a re-attached retry of missing dates', () => {
+  it('still names the missing dates and retries only those after it failed', () => {
+    // Back on /sync, the plan is the rows the retry job runs, and the job is attached to by id.
+    const manual = makeManualRunner();
+    const start = vi.spyOn(manual.runner, 'start');
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+    render(
+      <SyncProgress
+        plan={[item({ windows, priorSessionId: 'prior' })]}
+        attachJobId="job-1"
+        runner={manual.runner}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    manual.emit([{ ...statusFor('error'), errorType: 'network' }], 100);
+    manual.done();
+
+    expect(screen.getByText('Partly synced · missing 2025-10-02..2026-02-01')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Retry/ }));
+    expect(start.mock.lastCall?.[0]).toMatchObject([{ windows, priorSessionId: 'prior' }]);
+  });
+});
+
 describe('SyncProgress — a balance check (kind: check)', () => {
   const NO_BANK = { phase: 'error', stepIdx: SYNC_STEPS.length, fetched: 0 } as const;
 

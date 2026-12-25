@@ -428,6 +428,8 @@ export interface SyncSession {
   createdAt: string;
   /** Bank/card provider name */
   provider: string;
+  /** YNAB budget ID this session was synced against (UUID or 'last-used'). Absent on legacy sessions. */
+  budgetId?: string;
   /** YNAB account UUID */
   ynabAccountId: string;
   /** Human-readable YNAB account name */
@@ -478,6 +480,12 @@ export interface SyncSession {
    * Absent on files written before it existed; a repeat close then retries, as it always did.
    */
   ledgerCaptured?: boolean;
+  /**
+   * True when this session was closed automatically because a newer sync for the same account
+   * superseded it (DECISIONS #1084). Tells the close route not to record its skipped rows as
+   * ignores while still allowing reconciliation capture retries.
+   */
+  superseded?: boolean;
   /** Learned "how this payee is usually split" templates, mined from YNAB history at
    *  session-creation time. Optional so OLD session JSON (written before splits existed)
    *  round-trips unchanged instead of failing to parse. */

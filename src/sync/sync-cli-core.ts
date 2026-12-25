@@ -1227,6 +1227,7 @@ async function runJobBody(
         categoryRules,
         splitShapes,
         decisions,
+        budgetId: spec.budgetId,
         writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
         ...(deps.loadPriorSession
           ? {

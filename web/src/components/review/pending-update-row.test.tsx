@@ -21,6 +21,10 @@ import type {
 } from '@sync/types';
 
 const mocks = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    error: vi.fn(),
+  }),
   store: {
     // Tests assign partial sessions (only the fields the row reads).
     activeSession: null as Record<string, unknown> | null,
@@ -31,6 +35,8 @@ const mocks = vi.hoisted(() => ({
     fetchTransferAccounts: vi.fn(),
   },
 }));
+
+vi.mock('sonner', () => ({ toast: mocks.toast }));
 
 vi.mock('@/stores/session-store', () => ({
   useSessionStore: (selector: (s: typeof mocks.store) => unknown) => selector(mocks.store),
@@ -365,6 +371,55 @@ describe('PendingUpdateRow', () => {
       await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
       await Promise.resolve();
       expect(onCategoryPicked).not.toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+    });
+
+    it('offers "Always categorise" after a saved category pick on an uncategorized row', async () => {
+      mocks.toast.mockClear();
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: null, categoryName: null, categorySuggestion: null })}
+          {...PROPS_DATA}
+          gid="s1::p1"
+        />
+      );
+      fireEvent.click(screen.getByText('Select category...'));
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
+      const [message, opts] = mocks.toast.mock.calls[0] as [
+        string,
+        { action?: { label?: string } },
+      ];
+      expect(message).toMatch(/^Always categorise פוקס as /);
+      expect(opts.action?.label).toBe('Always');
+    });
+
+    it('does not offer when changing a category suggested by YNAB history', async () => {
+      mocks.toast.mockClear();
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <PendingUpdateRow
+          row={makePending({
+            categorySuggestion: {
+              categoryId: 'c-old',
+              categoryName: 'Clothing',
+              source: 'payee_history',
+              confidence: 'high',
+              reason: 'Previously used',
+            },
+          })}
+          {...PROPS_DATA}
+          gid="s1::p1"
+        />
+      );
+      fireEvent.click(screen.getByText('Clothing'));
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(mocks.toast).not.toHaveBeenCalled();
     });
 
     it('renders an inline PayeeAutocomplete — clicking the payee opens the payee search', async () => {
@@ -712,6 +767,34 @@ describe('PendingUpdateRow', () => {
         expect(screen.queryByPlaceholderText('Search accounts...')).not.toBeInTheDocument();
         ro.unmount();
       }
+    });
+
+    it('suppresses the category-rule offer when payeeAutoResolved is false and payee differs from description', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <PendingUpdateRow
+          row={makePending({
+            payeeName: 'Edited Payee',
+            payeeAutoResolved: false,
+            categoryId: null,
+            categoryName: null,
+            provider: {
+              ...makePending().provider,
+              description: 'RAW BANK DESC',
+              amount: -50,
+            },
+          })}
+          editorRequest={{ key: 'p1', kind: 'category' }}
+          {...PROPS_DATA}
+        />
+      );
+
+      await screen.findByPlaceholderText('Search categories...');
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalledTimes(1));
+      expect(mocks.toast).not.toHaveBeenCalled();
     });
   });
 });

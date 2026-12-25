@@ -285,6 +285,8 @@ export interface CategorySuggestion {
   categoryName: string;
   /** How the suggestion was derived */
   source: CategorySuggestionSource;
+  /** Distinguishes a provider-rule category directive from a category-convention rule. */
+  ruleKind?: 'provider' | 'category';
   /** Confidence level */
   confidence: CategoryConfidence;
   /** Explanation of why this category was suggested */
@@ -593,6 +595,8 @@ export interface SyncSessionCandidate {
   provider: ProviderTransaction;
   /** Cleaned-up suggested payee name */
   payeeName: string;
+  /** Sync-resolved payee before any in-review edit (set on first payee edit). */
+  resolvedPayeeName?: string;
   /** Whether payee was auto-resolved from known mappings */
   payeeAutoResolved: boolean;
   /** Provenance of payeeName. 'rule' = a provider rule rewrote a GENERIC bank
@@ -667,6 +671,10 @@ export interface SyncSessionPendingUpdate {
   transferAccountName?: string | null;
   /** Cleaned-up suggested payee name */
   payeeName: string;
+  /** Sync-resolved payee before any in-review edit (set on first payee edit). */
+  resolvedPayeeName?: string;
+  /** Whether payee was auto-resolved from known mappings (present on rows from session-writer). */
+  payeeAutoResolved?: boolean;
   /** Provenance of payeeName. 'rule' = provider-rule rewrite of a generic bank
    *  description — excluded from alias capture (see SyncSessionCandidate). */
   payeeSource?: 'rule';

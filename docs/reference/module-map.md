@@ -233,6 +233,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `balance-check-plan.ts` | `planBalanceCheck`: which accounts have no current balance, from a check or a sync, so the dashboard signs in only for those, and which a check can be offered for at all; and `checkedAtLabel`, the check's time in words (DECISIONS #168, #178) | browser |
 | `browser-errors.ts` | `reportBrowserError`: sends an error in the page to the server once, and resolves with its reference (DECISIONS #172) | browser |
 | `budget-id.ts` | `getBudgetId()`: the one reader of `YNAB_BUDGET_ID` (trimmed; blank or unset is `last-used`), and `isBudgetIdConfigured()` | server |
+| `category-rules-store.ts` | Writes exact-payee category rules to `config/category-rules.json`, under a lock | server |
 | `credentials.ts` | The in-memory credential bundle: load once, status projection, write-back, `dirty` state. In demo mode, the demo's invented bundle and never `op` | server |
 | `demo-boot.ts` | Demo mode's boot step, run first by `server-boot.ts`: the network guard, then the root and stand-in checks; a failure stops the server before the log file is opened (DECISIONS #129) | server |
 | `env.ts` | `envInt`: a bounded integer from the environment, with a fallback and a warning | server |

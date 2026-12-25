@@ -290,6 +290,12 @@ export const ENUM_WORDS: Readonly<Record<string, (allowed: readonly string[]) =>
   'config/accounts.schema.json#/definitions/AccountMapping/properties/provider/enum': (allowed) =>
     `must be a provider the app syncs (${orList(allowed)}): the app cannot sync another bank ` +
     'or card, so remove the account or change its provider',
+  'config/category-rules.schema.json#/definitions/categoryConventionRule/properties/sign/enum': (
+    allowed
+  ) => `must be ${orList(allowed)}`,
+  'config/category-rules.schema.json#/definitions/categoryConventionRule/properties/source/enum': (
+    allowed
+  ) => `must be ${orList(allowed)}`,
 };
 
 const decodePointer = (segment: string): string => segment.replace(/~1/g, '/').replace(/~0/g, '~');

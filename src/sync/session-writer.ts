@@ -373,8 +373,15 @@ function resolvePayeeAndCategory(
   // naming an income-only category must not pre-fill an expense (see category-policy.ts).
   let withRule = resolved;
   if (resolved.categoryId === null && categoryRules && categoryRules.length > 0) {
-    const hit = resolveCategoryRule(tx.description, resolved.payeeName, categoryRules, categories);
+    const hit = resolveCategoryRule(
+      tx.description,
+      resolved.payeeName,
+      categoryRules,
+      categories,
+      tx.amount
+    );
     if (hit && categoryAllowedForAmount(hit.categoryName, tx.amount)) {
+      const matchLabel = hit.rule.pattern ?? hit.rule.payee;
       withRule = {
         ...resolved,
         categorySuggestion: {
@@ -382,7 +389,7 @@ function resolvePayeeAndCategory(
           categoryName: hit.categoryName,
           source: 'rule',
           confidence: 'medium',
-          reason: `Category rule: "${hit.rule.pattern}" → "${hit.rule.categoryName}"`,
+          reason: `Category rule: "${matchLabel}" → "${hit.rule.categoryName}"`,
         },
         categoryId: hit.categoryId,
         categoryName: hit.categoryName,
@@ -522,6 +529,7 @@ function applyDirective(
         categoryId: match.id,
         categoryName: match.name,
         source: 'rule',
+        ruleKind: 'provider',
         confidence: 'medium',
         reason: `Provider rule: category "${directive.categoryName}"`,
       },

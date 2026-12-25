@@ -1265,3 +1265,36 @@ describe('updateTransaction — write order', () => {
     await expect(Promise.all([category, approval, other])).resolves.toEqual([true, true, true]);
   });
 });
+
+describe('resolvedPayeeName on optimistic payee edit', () => {
+  it('sets resolvedPayeeName on both newTransactions and pendingUpdates when payeeName is edited', async () => {
+    const newTx = candidateRow({
+      rowId: 'new-1',
+      payeeName: 'Payee A',
+      payeeAutoResolved: true,
+      payeeSource: 'rule',
+    });
+    const pendingTx = pendingRow({
+      rowId: 'pend-1',
+      payeeName: 'Payee A',
+      payeeAutoResolved: true,
+      payeeSource: 'rule',
+    });
+    useSessionStore.setState({
+      activeSession: session({
+        id: 's1',
+        newTransactions: [newTx],
+        pendingUpdates: [pendingTx],
+      }),
+    });
+    stubFetch();
+
+    await store().updateTransaction('s1', 'new-1', { payeeName: 'Payee B' });
+    await store().updateTransaction('s1', 'pend-1', { payeeName: 'Payee B' });
+
+    const updatedNew = store().activeSession?.newTransactions.find((r) => r.rowId === 'new-1');
+    const updatedPend = store().activeSession?.pendingUpdates.find((r) => r.rowId === 'pend-1');
+    expect(updatedNew?.resolvedPayeeName).toBe('Payee A');
+    expect(updatedPend?.resolvedPayeeName).toBe('Payee A');
+  });
+});

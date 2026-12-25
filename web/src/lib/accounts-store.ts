@@ -13,7 +13,13 @@
  * existing mapping (allowed as warnings by the loader) are preserved in their original order.
  */
 import path from 'node:path';
-import { planCredentialSources, type AccountsCredentialConfig } from '@credentials/credential-plan';
+import {
+  planCredentialSources,
+  type AccountsCredentialConfig,
+  type PlannedLogin,
+} from '@credentials/credential-plan';
+import { resolveAppLocation } from '@credentials/op-location';
+import { CredentialConfigError } from '@credentials/types';
 import {
   checkConfigDocument,
   ConfigFileError,
@@ -21,20 +27,19 @@ import {
   readConfigFile,
   summarizeIssues,
 } from '@sync/config-files';
-import { isSyncProvider, SYNC_PROVIDERS, type SyncProvider } from '@sync/sync-providers';
 import { writeJsonAtomic } from '@sync/write-json-atomic';
-import { resolveCredentialItemName } from '../../../mcp-servers/israeli-banks/src/types.js';
 import { getConfigDir } from './accounts-config';
 import { ApiError } from './api-errors';
-import { getCredentialStatus } from './credentials';
+import { getLoadedLogins, getSavedOneZeroLogins } from './credentials';
 import { isPlainObject } from './sanitize-row-update';
 import { runningJobKind } from './sync-jobs';
-import { sharedWriteLock } from './write-lock';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 
 export interface AccountMappingInput {
   ynabAccountId: string;
   ynabAccountName: string;
-  provider: SyncProvider;
+  /** Held to `SYNC_PROVIDERS` by the schema's enum, which words the refusal. */
+  provider: string;
   itemName?: string;
   providerAccountNumber?: string;
   owner?: string;
@@ -71,7 +76,7 @@ const MAPPING_KEYS = new Set([
 ]);
 const LOGIN_KEYS = new Set(['vault', 'item', 'fields']);
 
-const withAccountsLock = sharedWriteLock('accounts-config');
+const withAccountsLock = sharedWriteLock(ACCOUNTS_CONFIG_LOCK);
 
 function assertAllowedKeys(
   obj: Record<string, unknown>,
@@ -105,8 +110,8 @@ function parseMapping(raw: unknown, fallbackAccountId?: string): AccountMappingI
   if (typeof raw.ynabAccountName !== 'string') {
     throw new ApiError(400, 'mapping.ynabAccountName (string) is required');
   }
-  if (typeof raw.provider !== 'string' || !isSyncProvider(raw.provider)) {
-    throw new ApiError(400, `provider must be one of: ${SYNC_PROVIDERS.join(', ')}`);
+  if (typeof raw.provider !== 'string') {
+    throw new ApiError(400, 'mapping.provider (string) is required');
   }
 
   const out: AccountMappingInput = {
@@ -226,30 +231,6 @@ function matchingMappingIndices(
   return indices;
 }
 
-function isLoginReloadNeeded(
-  mutation: AccountsMutation,
-  previousMapping?: Record<string, unknown>
-): boolean {
-  if (mutation.action === 'setLogin' || mutation.action === 'removeLogin') return true;
-  if (mutation.action === 'remove') return false;
-  const itemName = resolveCredentialItemName(mutation.mapping.provider, mutation.mapping.itemName);
-  if (mutation.action === 'edit' && previousMapping) {
-    const prevProvider = previousMapping.provider;
-    const prevItem =
-      typeof prevProvider === 'string' && isSyncProvider(prevProvider)
-        ? resolveCredentialItemName(
-            prevProvider,
-            typeof previousMapping.itemName === 'string' ? previousMapping.itemName : undefined
-          )
-        : undefined;
-    if (prevProvider !== mutation.mapping.provider || prevItem !== itemName) {
-      return true;
-    }
-  }
-  const status = getCredentialStatus();
-  return status.status !== 'ready' || !(status.bankItemNames ?? []).includes(itemName);
-}
-
 function mergeEditedMapping(
   existing: Record<string, unknown>,
   next: AccountMappingInput
@@ -267,26 +248,19 @@ function mergeEditedMapping(
   if (next.kind !== undefined) nextEntries.push(['kind', next.kind]);
   const nextMap = new Map<string, unknown>(nextEntries);
 
-  const merged: Record<string, unknown> = {};
-  for (const key of Object.keys(existing)) {
-    if (!MAPPING_KEYS.has(key)) {
-      merged[key] = existing[key];
-    } else if (nextMap.has(key)) {
-      merged[key] = nextMap.get(key);
-    }
-  }
-  for (const [key, value] of nextEntries) {
-    if (!Object.prototype.hasOwnProperty.call(merged, key)) {
-      merged[key] = value;
-    }
-  }
-  return merged;
+  // Built from entries, never by assignment: assigning an own "__proto__" key of the file would
+  // set the prototype and drop the key.
+  const kept = Object.entries(existing)
+    .filter(([key]) => !MAPPING_KEYS.has(key) || nextMap.has(key))
+    .map(([key, value]): [string, unknown] => [key, nextMap.has(key) ? nextMap.get(key) : value]);
+  const added = nextEntries.filter(([key]) => !Object.hasOwn(existing, key));
+  return Object.fromEntries([...kept, ...added]);
 }
 
 function applyMutation(
   doc: Record<string, unknown>,
   mutation: AccountsMutation
-): { nextDoc: Record<string, unknown>; previousMapping?: Record<string, unknown> } {
+): Record<string, unknown> {
   const existingMappings = Array.isArray(doc.mappings)
     ? (doc.mappings as Array<Record<string, unknown>>)
     : [];
@@ -295,7 +269,7 @@ function applyMutation(
     if (matchingMappingIndices(existingMappings, mutation.mapping.ynabAccountId).length > 0) {
       throw new ApiError(409, 'An account mapping for this ynabAccountId already exists');
     }
-    return { nextDoc: { ...doc, mappings: [...existingMappings, mutation.mapping] } };
+    return { ...doc, mappings: [...existingMappings, mutation.mapping] };
   }
 
   if (mutation.action === 'edit') {
@@ -319,7 +293,7 @@ function applyMutation(
     const previousMapping = existingMappings[idx] as Record<string, unknown>;
     const merged = mergeEditedMapping(previousMapping, mutation.mapping);
     const nextMappings = existingMappings.map((m, i) => (i === idx ? merged : m));
-    return { nextDoc: { ...doc, mappings: nextMappings }, previousMapping };
+    return { ...doc, mappings: nextMappings };
   }
 
   if (mutation.action === 'remove') {
@@ -333,30 +307,94 @@ function applyMutation(
     }
     const idx = matches[0] as number;
     const nextMappings = existingMappings.filter((_, i) => i !== idx);
-    return { nextDoc: { ...doc, mappings: nextMappings } };
+    return { ...doc, mappings: nextMappings };
   }
 
   const existingLogins = isPlainObject(doc.logins) ? doc.logins : {};
   if (mutation.action === 'setLogin') {
     const nextLogins = { ...existingLogins, [mutation.itemName]: mutation.login };
-    return { nextDoc: { ...doc, logins: nextLogins } };
+    return { ...doc, logins: nextLogins };
   }
 
-  if (!Object.prototype.hasOwnProperty.call(existingLogins, mutation.itemName)) {
+  if (!Object.hasOwn(existingLogins, mutation.itemName)) {
     throw new ApiError(404, 'Login entry not found');
   }
-  const nextLogins: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(existingLogins)) {
-    if (key !== mutation.itemName) nextLogins[key] = value;
-  }
+  const nextLogins = Object.fromEntries(
+    Object.entries(existingLogins).filter(([key]) => key !== mutation.itemName)
+  );
   if (Object.keys(nextLogins).length === 0) {
-    const nextDoc: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(doc)) {
-      if (key !== 'logins') nextDoc[key] = value;
-    }
-    return { nextDoc };
+    return Object.fromEntries(Object.entries(doc).filter(([key]) => key !== 'logins'));
   }
-  return { nextDoc: { ...doc, logins: nextLogins } };
+  return { ...doc, logins: nextLogins };
+}
+
+/** The logins a document calls for, planned as the next credential load would plan them. */
+function plannedLogins(doc: Record<string, unknown>): PlannedLogin[] {
+  // The schema has accepted `doc`, so `mappings` and `logins` match the plan's shape.
+  const config: AccountsCredentialConfig = {
+    mappings: Array.isArray(doc.mappings)
+      ? (doc.mappings as AccountsCredentialConfig['mappings'])
+      : [],
+    logins: isPlainObject(doc.logins)
+      ? (doc.logins as AccountsCredentialConfig['logins'])
+      : undefined,
+  };
+  return planCredentialSources(config, resolveAppLocation()).logins;
+}
+
+function sameRefs(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
+/** Whether the running bundle lacks a login of `next`, or read it from somewhere else. */
+function isReloadNeeded(next: readonly PlannedLogin[]): boolean {
+  const loaded = getLoadedLogins();
+  if (loaded === null) return true;
+  return next.some(({ itemName, provider, refs }) => {
+    const held = loaded.find((login) => login.itemName === itemName);
+    return held?.provider !== provider || (held.refs !== undefined && !sameRefs(held.refs, refs));
+  });
+}
+
+/**
+ * A OneZero login's token is saved and restored by its `itemName` alone, so a new source under
+ * the same name could be handed the previous person's token. Refused unless none is saved.
+ */
+function assertNoTokenReuse(
+  mutation: AccountsMutation,
+  currentDoc: Record<string, unknown>,
+  next: readonly PlannedLogin[]
+): void {
+  if (mutation.action !== 'setLogin' && mutation.action !== 'removeLogin') return;
+  const after = next.find((login) => login.itemName === mutation.itemName);
+  if (after?.provider !== 'oneZero') return;
+  let before: PlannedLogin | undefined;
+  try {
+    before = plannedLogins(currentDoc).find((login) => login.itemName === mutation.itemName);
+  } catch (error) {
+    // silent-ok: a file whose plan already fails has no source to compare, so the change counts
+    // as a new one, and the checks below refuse it or let it through.
+    if (!(error instanceof CredentialConfigError)) throw error;
+  }
+  if (before && sameRefs(before.refs, after.refs)) return;
+  const saved = getSavedOneZeroLogins();
+  if (saved === null) {
+    throw new ApiError(
+      409,
+      'config/accounts.json: /logins: the saved OneZero tokens have not been read, so this ' +
+        "login's source cannot change here. Reload the credentials and retry; if they cannot " +
+        'load, edit "logins" by hand.'
+    );
+  }
+  if (saved.has(mutation.itemName)) {
+    throw new ApiError(
+      409,
+      "config/accounts.json: /logins: the app keeps a OneZero token saved under this login's " +
+        'name, so its source cannot change here. Give the new login a new "itemName" and sign ' +
+        'in again.'
+    );
+  }
 }
 
 function assertNoRunningJob(): void {
@@ -413,7 +451,7 @@ export async function mutateAccountsConfig(
       throw error;
     }
 
-    const { nextDoc, previousMapping } = applyMutation(currentDoc, mutation);
+    const nextDoc = applyMutation(currentDoc, mutation);
     const { errors } = await checkConfigDocument('accounts', nextDoc);
     if (errors.length > 0) {
       const validationError = new ConfigFileError(
@@ -430,38 +468,27 @@ export async function mutateAccountsConfig(
       );
     }
 
+    let next: PlannedLogin[];
     try {
-      // The schema has accepted `nextDoc`, so `mappings` and `logins` match the plan's shape.
-      const credentialConfig: AccountsCredentialConfig = {
-        mappings: Array.isArray(nextDoc.mappings)
-          ? (nextDoc.mappings as AccountsCredentialConfig['mappings'])
-          : [],
-        logins: isPlainObject(nextDoc.logins)
-          ? (nextDoc.logins as AccountsCredentialConfig['logins'])
-          : undefined,
-      };
-      planCredentialSources(credentialConfig, {
-        vault: 'YNAB-Automation',
-        item: 'YNAB-Sync-Credentials',
-      });
+      next = plannedLogins(nextDoc);
     } catch (error) {
-      if (error instanceof Error && error.name === 'CredentialConfigError') {
+      if (error instanceof CredentialConfigError) {
+        // The planner's own message quotes names from the file; `safeMessage` does not.
         throw new ApiError(
           400,
-          error.message,
+          error.safeMessage ?? 'config/accounts.json has an invalid credential configuration',
           {},
-          {
-            logAs: 'config/accounts.json has an invalid credential configuration',
-          }
+          { logAs: 'config/accounts.json has an invalid credential configuration' }
         );
       }
       throw error;
     }
+    assertNoTokenReuse(mutation, currentDoc, next);
 
     // Re-check after async read/validation in case a job started while this request waited.
     assertNoRunningJob();
 
     await writeJsonAtomic(path.join(configDir, 'accounts.json'), nextDoc);
-    return { ok: true, reloadNeeded: isLoginReloadNeeded(mutation, previousMapping) };
+    return { ok: true, reloadNeeded: isReloadNeeded(next) };
   });
 }

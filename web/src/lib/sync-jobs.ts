@@ -172,6 +172,7 @@ import {
 } from '@sync/onezero-client-pem';
 import { prepareOneZeroClientCert } from './onezero-client-cert';
 import { requireYnabAcknowledged } from './ynab-acknowledgement';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 
 interface JobEntry {
   state: JobState;
@@ -892,6 +893,9 @@ export async function startSyncJob(
       ? SYNC_MONTHS_MAX
       : (opts.months ??
         envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX }));
+    // An account write that passed its job check before the slot was reserved may still be on
+    // its way to disk: wait for it, so this job never reads the mappings it replaces.
+    await sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(async () => {});
     const loaded = await loadSyncAccounts();
     if (abandoned()) return { jobId };
     if (!loaded.ok) {

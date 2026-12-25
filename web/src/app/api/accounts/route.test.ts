@@ -17,12 +17,14 @@ import { routeRequest } from '@/lib/test-support/route-request';
 const mocks = vi.hoisted(() => ({
   root: '',
   runningJob: null as JobKind | null,
-  credentialStatus: { status: 'ready', bankItemNames: ['Max', 'Hapoalim'] },
 }));
 
 vi.mock('@/lib/project-root', () => ({ getProjectRoot: () => mocks.root }));
 vi.mock('@/lib/sync-jobs', () => ({ runningJobKind: () => mocks.runningJob }));
-vi.mock('@/lib/credentials', () => ({ getCredentialStatus: () => mocks.credentialStatus }));
+vi.mock('@/lib/credentials', () => ({
+  getLoadedLogins: () => null,
+  getSavedOneZeroLogins: () => new Set<string>(),
+}));
 
 import { POST } from './route';
 
@@ -50,7 +52,6 @@ beforeEach(async () => {
   root = mkdtempSync(path.join(tmpdir(), 'ibs-accounts-route-'));
   mocks.root = root;
   mocks.runningJob = null;
-  mocks.credentialStatus = { status: 'ready', bankItemNames: ['Max', 'Hapoalim'] };
   const configDir = path.join(root, 'config');
   mkdirSync(configDir, { recursive: true });
   accountsFile = path.join(configDir, 'accounts.json');
@@ -148,6 +149,78 @@ describe('POST /api/accounts', () => {
       mapping: { ynabAccountId: ID_2, ynabAccountName: 'Other', provider: 'leumi' },
     });
     expect(res.status).toBe(400);
+    const { error } = (await res.json()) as { error: string };
+    expect(error).toMatch(
+      /^config\/accounts\.json does not match .*\/mappings\/1\/provider: must be a provider the app syncs/
+    );
+    expect(error).not.toContain('leumi');
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it.each([
+    [
+      'an orphaned login',
+      { action: 'remove', ynabAccountId: ID_1 },
+      /\/logins \(entry 1\): matches no account/,
+    ],
+    [
+      'one login name for two providers',
+      {
+        action: 'add',
+        mapping: {
+          ynabAccountId: 'aa000003-0000-4000-8000-000000007103',
+          ynabAccountName: 'Three',
+          provider: 'isracard',
+          itemName: SECRET_ITEM,
+        },
+      },
+      /\/mappings\/0\/itemName and \/mappings\/2\/itemName: .*two providers/,
+    ],
+    [
+      'a field the provider does not have',
+      {
+        action: 'setLogin',
+        itemName: SECRET_ITEM,
+        login: { fields: { userCode: 'PrivateField' } },
+      },
+      /\/logins \(entry 1\)\/fields: names a field/,
+    ],
+    [
+      'a OneZero token field',
+      {
+        action: 'setLogin',
+        itemName: SECRET_ITEM,
+        login: { fields: { otpLongTermToken: 'PrivateField' } },
+      },
+      /\/logins \(entry 1\)\/fields: .*otpLongTermToken/,
+    ],
+  ])('refuses %s without a value from the file', async (_what, body, words) => {
+    writeFileSync(
+      accountsFile,
+      JSON.stringify({
+        mappings: [
+          {
+            ynabAccountId: ID_1,
+            ynabAccountName: SECRET_NAME,
+            provider: 'max',
+            itemName: SECRET_ITEM,
+          },
+          { ynabAccountId: ID_2, ynabAccountName: 'Other', provider: 'hapoalim' },
+        ],
+        logins: { [SECRET_ITEM]: { vault: SECRET_VAULT } },
+      })
+    );
+    const before = readFileSync(accountsFile, 'utf8');
+
+    const res = await post(body);
+
+    expect(res.status).toBe(400);
+    const { error } = (await res.json()) as { error: string };
+    expect(error).toContain('config/accounts.json');
+    expect(error).toMatch(words);
+    for (const value of [SECRET_ITEM, SECRET_VAULT, 'Hapoalim', 'PrivateField']) {
+      expect(error).not.toContain(value);
+    }
     expect(readFileSync(accountsFile, 'utf8')).toBe(before);
   });
 

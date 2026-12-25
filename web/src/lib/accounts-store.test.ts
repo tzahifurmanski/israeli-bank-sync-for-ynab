@@ -21,17 +21,22 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { planCredentialSources, type PlannedLogin } from '@credentials/credential-plan';
 import type { JobKind } from './sync-runner';
 
 const mocks = vi.hoisted(() => ({
   root: '',
   runningJob: null as JobKind | null,
-  credentialStatus: { status: 'ready', bankItemNames: ['Max', 'Hapoalim'] },
+  logins: null as PlannedLogin[] | null,
+  savedOneZero: null as Set<string> | null,
 }));
 
 vi.mock('@/lib/project-root', () => ({ getProjectRoot: () => mocks.root }));
 vi.mock('@/lib/sync-jobs', () => ({ runningJobKind: () => mocks.runningJob }));
-vi.mock('@/lib/credentials', () => ({ getCredentialStatus: () => mocks.credentialStatus }));
+vi.mock('@/lib/credentials', () => ({
+  getLoadedLogins: () => mocks.logins,
+  getSavedOneZeroLogins: () => mocks.savedOneZero,
+}));
 
 import { loadSyncAccounts } from './accounts-config';
 import { mutateAccountsConfig, parseAccountsMutation } from './accounts-store';
@@ -61,11 +66,20 @@ const MAPPING_2 = {
   kind: 'bank',
 } as const;
 
+/** What a credential load of this configuration would hold. */
+const load = (config: Parameters<typeof planCredentialSources>[0]): void => {
+  mocks.logins = planCredentialSources(config, {
+    vault: 'YNAB-Automation',
+    item: 'YNAB-Sync-Credentials',
+  }).logins;
+};
+
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), 'ibs-accounts-store-'));
   mocks.root = root;
   mocks.runningJob = null;
-  mocks.credentialStatus = { status: 'ready', bankItemNames: ['Max', 'Hapoalim'] };
+  load({ mappings: [{ provider: 'max' }, { provider: 'hapoalim' }] });
+  mocks.savedOneZero = new Set();
   configDir = path.join(root, 'config');
   accountsFile = path.join(configDir, 'accounts.json');
   mkdirSync(configDir, { recursive: true });
@@ -90,11 +104,11 @@ describe('parseAccountsMutation', () => {
     expect(() => parseAccountsMutation({ action: 'replaceAll' })).toThrow(ApiError);
   });
 
-  it('refuses a provider outside SYNC_PROVIDERS', () => {
+  it('refuses a provider that is not a string', () => {
     expect(() =>
       parseAccountsMutation({
         action: 'add',
-        mapping: { ynabAccountId: ID_1, ynabAccountName: 'Leumi', provider: 'leumi' },
+        mapping: { ynabAccountId: ID_1, ynabAccountName: 'Leumi', provider: 7 },
       })
     ).toThrow(ApiError);
   });
@@ -201,6 +215,7 @@ describe('mutateAccountsConfig', () => {
       extraNote: 'keep-me',
     };
     writeRaw(initial);
+    load(initial);
 
     const edited = { ...MAPPING_1, ynabAccountName: 'Max Updated', owner: 'Sam' };
     const res = await mutateAccountsConfig(
@@ -223,10 +238,12 @@ describe('mutateAccountsConfig', () => {
   });
 
   it('removes a mapping while leaving other mappings and remaining logins intact', async () => {
-    writeRaw({
+    const initial = {
       mappings: [MAPPING_1, MAPPING_2],
       logins: { Hapoalim: { vault: 'Finance' } },
-    });
+    };
+    writeRaw(initial);
+    load(initial);
 
     const res = await mutateAccountsConfig(
       parseAccountsMutation({ action: 'remove', ynabAccountId: ID_1 })
@@ -286,7 +303,7 @@ describe('mutateAccountsConfig', () => {
           login: { fields: { userCode: 'u' } },
         })
       )
-    ).rejects.toThrow(/max does not have/);
+    ).rejects.toThrow(/names a field that its account's provider does not have/);
     expect(readFileSync(accountsFile, 'utf8')).toBe(before);
 
     await expect(
@@ -339,7 +356,7 @@ describe('mutateAccountsConfig', () => {
   });
 
   it('reports reloadNeeded: true when edit changes the mapping provider or resolved itemName', async () => {
-    mocks.credentialStatus = { status: 'ready', bankItemNames: ['Alex', 'Max-2'] };
+    load({ mappings: [{ provider: 'hapoalim', itemName: 'Alex' }] });
     writeRaw({
       mappings: [
         {
@@ -405,11 +422,13 @@ describe('mutateAccountsConfig', () => {
     }
   });
 
-  it('sets and removes a logins entry and marks reloadNeeded: true', async () => {
-    writeRaw({
+  it('sets and removes a logins entry, asking for a reload only while the load differs', async () => {
+    const initial = {
       mappings: [MAPPING_1, MAPPING_2],
       logins: { Hapoalim: { vault: 'Finance' } },
-    });
+    };
+    writeRaw(initial);
+    load(initial);
 
     const setRes = await mutateAccountsConfig(
       parseAccountsMutation({
@@ -430,7 +449,8 @@ describe('mutateAccountsConfig', () => {
     const rmRes = await mutateAccountsConfig(
       parseAccountsMutation({ action: 'removeLogin', itemName: 'Max' })
     );
-    expect(rmRes).toEqual({ ok: true, reloadNeeded: true });
+    // Back to exactly what the credentials were loaded from.
+    expect(rmRes).toEqual({ ok: true, reloadNeeded: false });
     expect(readJson()).toEqual({
       mappings: [MAPPING_1, MAPPING_2],
       logins: { Hapoalim: { vault: 'Finance' } },
@@ -524,5 +544,131 @@ describe('mutateAccountsConfig', () => {
     expect(
       (after.mappings as Array<{ ynabAccountId: string }>).map((m) => m.ynabAccountId)
     ).toEqual([ID_1, ID_2, ID_3]);
+  });
+
+  it('asks for a reload when a removed login name comes back with another provider', async () => {
+    writeRaw({ mappings: [MAPPING_1, MAPPING_2] });
+
+    const removed = await mutateAccountsConfig(
+      parseAccountsMutation({ action: 'remove', ynabAccountId: ID_1 })
+    );
+    expect(removed).toEqual({ ok: true, reloadNeeded: false });
+
+    const added = await mutateAccountsConfig(
+      parseAccountsMutation({
+        action: 'add',
+        mapping: {
+          ynabAccountId: ID_3,
+          ynabAccountName: 'Card',
+          provider: 'isracard',
+          itemName: 'Max',
+        },
+      })
+    );
+    expect(added).toEqual({ ok: true, reloadNeeded: true });
+  });
+
+  it('keeps asking for a reload after a login source changed, until it is loaded', async () => {
+    writeRaw({ mappings: [MAPPING_1] });
+    await mutateAccountsConfig(
+      parseAccountsMutation({ action: 'setLogin', itemName: 'Max', login: { vault: 'Finance' } })
+    );
+
+    const edit = parseAccountsMutation({
+      action: 'edit',
+      ynabAccountId: ID_1,
+      mapping: { ...MAPPING_1, owner: 'Sam' },
+    });
+    expect(await mutateAccountsConfig(edit)).toEqual({ ok: true, reloadNeeded: true });
+
+    load({ mappings: [{ provider: 'max' }], logins: { Max: { vault: 'Finance' } } });
+    expect(await mutateAccountsConfig(edit)).toEqual({ ok: true, reloadNeeded: false });
+  });
+
+  it('asks for a reload while the credentials are not loaded', async () => {
+    mocks.logins = null;
+    const res = await mutateAccountsConfig(
+      parseAccountsMutation({ action: 'add', mapping: MAPPING_1 })
+    );
+    expect(res).toEqual({ ok: true, reloadNeeded: true });
+  });
+
+  const ONEZERO = {
+    ynabAccountId: ID_3,
+    ynabAccountName: 'OneZero Sam',
+    provider: 'oneZero',
+    itemName: 'Sam-Login',
+  };
+  const repoint = () =>
+    mutateAccountsConfig(
+      parseAccountsMutation({
+        action: 'setLogin',
+        itemName: 'Sam-Login',
+        login: { item: 'Another-Item' },
+      })
+    );
+
+  it('refuses a new source for a OneZero login that has a saved token', async () => {
+    writeRaw({ mappings: [ONEZERO] });
+    const before = readFileSync(accountsFile, 'utf8');
+    mocks.savedOneZero = new Set(['Sam-Login']);
+
+    await expect(repoint()).rejects.toThrow(/new "itemName"/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('refuses removing the source of a OneZero login that has a saved token', async () => {
+    writeRaw({ mappings: [ONEZERO], logins: { 'Sam-Login': { item: 'Another-Item' } } });
+    const before = readFileSync(accountsFile, 'utf8');
+    mocks.savedOneZero = new Set(['Sam-Login']);
+
+    await expect(
+      mutateAccountsConfig(parseAccountsMutation({ action: 'removeLogin', itemName: 'Sam-Login' }))
+    ).rejects.toThrow(/new "itemName"/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('accepts a source that resolves to the same references, saved token or not', async () => {
+    writeRaw({ mappings: [ONEZERO] });
+    mocks.savedOneZero = new Set(['Sam-Login']);
+
+    const res = await mutateAccountsConfig(
+      parseAccountsMutation({
+        action: 'setLogin',
+        itemName: 'Sam-Login',
+        login: { item: 'Sam-Login' },
+      })
+    );
+    expect(res.ok).toBe(true);
+  });
+
+  it('refuses a new OneZero source while the saved tokens have not been read', async () => {
+    writeRaw({ mappings: [ONEZERO] });
+    const before = readFileSync(accountsFile, 'utf8');
+    mocks.savedOneZero = null;
+
+    await expect(repoint()).rejects.toThrow(/Reload the credentials/);
+    expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+  });
+
+  it('sets a OneZero source when no token is saved for that login', async () => {
+    writeRaw({ mappings: [ONEZERO] });
+    await expect(repoint()).resolves.toEqual({ ok: true, reloadNeeded: true });
+  });
+
+  it('keeps an own "__proto__" key on an edited mapping and at the top level', async () => {
+    writeRaw(
+      `{"__proto__":{"a":1},"mappings":[{"ynabAccountId":"${ID_1}","ynabAccountName":"Max",` +
+        `"provider":"max","__proto__":{"b":2}}],"logins":{"Max":{"vault":"Finance"}}}`
+    );
+
+    await mutateAccountsConfig(
+      parseAccountsMutation({ action: 'edit', ynabAccountId: ID_1, mapping: MAPPING_1 })
+    );
+    await mutateAccountsConfig(parseAccountsMutation({ action: 'removeLogin', itemName: 'Max' }));
+
+    const text = readFileSync(accountsFile, 'utf8');
+    expect(text.match(/"__proto__"/g)).toHaveLength(2);
+    expect(text).not.toContain('logins');
   });
 });

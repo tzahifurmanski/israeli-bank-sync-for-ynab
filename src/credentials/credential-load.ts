@@ -32,6 +32,8 @@ export interface LoadedCredentials {
   bundle: CredentialBundle;
   /** The token item's content; null when there is no OneZero login or no item yet. */
   tokens: TokenItemContent | null;
+  /** The logins the bundle was read for, with the references each was read from. */
+  logins: PlannedLogin[];
 }
 
 export interface LoadOptions extends AppLocationOptions {
@@ -244,7 +246,7 @@ export function readPlannedCredentials(
     ynab: { accessToken },
     banks,
   });
-  return { bundle, tokens };
+  return { bundle, tokens, logins: plan.logins };
 }
 
 /**

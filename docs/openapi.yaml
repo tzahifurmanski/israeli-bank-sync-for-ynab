@@ -315,8 +315,10 @@ paths:
                   reloadNeeded:
                     type: boolean
                     description: >-
-                      True when a new or changed login is not in the in-memory credential bundle,
-                      so `POST /api/credentials/reload` or a restart is needed before syncing it.
+                      True when the in-memory credential bundle is not loaded, or holds a
+                      configured login for another provider, from other 1Password references or not
+                      at all, so `POST /api/credentials/reload` or a restart is needed before
+                      syncing it.
         '400':
           $ref: '#/components/responses/BadRequest'
           description: >-
@@ -333,8 +335,9 @@ paths:
         '409':
           description: >-
             A sync or balance check job is running, `config/accounts.json` is broken, a mapping
-            with that `ynabAccountId` already exists or is duplicated, or `config/accounts.json`
-            is missing for a login change.
+            with that `ynabAccountId` already exists or is duplicated, `config/accounts.json`
+            is missing for a login change, or a OneZero login's source would change while a token
+            is saved under its name or the saved tokens have not been read.
           content:
             application/json:
               schema:

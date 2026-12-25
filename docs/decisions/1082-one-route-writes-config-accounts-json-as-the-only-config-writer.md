@@ -22,17 +22,25 @@ renames).
   `sharedWriteLock('accounts-config')`, refuse while a sync or balance-check job is running (both
   before reading and immediately before writing), and preserve all unedited keys, mappings,
   unknown mapping keys, and `logins` entries in their original order.
+- A job start reserves its slot and then waits for the same lock before it reads the mappings, so
+  a write that passed its job check finishes before the job reads the file.
 - A missing `config/accounts.json` is created by the first `add`; a broken or schema-invalid file
   is never overwritten, and the refusal names the file without quoting any value in the logs.
 - The resulting document is validated with `@sync/config-files` (`checkConfigDocument`) against
-  `config/accounts.schema.json` and with `planCredentialSources` before `writeJsonAtomic` writes
-  it with mode `0600`.
+  `config/accounts.schema.json`, whose provider enum is what refuses a provider outside
+  `SYNC_PROVIDERS`, and with `planCredentialSources`, before `writeJsonAtomic` writes it with mode
+  `0600`. A credential plan refusal names places by position (`/logins (entry 2)`), never a name
+  from the file.
+- A OneZero token is saved and restored by `itemName` alone, so `setLogin` and `removeLogin` refuse
+  to change that login's source while a token is saved under the name, or while the token item
+  has not been read.
 - `loadSyncAccounts` and `loadAccountsConfig` read `config/accounts.json` from disk on each call,
-  so the next sync uses the new mappings; the response includes `reloadNeeded` when a new or
-  changed login is not in the in-memory credential bundle, or when an edit changes a mapping's
-  provider or resolved login name.
+  so the next sync uses the new mappings; `reloadNeeded` is true unless the loaded credential
+  bundle holds every configured login for the same provider, read from the same references.
 
 **Alternatives considered.**
+- Saving each OneZero token with the source it was signed in from: rejected for now, because
+  tokens saved before it carry no source and would still be reused.
 - Separate REST endpoints per resource (`/api/accounts/[id]` and `/api/accounts/logins`): rejected
   in favour of one route so every `config/accounts.json` mutation shares one parser, lock, job
   guard, and validation boundary.

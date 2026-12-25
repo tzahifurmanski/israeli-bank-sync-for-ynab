@@ -25,6 +25,7 @@
  * (`<item>-tokens`, `@credentials/op-token-item`, DECISIONS #162).
  */
 
+import type { PlannedLogin } from '@credentials/credential-plan';
 import { collectSecretValues } from '@credentials/credential-store';
 import { loadConfiguredCredentials } from '@credentials/credential-load';
 import {
@@ -58,6 +59,8 @@ interface CredentialState {
    * OneZero login, or before the first save when the item does not exist yet.
    */
   tokens?: TokenItemContent;
+  /** What the bundle was read for; absent for the fake and demo bundles, which read nothing. */
+  logins?: PlannedLogin[];
   errorMessage?: string;
   errorKind?: CredentialErrorKind;
   /** True when an in-memory edit (`updateBankField`) hasn't made it back to the token item. */
@@ -215,6 +218,7 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     state.status = 'ready';
     state.bundle = makeFakeBundle();
     delete state.tokens;
+    delete state.logins;
     delete state.errorMessage;
     delete state.errorKind;
     delete state.dirty;
@@ -243,8 +247,9 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
   delete state.pendingPersistError;
 
   try {
-    const { bundle, tokens } = await loadConfiguredCredentials(getConfigDir());
+    const { bundle, tokens, logins } = await loadConfiguredCredentials(getConfigDir());
     state.bundle = bundle;
+    state.logins = logins;
     if (tokens) state.tokens = tokens;
     else delete state.tokens;
     state.status = 'ready';
@@ -260,6 +265,7 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     state.status = 'error';
     delete state.bundle;
     delete state.tokens;
+    delete state.logins;
     if (error instanceof CredentialReadError) {
       state.errorKind = 'read';
       state.errorMessage = redact(error.message);
@@ -308,6 +314,39 @@ export function getCredentialStatus(): CredentialStatusProjection {
   const logFile = activeLogFile();
   if (logFile !== null) projection.logFile = logFile;
   return projection;
+}
+
+/** One login of the loaded bundle; `refs` is absent for a fake or demo one. */
+export interface LoadedLogin {
+  itemName: string;
+  provider: string;
+  refs?: Record<string, string>;
+}
+
+/**
+ * The logins the running bundle holds, or null unless it is ready. The references name vaults and
+ * items: they stay on the server.
+ */
+export function getLoadedLogins(): LoadedLogin[] | null {
+  const state = getState();
+  if (state.status !== 'ready' || !state.bundle) return null;
+  if (state.logins) return state.logins;
+  return Object.entries(state.bundle.banks).map(([itemName, { provider }]) => ({
+    itemName,
+    provider,
+  }));
+}
+
+/**
+ * The names of the OneZero logins with a saved token or phone, or null when the token item has
+ * not been read: nothing is loaded, or what was loaded had no OneZero account.
+ */
+export function getSavedOneZeroLogins(): ReadonlySet<string> | null {
+  const state = getState();
+  const logins = getLoadedLogins();
+  if (logins === null) return null;
+  if (!isFakeCredentialsMode() && !logins.some(isOneZero)) return null;
+  return new Set(Object.keys(state.tokens?.oneZero ?? {}));
 }
 
 /** Internal accessor — throws {@link CredentialsNotLoadedError} unless the bundle is ready. */

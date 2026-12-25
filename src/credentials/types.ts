@@ -65,7 +65,14 @@ export class CredentialReadError extends Error {
  * asked of 1Password. The message names the file, the login and the fix, never a credential.
  */
 export class CredentialConfigError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /**
+     * The same refusal naming places by position, with nothing quoted from the file, for an
+     * answer that must hold no value (DECISIONS #122).
+     */
+    readonly safeMessage?: string
+  ) {
     super(message);
     this.name = 'CredentialConfigError';
   }

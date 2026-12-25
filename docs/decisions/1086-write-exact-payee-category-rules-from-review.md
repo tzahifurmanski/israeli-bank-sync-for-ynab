@@ -1,4 +1,4 @@
-# 180. Write exact-payee category rules from review under a store lock
+# 1086. Write exact-payee category rules from review under a store lock
 
 - **Status:** Active
 - **Date:** 2026-12-24

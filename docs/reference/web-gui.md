@@ -135,6 +135,7 @@ error text in `document.body.innerText`.
 The routes live in `web/src/app/api/`. [ARCHITECTURE.md](../ARCHITECTURE.md) has the full table
 and `docs/openapi.yaml` the shapes.
 
+- `setup`: the local doctor checks, with the 1Password check on a separate click.
 - `dashboard`, `sessions[/id][/import][/close]`, `sessions/[id]/transaction/[rowId]` and `/bulk`,
   and `sessions/[id]/ignored/[rowId]/restore`.
 - `sync`, `sync/status` and `sync/cancel` (the real sync pipeline below).
@@ -339,6 +340,11 @@ does not know which one it has:
 - `createRealSyncRunner`: the real pipeline below, used when `NEXT_PUBLIC_REAL_SYNC=1` (production
   builds default to it; the variable is inlined at build time).
 
+**A failed account** (DECISIONS #180) shows its message, a "What to do" line, the error code and
+the job's id with a copy button, and its Retry or Refresh token. The code is `accountFailureCode`'s
+(`src/sync/failure-code.ts`), the same one `job.account_failed` logs. A failure of the whole run
+says this once, in its banner.
+
 **The runner's failure contract.** `SyncRunnerHandlers.onError` is required and fires instead of
 `onDone`, after an `onProgress` that paints every account as `error`, when:
 
@@ -430,7 +436,7 @@ The Sync button runs a real per-account fetch behind the `SyncRunner` seam when
 `node --import <tsx loader>` process (`workerCommand`, `src/sync/worker-command.ts`). It is never
 the `tsx` CLI: that CLI's signal relay re-sends a cancel's SIGTERM after 30 ms, SIGKILLs a late
 worker after 60 ms (exit 143), and hides the server from the worker's ppid poll (DECISIONS #81).
-The worker is the only place `ScraperClient` and Puppeteer run.
+The worker is the only place `ScraperClient` runs, and the only place a sync runs Puppeteer.
 
 `tsx` is a root dependency, never a devDependency: `npm run app`, `npm run demo` and the spawned
 worker run under its loader, and `src/ci/runtime-dependencies.test.ts` fails when a package the
@@ -686,7 +692,7 @@ errors.
 
 **On `/sync`.** A configuration panel (role `alert`, warning colours) shows the job's error once,
 or each account's config error grouped by message with the account names. Rows show a short
-"Configuration error" chip with the full text in its title. There is no retry or refresh
+"Configuration error" chip and, under it, the full text. There is no retry or refresh
 affordance for it. A non-config job error (credentials) gets its own "Nothing was synced." banner.
 
 **On the dashboard.** `GET /api/dashboard` adds `configStatus` (`ok`/`missing`/`invalid`),
@@ -694,8 +700,15 @@ affordance for it. A non-config job error (credentials) gets its own "Nothing wa
 `loadAccountsConfig` and the rest from `web/src/lib/config-status.ts`, judged as the worker judges
 them.
 
-- The empty state's `<h1>` is "No accounts configured yet" for a missing file, and
-  "config/accounts.json cannot be used" for an invalid one, with the reason and the fix.
+- With no mapped accounts the dashboard shows Setup, also available below mapped accounts.
+  It keeps the sessions link and the reason and fix for an invalid accounts file. A failed
+  startup credential read also offers Setup while the rest of the app stays behind the gate.
+  `GET /api/setup` runs the doctor's `--no-op` checks, with one Chrome launch at a time that counts
+  for a minute when it worked (`setup-chrome.ts`, DECISIONS #1075). Only the Check 1Password button sends
+  `X-Check-1Password: 1`, which runs that check alone. Before the click, Setup explains that the
+  CLI reads each login item in full to check field names. The doctor discards field values during
+  parsing. The 1Password result keeps vault, login, item and field names off the page. A problem in
+  a configuration file is named by its place in the file, as in the invalid-file notice.
 - A populated dashboard shows `ConfigNotice` (`web/src/components/dashboard/config-notice.tsx`)
   only when a file is invalid or has warnings, naming only those files. It is dismissible per
   browser (`localStorage`, keyed by the set of problems, so a new problem shows again). A missing
@@ -711,6 +724,14 @@ No message ever repeats a value from a config file.
 `src/sync/review-merge.ts`: `mergeTransactions`, `getMergedView`, `accountSummaries`, and the
 `tabPredicate`, `searchMatcher` and `compareRows` it shares with the single-session
 `getFilteredTransactions`.
+
+Both review screens search the displayed bank amount (an unsigned number finds either sign),
+filter by inclusive bank dates and category id (including No category), and can group both row
+types by payee. Each tab keeps search, filters and sort in session storage per review (on
+`/review`, per set of requested accounts). Selection actions intersect checked rows with the
+current view at click time. Approve All and Approve high-confidence use the visible selection,
+judged over the whole table, when present and otherwise the visible rows. A narrowed sweep sends
+`rowIds` so the bulk route applies its own approval checks within that scope.
 
 **Rows are keyed by `gid`.** rowIds (`new-1`) are session-local, not globally unique, so the
 multi-account path keys everything by `gid = ${sessionId}::${rowId}` (an optional `gid?` prop on
@@ -735,6 +756,13 @@ session-scoped. Every bulk action goes through one `runBulk`:
   empty selection would hide a failure from `approveHighConfidenceReview` (which never touches
   the selection) or from a single-row edit made with other rows checked.
 - The six bulk actions are `async` and resolve once every PATCH settled.
+
+After the server saves an approval or Ignore, the toast and Cmd/Ctrl+Z undo the last confirmed
+action. Each changed row carries its previous status and the row as the action left it. Undo
+checks the live row before sending the status PATCH and the server checks the same snapshot
+under the session lock (`undoIfUnchanged`). A later edit, including a memo change, skips that row.
+A row the server refuses with a 409 (changed in another tab, say) is counted as skipped, and its
+session is reloaded once every write has settled.
 
 **Set category.** The bulk bar's "Set category" (`bulk-category-button.tsx`) opens the row
 `CategoryPicker` (through its `trigger` prop) with the first selected row's session categories and
@@ -802,13 +830,20 @@ same expense; see
 they address a row in the DOM (`rowId` or `gid`), which is the `keyOf` argument to
 `useCategoryPropagation`.
 
-### Keyboard Enter and the single-session view
+### Review shortcuts and the single-session view
 
-Both review rows open their split editor from the table's `openEditorKey` through one hook,
-`web/src/hooks/use-split-editor-request.ts`. It runs only when the request (or the row's key)
-changes and reads the row's state through `useEffectEvent`, so an editor the person closed is not
-reopened by a re-render while the table still holds the request, and no dependency list is cut by
-hand (no `eslint-disable`).
+On both review screens, `useKeyboardNav` moves focus with j/k or the arrow keys. The highlight belongs
+to a row, not to a place in the list: it goes along when an edit re-sorts the table, and it follows
+the focus that an editor gives back to its row. Pressing
+`?` or activating the toolbar’s `?` button opens the shortcut list. Escape returns focus
+to the control or row that opened it.
+
+The page passes an `editorRequest` through the table to `TransactionRow` and `PendingUpdateRow`.
+`web/src/hooks/use-row-editor-request.ts` consumes the request on the matching row and checks
+whether it allows the edit. Enter opens category search, or the split editor for an existing
+editable split. The other requests edit the payee (`e`), memo (`m`), transfer account (`t`) or
+split (`s`). Choosing a category or pressing Escape in the picker returns focus to the row.
+Clicking another field leaves focus there.
 
 The single-session screen and `TransactionTable` memoise
 `getSessionView(activeSession, { filter, sort, search })` (`src/sync/review-merge.ts`, the same

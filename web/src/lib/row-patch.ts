@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   AGENT_CONFIDENCE_LEVELS,
   CATEGORY_CONFIDENCE_LEVELS,
@@ -181,7 +182,12 @@ const incomeOnly = (category: string): ApiError =>
  * work. An empty snapshot means "unknown" (older sessions, a failed category fetch) and checks
  * nothing, the same doctrine as the rest of `category-policy.ts`.
  */
-export function applyRowPatch(session: SyncSession, rowId: string, updates: RowUpdate): ReviewRow {
+export function applyRowPatch(
+  session: SyncSession,
+  rowId: string,
+  updates: RowUpdate,
+  undoIfUnchanged?: unknown
+): ReviewRow {
   assertSessionOpen(session);
 
   const newTx = session.newTransactions.find((t) => t.rowId === rowId);
@@ -191,6 +197,11 @@ export function applyRowPatch(session: SyncSession, rowId: string, updates: RowU
 
   if (row.reviewStatus === 'imported')
     throw new ApiError(409, 'This transaction is already imported');
+
+  // Another tab can edit even a skipped row between the screen's check and this locked read.
+  if (undoIfUnchanged !== undefined && !isDeepStrictEqual(row, undoIfUnchanged)) {
+    throw new ApiError(409, STALE_ROW_MESSAGE);
+  }
 
   // A batch create that carried this row got no answer, so YNAB may already hold the row
   // as it was then sent. Any edit now would show in review (and be learned as an alias once the

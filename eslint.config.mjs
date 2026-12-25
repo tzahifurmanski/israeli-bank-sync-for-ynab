@@ -200,6 +200,10 @@ export default tseslint.config(
       'web/src/lib/sync-jobs.ts',
       // The launcher: runs `op`/`next`, spawns the server.
       'scripts/app.ts',
+      // The login service (DECISIONS #182): what the agent runs spawns the server, and the
+      // command that installs it runs `launchctl` (argv only).
+      'scripts/service-start.ts',
+      'scripts/service.ts',
       // The demo launcher (DECISIONS #129): builds, spawns `next start`, reads `ps`, opens the browser.
       'scripts/demo.ts',
       // A separate npm package with its own per-field `op read` (the MCP server cannot
@@ -223,10 +227,16 @@ export default tseslint.config(
     ],
     rules: { 'no-restricted-imports': restrictedImports({ childProcess: false, fsWrite: true }) },
   },
-  // writeFile: nothing but the atomic JSON writer itself, and the demo root's one non-JSON file
-  // (its throwaway OneZero PEM, DECISIONS #129).
+  // writeFile: nothing but the atomic JSON writer itself, the demo root's one non-JSON file
+  // (its throwaway OneZero PEM, DECISIONS #129), and the release step that writes CHANGELOG.md.
   {
-    files: ['src/sync/write-json-atomic.ts', 'src/demo/demo-root.ts'],
+    files: ['src/sync/write-json-atomic.ts', 'src/demo/demo-root.ts', 'scripts/changelog.ts'],
+    rules: { 'no-restricted-imports': restrictedImports({ childProcess: true, fsWrite: false }) },
+  },
+  // writeFile: the launchd agent file, XML and not a store (DECISIONS #182). It is written to a
+  // temporary file and renamed into place.
+  {
+    files: ['src/launcher/service-command.ts'],
     rules: { 'no-restricted-imports': restrictedImports({ childProcess: true, fsWrite: false }) },
   },
   // appendFile: nothing but the log file's one writer, which redacts each line as it appends.

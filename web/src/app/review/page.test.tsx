@@ -208,4 +208,49 @@ describe('/review — the close after an import', () => {
       },
     ]);
   });
+
+  it('loads the memo preference and toggles Details in memo in the toolbar', async () => {
+    const patchCalls: Array<{ url: string; body: string }> = [];
+    stubServer();
+    const prevFetch = global.fetch;
+    global.fetch = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/api/preferences' && init?.method === 'PATCH') {
+        patchCalls.push({ url, body: typeof init.body === 'string' ? init.body : '' });
+        return { ok: true, status: 200, json: async () => ({ detailsInMemo: false }) } as Response;
+      }
+      if (url === '/api/preferences') {
+        return { ok: true, status: 200, json: async () => ({ detailsInMemo: true }) } as Response;
+      }
+      return prevFetch(input, init);
+    });
+
+    render(<ReviewPage />);
+    await screen.findByText('Corner Bakery');
+
+    const toggle = screen.getByRole('checkbox', { name: 'Details in memo' });
+    expect(toggle).toBeChecked();
+
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(patchCalls).toEqual([
+      { url: '/api/preferences', body: JSON.stringify({ detailsInMemo: false }) },
+    ]);
+  });
+
+  it('opens the shortcuts dialog on ? and closes on Esc with focus restored', async () => {
+    stubServer();
+    render(<ReviewPage />);
+    await screen.findByText('Book Nook');
+
+    const helpBtn = screen.getByRole('button', { name: 'Keyboard shortcuts' });
+    expect(helpBtn).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: '?', shiftKey: true });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Keyboard shortcuts');
+    expect(dialog).toHaveTextContent('Make transfer');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });

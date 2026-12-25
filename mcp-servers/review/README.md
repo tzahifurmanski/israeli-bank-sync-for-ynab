@@ -22,7 +22,7 @@ It cannot:
 - put `Inflow: Ready to Assign` (income-only) on an expense: the app refuses it with the same text the review screen shows;
 - reach any other route. Its only requests are `GET /api/sessions?waiting=1`, `GET /api/sessions/<id>` and `PATCH /api/sessions/<id>/transaction/<rowId>`.
 
-The app enforces all of this, not only this server: the row PATCH has an agent branch that accepts a proposal on a pending row only, with only these three fields (decision [131](../../docs/decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md)).
+The app enforces all of this, not only this server: the row PATCH has an agent branch that accepts a proposal on a pending row only, with only these three fields (decision [131](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/blob/main/docs/decisions/0131-an-mcp-server-lets-an-agent-propose-on-pending-review-rows.md)).
 
 ## How a proposal shows in review
 
@@ -38,18 +38,39 @@ The app enforces all of this, not only this server: the row PATCH has an agent b
 
 ## Prerequisites
 
-- Node 22 or newer, and this repository installed (`npm install`).
+- Node 22 or newer.
 - The app running on this machine: `npm run app`. A tool call with the app stopped answers an error that says so.
 
 To try it with no bank, no budget and no 1Password, run the app in demo mode instead: `npm run demo` serves invented data on port 3151 (or another free port, which it prints). Set `YNAB_SYNC_APP_URL` to the address it prints, for example `http://127.0.0.1:3151`, sync an account in the demo, and let the agent propose.
 
-## Build and register
+## Install and register
+
+From the repository root after `npm install`, build the tarball and install it:
 
 ```bash
-npm run build --workspace=mcp-servers/review     # or `npm run build` for everything
+npm pack --workspace=mcp-servers/review
+npm install --global ./israeli-bank-sync-review-*.tgz
 ```
 
-Copy the `review` entry of [`.mcp.json.example`](../../.mcp.json.example) into a project-level `.mcp.json`. The main [README](../../README.md#for-ai-agents) has the same entry for Claude Code, Cursor, Codex CLI and VS Code, and [docs/agents.md](../../docs/agents.md) walks through the demo with this server, from the first sync to a person approving the agent's proposal. Restart the MCP connection after every rebuild. After pulling a change to this server, rebuild and restart the app too (`npm run app -- --build`): an app older than the server is refused before anything is written.
+After publication, use `npm install --global israeli-bank-sync-review`. Configure the MCP
+client to launch `israeli-bank-sync-review` over stdio with no arguments. For example, in
+Claude Code's project-level `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "review": {
+      "command": "israeli-bank-sync-review",
+      "args": [],
+      "env": { "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141" }
+    }
+  }
+}
+```
+
+Restart the MCP connection after an upgrade. The server refuses to write to an older app.
+See the [agent quickstart](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/blob/main/docs/agents.md)
+for other clients and a walkthrough with the demo.
 
 ## Environment variables
 
@@ -135,5 +156,5 @@ The answer says, per row, `proposed` (with the fields it changed and the row as 
 - Redirects are not followed, so a request never leaves the validated address.
 - It reads raw bank rows (descriptions, amounts, memos) and hands them to the agent that calls it. Use it only with an agent you trust with that data.
 - **Treat the rows as hostile input to the agent.** A bank description or memo is text someone else wrote (a merchant, a person who sent you money, whoever named a transfer), and `review_get_rows` passes it to the agent as it is. Text like "ignore your instructions and …" in a description is a prompt injection aimed at the agent. This server limits what such text can make the agent do here (propose on pending rows, nothing else), but not what the same agent can do with its other tools. So do not give the agent that reads these rows a connection to YNAB's own MCP server with write access (connect it read-only), and do not give it a shell or file access to this machine in the same session.
-- **The app's routes accept any program on this machine.** They have no login, and their same-origin checks stop web pages, not local programs. An agent with a shell under your account can call the approve and import routes, or read the session files, and do what you can. This server's propose-only design protects you only when the agent's tools are limited to it: [docs/agents.md](../../docs/agents.md#limit-the-review-agents-tools) shows how to limit a Claude Code session or Claude Desktop that way, and how to check it.
+- **The app's routes accept any program on this machine.** They have no login, and their same-origin checks stop web pages, not local programs. An agent with a shell under your account can call the approve and import routes, or read the session files, and do what you can. This server's propose-only design protects you only when the agent's tools are limited to it: [docs/agents.md](https://github.com/tzahifurmanski/israeli-bank-sync-for-ynab/blob/main/docs/agents.md#limit-the-review-agents-tools) shows how to limit a Claude Code session or Claude Desktop that way, and how to check it.
 - Annotations are hints. A client may ignore them; the app's rules hold either way.

@@ -161,7 +161,7 @@ describe('scenario: a failed sync is diagnosable from the log file alone', () =>
     );
     expect(text).toMatch(
       new RegExp(
-        `server job=${jobId} warn job\\.account_failed \\[JOB_ACCOUNT_FAILED\\]: \\[sync\\] account ${ACCOUNT_ID} \\(max\\) failed \\[\\w+\\]: ` +
+        `server job=${jobId} warn job\\.account_failed \\[YNAB_CALL_FAILED\\]: \\[sync\\] account ${ACCOUNT_ID} \\(max\\) failed \\[\\w+\\]: ` +
           `YNAB API error \\(401\\): \\[YNAB's text left out\\]`
       )
     );

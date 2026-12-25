@@ -49,8 +49,10 @@ Checks what a real sync needs on this machine and prints one line per check: ok,
 problem, with what to do. It changes nothing and never signs in to a bank or to YNAB.
 A warning still exits 0; only a problem exits 1.
 
-The 1Password check lists the item titles in each vault your logins are in (never an item's
-content), so 1Password may ask you to approve access. The demo (npm run demo) needs none of this.
+The 1Password check lists the item titles in each vault your logins are in and runs op item get
+on each login item (the CLI returns item JSON; the doctor keeps only field IDs and labels, and
+discards values without printing or logging them), so 1Password may ask you to approve access.
+The demo (npm run demo) needs none of this.
 
   --no-op   Skip the 1Password check: no op command runs.
   --help    Show this help text and exit.
@@ -85,10 +87,14 @@ const NOTICE_LABEL = 'note   ';
 /** A sentence ends with one full stop, whether or not the text brought its own. */
 const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
 
+export function formatCheckMessage(name: string, result: CheckResult): string {
+  const fix = result.fix === undefined ? '' : ` Fix: ${sentence(result.fix)}`;
+  return `${name}: ${result.detail}${fix}`;
+}
+
 /** `<status>  <name>: <detail> Fix: <fix>.` — one line per check. */
 export function formatCheckLine(name: string, result: CheckResult): string {
-  const fix = result.fix === undefined ? '' : ` Fix: ${sentence(result.fix)}`;
-  return `${LABELS[result.status]}  ${name}: ${result.detail}${fix}`;
+  return `${LABELS[result.status]}  ${formatCheckMessage(name, result)}`;
 }
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;

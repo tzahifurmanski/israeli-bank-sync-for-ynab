@@ -12,7 +12,8 @@
    While the load is unloaded/loading/error: a lightweight overlay, polled
    every ~1.5s. On error: a blocking overlay with a friendly headline per
    errorKind + the redacted error message + an "Unlock 1Password & Retry"
-   button ("Try again" when the config file is what needs a fix). On ready: renders `children` untouched, plus (non-blocking) a
+   button ("Try again" when the config file is what needs a fix). Setup is available
+   from that error without mounting the gated pages. On ready: renders `children` untouched, plus (non-blocking) a
    slim "unsaved credential change" banner when the loaded bundle is
    `dirty` — kept fresh via a slow 45s background poll PLUS a refetch on
    window `focus`, so a later server-side persist failure doesn't go
@@ -24,6 +25,7 @@ import { RefreshCw, Lock, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { apiFetch } from '@/lib/api-fetch';
 import type { CredentialStatusProjection } from '@/lib/credentials';
+import { Setup } from './dashboard/setup';
 import { DemoModeProvider } from '@/lib/demo-context';
 
 type CredentialErrorKind = NonNullable<CredentialStatusProjection['errorKind']>;
@@ -49,6 +51,7 @@ async function fetchStatus(): Promise<CredentialStatusProjection> {
 
 export function CredentialsGate({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CredentialStatusProjection>({ status: 'unloaded' });
+  const [showSetup, setShowSetup] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [persisting, setPersisting] = useState(false);
   // Coalesces overlapping refresh() calls instead of dropping them: while a /status fetch is
@@ -163,6 +166,11 @@ export function CredentialsGate({ children }: { children: React.ReactNode }) {
     }
   }, [refresh]);
 
+  // A fresh checkout can fail its startup read before the dashboard ever mounts.
+  if (state.status === 'error' && showSetup) {
+    return <Setup onBack={() => setShowSetup(false)} backLabel="Back to sign-in" />;
+  }
+
   if (state.status !== 'ready') {
     const isError = state.status === 'error';
     return (
@@ -210,6 +218,13 @@ export function CredentialsGate({ children }: { children: React.ReactNode }) {
               >
                 <RefreshCw className={cn('size-4', retrying && 'animate-spin')} />
                 {state.errorKind === 'config' ? 'Try again' : 'Unlock 1Password & Retry'}
+              </button>
+              <button
+                type="button"
+                className="text-sm font-semibold text-primary hover:underline"
+                onClick={() => setShowSetup(true)}
+              >
+                Open setup
               </button>
             </>
           ) : (

@@ -1440,6 +1440,79 @@ paths:
           $ref: '#/components/responses/ServerError'
           description: '`Failed to record the error`.'
 
+  /api/notifications/settings:
+    get:
+      operationId: getNotificationSettings
+      tags: [Notifications]
+      summary: Read notification settings
+      description: >-
+        Returns whether macOS notifications (when no app tab is open) are enabled. Off by default.
+      responses:
+        '200':
+          description: Current notification settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [macOsNotifications]
+                properties:
+                  macOsNotifications:
+                    type: boolean
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read notification settings`.'
+    post:
+      operationId: updateNotificationSettings
+      tags: [Notifications]
+      summary: Update notification settings
+      description: >-
+        Persists whether macOS notifications (when no app tab is open) are enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [macOsNotifications]
+              properties:
+                macOsNotifications:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated notification settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [macOsNotifications]
+                properties:
+                  macOsNotifications:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`macOsNotifications (boolean) is required`.'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to save notification settings`.'
+
+  /api/notifications/stream:
+    get:
+      operationId: streamNotifications
+      tags: [Notifications]
+      summary: Subscribe to sync notifications (SSE)
+      description: >-
+        Server-Sent Events stream while an app tab is open. Tracks tab presence so the server
+        posts macOS notifications only when no tab is connected.
+      responses:
+        '200':
+          description: Event stream (`text/event-stream`).
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/ynab/accounts:
     get:
       operationId: listYnabAccounts
@@ -3294,6 +3367,9 @@ components:
         kind:
           $ref: '#/components/schemas/JobKind'
           description: Absent on a sync job; `check` on a balance check.
+        months:
+          type: integer
+          description: Lookback window in months for a sync job; absent on a balance check.
         status:
           type: string
           description: >-

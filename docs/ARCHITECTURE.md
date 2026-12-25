@@ -748,6 +748,9 @@ has both. [68][d68]
 | POST | `/api/credentials/persist` | Retries a failed save of the OneZero token | 1Password |
 | GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
+| GET | `/api/notifications/settings` | Whether macOS notifications (when no tab is open) are enabled | nothing |
+| POST | `/api/notifications/settings` | Persists the macOS notifications setting | notification settings file |
+| GET | `/api/notifications/stream` | Server-Sent Events stream for open app tabs; tracks tab presence | nothing |
 | POST | `/api/accounts` | Adds, edits, or removes an account mapping or `logins` entry under the lock | `config/accounts.json` |
 | POST | `/api/category-rules` | Adds or updates an exact-payee rule in `config/category-rules.json` from a review correction | `config/category-rules.json` |
 | GET | `/api/preferences` | Per-user review preferences (`detailsInMemo`, off by default) | nothing |

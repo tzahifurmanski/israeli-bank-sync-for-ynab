@@ -19,7 +19,9 @@ async function runtimeImports(file: string, needle?: string): Promise<string[]> 
   const source = readFileSync(file, 'utf8');
   if (needle !== undefined && !source.includes(needle)) return [];
   const { code } = await transformWithOxc(source, file, { sourcemap: false });
-  return ts.preProcessFile(code).importedFiles.map((i) => i.fileName);
+  // Include literal require() calls alongside static imports, re-exports and dynamic imports.
+  const { importedFiles } = ts.preProcessFile(code, true, true);
+  return importedFiles.map((entry) => entry.fileName);
 }
 
 function webAliases(): Record<string, string> {
@@ -34,6 +36,13 @@ function webAliases(): Record<string, string> {
 const COMPILE_LIMIT_MS = 30_000;
 
 describe('web/next.config.ts aliases', () => {
+  it('follows the server notification import and skips the browser type-only import', async () => {
+    const server = path.join(WEB_SRC, 'lib/notifications.ts');
+    const browser = path.join(WEB_SRC, 'components/sync-notifications.tsx');
+    expect(await runtimeImports(server)).toContain('@sync/notifications');
+    expect(await runtimeImports(browser)).not.toContain('@sync/notifications');
+  });
+
   it(
     'cover every .js import in the src/sync modules the web app bundles',
     async () => {

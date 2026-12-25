@@ -375,8 +375,12 @@ export function SyncProgress({
   // The job finished but no account got through (e.g. Isracard refused its login page):
   // that is a failure to the user, not a green "Sync complete" with "Review 0 transactions".
   // Partial failures stay "done" — the per-row chips say which account failed.
+  // A job that failed before any account began has no row at all, only its own error.
   const everyAccountFailed =
-    allDone && statuses.length > 0 && statuses.every((s) => s.phase === 'error');
+    allDone &&
+    (statuses.length > 0
+      ? statuses.every((s) => s.phase === 'error')
+      : snapshot.jobError !== undefined);
   // Once the run is over, a failure the SERVER reported points at the log file it is writing
   // (DECISIONS #125). The server names the file in its job state only while it writes one, and a
   // failure the client saw on its own (no job, lost polls) carries no name, so the screen never

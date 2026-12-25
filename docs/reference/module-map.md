@@ -52,6 +52,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `match-transactions.ts` | `matchTransactions`: the order of the tiers (two passes, in one screen), the indexes it builds, and the reservation of every exact import id before any tier runs (DECISIONS #70); it alone places a claim | none | yes |
 | `matcher.ts` | A re-export of the modules that hold the matching, import-id, payee, payload and approval code, so existing importers keep their path; it holds no code of its own (DECISIONS #133) | none | yes |
 | `milliunits.ts` | Currency units to YNAB milliunits and back, half away from zero (`toMilliunits`, `fromMilliunits`) | none | yes |
+| `notifications.ts` | Pure notification model and text builders (`collectSyncNotifications`, `providerLabel`, `formatProviderNames`): counts and provider names only (DECISIONS #125) | none | yes |
 | `money-format.ts` | The one module that makes an amount's text (DECISIONS #136): `formatAmount` (signed display text, its magnitude, sign and tone: `−₪1,234.50`), `formatShekels` (size only: `₪412.36`), `formatAmountForInput` (the amount box's `-1234.50`), `parseAmountText` (typed or pasted text back to milliunits) and `roundToAgora`, all from milliunits with exact whole-agora arithmetic, half away from zero | none | yes |
 | `onezero-client-pem.ts` | The app's side of OneZero's client certificate file: the path pin (re-exported from the israeli-banks workspace), a load that registers the key with `redact()`, `isOneZeroClientCertError` (DECISIONS #119), and the check for a file open to other users, by its mode only (DECISIONS #130) | files, at a OneZero call only | no |
 | `onezero-mtls-fetch.ts` | HTTPS POST that presents the OneZero client certificate, loaded from the user's PEM file before any socket opens | network | no |
@@ -277,6 +278,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `write-lock.ts` | A promise-chain lock for a store that is one file, kept once per store name for the whole process | server |
 | `ynab.ts` | Builds the YNAB client from the loaded token; in demo mode, aimed at the stand-in | server |
 | `ynab-acknowledgement.ts` | YNAB's third-party notice, acknowledged once: `isYnabAcknowledged` (the file under `data/`, matched to the notice's hash; always true in demo mode), `recordYnabAcknowledgement`, and `requireYnabAcknowledged`, the 428 `getYnabToken` and `startSyncJob` throw before it (DECISIONS #158) | server |
+| `notifications.ts` | Server-side notification settings (`data/notification-settings.json`, off by default), SSE subscriber registry for open tabs, and macOS `osascript` dispatch when no tab is open | server |
 
 ### `web/src/lib/import/`
 
@@ -320,6 +322,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/ui/` | shadcn primitives, vendored |
 | `web/src/components/credentials-gate.tsx` | The overlay that blocks the app until credentials are loaded |
 | `web/src/components/ynab-acknowledgement-gate.tsx` | YNAB's third-party notice over every page until it is acknowledged, once; none in demo mode (DECISIONS #158) |
+| `web/src/components/sync-notifications.tsx` | Mounted in the root layout: connects to `/api/notifications/stream` and posts browser notifications when permitted |
 | `web/src/components/running-sync-bar.tsx` | The header that says a sync or a check is running, with the way back to its progress (DECISIONS #1089) |
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/browser-error-reporter.tsx` | Mounted in the root layout: reports the errors and rejected promises nothing in the page caught (DECISIONS #172) |

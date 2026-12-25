@@ -12,6 +12,7 @@ import {
   fetchWindowVia,
   runSyncJob,
   INTERACTIVE_TIMEOUT_MS,
+  SIGN_IN_WAIT_THRESHOLD_MS,
   type ScraperPort,
   type ScraperFactoryConfig,
   type ScraperFetchResult,
@@ -1824,6 +1825,60 @@ describe('runSyncJob', () => {
     expect(written[0]!.newTransactions).toHaveLength(1);
     expect(written[0]!.newTransactions[0]!.provider.amount).toBe(-42.5);
     expect(written[0]!.newTransactions[0]!.provider.description).toBe('Test Shop');
+  });
+
+  it('emits sign-in-waiting true when an interactive login stalls, then false once it settles', async () => {
+    jest.useFakeTimers();
+    try {
+      const events: SyncEvent[] = [];
+      let capturedOnProgress: ((type: string) => void) | undefined;
+      let resolveFetch: ((res: ScraperFetchResult) => void) | undefined;
+
+      const scraper: ScraperPort = {
+        fetchTransactions: (_provider, _start, _end, _itemName, onProgress) => {
+          capturedOnProgress = onProgress;
+          return new Promise<ScraperFetchResult>((resolve) => {
+            resolveFetch = resolve;
+          });
+        },
+      };
+
+      const spec = makeJobSpec({
+        accounts: [makeInput({ ynabAccountId: 'acct-wait', provider: 'hapoalim' })],
+      });
+      const deps = makeJobDeps({
+        scraperFor: () => scraper,
+      });
+
+      const jobPromise = runSyncJob(spec, deps, (e) => events.push(e));
+
+      await jest.advanceTimersByTimeAsync(0);
+      expect(capturedOnProgress).toBeDefined();
+
+      await jest.advanceTimersByTimeAsync(SIGN_IN_WAIT_THRESHOLD_MS);
+
+      expect(events).toContainEqual({
+        v: 1,
+        accountId: 'acct-wait',
+        type: 'sign-in-waiting',
+        signInWaiting: true,
+      });
+
+      capturedOnProgress!('LOGIN_SUCCESS');
+      resolveFetch!({
+        success: true,
+        accounts: [{ accountNumber: '1234', txns: [] }],
+      });
+      await jobPromise;
+
+      const waitingEvents = events.filter((e) => e.type === 'sign-in-waiting');
+      expect(waitingEvents).toEqual([
+        { v: 1, accountId: 'acct-wait', type: 'sign-in-waiting', signInWaiting: true },
+        { v: 1, accountId: 'acct-wait', type: 'sign-in-waiting', signInWaiting: false },
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

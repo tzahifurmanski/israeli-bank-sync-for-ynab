@@ -504,6 +504,7 @@ takes one of those names must really tell.
 | `route.completed` | info | An API route did what it was asked to. Only for a request that changes something. | `method`, `route`, `status` |
 | `route.refused` | warn | An API route refused a request on purpose (a 4xx); the error says why. | `method`, `route`, `status`, `reason` |
 | `route.failed` | error | An API route could not do what it was asked to (a 5xx). | `method`, `route`, `status`, `reason` |
+| `notification.failed` | warn | A notification could not be posted (to a browser tab or via osascript). | `kind` |
 
 ## Error codes
 
@@ -577,3 +578,5 @@ takes one of those names must really tell.
 | `CONFIG_FILE_OPEN` | A file that holds a private key can be read by other users of this computer. | It was copied without tightening its permissions. | Run the chmod command the message gives. |
 | `DEMO_START_REFUSED` | A server in demo mode did not start, to keep the demo away from real data. | Demo mode was switched on by hand and not by npm run demo. | Start the demo with npm run demo, and remove YNAB_SYNC_DEMO from the environment. |
 | `DEMO_NETWORK_REFUSED` | Something in the demo tried to reach the network, which the demo never does. | A demo path runs code that is meant for a real sync. | Read the message: it names the addresses. No connection was made. |
+| `MACOS_NOTIFICATION_FAILED` | The server could not post a macOS notification via osascript. | osascript exited with an error or timed out. | Read the error in the log; macOS notifications can be toggled off on the dashboard. |
+| `TAB_NOTIFICATION_FAILED` | The server could not push a notification to an open browser tab stream. | The tab SSE stream closed or threw while the server was writing an event. | Read the error in the log; the tab reconnects on reload. |

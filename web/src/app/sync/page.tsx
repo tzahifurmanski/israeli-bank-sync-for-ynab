@@ -6,7 +6,9 @@ import { toast } from 'sonner';
 import { SyncProgress } from '@/components/dashboard/sync-progress';
 import { createRealSyncRunner, type CancelOutcome, type JobKind } from '@/lib/sync-runner';
 import { useJourneyStore } from '@/stores/journey-store';
-import { fetchRunningJob } from '@/lib/running-job';
+import { apiFetch, failureText } from '@/lib/api-fetch';
+import { fetchRunningJob, planFromJob } from '@/lib/running-job';
+import type { JobState } from '@sync/sync-events';
 import type { SyncPlanItem } from '@sync/sync-plan';
 
 /** What the dashboard says about a cancel, once the server has answered it. */
@@ -54,6 +56,7 @@ function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
  *
  * Leaving this screen never cancels the job. A return attaches to it by id and starts nothing.
  * A direct visit or refresh has no plan (the store is in-memory) → the running job, else home.
+ * `?job=<id>` (a notification's click) shows that job, running or over, and starts nothing.
  */
 /** What this visit to /sync shows: a launch to start, or (`jobId`) a job to re-attach to. */
 interface Visit {
@@ -64,9 +67,13 @@ interface Visit {
   launch: number;
 }
 
-/** The visit the journey store describes, or null when this page load launched nothing. */
-function visitFromStore(urlKind: JobKind): Visit | null {
+/**
+ * The visit the journey store describes, or null when this page load launched nothing, or
+ * follows another job than the one the address names (`linkedId`).
+ */
+function visitFromStore(urlKind: JobKind, linkedId?: string): Visit | null {
   const { plan, job, launchMonths: months, launch } = useJourneyStore.getState();
+  if (linkedId !== undefined && job?.id !== linkedId) return null;
   if (job) return { plan: job.plan, kind: job.kind, jobId: job.id, months, launch };
   if (plan.length > 0) return { plan, kind: urlKind, months, launch };
   return null;
@@ -75,17 +82,74 @@ function visitFromStore(urlKind: JobKind): Visit | null {
 /** How long to wait before asking again for a job whose accounts are not resolved yet. */
 const RESOLVING_RETRY_MS = 500;
 
-function SyncScreen() {
+/** The job is no longer on the server: it was restarted, or the job ended long ago. */
+function announceGone(): void {
+  toast('That sync is no longer available', {
+    description: 'Accounts that finished are on the dashboard.',
+  });
+}
+
+const CANNOT_OPEN = 'Could not open that sync';
+
+/** The job a notification named, or null once the person has been told why it cannot be shown. */
+async function openLinkedJob(id: string, isStale: () => boolean): Promise<JobState | null> {
+  try {
+    const res = await apiFetch(`/api/sync/status?job=${encodeURIComponent(id)}`);
+    if (res.ok) return (await res.json()) as JobState;
+    if (isStale()) return null;
+    if (res.status === 404) {
+      announceGone();
+      return null;
+    }
+    // silent-ok: without a readable body, the status and the reference still say what failed.
+    const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+    if (!isStale()) toast.error(failureText(res, body.error, CANNOT_OPEN));
+  } catch {
+    // silent-ok: no answer, or none that can be read, and the toast says so.
+    if (!isStale()) toast.error(CANNOT_OPEN);
+  }
+  return null;
+}
+
+/** Follow `job` from now on, and describe the visit that shows it. */
+function visitJob(job: JobState): Visit {
+  const { adoptJob } = useJourneyStore.getState();
+  adoptJob({ job, ...(job.months !== undefined ? { months: job.months } : {}) });
+  const kind = job.kind ?? 'sync';
+  const { launchMonths: months, launch } = useJourneyStore.getState();
+  // A job that failed before any account began has no row, and still has its reason to show.
+  return { plan: planFromJob(job), kind, jobId: job.jobId, months, launch };
+}
+
+function SyncScreen({ linkedId }: { linkedId: string | undefined }) {
   const router = useRouter();
   const urlKind = useSearchParams().get('kind') === 'check' ? 'check' : 'sync';
   // Read once: a later change to the store (the job id arriving, the plan cleared on the way
   // out) must neither recreate the runner nor restart the run.
-  const [visit, setVisit] = useState(() => visitFromStore(urlKind));
+  const [visit, setVisit] = useState(() => visitFromStore(urlKind, linkedId));
   const [askAgain, setAskAgain] = useState(0);
+
+  // Opened for a job this page does not follow yet.
+  useEffect(() => {
+    if (visit || linkedId === undefined) return;
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void openLinkedJob(linkedId, () => stale).then((job) => {
+      if (stale) return;
+      if (!job) return router.replace('/');
+      const resolving = job.status === 'running' && planFromJob(job).length === 0;
+      if (resolving) timer = setTimeout(() => setAskAgain((n) => n + 1), RESOLVING_RETRY_MS);
+      else setVisit(visitJob(job));
+    });
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [visit, linkedId, askAgain, router]);
 
   // Nothing launched here (a reload, a direct visit): follow the running job, else go home.
   useEffect(() => {
-    if (visit) return;
+    if (visit || linkedId !== undefined) return;
     let stale = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     void fetchRunningJob()
@@ -103,7 +167,7 @@ function SyncScreen() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [visit, askAgain, router]);
+  }, [visit, linkedId, askAgain, router]);
 
   // Memoize so the SyncProgress effect doesn't restart each render.
   const realRunner = useMemo(
@@ -148,9 +212,7 @@ function SyncScreen() {
       onGone={() => {
         useJourneyStore.getState().clearSync();
         router.replace('/');
-        toast('That sync is no longer available', {
-          description: 'Accounts that finished are on the dashboard.',
-        });
+        announceGone();
       }}
       onComplete={handleComplete}
       onCancel={handleCancel}
@@ -160,11 +222,17 @@ function SyncScreen() {
   );
 }
 
+/** Another job in the address is another visit. Leaving the last one cancels nothing. */
+function LinkedSyncScreen() {
+  const linkedId = useSearchParams().get('job')?.trim() ?? '';
+  return <SyncScreen key={linkedId} linkedId={linkedId === '' ? undefined : linkedId} />;
+}
+
 export default function SyncPage() {
   // useSearchParams() must sit under a Suspense boundary in the app router.
   return (
     <Suspense fallback={null}>
-      <SyncScreen />
+      <LinkedSyncScreen />
     </Suspense>
   );
 }

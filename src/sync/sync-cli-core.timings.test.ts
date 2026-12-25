@@ -366,4 +366,52 @@ describe('fetchWindowVia timings', () => {
     expect(spanNamed(timer.spans(), 'fetch')[0]?.attrs).toMatchObject({ outcome: 'error' });
     expect(spanNamed(timer.spans(), 'fetch')[0]?.attrs).not.toHaveProperty('rows');
   });
+
+  it('fires onWaiting only when an interactive login stalls past threshold without LOGIN_SUCCESS', async () => {
+    let waitingCalls = 0;
+    const stalledScraper: ScraperPort = {
+      fetchTransactions: (_provider, _start, _end, _item, onProgress) =>
+        new Promise((resolve) => {
+          onProgress?.('LOGGING_IN');
+          setTimeout(() => {
+            onProgress?.('LOGIN_SUCCESS');
+            resolve({ success: true, accounts: [{ accountNumber: '1234', txns: [] }] });
+          }, 40);
+        }),
+    };
+    await fetchWindowVia(
+      stalledScraper,
+      accountInput({ provider: 'hapoalim', providerAccountNumber: '1234' }),
+      '2026-05-01',
+      '2026-05-31',
+      undefined,
+      false,
+      { onWaiting: () => waitingCalls++, thresholdMs: 10 }
+    );
+    expect(waitingCalls).toBe(1);
+
+    let fastCalls = 0;
+    await fetchWindowVia(
+      progressScraper(manualClock()),
+      accountInput({ provider: 'hapoalim', providerAccountNumber: '1234' }),
+      '2026-05-01',
+      '2026-05-31',
+      undefined,
+      false,
+      { onWaiting: () => fastCalls++, thresholdMs: 50 }
+    );
+    expect(fastCalls).toBe(0);
+
+    let headlessCalls = 0;
+    await fetchWindowVia(
+      stalledScraper,
+      accountInput({ provider: 'max', providerAccountNumber: '1234' }),
+      '2026-05-01',
+      '2026-05-31',
+      undefined,
+      false,
+      { onWaiting: () => headlessCalls++, thresholdMs: 10 }
+    );
+    expect(headlessCalls).toBe(0);
+  });
 });

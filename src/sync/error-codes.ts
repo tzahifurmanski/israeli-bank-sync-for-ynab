@@ -398,6 +398,16 @@ export const ERROR_CODES = {
     likelyCause: 'A demo path runs code that is meant for a real sync.',
     check: 'Read the message: it names the addresses. No connection was made.',
   },
+  MACOS_NOTIFICATION_FAILED: {
+    meaning: 'The server could not post a macOS notification via osascript.',
+    likelyCause: 'osascript exited with an error or timed out.',
+    check: 'Read the error in the log; macOS notifications can be toggled off on the dashboard.',
+  },
+  TAB_NOTIFICATION_FAILED: {
+    meaning: 'The server could not push a notification to an open browser tab stream.',
+    likelyCause: 'The tab SSE stream closed or threw while the server was writing an event.',
+    check: 'Read the error in the log; the tab reconnects on reload.',
+  },
 } as const satisfies Record<string, ErrorCodeInfo>;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

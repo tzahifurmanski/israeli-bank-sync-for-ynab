@@ -136,6 +136,8 @@ export interface AccountSyncDeps {
    * `account-error` path, so no further window is fetched.
    */
   betweenWindows?: () => Promise<void>;
+  /** Put original currency/amount and instalment position into new row memos (off by default). */
+  includeDetailsInMemo?: boolean;
   /** Injected clock (ms epoch) — defaults to the wall clock in production. */
   now?: number;
   /**
@@ -511,6 +513,9 @@ async function syncAccountBody(
       skippedTransactions,
       ignores: deps.decisions,
       ...(deps.origin ? { origin: deps.origin } : {}),
+      ...(deps.includeDetailsInMemo !== undefined
+        ? { includeDetailsInMemo: deps.includeDetailsInMemo }
+        : {}),
       now: new Date(now),
     });
     let session = prior ? preserveReviewEdits(prior, freshSession) : freshSession;

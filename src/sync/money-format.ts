@@ -28,6 +28,7 @@
  */
 
 import { toMilliunits } from './milliunits.js';
+import type { ProviderTransaction } from './types.js';
 
 export type AmountTone = 'in' | 'out' | 'zero';
 
@@ -121,4 +122,98 @@ export function parseAmountText(raw: string): number | null {
   const value = Number(cleaned);
   if (!Number.isFinite(value)) return null;
   return toMilliunits(value);
+}
+
+const SHEKEL_CURRENCIES = new Set(['ILS', 'NIS', '₪', 'ש"ח']);
+
+/** True when `currency` is shekels (or absent, which defaults to the account's currency). */
+export function isShekelCurrency(currency: string | undefined): boolean {
+  if (!currency) return true;
+  const trimmed = currency.trim();
+  return SHEKEL_CURRENCIES.has(trimmed) || SHEKEL_CURRENCIES.has(trimmed.toUpperCase());
+}
+
+/**
+ * An original-currency amount's size with its currency code (`USD 40.00`, or `₪1,200.00` for
+ * shekels), formatted through `formatAmount`'s exact agorot arithmetic.
+ */
+export function formatOriginalAmount(milli: number, currency: string): string {
+  const trimmed = currency.trim();
+  if (isShekelCurrency(trimmed)) return formatShekels(milli);
+  return `${trimmed} ${formatAmount(milli).magnitude}`;
+}
+
+/** Format an instalment position (`4 of 12`), or `null` when not a valid instalment. */
+export function formatInstallmentLabel(
+  installments: { number: number; total: number } | undefined
+): string | null {
+  if (
+    !installments ||
+    !Number.isInteger(installments.number) ||
+    !Number.isInteger(installments.total) ||
+    installments.number <= 0 ||
+    installments.total <= 0
+  ) {
+    return null;
+  }
+  return `${installments.number} of ${installments.total}`;
+}
+
+export interface TransactionDetails {
+  originalAmountText: string | null;
+  installmentText: string | null;
+  detailText: string | null;
+}
+
+/**
+ * Display strings for a transaction's original currency/amount (only when it differs from the
+ * charged amount) and its instalment position (`4 of 12`).
+ */
+export function formatTransactionDetails(
+  tx: Pick<ProviderTransaction, 'amount' | 'originalAmount' | 'originalCurrency' | 'installments'>
+): TransactionDetails {
+  let originalAmountText: string | null = null;
+  if (
+    tx.originalAmount !== undefined &&
+    Number.isFinite(tx.originalAmount) &&
+    tx.originalCurrency !== undefined &&
+    tx.originalCurrency.trim() !== ''
+  ) {
+    const origMilli = toMilliunits(tx.originalAmount);
+    const chargedMilli = toMilliunits(tx.amount);
+    if (!isShekelCurrency(tx.originalCurrency) || origMilli !== chargedMilli) {
+      originalAmountText = formatOriginalAmount(origMilli, tx.originalCurrency);
+    }
+  }
+  const installmentText = formatInstallmentLabel(tx.installments);
+  const parts = [originalAmountText, installmentText].filter((p): p is string => p !== null);
+  return {
+    originalAmountText,
+    installmentText,
+    detailText: parts.length > 0 ? parts.join(' · ') : null,
+  };
+}
+
+/** Append `detailText` to `baseMemo` without duplicating it when already present. */
+export function appendMemoDetails(
+  baseMemo: string | null,
+  detailText: string | null
+): string | null {
+  if (!detailText) return baseMemo;
+  const trimmed = baseMemo?.trim() ?? '';
+  if (!trimmed) return detailText;
+  if (trimmed.includes(detailText)) return baseMemo;
+  return `${trimmed} · ${detailText}`;
+}
+
+/** A whole number searches the whole-unit part, and a sign restricts the direction. */
+export function matchesAmount(milli: number, query: string): boolean {
+  const amount = query.replace(/[₪,\s]/g, '').replace(MINUS_SIGN, '-');
+  if (!/^[+-]?\d+(?:\.\d{0,2})?$/.test(amount)) return false;
+
+  const shown = formatAmountForInput(milli);
+  const signed = amount.startsWith('-') || amount.startsWith('+');
+  const value = signed ? shown : shown.replace(/^-/, '');
+  const digits = amount.replace(/^\+/, '');
+  return digits.includes('.') ? value.startsWith(digits) : value.split('.')[0] === digits;
 }

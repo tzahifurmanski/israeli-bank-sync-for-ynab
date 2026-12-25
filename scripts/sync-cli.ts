@@ -43,6 +43,7 @@ import { loadProviderRules } from '../src/sync/provider-rules.js';
 import { loadCategoryRules } from '../src/sync/category-rules-io.js';
 import { loadAliasStore } from '../src/sync/payee-aliases.js';
 import { loadDecisionLookup } from '../src/sync/sync-decisions-io.js';
+import { loadPreferences } from '../src/sync/preferences.js';
 import {
   loadPriorSyncSession,
   loadWaitingSyncSession,
@@ -194,6 +195,7 @@ async function runJob(spec: JobSpec, guards: WorkerGuards, demo: boolean): Promi
     loadCategoryRules,
     loadAliasStore,
     loadDecisionLookup,
+    loadPreferences,
     writeSession: writeSyncSession,
     loadWaitingSession: loadWaitingSyncSession,
     loadPriorSession: loadPriorSyncSession,

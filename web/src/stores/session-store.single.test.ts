@@ -368,6 +368,64 @@ describe('updateTransaction — failure reporting', () => {
 // ── bulkApproveCategorized ────────────────────────────────────────────────────
 
 describe('bulkApproveCategorized', () => {
+  it('pins a selection covering the whole table to the ids seen at the click', async () => {
+    const patches = stubFetch();
+    useSessionStore.setState({
+      activeSession: session({
+        newTransactions: [candidateRow({ rowId: 'checked', categoryId: 'cat-groceries' })],
+        pendingUpdates: [],
+      }),
+    });
+    store().selectAllVisible();
+    await store().bulkApproveCategorized('s1');
+    expect(patches.map((patch) => patch.body)).toEqual([
+      { action: 'approve-categorized', rowIds: ['checked'] },
+    ]);
+  });
+
+  it('falls back to the visible rows when a filter hides every checked row', async () => {
+    const patches = stubFetch<{ action: string; rowIds?: string[] }>();
+    const visible = candidateRow({ rowId: 'shown', categoryId: 'c1' });
+    const hidden = candidateRow({
+      rowId: 'hidden',
+      categoryId: 'c1',
+      provider: { ...visible.provider, date: '2026-04-01' },
+    });
+    useSessionStore.setState({
+      activeSession: session({ newTransactions: [visible, hidden] }),
+      selectedRows: new Set(['hidden']),
+    });
+    store().setFilter({ to: '2026-03-31' });
+    await store().bulkApproveCategorized('s1');
+    expect(store().activeSession?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'approved',
+      'pending',
+    ]);
+    expect(patches.map((p) => p.body)).toEqual([
+      { action: 'approve-categorized', rowIds: ['shown'] },
+    ]);
+  });
+
+  it('limits Approve All to the displayed dates on the server and in the table', async () => {
+    const patches = stubFetch<{ action: string; rowIds?: string[] }>();
+    const visible = candidateRow({ rowId: 'shown', categoryId: 'c1' });
+    const hidden = candidateRow({
+      rowId: 'hidden',
+      categoryId: 'c1',
+      provider: { ...visible.provider, date: '2026-04-01' },
+    });
+    useSessionStore.setState({ activeSession: session({ newTransactions: [visible, hidden] }) });
+    store().setFilter({ to: '2026-03-31' });
+    await store().bulkApproveCategorized('s1');
+    expect(store().activeSession?.newTransactions.map((r) => r.reviewStatus)).toEqual([
+      'approved',
+      'pending',
+    ]);
+    expect(patches.map((p) => p.body)).toEqual([
+      { action: 'approve-categorized', rowIds: ['shown'] },
+    ]);
+  });
+
   // Negative check (a): the ONLY approvable row in this fixture carries a medium-confidence
   // `session_learned` suggestion. `bulkApproveCategorized` uses `rowIsApprovable` (categoryId
   // presence only — confidence-blind), not `isAutoApprovable` (which requires
@@ -1081,5 +1139,86 @@ describe('restoreIgnoredRow', () => {
     expect(store().notification).toBe(
       'Un-ignored. This review is finished, so the next sync offers the row again.'
     );
+  });
+});
+
+// ── fetchPreferences & setDetailsInMemo ──────────────────────────────────────
+
+describe('fetchPreferences', () => {
+  it('loads detailsInMemo when GET /api/preferences succeeds', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ detailsInMemo: true }),
+    })) as unknown as typeof fetch;
+
+    await store().fetchPreferences();
+
+    expect(store().detailsInMemo).toBe(true);
+    expect(store().notification).toBeNull();
+  });
+
+  it('notifies when GET /api/preferences returns non-ok', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 500 })) as unknown as typeof fetch;
+
+    await store().fetchPreferences();
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toContain('Could not load memo preference');
+  });
+
+  it('notifies when GET /api/preferences rejects', async () => {
+    global.fetch = vi.fn(async () => {
+      throw new Error('network down');
+    });
+
+    await store().fetchPreferences();
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toBe('Could not load memo preference (network down)');
+  });
+});
+
+describe('setDetailsInMemo', () => {
+  it('updates detailsInMemo optimistically and keeps it when PATCH succeeds', async () => {
+    global.fetch = vi.fn(async () => ({ ok: true, status: 200 })) as unknown as typeof fetch;
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(true);
+    expect(store().notification).toBeNull();
+  });
+
+  it('reverts detailsInMemo and names the log reference when PATCH fails', async () => {
+    global.fetch = vi.fn(async () => new Response('{}', { status: 500 }));
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toMatch(
+      /^Could not save memo preference: 500, reference [0-9a-f]+$/
+    );
+  });
+
+  it("reverts detailsInMemo and shows the server's words when PATCH is refused", async () => {
+    global.fetch = vi.fn(async () =>
+      Response.json({ error: 'detailsInMemo must be true or false' }, { status: 400 })
+    );
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toBe('detailsInMemo must be true or false');
+  });
+
+  it('reverts detailsInMemo and includes the error message when PATCH rejects', async () => {
+    global.fetch = vi.fn(async () => {
+      throw new Error('network down');
+    });
+
+    await store().setDetailsInMemo(true);
+
+    expect(store().detailsInMemo).toBe(false);
+    expect(store().notification).toBe('Could not save memo preference (network down)');
   });
 });

@@ -53,6 +53,13 @@ interface PayeeAutocompleteProps {
    *  (avoids an op-dependent fetch on every page mount). */
   onOpen?: (() => void) | undefined;
   onUpdate: (updates: PayeeAutocompleteUpdate) => void;
+  /** Controlled open state (used by keyboard `e` / `t`). */
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  /** `'transfer'` restricts the list to transfer target accounts (keyboard `t`). */
+  mode?: 'all' | 'transfer' | undefined;
+  /** Return focus to the row after selection or Escape. */
+  onRestoreFocus?: (() => void) | undefined;
 }
 
 export function PayeeAutocomplete({
@@ -66,25 +73,45 @@ export function PayeeAutocomplete({
   suppressCategoryHint,
   onOpen,
   onUpdate,
+  open: openProp,
+  onOpenChange,
+  mode = 'all',
+  onRestoreFocus,
 }: PayeeAutocompleteProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const interactedOutside = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
+  const isOpen = openProp ?? internalOpen;
+  const transferOnly = mode === 'transfer';
+
+  const setOpen = (next: boolean) => {
+    if (openProp === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
 
   // Clear the search on open so BOTH the transfer accounts and the payees are visible
   // (recognition over recall); the user types to narrow either group.
   useEffect(() => {
-    if (open) setSearch('');
-  }, [open]);
+    if (isOpen && !wasOpen.current) {
+      setSearch('');
+      onOpen?.();
+      inputRef.current?.focus();
+    }
+    wasOpen.current = isOpen;
+  }, [isOpen, onOpen]);
 
   // The search and the "Use …" check below compare TEXT the person sees and types, case aside,
   // not payee identity: `normalizePayeeName` would drop a company suffix, so "Cafe Roma Ltd"
   // would hide "Use "Cafe Roma"" and a search for "ltd" would miss it. Identity (which history a
   // payee has) is `categoryFor`'s, by the normalized key.
   const q = search.trim().toLowerCase();
-  const filtered = q
-    ? existingPayees.filter((p) => p.toLowerCase().includes(q)).slice(0, 20)
-    : existingPayees.slice(0, 20);
+  const filtered = transferOnly
+    ? []
+    : q
+      ? existingPayees.filter((p) => p.toLowerCase().includes(q)).slice(0, 20)
+      : existingPayees.slice(0, 20);
 
   // Transfer targets: never the row's own account; filtered by the same search.
   const filteredAccounts = transferAccounts
@@ -155,13 +182,7 @@ export function PayeeAutocomplete({
 
   return (
     <div className="group">
-      <Popover
-        open={open}
-        onOpenChange={(o) => {
-          setOpen(o);
-          if (o) onOpen?.();
-        }}
-      >
+      <Popover open={isOpen} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             className="text-sm truncate max-w-full text-left flex items-center gap-1"
@@ -171,16 +192,33 @@ export function PayeeAutocomplete({
             <Pencil className="h-3 w-3 text-text-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
           </button>
         </PopoverTrigger>
-        <PopoverContent className="w-72 p-0" align="start">
+        <PopoverContent
+          className="w-72 p-0"
+          align="start"
+          onOpenAutoFocus={(e) => {
+            interactedOutside.current = false;
+            e.preventDefault();
+            inputRef.current?.focus();
+          }}
+          onInteractOutside={() => {
+            interactedOutside.current = true;
+          }}
+          onCloseAutoFocus={(e) => {
+            if (onRestoreFocus && !interactedOutside.current) {
+              e.preventDefault();
+              onRestoreFocus();
+            }
+          }}
+        >
           <Command shouldFilter={false}>
             <CommandInput
               ref={inputRef}
-              placeholder="Search payees..."
+              placeholder={transferOnly ? 'Search accounts...' : 'Search payees...'}
               value={search}
               onValueChange={setSearch}
             />
             <CommandList>
-              <CommandEmpty>No matches.</CommandEmpty>
+              <CommandEmpty>{transferOnly ? 'No transfer accounts.' : 'No matches.'}</CommandEmpty>
               {filteredAccounts.length > 0 && (
                 <>
                   <CommandGroup heading="Transfer to/from account">
@@ -219,7 +257,7 @@ export function PayeeAutocomplete({
                   })}
                 </CommandGroup>
               )}
-              {search.trim() && !filtered.some((p) => p.toLowerCase() === q) && (
+              {!transferOnly && search.trim() && !filtered.some((p) => p.toLowerCase() === q) && (
                 <>
                   <CommandSeparator />
                   <CommandGroup>

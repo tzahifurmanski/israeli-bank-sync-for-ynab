@@ -1177,6 +1177,34 @@ paths:
           $ref: '#/components/responses/NotFound'
           description: '`job not found`.'
 
+  /api/sync/current:
+    get:
+      operationId: getRunningJob
+      tags: [Sync]
+      summary: The job running now
+      description: >-
+        The running job (a sync or a balance check) with its state as `GET /api/sync/status`
+        gives it, or `job: null` when none runs. A page that did not start the job uses it to say
+        that one runs and to re-attach. Changes nothing.
+      responses:
+        '200':
+          description: The running job, if any.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job:
+                    oneOf:
+                      - $ref: '#/components/schemas/JobState'
+                      - type: 'null'
+                  months:
+                    type: integer
+                    description: A running sync's lookback. Absent for a check and with no job.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/sync/cancel:
     post:
       operationId: cancelSync

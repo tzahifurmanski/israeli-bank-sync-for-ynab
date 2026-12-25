@@ -353,8 +353,9 @@ and counts each pause down. [105][d105]
 **Stopping.** "Cancel sync" calls `POST /api/sync/cancel`. The server sends SIGTERM to the
 worker's process group, and SIGKILL five seconds later. The worker gives the current step 1.5
 seconds and then exits. It also watches its parent process, and stops when the server dies.
-[36][d36] [52][d52] The screen says "Sync cancelled" only once the server has confirmed it. A hard
-refresh of the page does not cancel.
+[36][d36] [52][d52] The screen says "Sync cancelled" only once the server has confirmed it. Leaving
+the screen, closing the tab or reloading does not cancel: the header shows the running job, found
+through `GET /api/sync/current`, and the sync screen re-attaches to it. [1089][d1089]
 
 A finished worker ends itself once its stdout and stderr have flushed. It does not wait for its
 event loop to drain, because the scraper library leaves timers armed after a sign-in (120 s
@@ -761,6 +762,7 @@ has both. [68][d68]
 | POST | `/api/sessions/[id]/ignored/[rowId]/restore` | Un-ignores a row | ledger, session file |
 | POST | `/api/sync` | Starts a sync job | spawns the worker |
 | GET | `/api/sync/status` | The job's state | nothing |
+| GET | `/api/sync/current` | The job running now, if any | nothing |
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
 | GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance; `?accountId=` gives one account and reads no other | nothing |
 | POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
@@ -1123,6 +1125,7 @@ account.
 [d47]: decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md
 [d48]: decisions/0048-match-bank-rows-that-ynab-merged-into-a-scheduled.md
 [d52]: decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md
+[d1089]: decisions/1089-a-sync-runs-until-cancel-or-the-app-stops.md
 [d54]: decisions/0054-treat-a-refused-login-page-as-blocked-all-failed-sync-is-a-failure.md
 [d55]: decisions/0055-keep-every-credential-in-one-1password-note-read-once-at-boot.md
 [d56]: decisions/0056-guard-every-mutating-route-with-a-same-origin-check.md

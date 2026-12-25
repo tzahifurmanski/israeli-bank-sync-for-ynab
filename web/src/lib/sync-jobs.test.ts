@@ -63,6 +63,7 @@ vi.mock('@sync/redact', () => ({
 import {
   startSyncJob,
   getJob,
+  getRunningJob,
   cancelJob,
   buildJobCredentials,
   orderAccountsForSync,
@@ -82,6 +83,7 @@ import {
   STDOUT_LINE_CAP_CHARS,
   WAITING_SESSION_REFUSAL,
 } from './sync-jobs';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 import {
   markOneZeroTokenFresh,
   oneZeroTokenState,
@@ -1228,6 +1230,28 @@ describe('startSyncJob — one job at a time', () => {
     expect(mocks.loadSyncAccounts).toHaveBeenCalledTimes(1); // the guard runs before any I/O
   });
 
+  it('getRunningJob names the running job and its window, and nothing once it ended', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+
+    expect(getRunningJob()).toMatchObject({ job: { jobId, status: 'running' }, months: 1 });
+    finishJob(child, ['acct-1']);
+    expect(getRunningJob()).toBeNull();
+  });
+
+  it('getRunningJob has the window while the start still waits for an account write', async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const write = sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(() => held);
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [] });
+    const start = startSyncJob(['acct-1'], { months: 3 });
+
+    const running = getRunningJob();
+    release();
+    await Promise.all([write, start]);
+
+    expect(running).toMatchObject({ job: { status: 'running' }, months: 3 });
+  });
+
   it('allows a new start once the running job has ended', async () => {
     const { child, jobId: first } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
     finishJob(child, ['acct-1']);
@@ -1859,6 +1883,23 @@ describe('startSyncJob — a previous worker that is still shutting down', () =>
 });
 
 describe('startSyncJob — a worker that goes silent', () => {
+  it('by default, stops a stuck worker after 40 minutes of silence, not before', async () => {
+    vi.useFakeTimers();
+    try {
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const { jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 769 });
+
+      await vi.advanceTimersByTimeAsync(40 * 60_000 - 1);
+      expect(getJob(jobId)?.status).toBe('running');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(killSpy).toHaveBeenCalledWith(-769, 'SIGTERM');
+      expect(getJob(jobId)?.status).toBe('error');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a worker silent from birth (the initial arm) is killed after the bound', async () => {
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
     __setLifecycleTimingsForTests({ workerSilenceLimitMs: 200 });

@@ -213,6 +213,8 @@ interface JobEntry {
   browserTmpDir?: string | undefined;
   /** `Date.now()` when the start reserved the slot: the job's `startedAt`, and the JobSpec's `requestedAt`. */
   startedAt: number;
+  /** A sync's lookback in months, so a screen that re-attaches can retry with the same window. */
+  months?: number;
 }
 
 // Back the registry with globalThis: in Next.js dev, separate route segments
@@ -893,6 +895,8 @@ export async function startSyncJob(
       ? SYNC_MONTHS_MAX
       : (opts.months ??
         envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX }));
+    // Before the first await, so a screen re-attaching during it gets the window too.
+    if (!isCheck) entry.months = months;
     // An account write that passed its job check before the slot was reserved may still be on
     // its way to disk: wait for it, so this job never reads the mappings it replaces.
     await sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(async () => {});
@@ -1540,6 +1544,14 @@ export function getJob(jobId: string): JobState | null {
     ...(entry.terminalAt !== undefined ? { finishedAt: entry.terminalAt } : {}),
     ...(logFile !== null ? { logFile } : {}),
   };
+}
+
+/** The job running now, as `getJob` gives it, with a sync's lookback; null when none runs. */
+export function getRunningJob(): { job: JobState; months?: number } | null {
+  const entry = findRunningJob();
+  const job = entry ? getJob(entry.state.jobId) : null;
+  if (!entry || !job) return null;
+  return { job, ...(entry.months !== undefined ? { months: entry.months } : {}) };
 }
 
 /**

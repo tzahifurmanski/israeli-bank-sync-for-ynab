@@ -25,7 +25,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - The lookback is 1 to 12 months. A longer lookback is split into the requests above, each its
   own sign-in. Sync all asks first when the lookback is over one month.
 - The sync screen shows each account's progress, counts each pause down, and has a Cancel
-  button. Failures get readable messages; an expired OneZero token gets a "Refresh token" button.
+  button. A sync runs until it ends, is cancelled or the app stops; while it runs, a header on
+  the other pages links back to it. Failures get readable messages; an expired OneZero token gets a "Refresh token" button.
 - A configuration problem is reported in the app: the dashboard raises a notice for a config
   file it cannot use (with the line or the path) and lists every file's state in a collapsed
   "Configuration files" list, and a sync that a config file stops names the file, what is
@@ -205,8 +206,6 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   older open sessions above stay.
 - A running sync's state is held in the server's memory. Restarting the app mid-sync loses the
   progress screen. Sync again: matching makes that safe.
-- Leaving the sync screen inside the app cancels the sync, except in the moment before the
-  server has answered the start request.
 - YNAB ignores a category change on an existing split, so the app never edits one. Turning a
   pending scheduled transaction into a split is unproven, so the import reads the result back.
 

@@ -294,7 +294,7 @@ codes and how to investigate.
 - The web server starts Chrome only for Setup's check, through `launchChromeForSetup`: one at a time, closed at once, no page opened (DECISIONS #1075).
 - One job at a time, counted by processes: busy until the child has closed, and every lifecycle test asserts at most one live child on real timers.
 - A worker silent on stdout for 40 minutes is stopped (`WORKER_SILENCE_LIMIT_MS`).
-- A plain cleanup `cancel()` before the start POST returns sends nothing (a Strict-Mode remount re-attaches); only `cancel({ evenBeforeStart: true })` does.
+- A plain cleanup `cancel()` sends nothing, so leaving the screen leaves the job running (and a Strict-Mode remount re-attaches); only `cancel({ evenBeforeStart: true })`, the Cancel button, cancels. A return to the screen attaches by job id and never starts another job (DECISIONS #1089).
 - A OneZero token is given back only when the worker wrote nothing to stdout but `job-error` lines; any other line keeps it spent (DECISIONS #76, #122).
 - The worker ends itself with `exitWhenFlushed`, never by draining its event loop or exiting with output queued (`worker-exit.test.ts`, DECISIONS #132).
 - Chromium leads its own process group: the worker reports its children, the server kills them, and a pid `isReapableChildPid` rejects is never signalled (DECISIONS #84).

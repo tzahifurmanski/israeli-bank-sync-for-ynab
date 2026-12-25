@@ -5,6 +5,7 @@ import {
   waitingCountsOf,
   waitingSession,
   waitingSessions,
+  withoutRowsFetchedAgain,
   type WaitingSessionInput,
 } from './waiting-session.js';
 import { candidateRow, pendingRow, session } from './test-support/index.js';
@@ -177,5 +178,57 @@ describe('latestSession', () => {
     const a = s({ id: 'first' });
     const b = s({ id: 'second' });
     expect(latestSession([a, b], ACCT)?.id).toBe('first');
+  });
+});
+
+describe('withoutRowsFetchedAgain', () => {
+  const partial = {
+    succeededWindows: [{ start: '2025-11-01', end: '2026-01-31' }],
+    missingWindows: [{ start: '2026-02-01', end: '2026-05-31' }],
+    fetchedRows: [],
+  };
+  const older = (...rows: Array<[date: string, reviewStatus?: 'approved' | 'imported']>) => {
+    const base = candidateRow();
+    return session({
+      newTransactions: rows.map(([date, reviewStatus = 'approved']) => ({
+        ...base,
+        rowId: date,
+        provider: { ...base.provider, date },
+        reviewStatus,
+      })),
+    });
+  };
+  const kept = (s: ReturnType<typeof older>): string[] | undefined =>
+    withoutRowsFetchedAgain(s, partial)?.newTransactions.map((r) => r.rowId);
+
+  it('drops only waiting rows of the fetched dates, both ends included', () => {
+    expect(
+      kept(
+        older(
+          ['2025-10-31'], // before the newer sync's dates: nobody else has it
+          ['2025-11-01'],
+          ['2025-12-15', 'imported'],
+          ['2026-01-31'],
+          ['2026-02-01'],
+          ['2026-05-31']
+        )
+      )
+    ).toEqual(['2025-10-31', '2025-12-15', '2026-02-01', '2026-05-31']);
+  });
+
+  it('drops a match of the fetched dates too, and counts what is left', () => {
+    const match = pendingRow();
+    const s = {
+      ...older(['2026-02-01']),
+      pendingUpdates: [{ ...match, provider: { ...match.provider, date: '2025-12-01' } }],
+    };
+    expect(withoutRowsFetchedAgain(s, partial)).toMatchObject({
+      pendingUpdates: [],
+      stats: { new: 1, pendingMatches: 0 },
+    });
+  });
+
+  it('is null when no row of the missing dates waits', () => {
+    expect(kept(older(['2025-10-31'], ['2025-12-15'], ['2026-02-01', 'imported']))).toBeUndefined();
   });
 });

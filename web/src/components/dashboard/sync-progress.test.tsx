@@ -1483,6 +1483,57 @@ describe('SyncProgress — a retry of missing dates that could not start', () =>
   });
 });
 
+describe('SyncProgress — a retry that could not start, after rows were saved', () => {
+  const message = 'credentials not loaded';
+  const failed = { ...statusFor('error'), error: 'x', errorType: 'network' as const };
+  const notStarted = {
+    statuses: [{ ...statusFor('error'), error: message, errorType: 'auth' as const }],
+    overall: 100,
+    jobError: { type: 'auth' as const, message },
+  };
+
+  it.each([
+    ['another account synced', [{ ...statusFor('done'), neu: 5 }, failed], 5],
+    [
+      'the account itself was partly synced',
+      [
+        failed,
+        {
+          ...failed,
+          neu: 3,
+          sessionId: 'prior',
+          missingWindows: [{ start: '2025-10-02', end: '2026-02-01' }],
+        },
+      ],
+      3,
+    ],
+  ])('still leads to the review when %s', (_what, first: AccountStatus[], rows) => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a', name: 'Acct A', neu: 0, pending: 0 }),
+          item({ acct: 'b', name: 'Acct B', neu: 0, pending: 0 }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({ statuses: first, overall: 100 });
+      itemAt(starts, 0).handlers.onDone();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct B' }));
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress(notStarted);
+      itemAt(starts, 1).handlers.onDone();
+    });
+
+    expect(screen.getByRole('button', { name: `Review ${rows} transactions` })).toBeInTheDocument();
+  });
+});
+
 describe('SyncProgress — a retry that is out of date', () => {
   it('offers no retry and no saved counts, and links to the review', () => {
     const { runner, starts } = recordingRunner();

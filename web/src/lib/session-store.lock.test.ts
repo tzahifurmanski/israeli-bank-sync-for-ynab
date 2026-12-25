@@ -288,6 +288,18 @@ describe('closeSupersededSessionsFor', () => {
       expect(saved.stats).toMatchObject({ new: 1, ignored: 0 });
     });
 
+    it('a row skipped in the partly synced one stays ignored', async () => {
+      await writeSession(partial({ newTransactions: [{ ...row(), reviewStatus: 'skipped' }] }));
+      const ignoredRows = [{ side: 'new' as const, row: { ...row(), rowId: 'new-7' } }];
+      await writeSession({ ...retry(), newTransactions: [], ignoredRows });
+
+      await closeSupersededSessionsFor('s-retry');
+
+      const saved = await readSession('s-retry');
+      expect(saved.newTransactions).toEqual([]);
+      expect(saved.ignoredRows).toEqual(ignoredRows);
+    });
+
     it('is edited as it stands when the partly synced one is gone', async () => {
       await writeSession(retry());
 
@@ -371,6 +383,7 @@ describe('closeSupersededSessionsFor', () => {
           newRow('new-1', '2025-12-10', 'approved'),
           newRow('new-2', '2025-12-11', 'imported'),
           newRow('new-3', '2026-02-10', 'approved'),
+          newRow('new-4', '2025-07-10', 'approved'), // before the newer sync's dates
         ],
         pendingUpdates: [{ ...match, provider: { ...match.provider, date: '2025-12-12' } }],
       })
@@ -391,9 +404,9 @@ describe('closeSupersededSessionsFor', () => {
 
     const kept = await readSession('s-full');
     expect(kept.status).toBe('partially_imported');
-    expect(kept.newTransactions.map((r) => r.rowId)).toEqual(['new-2', 'new-3']);
+    expect(kept.newTransactions.map((r) => r.rowId)).toEqual(['new-2', 'new-3', 'new-4']);
     expect(kept.pendingUpdates).toEqual([]);
-    expect(kept.stats).toMatchObject({ new: 2, pendingMatches: 0 });
+    expect(kept.stats).toMatchObject({ new: 3, pendingMatches: 0 });
   });
 
   it('closes older open sessions of the same account via mutateSession and leaves newer, done, and other-account sessions untouched', async () => {

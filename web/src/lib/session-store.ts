@@ -22,7 +22,7 @@ import {
 } from '@sync/session-retention';
 import { logEvent } from '@sync/log-file';
 import { PRODUCT_NAME } from '@sync/product';
-import { belongsToAccount, onlyRowsMissingElsewhere } from '@sync/waiting-session';
+import { belongsToAccount, withoutRowsFetchedAgain } from '@sync/waiting-session';
 import { decisionsForSession } from '@sync/sync-decisions';
 import { providerKey, toMilliunits } from '@sync/matcher';
 import { isSessionDone, type SyncSession, type RowUpdate, type StoreNotice } from '@sync/types';
@@ -503,7 +503,7 @@ export async function closeSupersededSessionsFor(
 
 /**
  * Close one session that `newer` supersedes; false when it was finished already, or when `newer` is
- * partly synced and this one keeps its rows of the missing dates (`onlyRowsMissingElsewhere`,
+ * partly synced and this one keeps its rows of the missing dates (`withoutRowsFetchedAgain`,
  * DECISIONS #1088).
  *
  * When `newer` is its retry, its edits go over first: the worker read them earlier, and they may
@@ -523,12 +523,12 @@ async function closeSuperseded(oldId: string, newer: SyncSession, nowMs: number)
         delete latest.retryOf;
       });
     }
-    const missing = newer.retryOf === old.id ? undefined : newer.partialSync?.missingWindows;
+    const partial = newer.retryOf === old.id ? undefined : newer.partialSync;
     if (isSessionDone(old.status)) {
       ctx.skipWrite();
       return false;
     }
-    const kept = missing && onlyRowsMissingElsewhere(old, missing);
+    const kept = partial && withoutRowsFetchedAgain(old, partial);
     if (kept) {
       Object.assign(old, kept);
       return false;

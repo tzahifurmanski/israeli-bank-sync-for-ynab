@@ -431,6 +431,11 @@ export function SyncProgress({
     .filter((p, i) => (statuses[i]?.neu ?? p.neu) + (statuses[i]?.pending ?? p.pending) > 0)
     .map((p) => p.acct);
 
+  // Rows known to be in a session: a failed row's plan counts are only what was expected of it.
+  const savedRows = statuses.some(
+    (s) => s.sessionId !== undefined && (s.neu ?? 0) + (s.pending ?? 0) > 0
+  );
+
   // Interactive providers open a visible Chromium the user may need to act in —
   // surface a calm heads-up naming them while one is connecting or fetching, and
   // drop it the moment no such account is in those phases.
@@ -457,9 +462,12 @@ export function SyncProgress({
   // A job that failed before any account began has no row at all, only its own error.
   const everyAccountFailed =
     allDone &&
-    (snapshot.jobError !== undefined ||
-      (statuses.length > 0 &&
-        statuses.every((s) => s.phase === 'error' && !s.missingWindows?.length)));
+    (statuses.length > 0
+      ? statuses.every(
+          (s) =>
+            s.phase === 'error' && (snapshot.jobError !== undefined || !s.missingWindows?.length)
+        )
+      : snapshot.jobError !== undefined);
   // Once the run is over, a failure the SERVER reported points at the log file it is writing
   // (DECISIONS #125). The server names the file in its job state only while it writes one, and a
   // failure the client saw on its own (no job, lost polls) carries no name, so the screen never
@@ -882,7 +890,8 @@ export function SyncProgress({
             <RotateCw className="size-[18px]" strokeWidth={2.4} /> Retry failed ({retryable.length})
           </button>
         )}
-        {mode === 'failed' ? (
+        {/* Rows an earlier run of this screen saved still lead to the review. */}
+        {mode === 'failed' && (failure || !savedRows) ? (
           <button
             onClick={() => onComplete([])}
             className="inline-flex h-12 items-center gap-2 rounded-xl border border-border bg-surface px-6 text-[15px] font-semibold text-text-secondary shadow-[var(--sh-1)] transition hover:bg-surface-raised"
@@ -896,7 +905,7 @@ export function SyncProgress({
           >
             Back to dashboard <ArrowRight className="size-[18px]" />
           </button>
-        ) : mode === 'done' ? (
+        ) : mode !== 'running' ? (
           <button
             onClick={() => onComplete(accountsWithWork)}
             className="inline-flex h-12 items-center gap-2 rounded-xl bg-primary px-6 text-[15px] font-semibold text-primary-foreground shadow-[var(--sh-brand)] transition hover:brightness-105"

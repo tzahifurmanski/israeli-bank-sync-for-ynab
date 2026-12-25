@@ -2260,6 +2260,46 @@ const idLess = (memo: string): ProviderTransaction => ({
   memo,
 });
 
+describe('preserveReviewEdits — a row the new session still ignores', () => {
+  const candidate = candidateRow({ rowId: 'new-1', memo: null });
+  const match = pendingRow({ rowId: 'upd-1' });
+
+  it.each([
+    ['approved', ['ign-1'], 0],
+    ['pending', ['ign-1'], 0],
+    ['skipped', [], 1],
+  ] as const)('%s in the older one: in review %j', (reviewStatus, rowIds, ignored) => {
+    const sides = [
+      {
+        prior: session({ newTransactions: [{ ...candidate, reviewStatus }] }),
+        entry: { side: 'new' as const, row: { ...candidate, rowId: 'ign-1' } },
+      },
+      {
+        prior: session({ pendingUpdates: [{ ...match, reviewStatus }] }),
+        entry: { side: 'pending' as const, row: { ...match, rowId: 'ign-1' } },
+      },
+    ];
+    for (const { prior, entry } of sides) {
+      const next = session({ newTransactions: [], pendingUpdates: [], ignoredRows: [entry] });
+      const carried = preserveReviewEdits(prior, next);
+      const offered = [...carried.newTransactions, ...carried.pendingUpdates];
+      expect(offered.map((r) => r.rowId)).toEqual(rowIds);
+      expect(offered.every((r) => r.reviewStatus === reviewStatus)).toBe(true);
+      expect(carried.ignoredRows).toHaveLength(ignored);
+    }
+  });
+
+  it('is restored as often as the older one offers it, never more', () => {
+    const entry = (rowId: string) => ({ side: 'new' as const, row: { ...candidate, rowId } });
+    const carried = preserveReviewEdits(
+      session({ newTransactions: [candidate] }),
+      session({ newTransactions: [], ignoredRows: [entry('ign-1'), entry('ign-2')] })
+    );
+    expect(carried.newTransactions.map((r) => r.rowId)).toEqual(['ign-1']);
+    expect(carried.ignoredRows?.map((e) => e.row.rowId)).toEqual(['ign-2']);
+  });
+});
+
 describe('preserveReviewEdits — what is never carried', () => {
   it('starts a lookalike over when the one it was reviewed as may be gone', () => {
     const memoOf = idLess;

@@ -905,14 +905,17 @@ function withUnignoredSince(prior: SyncSession, fresh: SyncSession): SyncSession
   const rowsOf = (
     s: SyncSession,
     side: IgnoredRow['side']
-  ): Pick<IgnoredRow['row'], 'provider'>[] =>
+  ): Pick<IgnoredRow['row'], 'provider' | 'reviewStatus'>[] =>
     side === 'new' ? s.newTransactions : s.pendingUpdates;
   let next = fresh;
   for (const { side, row } of fresh.ignoredRows ?? []) {
     const key = bankRowIdentityKey(row.provider);
-    const offered = (s: SyncSession): number =>
-      rowsOf(s, side).filter((r) => bankRowIdentityKey(r.provider) === key).length;
-    if (offered(next) >= offered(prior)) continue;
+    const same = (s: SyncSession): Pick<IgnoredRow['row'], 'provider' | 'reviewStatus'>[] =>
+      rowsOf(s, side).filter((r) => bankRowIdentityKey(r.provider) === key);
+    // A row skipped in `prior` is one to ignore, not one that was un-ignored.
+    if (same(next).length >= same(prior).filter((r) => r.reviewStatus !== 'skipped').length) {
+      continue;
+    }
     next = withIgnoredRowRestored(next, row.rowId)?.session ?? next;
   }
   return next;

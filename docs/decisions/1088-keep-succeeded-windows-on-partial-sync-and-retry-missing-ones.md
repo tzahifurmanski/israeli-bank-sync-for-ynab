@@ -19,6 +19,6 @@
 
 **Consequences.**
 - `SyncProgress` shows "Partly synced · missing …" alongside any error-type chip (`blocked`, `config`, `tokenExpired`, `auth`) and offers Retry only when `offersManualRetry` allows it.
-- A partly synced session does not close an older open one ([#1084](1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md)) that still holds rows of the missing dates, because no other session has them. The older one keeps only those rows and what it already imported: its other rows are in the new session, and a row without a bank identifier could be imported from both. It is opened from `/sessions`, and the next sync without missing dates closes it.
+- A partly synced session does not close an older open one ([#1084](1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md)) that still holds rows of the missing dates, because no other session has them. It loses only its waiting rows of the dates that were fetched again: those are in the new session, and a row without a bank identifier could be imported from both. Known limit: with two equal charges on either side of a window edge and one manual YNAB row, each session can offer to update that row; the charge whose update is overwritten is offered again by the next sync. It is opened from `/sessions`, and the next sync without missing dates closes it.
 - A cancelled account saves nothing, even when some of its windows had succeeded.
 - Fallback-keyed owners in unfetched windows stay held until a sync fetches their dates.

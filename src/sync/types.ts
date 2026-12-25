@@ -285,6 +285,8 @@ export interface CategorySuggestion {
   categoryName: string;
   /** How the suggestion was derived */
   source: CategorySuggestionSource;
+  /** Distinguishes a provider-rule category directive from a category-convention rule. */
+  ruleKind?: 'provider' | 'category';
   /** Confidence level */
   confidence: CategoryConfidence;
   /** Explanation of why this category was suggested */
@@ -413,6 +415,8 @@ export interface SyncSession {
   createdAt: string;
   /** Bank/card provider name */
   provider: string;
+  /** YNAB budget ID this session was synced against (UUID or 'last-used'). Absent on legacy sessions. */
+  budgetId?: string;
   /** YNAB account UUID */
   ynabAccountId: string;
   /** Human-readable YNAB account name */
@@ -463,6 +467,12 @@ export interface SyncSession {
    * Absent on files written before it existed; a repeat close then retries, as it always did.
    */
   ledgerCaptured?: boolean;
+  /**
+   * True when this session was closed automatically because a newer sync for the same account
+   * superseded it (DECISIONS #1084). Tells the close route not to record its skipped rows as
+   * ignores while still allowing reconciliation capture retries.
+   */
+  superseded?: boolean;
   /** Learned "how this payee is usually split" templates, mined from YNAB history at
    *  session-creation time. Optional so OLD session JSON (written before splits existed)
    *  round-trips unchanged instead of failing to parse. */
@@ -567,6 +577,8 @@ export interface SyncSessionCandidate {
   provider: ProviderTransaction;
   /** Cleaned-up suggested payee name */
   payeeName: string;
+  /** Sync-resolved payee before any in-review edit (set on first payee edit). */
+  resolvedPayeeName?: string;
   /** Whether payee was auto-resolved from known mappings */
   payeeAutoResolved: boolean;
   /** Provenance of payeeName. 'rule' = a provider rule rewrote a GENERIC bank
@@ -641,6 +653,10 @@ export interface SyncSessionPendingUpdate {
   transferAccountName?: string | null;
   /** Cleaned-up suggested payee name */
   payeeName: string;
+  /** Sync-resolved payee before any in-review edit (set on first payee edit). */
+  resolvedPayeeName?: string;
+  /** Whether payee was auto-resolved from known mappings (present on rows from session-writer). */
+  payeeAutoResolved?: boolean;
   /** Provenance of payeeName. 'rule' = provider-rule rewrite of a generic bank
    *  description — excluded from alias capture (see SyncSessionCandidate). */
   payeeSource?: 'rule';

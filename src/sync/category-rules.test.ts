@@ -8,10 +8,11 @@ import {
   validateCategoryRules,
   findCategoryByName,
   normalizeCategoryName,
+  upsertPayeeCategoryRule,
   type CategoryRules,
   type CompiledCategoryRules,
 } from './category-rules.js';
-import { loadCategoryRules } from './category-rules-io.js';
+import { loadCategoryRules, updateCategoryRulesStore } from './category-rules-io.js';
 import { CONFIG_GUIDANCE } from './config-files.js';
 import { readFixtureJson } from './test-support/config-files.js';
 import type { SyncSessionCategory } from './types.js';
@@ -304,7 +305,7 @@ describe('validateCategoryRules / compileCategoryRules', () => {
       rules: [{ descriptionPattern: 'רולדין', categoryName: 'X' }],
     } as unknown as CategoryRules;
     expect(() => validateCategoryRules(store)).toThrow(
-      /rules\[0\] has unknown key "descriptionPattern" — known keys: pattern, categoryName, note/
+      /rules\[0\] has unknown key "descriptionPattern" — known keys: pattern, payee, sign, categoryName, note, source/
     );
   });
 
@@ -313,9 +314,15 @@ describe('validateCategoryRules / compileCategoryRules', () => {
     expect(() => validateCategoryRules(store)).toThrow(/rules\[0\] must be an object, got null/);
   });
 
-  it('a missing pattern is rejected with a NAMED error', () => {
+  it('a missing pattern/payee is rejected with a NAMED error', () => {
     const store = { rules: [{ categoryName: 'X' }] } as unknown as CategoryRules;
-    expect(() => validateCategoryRules(store)).toThrow(/rules\[0\] is missing a string "pattern"/);
+    expect(() => validateCategoryRules(store)).toThrow(
+      /rules\[0\] must have either "pattern" or "payee"/
+    );
+    const badPattern = { rules: [{ pattern: 123, categoryName: 'X' }] } as unknown as CategoryRules;
+    expect(() => validateCategoryRules(badPattern)).toThrow(
+      /rules\[0\] is missing a string "pattern"/
+    );
   });
 });
 
@@ -407,7 +414,7 @@ describe('category-rules store I/O', () => {
     // The schema only warns about an unknown key; the engine refuses it, as it always has, and
     // `pattern` is required anyway.
     await expect(loadCategoryRules(tmpDir)).rejects.toThrow(
-      "does not match config/category-rules.schema.json at /rules/0: must have required property 'pattern'."
+      "does not match config/category-rules.schema.json at /rules/0: must have required property 'pattern'"
     );
   });
 
@@ -522,5 +529,374 @@ describe('normalizeCategoryName / findCategoryByName', () => {
     expect(findCategoryByName('Variable Expenses / 🚗 Fuel', snapshot)?.id).toBe('cat-fuel');
     expect(findCategoryByName('nope', snapshot)).toBeNull();
     expect(findCategoryByName('', snapshot)).toBeNull();
+  });
+});
+
+describe('exact-payee category rules (sign-aware, source: review)', () => {
+  it('matches the payee exactly after payee-name normalization, not as a substring', () => {
+    const c = compiled([
+      {
+        payee: 'Cafe Aroma Ltd.',
+        sign: 'outflow',
+        categoryName: 'Dining Out',
+        source: 'review',
+      },
+    ]);
+
+    expect(matchCategoryRule('CAFE  AROMA', 'Cafe Aroma', c, -45)?.categoryName).toBe('Dining Out');
+    expect(matchCategoryRule('Cafe Aroma Tel Aviv', 'Cafe Aroma Tel Aviv', c, -45)).toBeNull();
+    expect(matchCategoryRule('Cafe', 'Cafe', c, -45)).toBeNull();
+  });
+
+  it('matches only the same sign (outflow vs inflow)', () => {
+    const c = compiled([
+      { payee: 'Bit', sign: 'outflow', categoryName: 'Dining Out', source: 'review' },
+      { payee: 'Bit', sign: 'inflow', categoryName: 'Inflow: Ready to Assign', source: 'review' },
+    ]);
+
+    expect(matchCategoryRule('Bit', 'Bit', c, -50)?.categoryName).toBe('Dining Out');
+    expect(matchCategoryRule('Bit', 'Bit', c, 50)?.categoryName).toBe('Inflow: Ready to Assign');
+    expect(matchCategoryRule('Bit', 'Bit', c, 0)).toBeNull();
+  });
+
+  it('rejects rules with both pattern and payee, neither, invalid sign, or invalid source', () => {
+    expect(() =>
+      validateCategoryRules(
+        rules([
+          {
+            pattern: 'a',
+            payee: 'a',
+            categoryName: 'Groceries',
+          } as unknown as CategoryRules['rules'][number],
+        ])
+      )
+    ).toThrow(/rules\[0\]/);
+    expect(() =>
+      validateCategoryRules(
+        rules([{ categoryName: 'Groceries' } as unknown as CategoryRules['rules'][number]])
+      )
+    ).toThrow(/rules\[0\]/);
+    expect(() =>
+      validateCategoryRules(
+        rules([
+          {
+            payee: 'A',
+            sign: 'both',
+            categoryName: 'Groceries',
+          } as unknown as CategoryRules['rules'][number],
+        ])
+      )
+    ).toThrow(/rules\[0\]/);
+    expect(() =>
+      validateCategoryRules(
+        rules([
+          {
+            payee: 'A',
+            source: 'magic',
+            categoryName: 'Groceries',
+          } as unknown as CategoryRules['rules'][number],
+        ])
+      )
+    ).toThrow(/rules\[0\]/);
+  });
+
+  it('upsertPayeeCategoryRule prepends new rules and keeps hand-edited rules and their order', () => {
+    const existing: CategoryRules = {
+      $schema: './category-rules.schema.json',
+      rules: [
+        { pattern: 'בית קפה', categoryName: 'Dining Out', note: 'cafes' },
+        { pattern: 'מאפה', categoryName: 'Groceries' },
+      ],
+    };
+
+    const next = upsertPayeeCategoryRule(existing, {
+      payee: 'מאפיית השקד',
+      sign: 'outflow',
+      categoryName: 'Dining Out',
+    });
+
+    expect(next).toEqual({
+      $schema: './category-rules.schema.json',
+      rules: [
+        {
+          payee: 'מאפיית השקד',
+          sign: 'outflow',
+          categoryName: 'Dining Out',
+          source: 'review',
+        },
+        { pattern: 'בית קפה', categoryName: 'Dining Out', note: 'cafes' },
+        { pattern: 'מאפה', categoryName: 'Groceries' },
+      ],
+    });
+  });
+
+  it('upsertPayeeCategoryRule updates an existing review rule in place and no-ops when identical', () => {
+    const existing: CategoryRules = {
+      rules: [
+        { pattern: 'first', categoryName: 'Fuel' },
+        { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Groceries', source: 'review' },
+        { pattern: 'last', categoryName: 'Medical' },
+      ],
+    };
+
+    const same = upsertPayeeCategoryRule(existing, {
+      payee: 'Cafe Aroma',
+      sign: 'outflow',
+      categoryName: 'Groceries',
+    });
+    expect(same).toBe(existing);
+
+    const updated = upsertPayeeCategoryRule(existing, {
+      payee: 'cafe  aroma ltd.',
+      sign: 'outflow',
+      categoryName: 'Dining Out',
+    });
+    expect(updated.rules).toEqual([
+      { pattern: 'first', categoryName: 'Fuel' },
+      { payee: 'cafe  aroma ltd.', sign: 'outflow', categoryName: 'Dining Out', source: 'review' },
+      { pattern: 'last', categoryName: 'Medical' },
+    ]);
+  });
+
+  it('upsertPayeeCategoryRule moves an updated review rule ahead of an earlier rule that shadows it', () => {
+    const existing: CategoryRules = {
+      rules: [
+        { pattern: 'unrelated', categoryName: 'Fuel' },
+        { pattern: 'aroma', categoryName: 'Groceries' },
+        { pattern: 'other', categoryName: 'Medical' },
+        { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Groceries', source: 'review' },
+        { pattern: 'last', categoryName: 'Transport' },
+      ],
+    };
+
+    const updated = upsertPayeeCategoryRule(existing, {
+      payee: 'Cafe Aroma',
+      sign: 'outflow',
+      categoryName: 'Dining Out',
+    });
+
+    expect(updated.rules).toEqual([
+      { pattern: 'unrelated', categoryName: 'Fuel' },
+      { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out', source: 'review' },
+      { pattern: 'aroma', categoryName: 'Groceries' },
+      { pattern: 'other', categoryName: 'Medical' },
+      { pattern: 'last', categoryName: 'Transport' },
+    ]);
+  });
+
+  it('upsertPayeeCategoryRule refuses an income-only category for an expense (outflow)', () => {
+    expect(() =>
+      upsertPayeeCategoryRule(
+        { rules: [] },
+        { payee: 'Supermarket', sign: 'outflow', categoryName: 'Inflow: Ready to Assign' }
+      )
+    ).toThrow(/income-only/i);
+
+    expect(() =>
+      upsertPayeeCategoryRule(
+        { rules: [] },
+        { payee: 'Employer', sign: 'inflow', categoryName: 'Inflow: Ready to Assign' }
+      )
+    ).not.toThrow();
+  });
+});
+
+describe('updateCategoryRulesStore', () => {
+  let tmpDir: string;
+
+  beforeEach(async () => {
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'ynab-category-rules-write-'));
+  });
+
+  afterEach(async () => {
+    await rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('creates category-rules.json when missing and validates against schema', async () => {
+    const written = await updateCategoryRulesStore(
+      (s) =>
+        upsertPayeeCategoryRule(s, {
+          payee: 'Cafe Aroma',
+          sign: 'outflow',
+          categoryName: 'Dining Out',
+        }),
+      tmpDir
+    );
+    expect(written.rules).toEqual([
+      { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out', source: 'review' },
+    ]);
+    const loaded = await loadCategoryRules(tmpDir);
+    expect(loaded.rules).toEqual(written.rules);
+  });
+
+  it('keeps hand-edited rules and their order and creates a daily snapshot', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const original = JSON.stringify(
+      {
+        $schema: './category-rules.schema.json',
+        rules: [
+          { pattern: 'בית קפה', categoryName: 'Dining Out', note: 'first' },
+          { pattern: 'מאפה', categoryName: 'Groceries' },
+        ],
+      },
+      null,
+      2
+    );
+    await writeFile(path.join(tmpDir, 'category-rules.json'), original, 'utf-8');
+
+    const now = Date.UTC(2026, 4, 10, 12, 0, 0);
+    await updateCategoryRulesStore(
+      (s) =>
+        upsertPayeeCategoryRule(s, {
+          payee: 'Super-Pharm',
+          sign: 'outflow',
+          categoryName: 'Medical',
+        }),
+      tmpDir,
+      now
+    );
+
+    const updated = JSON.parse(
+      await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')
+    ) as CategoryRules;
+    expect(updated).toEqual({
+      $schema: './category-rules.schema.json',
+      rules: [
+        { payee: 'Super-Pharm', sign: 'outflow', categoryName: 'Medical', source: 'review' },
+        { pattern: 'בית קפה', categoryName: 'Dining Out', note: 'first' },
+        { pattern: 'מאפה', categoryName: 'Groceries' },
+      ],
+    });
+
+    const snapshot = await readFile(
+      path.join(tmpDir, 'backups', 'category-rules.2026-05-10.json'),
+      'utf-8'
+    );
+    expect(snapshot).toBe(original);
+  });
+
+  it('never overwrites a broken rules file and throws ConfigFileError naming it', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const broken = '{ "rules": [ { "pattern": "[unclosed", "categoryName": "Fuel" } ] }';
+    await writeFile(path.join(tmpDir, 'category-rules.json'), broken, 'utf-8');
+
+    await expect(
+      updateCategoryRulesStore(
+        (s) =>
+          upsertPayeeCategoryRule(s, {
+            payee: 'Cafe Aroma',
+            sign: 'outflow',
+            categoryName: 'Dining Out',
+          }),
+        tmpDir
+      )
+    ).rejects.toThrow(/config\/category-rules\.json/);
+
+    expect(await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')).toBe(broken);
+  });
+
+  it('never overwrites a non-JSON rules file and reports line and column grammatically', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const broken = '{\n  not json';
+    await writeFile(path.join(tmpDir, 'category-rules.json'), broken, 'utf-8');
+
+    await expect(
+      updateCategoryRulesStore(
+        (s) =>
+          upsertPayeeCategoryRule(s, {
+            payee: 'Cafe Aroma',
+            sign: 'outflow',
+            categoryName: 'Dining Out',
+          }),
+        tmpDir
+      )
+    ).rejects.toThrow(/config\/category-rules\.json is not valid JSON at line 2, column 3/);
+
+    expect(await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')).toBe(broken);
+  });
+
+  it('does not report a write failure on a valid file as ConfigFileError', async () => {
+    const { chmod } = await import('node:fs/promises');
+    const { isConfigFileError } = await import('./config-files.js');
+    await writeFile(
+      path.join(tmpDir, 'category-rules.json'),
+      JSON.stringify({ rules: [] }),
+      'utf-8'
+    );
+    await chmod(tmpDir, 0o555);
+    try {
+      let caught: unknown;
+      try {
+        await updateCategoryRulesStore(
+          (s) =>
+            upsertPayeeCategoryRule(s, {
+              payee: 'Cafe Aroma',
+              sign: 'outflow',
+              categoryName: 'Dining Out',
+            }),
+          tmpDir
+        );
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeDefined();
+      expect(isConfigFileError(caught)).toBe(false);
+    } finally {
+      await chmod(tmpDir, 0o755);
+    }
+  });
+
+  it('preserves unknown top-level keys (such as _comment) in a hand-edited rules file', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const handEdited = {
+      _comment: 'kept for later',
+      rules: [{ pattern: 'דלק', categoryName: 'Fuel' }],
+    };
+    await writeFile(
+      path.join(tmpDir, 'category-rules.json'),
+      JSON.stringify(handEdited, null, 2),
+      'utf-8'
+    );
+
+    await updateCategoryRulesStore(
+      (s) =>
+        upsertPayeeCategoryRule(s, {
+          payee: 'Cafe Aroma',
+          sign: 'outflow',
+          categoryName: 'Dining Out',
+        }),
+      tmpDir
+    );
+
+    const written = JSON.parse(
+      await readFile(path.join(tmpDir, 'category-rules.json'), 'utf-8')
+    ) as Record<string, unknown>;
+    expect(written._comment).toBe('kept for later');
+    expect(written.rules).toEqual([
+      { payee: 'Cafe Aroma', sign: 'outflow', categoryName: 'Dining Out', source: 'review' },
+      { pattern: 'דלק', categoryName: 'Fuel' },
+    ]);
+  });
+
+  it('never moves a broken rules file to backups/ (neither invalid JSON nor invalid regex)', async () => {
+    const { readdir } = await import('node:fs/promises');
+    for (const broken of [
+      '{ not json',
+      '{ "rules": [ { "pattern": "[unclosed", "categoryName": "Fuel" } ] }',
+    ]) {
+      await writeFile(path.join(tmpDir, 'category-rules.json'), broken, 'utf-8');
+      await expect(
+        updateCategoryRulesStore(
+          (s) =>
+            upsertPayeeCategoryRule(s, {
+              payee: 'Cafe Aroma',
+              sign: 'outflow',
+              categoryName: 'Dining Out',
+            }),
+          tmpDir
+        )
+      ).rejects.toThrow(/config\/category-rules\.json/);
+      expect(await readdir(tmpDir)).toEqual(['category-rules.json']);
+    }
   });
 });

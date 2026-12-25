@@ -10,10 +10,11 @@ server needs a safe write path that cannot race with itself or a running sync/ch
 corrupt or overwrite a broken file, and cannot write unvalidated or arbitrary fields.
 
 **Decision.** `POST /api/accounts` (`web/src/app/api/accounts/route.ts`, backed by
-`web/src/lib/accounts-store.ts`) is the app's only writer of `config/accounts.json` (and of
-hand-edited configuration; the only other config file written by an API route is
-`config/payee-aliases.json`, which `POST /api/sessions/[id]/import` updates with learned payee
-renames).
+`web/src/lib/accounts-store.ts`) is the app's only writer of `config/accounts.json`. It writes no
+other config file. The app's other writes to `config/` have their own routes:
+`POST /api/category-rules` adds or updates a rule in `config/category-rules.json`
+([1086](1086-write-exact-payee-category-rules-from-review.md)), and
+`POST /api/sessions/[id]/import` updates the learned renames in `config/payee-aliases.json`.
 
 - It opens with `requireSameOrigin` and runs inside `observeRoute`.
 - The request body is parsed field-by-field (`parseAccountsMutation`), never cast; unknown keys
@@ -45,9 +46,8 @@ renames).
   in favour of one route so every `config/accounts.json` mutation shares one parser, lock, job
   guard, and validation boundary.
 - Generic config-file writer covering `provider-rules.json` or `category-rules.json`: rejected to
-  keep the write surface minimal; no other hand-edited config file is written by an API route.
+  keep each write surface narrow, with its own parser and checks.
 
 **Consequences.** Any future screen that manages account mappings or `logins` calls
-`POST /api/accounts`. `SECURITY.md` records that `config/accounts.json` is the only hand-edited
-config file an API route can write (with `config/payee-aliases.json` noted as the learned-alias
-exception), and no other route may write a config file without an explicit decision.
+`POST /api/accounts`. `SECURITY.md` records which route writes which config file, and no other
+route may write a config file without an explicit decision.

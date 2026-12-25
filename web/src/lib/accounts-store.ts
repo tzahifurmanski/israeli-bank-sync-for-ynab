@@ -1,13 +1,11 @@
 /**
  * Locked, schema- and credential-plan-validated writer for `config/accounts.json`.
  *
- * `POST /api/accounts` is the app's only writer of `config/accounts.json` (and of hand-edited
- * configuration; the only other config file written by a route is `config/payee-aliases.json`,
- * updated with learned payee renames during import). Writes serialize behind
- * `sharedWriteLock('accounts-config')`, refuse while a sync or check job is running, validate
- * the resulting document against `config/accounts.schema.json` via `@sync/config-files` and
- * `planCredentialSources` via `@credentials/credential-plan`, and persist through
- * `writeJsonAtomic` (mode 0600, atomic rename).
+ * `POST /api/accounts` is the app's only writer of `config/accounts.json` (DECISIONS #1082).
+ * Writes serialize behind `sharedWriteLock('accounts-config')`, refuse while a sync or check job
+ * is running, validate the resulting document against `config/accounts.schema.json` via
+ * `@sync/config-files` and `planCredentialSources` via `@credentials/credential-plan`, and persist
+ * through `writeJsonAtomic` (mode 0600, atomic rename).
  *
  * For `edit`, omitted known fields on the mapping are removed, while unknown keys on the
  * existing mapping (allowed as warnings by the loader) are preserved in their original order.

@@ -126,7 +126,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - Never use hidden or deleted categories; prefer ones the user has used, and show full names.
 - `Inflow: Ready to Assign` is income-only, enforced at every assignment by `src/sync/category-policy.ts`; ordinary categories are not sign-restricted (a refund belongs on the category it reverses). Pass the amount to `findPayeeCategory(payee, map, amount)`.
 - Learned aliases (`config/payee-aliases.json`) apply first in `resolvePayeeAndCategory` and are captured on import; a rule-renamed (`payeeSource: 'rule'`) or agent-owned payee is never captured.
-- The user's category conventions live in their gitignored `config/category-rules.json`; read it, never guess.
+- The user's category conventions live in their gitignored `config/category-rules.json`; read it, never guess. Review writes exact-payee, sign-aware rules (`source: 'review'`) only when a rule can apply on the next sync (never over `payee_history` or an unlearned hand-edited payee), through `updateCategoryRulesStore` under `sharedWriteLock('category-rules')` (DECISIONS #1086).
 - Card-payment routing and closed cards live only in the user's live `config/provider-rules.json`; a rule targeting a closed card fails that provider's sync (DECISIONS #80).
 - Scrapers stamp the host's local midnight. Convert instants only through `calendar.ts` (`israelYmd`, `israelDayStartMs`, `israelDayEndMs`), never a hand-coded offset.
 
@@ -160,7 +160,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 ### The ledger (`data/sync-decisions.json`)
 
 - It records reconciliations (pending rows we updated) and ignores; Skip means Ignore. Never replace it by marking rows `cleared`: YNAB ignores date and amount changes on splits, so a split would be imported again.
-- Change the ledger or the alias file only through `updateDecisionStore` / `updateLiveAliasStore` under `sharedWriteLock(name)`; never export a store write or call `writeJsonAtomic` on one (`src/ci/store-writers.test.ts`, DECISIONS #69).
+- Change the ledger, the alias file or `config/category-rules.json` only through `updateDecisionStore`, `updateLiveAliasStore` or `updateCategoryRulesStore` under `sharedWriteLock(name)`; never export a store write or call `writeJsonAtomic` on one (`src/ci/store-writers.test.ts`, DECISIONS #69, #1086).
 - Entries carry `bankAmount` as a tie-break; to offer a row again delete its entry, never edit `bankAmount`.
 - A reconciliation keyed without a bank identifier (`isFallbackKey`) releases its row once the key is missing from the fetch; never widen that (DECISIONS #104).
 - Captures run after the session file is written (the close route records before its status flip) and go through `captureWithNotices`, which reports failures as `storeNotices` with a project-relative path, never content (DECISIONS #134).
@@ -271,7 +271,7 @@ codes and how to investigate.
 - Every route handler, GET included, opens with `const rejected = requireSameOrigin(request); if (rejected) return rejected;` (`route-guard-coverage.test.ts`). A GET changes nothing, and `images.unoptimized` stays on (DECISIONS #74).
 - Bodies are parsed, never cast, and every catch-all is `errorResponse(...)` (`route-error-coverage.test.ts`, DECISIONS #75). Tests build requests with `routeRequest`.
 - `mutateSession(id, fn)` is the only way to change a session; it holds the lock from read to write. JSON on disk goes only through `writeJsonAtomic`.
-- `POST /api/accounts` (`mutateAccountsConfig`) is the only route that writes `config/accounts.json` (and the only writer of hand-edited configuration, aside from learned aliases in `config/payee-aliases.json`): it runs under `sharedWriteLock('accounts-config')`, refuses while a sync or check job runs, validates against the schema and credential plan, and never overwrites a broken file; `startSyncJob` waits on that lock before it reads the mappings, and the route never gives a OneZero login with a saved token another source (DECISIONS #1082).
+- `POST /api/accounts` (`mutateAccountsConfig`) is the only route that writes `config/accounts.json`: it runs under `sharedWriteLock('accounts-config')`, refuses while a sync or check job runs, validates against the schema and credential plan, and never overwrites a broken file; `startSyncJob` waits on that lock before it reads the mappings, and the route never gives a OneZero login with a saved token another source (DECISIONS #1082).
 - The import route holds only its sequence; its stages live in `web/src/lib/import/`, take the YNAB client as a parameter, and import neither `@/lib/ynab` nor `@/lib/session-store` (`route-structure.test.ts`, DECISIONS #135).
 - Cross-route registries live on `globalThis` under `__ynabSync…` keys.
 - Session files carry `schemaVersion`; a newer one is refused and never written, and a bump needs a migration for every older version.

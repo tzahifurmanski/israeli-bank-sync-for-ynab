@@ -109,6 +109,21 @@ describe('pruneCandidates', () => {
     expect(ids(pruneCandidates(list))).toEqual(['a1', 'a2']);
   });
 
+  it('leaves superseded sessions with no imported row out of the kept-three ranking', () => {
+    const list = [
+      s('a', 1, 'imported', 'imp-1'),
+      s('a', 2, 'imported', 'imp-2'),
+      s('a', 3, 'imported', 'imp-3'),
+      { ...s('a', 4, 'closed', 'sup-no-import-1'), superseded: true },
+      { ...s('a', 5, 'closed', 'sup-with-import'), superseded: true, hasImportedRows: true },
+      { ...s('a', 6, 'closed', 'sup-no-import-2'), superseded: true },
+      s('a', 7, 'pending_review', 'a-open'),
+    ];
+    // Kept 3 real finished sessions: sup-with-import, imp-3, imp-2.
+    // imp-1 and the two un-imported superseded sessions are candidates.
+    expect(ids(pruneCandidates(list))).toEqual(['imp-1', 'sup-no-import-1', 'sup-no-import-2']);
+  });
+
   it('never offers a session with no account id: it cannot tell which account it belongs to', () => {
     // Five finished, old, id-less sessions of one name: were they grouped as one account, the
     // three-newest rule would still offer two of them.

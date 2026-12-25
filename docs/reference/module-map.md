@@ -223,6 +223,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | Module | What it does | Runs on |
 |---|---|---|
 | `accounts-config.ts` | Loads `config/accounts.json` for the dashboard (with the file's state) and for a sync, through the shared validator. A missing or invalid file is an empty config, never the example and never a partial read | server |
+| `accounts-store.ts` | Parses and applies `POST /api/accounts` mutations to `config/accounts.json` under the process-wide lock, refusing while a job runs, validating with `config/accounts.schema.json`, and writing atomically (DECISIONS #1082) | server |
 | `client-error-limit.ts` | How many error reports the server takes a minute | server |
 | `client-error-report.ts` | What a page may say about an error, never its message, and the one check of it (DECISIONS #172) | both |
 | `config-status.ts` | The state of the optional live files (provider rules, category rules, payee aliases) for the dashboard's notice, judged as the worker judges them | server |
@@ -242,6 +243,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `import-readiness.ts` | Splits approved rows into ready and not ready, so the footer and the dialog agree on "Import N" | browser |
 | `observed-route.ts` | `observeRoute`: runs a route handler in the page's trace and writes one record for each write and each failed request (DECISIONS #172) | server |
 | `onezero-client-cert.ts` | `prepareOneZeroClientCert`: pins the OneZero certificate file to the project root and loads it, before the two code routes call OneZero and before a sync job takes a OneZero token (DECISIONS #119) | server |
+| `login-source.ts` | Plans the logins of `config/accounts.json` and says whether a loaded login still reads from where the file says, which ties a OneZero sign-in to the login it began with (DECISIONS #1082) | server |
 | `onezero-credentials.ts` | Finds the OneZero mapping and its credential item for the two code routes | server |
 | `onezero-otp-failure.ts` | The text a OneZero OTP route shows when the identity API fails: a fixed string per error kind, never the error's own message, which goes to the log as the cause; and the setup text for a certificate file that cannot be used | server |
 | `onezero-otp-api.ts` | The typed request and response contract for the OneZero code routes | both |

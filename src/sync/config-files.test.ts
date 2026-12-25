@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import fs from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -169,6 +169,7 @@ describe('readConfigFile', () => {
     await expect(readConfigFile(dir, 'accounts')).resolves.toEqual({
       status: 'ok',
       doc: { comment: 'mine', mappings: [{ ...MAPPING, nickname: 'x' }] },
+      text: await readFile(path.join(dir, 'accounts.json'), 'utf8'),
       warnings: ['(top level): unknown key "comment"', '/mappings/0: unknown key "nickname"'],
     });
   });
@@ -389,7 +390,7 @@ describe('the logins of accounts.json (where each login is in 1Password)', () =>
     const { reason } = await readError('accounts');
 
     expect(reason).toBe(
-      `does not match config/accounts.schema.json at /logins/Max/${key}: must be a 1Password ` +
+      `does not match config/accounts.schema.json at /logins/(entry 1)/${key}: must be a 1Password ` +
         'name of letters, digits, spaces and . _ ( ) - only; for any other name, use the ID'
     );
   });
@@ -398,7 +399,7 @@ describe('the logins of accounts.json (where each login is in 1Password)', () =>
     await writeLive('accounts', logins({ fields: { username: 'user name' } }));
 
     expect((await readError('accounts')).reason).toBe(
-      'does not match config/accounts.schema.json at /logins/Max/fields/username: must be a ' +
+      'does not match config/accounts.schema.json at /logins/(entry 1)/fields/(entry 1): must be a ' +
         '1Password field name or ID of letters, digits and _ only'
     );
   });

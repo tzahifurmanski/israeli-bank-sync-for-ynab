@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
+import { homedir } from 'node:os';
+import { basename } from 'node:path';
 import {
   describeThrown,
   formatRecord,
   isMachineId,
+  LOG_ENTRY_MAX_CHARS,
   parseLogRecord,
   resealRecord,
   sealRecord,
+  shortenHome,
   type LogRecord,
 } from './log-record.js';
 import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
@@ -13,13 +17,13 @@ import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
 const TRACE = '4bf92f3577b34da6a3ce929d0e0e4736';
 const JOB = '3f2b0c1e-0000-4000-8000-000000007101';
 
-const ERROR = { code: 'UNCODED', message: 'x' };
+const ERROR = { code: 'UNCAUGHT_ERROR', message: 'x' };
 
 const record = (over: Partial<LogRecord> = {}): LogRecord => ({
   v: 1,
   ts: '2026-12-22T10:00:00.000Z',
   level: 'info',
-  event: 'log.message',
+  event: 'server.stopped',
   msg: 'hello',
   service: 'server',
   bootId: '00f067aa0ba902b7',
@@ -57,6 +61,17 @@ describe('sealRecord', () => {
     );
     expect(sealed.jobId).toBe('[redacted]');
     expect(JSON.stringify(sealed)).not.toContain(TRACE);
+  });
+
+  it('writes a list of ids as one text, each one kept or redacted like an id by itself', () => {
+    registerSecretValues(['4736', JOB, 'hunter22']);
+    const sealed = sealRecord({
+      ...record({ event: 'import.accepted' }),
+      attrs: { ids: [TRACE, JOB, 'hunter22'] },
+    });
+    expect(sealed.attrs).toEqual({ ids: `${TRACE} [redacted] [redacted]` });
+    // Sealed again as the text it now is, for a secret learned since.
+    expect(resealRecord(sealed).attrs).toEqual(sealed.attrs);
   });
 
   it('redacts an id field that is not a machine id', () => {
@@ -108,6 +123,151 @@ describe('sealRecord', () => {
     registerSecretValues(['hunter22']);
     expect(resealRecord(once).msg).toBe('late [redacted]');
   });
+
+  it('leaves no start of a secret that became known after a cut went through it', () => {
+    const late = 'late-hunter22-secret';
+    const line = 'a'.repeat(LOG_ENTRY_MAX_CHARS - 12) + late + 'b'.repeat(100);
+    const once = sealRecord(record({ msg: line }));
+    registerSecretValues([late]);
+    const { msg } = resealRecord(once);
+    expect(msg).toMatch(/a\[redacted\] … \[cut 108 characters\]$/);
+  });
+});
+
+describe('a file that is not valid JSON', () => {
+  const parseError = (text: string): Error => {
+    try {
+      JSON.parse(text);
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error('it parsed');
+  };
+
+  // Node quotes a piece of what it could not parse: of a session file, that can be a payee.
+  it.each([
+    ['a piece of a long file', '{"rows": [{"payee": Planted Market, "memo": "x"}], "status": "y"}'],
+    ['all of a short file', 'Planted'],
+    [
+      'a piece with quotes and a line break',
+      '{"rows": [1, 2, 3], "x": "y", "p": Planted\n"Market" }',
+    ],
+  ])('keeps the message without %s', (_name, text) => {
+    const error = parseError(text);
+    for (const sealed of [
+      sealRecord(record({ error: describeThrown(error, 'UNCAUGHT_ERROR') })),
+      sealRecord(record({ msg: `could not read the file: ${error.message}` })),
+    ]) {
+      expect(JSON.stringify(sealed)).not.toMatch(/Plan|Mark/);
+      expect(JSON.stringify(resealRecord(sealed))).toBe(JSON.stringify(sealed));
+    }
+  });
+
+  it('says what was wrong with it all the same', () => {
+    const { message } = describeThrown(parseError('{"payee": Planted Market}'), 'UNCAUGHT_ERROR');
+    expect(sealRecord(record({ msg: message })).msg).toBe(
+      "Unexpected token 'P', [quoted text left out] is not valid JSON"
+    );
+  });
+});
+
+describe("YNAB's own words in a refusal", () => {
+  const refusal = (): Error =>
+    new Error('YNAB API error (400): Corner Shop -123450\nis not a valid row');
+
+  it('are left out of the message, the error, its stack and its causes; the status stays', () => {
+    const thrown = new Error('import failed', { cause: refusal() });
+    const sealed = sealRecord(
+      record({
+        msg: `[sync] account failed [auth]: ${refusal().message}`,
+        error: describeThrown(thrown, 'UNCAUGHT_ERROR'),
+      })
+    );
+    const direct = sealRecord(record({ error: describeThrown(refusal(), 'UNCAUGHT_ERROR') }));
+    const text = JSON.stringify([sealed, direct]);
+    expect(text).not.toMatch(/Corner Shop|123450|valid row/);
+    expect(sealed.msg).toContain('[auth]: YNAB API error (400)');
+    expect(direct.error?.message).toContain('YNAB API error (400)');
+    // The frames after it are the reason a stack is kept.
+    expect(direct.error?.stack).toMatch(/\n\s+at /);
+    expect(resealRecord(direct)).toEqual(direct);
+  });
+});
+
+describe("a request the scraper library quotes in its error (the library's own wording)", () => {
+  const sealedText = (message: string): string => {
+    const error = new Error(message);
+    const sealed = sealRecord(
+      record({ msg: message, error: describeThrown(error, 'UNCAUGHT_ERROR') })
+    );
+    expect(sealed.error?.stack).toMatch(/\n\s+at /); // the real frames stay
+    return JSON.stringify(sealed);
+  };
+
+  it('keeps the address without its query, which can hold an account number', () => {
+    const text = sealedText(
+      'Automation detected and blocked by server. Status: 429, URL: ' +
+        'https://bank.example/current-account/transactions?accountId=12-345-678901&numItems=150. ' +
+        'The site is actively blocking automated access.'
+    );
+    expect(text).not.toContain('678901');
+    expect(text).toContain('Status: 429, URL: https://bank.example/current-account/transactions?');
+    expect(text).toContain('actively blocking');
+  });
+
+  it.each([
+    [
+      'fetchGetWithinPage',
+      'fetchGetWithinPage parse error: Unexpected end of JSON input\nSyntaxError: Unexpected end\n' +
+        '    at JSON.parse (<anonymous>), url: https://bank.example/x?accountId=12-345-678901, ' +
+        'result: {"rows":[{"name":"Corner Shop",\n"sum":-123450, status: 200',
+    ],
+    [
+      'fetchPostWithinPage',
+      'fetchPostWithinPage parse error: Unexpected end of JSON input, url: https://bank.example/x, ' +
+        'data: {"card":"678901"}, extraHeaders: {"auth":"678901"}, result: {"name":"Corner Shop","sum":-123450',
+    ],
+  ])('leaves out what was sent and the answer: %s', (name, message) => {
+    const text = sealedText(message);
+    expect(text).not.toMatch(/Corner Shop|123450|678901/);
+    expect(text).toContain(`${name} parse error: Unexpected end of JSON input`);
+    expect(text).toContain('https://bank.example/x');
+  });
+});
+
+describe("the home folder's path", () => {
+  it('is written as ~ in a message and a stack, so a login value inside it shows no gap', () => {
+    const home = homedir();
+    registerSecretValues([basename(home).slice(0, 4)]);
+    const error = new Error(`ENOENT: no such file, open '${home}/app/data/x.json'`);
+    error.stack = `Error: ${error.message}\n    at read (file://${home}/app/src/x.ts:1:2)`;
+
+    const sealed = sealRecord(
+      record({
+        msg: `timings → ${home}/app/x.json`,
+        error: describeThrown(error, 'UNCAUGHT_ERROR'),
+      })
+    );
+
+    expect(sealed.msg).toBe('timings → ~/app/x.json');
+    expect(sealed.error?.message).toBe("ENOENT: no such file, open '~/app/data/x.json'");
+    expect(sealed.error?.stack).toContain('at read (file://~/app/src/x.ts:1:2)');
+  });
+
+  it.each([
+    ['the folder itself', 'cwd /Users/alex', '/Users/alex', 'cwd ~'],
+    ["another person's folder", '/Users/alexandra/x', '/Users/alex', '/Users/alexandra/x'],
+    [
+      'a space, as a file address writes it',
+      'file:///Users/al%20ex/x',
+      '/Users/al ex',
+      'file://~/x',
+    ],
+    ['a home that is the root', '/app/x', '/', '/app/x'],
+    ['no home', '/app/x', '', '/app/x'],
+  ])('%s', (_what, text, home, expected) => {
+    expect(shortenHome(text, home)).toBe(expected);
+  });
 });
 
 describe('describeThrown', () => {
@@ -117,7 +277,7 @@ describe('describeThrown', () => {
     const refused = Object.assign(new Error('fetch failed', { cause: error }), {
       code: 'ECONNREFUSED',
     });
-    const described = describeThrown(refused, 'UNCODED');
+    const described = describeThrown(refused, 'UNCAUGHT_ERROR');
     expect(described).toMatchObject({
       name: 'Error',
       message: 'fetch failed',
@@ -133,7 +293,7 @@ describe('describeThrown', () => {
     ['undefined', undefined, 'undefined'],
     ['an object, by its type only', { payee: 'Supermarket' }, '[object Object]'],
   ])('%s', (_name, thrown, message) => {
-    expect(describeThrown(thrown, 'UNCODED')).toEqual({ code: 'UNCODED', message });
+    expect(describeThrown(thrown, 'UNCAUGHT_ERROR')).toEqual({ code: 'UNCAUGHT_ERROR', message });
   });
 });
 
@@ -153,10 +313,16 @@ describe('parseLogRecord', () => {
     ['a newer format', JSON.stringify({ ...record(), v: 2 })],
     ['no message', JSON.stringify({ ...record(), msg: undefined })],
     ['a time that is none', JSON.stringify({ ...record(), ts: 'soon' })],
+    ['a time with a text in it', JSON.stringify({ ...record(), ts: 'Dec 22 2026 (Corner Shop)' })],
     ['an error that is none', JSON.stringify({ ...record(), error: 'x' })],
     ['an error with no code', JSON.stringify({ ...record(), error: { message: 'x' } })],
     ['causes that are no list', JSON.stringify({ ...record(), error: { ...ERROR, causes: 1 } })],
     ['a cause that is none', JSON.stringify({ ...record(), error: { ...ERROR, causes: [null] } })],
+    [
+      'an error name that is no text',
+      JSON.stringify({ ...record(), error: { ...ERROR, name: {} } }),
+    ],
+    ['a stack that is no text', JSON.stringify({ ...record(), error: { ...ERROR, stack: 1 } })],
     ['attributes that are none', JSON.stringify({ ...record(), attrs: 'x' })],
     ['an id that is no text', JSON.stringify({ ...record(), traceId: 7101 })],
     ['null', 'null'],
@@ -188,7 +354,7 @@ describe('formatRecord', () => {
     const r = record({ traceId: TRACE, sessionId: 's_7103', accountId: JOB });
     expect(formatRecord(r)).not.toContain('trace=');
     expect(formatRecord(r, { ids: true })).toContain(
-      ` server trace=4bf92f35 session=s_7103 account=${JOB} info: hello`
+      ` server trace=4bf92f35 session=s_7103 account=${JOB} info server.stopped: hello`
     );
   });
 
@@ -197,6 +363,17 @@ describe('formatRecord', () => {
       record({ msg: 'gone', error: { code: 'LOG_RECORDS_LOST', message: 'gone' } })
     );
     expect(text).toMatch(/\[LOG_RECORDS_LOST\]: gone$/);
+  });
+
+  it('shows an attribute that is a list or an object as JSON, whatever keys it has', () => {
+    const line = JSON.stringify({
+      ...record(),
+      attrs: { ids: ['a', 'b'], odd: { toString: 1, valueOf: 1 } },
+    });
+    const parsed = parseLogRecord(line);
+    expect(parsed && formatRecord(parsed)).toContain(
+      'hello (ids=["a","b"], odd={"toString":1,"valueOf":1})'
+    );
   });
 
   it('shows a control character a tampered file holds, never obeys it', () => {

@@ -4,6 +4,7 @@ import {
   tabPredicate,
   searchMatcher,
   compareRows,
+  reviewSections,
   mergeTransactions,
   getMergedView,
   getSessionView,
@@ -180,6 +181,80 @@ describe('tabPredicate', () => {
 });
 
 describe('searchMatcher', () => {
+  it('finds either direction by magnitude and respects an explicit sign', () => {
+    const provider = {
+      date: '2026-03-01',
+      amount: 250,
+      description: 'Cafe',
+      type: 'normal' as const,
+    };
+    const income = candidate({ provider });
+    const expense = pending({ provider: { ...provider, amount: -250 } });
+    for (const query of ['250', '250.00', '250.0']) {
+      expect(searchMatcher(income, query)).toBe(true);
+      expect(searchMatcher(expense, query)).toBe(true);
+    }
+    expect(searchMatcher(expense, '-250')).toBe(true);
+    expect(searchMatcher(income, '-250')).toBe(false);
+    expect(searchMatcher(expense, '+250.00')).toBe(false);
+    expect(searchMatcher(income, '+250.00')).toBe(true);
+    expect(searchMatcher(expense, '−₪250.00')).toBe(true);
+  });
+
+  it('searches grouped amounts and fractional values as displayed', () => {
+    const row = candidate({
+      provider: { date: '2026-03-01', amount: -1234.5, description: 'Cafe', type: 'normal' },
+    });
+    expect(searchMatcher(row, '−₪1,234.50')).toBe(true);
+    expect(searchMatcher(row, '1234.5')).toBe(true);
+    expect(searchMatcher(row, '1234.51')).toBe(false);
+    expect(searchMatcher(row, '234')).toBe(false);
+  });
+
+  it('combines inclusive dates, category and search on both screens', () => {
+    const provider = {
+      date: '2026-03-01',
+      amount: 250,
+      description: 'Cafe',
+      type: 'normal' as const,
+    };
+    const session = sessionOf({
+      newTransactions: [
+        candidate({ provider, categoryId: null }),
+        candidate({ provider, categoryId: 'food' }),
+        candidate({ provider: { ...provider, date: '2026-02-28' }, categoryId: null }),
+      ],
+      pendingUpdates: [
+        pending({ provider: { ...provider, date: '2026-03-31' }, categoryId: null }),
+        pending({ provider: { ...provider, date: '2026-04-01' }, categoryId: null }),
+      ],
+    });
+    const args = {
+      filter: {
+        tab: 'all' as const,
+        type: 'all' as const,
+        from: '2026-03-01',
+        to: '2026-03-31',
+        categoryId: null,
+      },
+      sort: ASC,
+      search: '250',
+    };
+    for (const view of [
+      getSessionView(session, args),
+      getMergedView({ ...args, sessions: [session], accountFilter: null }),
+    ]) {
+      expect(view.newTransactions).toHaveLength(1);
+      expect(view.newTransactions[0]?.categoryId).toBeNull();
+      expect(view.pendingUpdates.map((r) => r.provider.date)).toEqual(['2026-03-31']);
+    }
+    const food = getSessionView(session, {
+      ...args,
+      filter: { ...args.filter, categoryId: 'food' },
+    });
+    expect(food.newTransactions.map((r) => r.categoryId)).toEqual(['food']);
+    expect(food.pendingUpdates).toHaveLength(0);
+  });
   const row = candidate({
     payeeName: 'Aroma Cafe',
     provider: {
@@ -239,6 +314,20 @@ describe('compareRows', () => {
   it('sorts by amount (signed)', () => {
     expect(compareRows(early, late, { field: 'amount', direction: 'asc' })).toBeLessThan(0); // -100 < -10
   });
+  it('puts a payee’s pending updates and new transactions in one section', () => {
+    const update = pending({ payeeName: early.payeeName, provider: late.provider });
+    const groups = reviewSections([early, late], [update], { ...ASC, groupByPayee: true });
+    expect(groups.map((group) => group.rows)).toEqual([[early, update], [late]]);
+  });
+
+  it('groups a payee’s rows together while retaining the date order within each group', () => {
+    const third = { ...late, payeeName: early.payeeName };
+    const rows = [third, late, early].sort((a, b) =>
+      compareRows(a, b, { ...ASC, groupByPayee: true })
+    );
+    expect(rows).toEqual([early, third, late]);
+  });
+
   it('sorts by payee', () => {
     expect(compareRows(early, late, { field: 'payee', direction: 'asc' })).toBeLessThan(0);
   });

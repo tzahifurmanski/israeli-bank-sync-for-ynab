@@ -62,6 +62,8 @@ export interface SpanHandle {
   end(attrs?: SpanAttrs): void;
   /** Time so far, or the final duration once ended; `undefined` when timing is off. */
   elapsedMs(): number | undefined;
+  /** Run `fn` as part of this span: what it logs is placed under it (`SpanWatcher.within`). */
+  run<T>(fn: () => T): T;
   /** The recorder's clock (0 when timing is off). */
   now(): number;
 }
@@ -73,21 +75,37 @@ export interface TimingRecorder {
   spans(): TimingSpan[];
 }
 
-export function createTimingRecorder(now: () => number): TimingRecorder {
+/**
+ * Told of each span as it opens and closes, so the worker's log can hold the steps of a run that
+ * never reaches its report (`./step-log.ts`). The recorder's own spans are what is handed over:
+ * read them, never change them.
+ */
+export interface SpanWatcher {
+  opened(span: Readonly<TimingSpan>): void;
+  /** `opened` was not called for a span recorded after the fact (`SpanHandle.add`). */
+  closed(span: Readonly<TimingSpan>): void;
+  within<T>(span: Readonly<TimingSpan>, fn: () => T): T;
+}
+
+export function createTimingRecorder(now: () => number, watcher?: SpanWatcher): TimingRecorder {
   const recorded: TimingSpan[] = [];
   let nextId = 1;
 
   const handleFor = (rec: TimingSpan): SpanHandle => ({
     child: (name, attrs) => open(name, attrs, rec.id),
     add: (name, startMs, endMs, attrs): void => {
-      recorded.push({ id: nextId++, parentId: rec.id, name, startMs, endMs, attrs: { ...attrs } });
+      const span = { id: nextId++, parentId: rec.id, name, startMs, endMs, attrs: { ...attrs } };
+      recorded.push(span);
+      watcher?.closed(span);
     },
     end: (attrs): void => {
       if (rec.endMs !== undefined) return;
       rec.endMs = now();
       if (attrs) Object.assign(rec.attrs, attrs);
+      watcher?.closed(rec);
     },
     elapsedMs: () => (rec.endMs ?? now()) - rec.startMs,
+    run: (fn) => (watcher ? watcher.within(rec, fn) : fn()),
     now,
   });
 
@@ -100,6 +118,7 @@ export function createTimingRecorder(now: () => number): TimingRecorder {
       attrs: { ...attrs },
     };
     recorded.push(rec);
+    watcher?.opened(rec);
     return handleFor(rec);
   };
 
@@ -116,6 +135,7 @@ export const NO_SPAN: SpanHandle = {
   add: () => {},
   end: () => {},
   elapsedMs: () => undefined,
+  run: (fn) => fn(),
   now: () => 0,
 };
 
@@ -130,7 +150,7 @@ export const NO_TIMING: TimingRecorder = {
 export async function timed<T>(parent: SpanHandle, name: string, fn: () => Promise<T>): Promise<T> {
   const span = parent.child(name);
   try {
-    const value = await fn();
+    const value = await span.run(fn);
     span.end({ outcome: 'ok' });
     return value;
   } catch (err) {

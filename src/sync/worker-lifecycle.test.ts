@@ -16,6 +16,7 @@ import {
 } from './worker-lifecycle.js';
 import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
 import type { SyncEvent, WorkerChildReport } from './sync-events.js';
+import { itemAt, workerRecordOf } from './test-support/index.js';
 
 /** A fake process/stdout pair plus a manual timer queue — nothing here touches the real `process`. */
 function harness(over: Partial<WorkerGuardDeps> = {}) {
@@ -239,7 +240,7 @@ describe('installWorkerGuards — crashes', () => {
     expect(h.stderr[0]).toContain('EPIPE');
   });
 
-  describe('the crash line reaches the OS before the exit (a pipe write is async on macOS)', () => {
+  describe('the crash line reaches the OS before the exit (a pipe write is async)', () => {
     /** A stderr whose flush the test controls — the spawned worker writes to a pipe, not a TTY. */
     const pipeHarness = () => {
       let flush: (() => void) | undefined;
@@ -455,5 +456,38 @@ describe('nodeChildProcesses (the real diagnostics channel)', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toBe(child);
     expect(seen[0]?.pid).toBe(child.pid);
+  });
+});
+
+describe('what the guards log (DECISIONS #173)', () => {
+  it.each([
+    ['unhandledRejection', 'unhandledRejection'],
+    ['uncaughtException', 'uncaughtException'],
+  ])('an %s keeps its stack and its cause, which one line of text would lose', (event, origin) => {
+    const h = harness();
+    h.proc.emit(event, new Error('boom', { cause: new Error('the reason') }));
+    const record = workerRecordOf(itemAt(h.stderr, 0));
+    expect(record).toMatchObject({
+      event: 'worker.crashed',
+      attrs: { origin },
+      error: { code: 'WORKER_CRASHED', message: 'boom', causes: [{ message: 'the reason' }] },
+    });
+    expect(record?.error?.stack).toContain('worker-lifecycle.test');
+  });
+
+  it('a closed stdout is a crash of its own kind', () => {
+    const h = harness();
+    h.stdout.emit('error', new Error('write EPIPE'));
+    expect(workerRecordOf(itemAt(h.stderr, 0))?.attrs).toEqual({ origin: 'stdout' });
+  });
+
+  it('a cancel says why it came, and a forced exit that the step did not end in time', () => {
+    const h = harness();
+    h.proc.emit('SIGTERM');
+    h.fire(CANCEL_GRACE_MS);
+    expect(h.stderr.map(workerRecordOf)).toMatchObject([
+      { event: 'worker.stopping', attrs: { reason: 'received SIGTERM' } },
+      { event: 'worker.forced_exit', attrs: { graceMs: CANCEL_GRACE_MS } },
+    ]);
   });
 });

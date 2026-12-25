@@ -1,40 +1,74 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { useJourneyStore } from '@/stores/journey-store';
 import Home from './page';
 import { reconcileCheck } from '@sync/test-support';
+import { formatCheckLine, type NamedResult } from '../../../src/launcher/doctor';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: nav.push }) }));
 // next/link needs the app-router context to render; stub it to a plain anchor.
 vi.mock('next/link', () => import('@/test-support/next-link-stub'));
 
-/**
- * The fresh-checkout dashboard: with no `config/accounts.json` the page renders the
- * honest empty state — and it must STILL be a page, with its `<h1>` and the one navigation
- * link that keeps making sense (earlier sessions stay reviewable). The example-seed fallback
- * used to hide this state from every CI run; the credentials-gate and sessions-empty e2e
- * specs assume both elements exist on whatever dashboard state applies.
- */
-describe('dashboard page — no accounts configured', () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: () => Promise.resolve({ accounts: [], plan: [], budgetName: 'YNAB' }),
-      }))
-    );
-  });
+describe('dashboard setup', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('renders the empty state as the page heading and keeps the Sync sessions link', async () => {
+  it('shows a retry message without exposing a failed setup request’s details', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/setup') throw new Error('Private request details');
+        return { ok: true, json: async () => ({ accounts: [], plan: [] }) };
+      })
+    );
     render(<Home />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Couldn’t load setup checks. Reload this page to try again.'
+    );
+    expect(document.body).not.toHaveTextContent('Private request details');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'No accounts configured yet' })
-    ).toBeInTheDocument();
+  it('shows doctor results with no mappings and checks 1Password only on a click', async () => {
+    const checks: NamedResult[] = [
+      { name: 'Chrome', status: 'ok', detail: 'Chrome starts.' },
+      {
+        name: 'config/accounts.json',
+        status: 'problem',
+        detail: 'Invalid JSON.',
+        fix: 'repair the file',
+      },
+      { name: '1Password', status: 'warning', detail: 'Skipped.', skipped: '--no-op' },
+    ];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const clicked = new Headers(init?.headers).get('X-Check-1Password') === '1';
+      const results = clicked
+        ? [{ name: '1Password', status: 'ok', detail: 'Signed in.' }]
+        : checks;
+      return {
+        ok: true,
+        json: async () => (url === '/api/setup' ? { results } : { accounts: [], plan: [] }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<Home />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Setup' })).toBeInTheDocument();
+    expect(await screen.findByText(/Chrome starts/)).toBeInTheDocument();
+    expect(Array.from(container.querySelectorAll('ul > li'), (row) => row.textContent)).toEqual(
+      checks.map((check) => formatCheckLine(check.name, check).replace(/\s+/g, ' '))
+    );
+    expect(document.body).toHaveTextContent('Map accounts');
+    expect(document.body).toHaveTextContent('Choose logins');
+    expect(document.body).toHaveTextContent(/reads each login item in full/i);
+    expect(document.body).toHaveTextContent(
+      /discards field values without printing or logging them/i
+    );
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/dashboard', '/api/setup']);
+    fireEvent.click(screen.getByRole('button', { name: 'Check 1Password' }));
+    await waitFor(() => expect(document.body).toHaveTextContent('ok 1Password: Signed in.'));
+    expect(screen.getByText(/Chrome starts/)).toBeInTheDocument();
+    expect(screen.queryByText(/Skipped/)).toBeNull();
     expect(screen.getByRole('link', { name: 'Sync sessions' })).toHaveAttribute(
       'href',
       '/sessions'
@@ -48,9 +82,26 @@ describe('dashboard page — a config/accounts.json that is missing or cannot be
   const stubDashboard = (body: Record<string, unknown>): void => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
+      vi.fn(async (url: string) => ({
         ok: true,
-        json: () => Promise.resolve({ accounts: [], plan: [], budgetName: 'YNAB', ...body }),
+        json: () =>
+          Promise.resolve(
+            url === '/api/setup'
+              ? {
+                  results:
+                    body.configStatus === 'missing'
+                      ? [
+                          {
+                            name: 'config/accounts.json',
+                            status: 'warning',
+                            detail:
+                              'not there. Copy config/accounts.example.json to config/accounts.json.',
+                          },
+                        ]
+                      : [{ name: 'Node.js', status: 'ok', detail: 'Ready.' }],
+                }
+              : { accounts: [], plan: [], budgetName: 'YNAB', ...body }
+          ),
       }))
     );
   };
@@ -73,12 +124,8 @@ describe('dashboard page — a config/accounts.json that is missing or cannot be
     });
     render(<Home />);
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'No accounts configured yet' })
-    ).toBeInTheDocument();
-    expect(document.body).toHaveTextContent(
-      'config/accounts.json is missing. No accounts are set up. Copy config/accounts.example.json to config/accounts.json'
-    );
+    expect(await screen.findByRole('heading', { level: 1, name: 'Setup' })).toBeInTheDocument();
+    expect(await screen.findByText(/Copy config\/accounts.example.json/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('link', { name: 'Sync sessions' })).toHaveAttribute(
       'href',
@@ -86,7 +133,7 @@ describe('dashboard page — a config/accounts.json that is missing or cannot be
     );
   });
 
-  it('invalid: a heading of its own, the reason and the fix — never "No accounts configured yet"', async () => {
+  it('invalid: Setup keeps the reason and fix for the file', async () => {
     stubDashboard({
       configStatus: 'invalid',
       configReason: 'is not valid JSON at line 3, column 14: unexpected character',
@@ -102,9 +149,7 @@ describe('dashboard page — a config/accounts.json that is missing or cannot be
     });
     render(<Home />);
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'config/accounts.json cannot be used' })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Setup' })).toBeInTheDocument();
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(
       'config/accounts.json is not valid JSON at line 3, column 14: unexpected character.'
@@ -112,7 +157,6 @@ describe('dashboard page — a config/accounts.json that is missing or cannot be
     expect(alert).toHaveTextContent(
       'Edit config/accounts.json to fix it; config/accounts.example.json shows the format. Then reload this page.'
     );
-    expect(screen.queryByText('No accounts configured yet')).toBeNull();
     expect(screen.getByRole('link', { name: 'Sync sessions' })).toHaveAttribute(
       'href',
       '/sessions'
@@ -130,6 +174,7 @@ describe('dashboard page — per-account Sync', () => {
         ok: true,
         json: () =>
           Promise.resolve({
+            results: [{ name: 'Node.js', status: 'ok', detail: 'Ready.' }],
             accounts: [
               {
                 id: 'acct-1',
@@ -150,6 +195,15 @@ describe('dashboard page — per-account Sync', () => {
     );
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('opens setup from a populated dashboard and returns to the account list', async () => {
+    render(<Home />);
+    const setup = await screen.findByRole('button', { name: 'Setup' });
+    expect(screen.queryByRole('heading', { name: 'Setup' })).toBeNull();
+    fireEvent.click(setup);
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to dashboard' }));
+    expect(await screen.findByRole('button', { name: 'Sync this account' })).toBeInTheDocument();
+  });
 
   it('launches a one-item plan derived from the account even when the dashboard plan lacks it', async () => {
     render(<Home />);
@@ -327,7 +381,7 @@ describe('dashboard page — balance checks', () => {
     });
     render(<Home />);
     expect(await screen.findByRole('button', { name: 'Check again' })).toBeEnabled();
-    expect(screen.getByText(/^Balances checked/)).toBeInTheDocument();
+    expect(screen.getByText(/^Balances read by a check or a sync/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Check balances' })).toBeNull();
     expect(nav.push).not.toHaveBeenCalled();
   });
@@ -389,5 +443,67 @@ describe('dashboard page — balance checks', () => {
     render(<Home />);
     expect(await screen.findByRole('button', { name: 'Check balances' })).toBeInTheDocument();
     expect(screen.queryByText('Matches')).toBeNull();
+  });
+});
+
+describe('dashboard page — a sync already running', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useJourneyStore.getState().setRunning(null);
+    useJourneyStore.getState().clearSync();
+  });
+
+  it('Sync all shows the running job and launches no other', async () => {
+    const account = { id: 'a', name: 'Acct A', provider: 'max', kind: 'card', owner: 'Alex' };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            accounts: [{ ...account, state: 'stale', pending: 0, lastSync: 'never' }],
+            plan: [],
+            budgetName: 'YNAB',
+          }),
+      }))
+    );
+    useJourneyStore.getState().setRunning({
+      job: {
+        jobId: 'j1',
+        status: 'running',
+        accounts: [{ accountId: 'b', provider: 'max', phase: 'fetch', fetched: 0 }],
+      },
+    });
+    render(<Home />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /sync all accounts/i }));
+
+    expect(nav.push).toHaveBeenCalledWith('/sync');
+    expect(useJourneyStore.getState().job).toMatchObject({ id: 'j1' });
+  });
+});
+
+describe('dashboard page — a job that ends while it is open', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useJourneyStore.getState().setRunning(null);
+  });
+
+  it('reads the dashboard again', async () => {
+    const fetcher = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: () => Promise.resolve({ accounts: [], plan: [], budgetName: 'YNAB' }),
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    const reads = () => fetcher.mock.calls.filter(([url]) => url === '/api/dashboard').length;
+    useJourneyStore
+      .getState()
+      .setRunning({ job: { jobId: 'j1', status: 'running', accounts: [] } });
+    render(<Home />);
+    await waitFor(() => expect(reads()).toBe(1));
+
+    act(() => useJourneyStore.getState().setRunning(null));
+
+    await waitFor(() => expect(reads()).toBe(2));
   });
 });

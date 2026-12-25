@@ -1,3 +1,7 @@
+import { jest } from '@jest/globals';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   parseJobSpec,
   prepareJobSpec,
@@ -8,6 +12,7 @@ import {
   fetchWindowVia,
   runSyncJob,
   INTERACTIVE_TIMEOUT_MS,
+  SIGN_IN_WAIT_THRESHOLD_MS,
   type ScraperPort,
   type ScraperFactoryConfig,
   type ScraperFetchResult,
@@ -32,6 +37,7 @@ import type { CategoryRules } from './category-rules.js';
 import type { RawYnabTxn } from './ynab-map.js';
 import {
   accountInput as makeInput,
+  reconcileCheck,
   jobSpec as makeJobSpec,
   jobSpec as makeValidSpec,
   ynabPort as makeYnabPort,
@@ -40,9 +46,13 @@ import {
   scriptedScraper,
   scrapedTxn,
   itemAt,
+  session as sessionOf,
+  workerLogRecorder,
+  type WorkerLogged,
 } from './test-support/index.js';
 import { toMilliunits } from './milliunits.js';
 import type { ReconcileCheck } from './reconcile-check.js';
+import { readReconcileCheck, writeReconcileCheck } from './reconcile-check-io.js';
 import { YNAB_FULL_HISTORY_SINCE } from './reconcile-commit.js';
 
 afterEach(() => {
@@ -530,7 +540,7 @@ describe('fetchWindowVia', () => {
     expect(err).toMatchObject({ syncErrorType: 'auth' });
     const { message } = err as Error;
     expect(message.startsWith('Sign-in failed — check the saved password.')).toBe(true);
-    expect(message).toContain('"Max" entry'); // resolved default item name — no itemName on input
+    expect(message).toContain('"Max" login in 1Password'); // resolved default item name — no itemName on input
     expect(message.endsWith(`(${raw})`)).toBe(true);
   });
 
@@ -1817,6 +1827,60 @@ describe('runSyncJob', () => {
     expect(written[0]!.newTransactions[0]!.provider.amount).toBe(-42.5);
     expect(written[0]!.newTransactions[0]!.provider.description).toBe('Test Shop');
   });
+
+  it('emits sign-in-waiting true when an interactive login stalls, then false once it settles', async () => {
+    jest.useFakeTimers();
+    try {
+      const events: SyncEvent[] = [];
+      let capturedOnProgress: ((type: string) => void) | undefined;
+      let resolveFetch: ((res: ScraperFetchResult) => void) | undefined;
+
+      const scraper: ScraperPort = {
+        fetchTransactions: (_provider, _start, _end, _itemName, onProgress) => {
+          capturedOnProgress = onProgress;
+          return new Promise<ScraperFetchResult>((resolve) => {
+            resolveFetch = resolve;
+          });
+        },
+      };
+
+      const spec = makeJobSpec({
+        accounts: [makeInput({ ynabAccountId: 'acct-wait', provider: 'hapoalim' })],
+      });
+      const deps = makeJobDeps({
+        scraperFor: () => scraper,
+      });
+
+      const jobPromise = runSyncJob(spec, deps, (e) => events.push(e));
+
+      await jest.advanceTimersByTimeAsync(0);
+      expect(capturedOnProgress).toBeDefined();
+
+      await jest.advanceTimersByTimeAsync(SIGN_IN_WAIT_THRESHOLD_MS);
+
+      expect(events).toContainEqual({
+        v: 1,
+        accountId: 'acct-wait',
+        type: 'sign-in-waiting',
+        signInWaiting: true,
+      });
+
+      capturedOnProgress!('LOGIN_SUCCESS');
+      resolveFetch!({
+        success: true,
+        accounts: [{ accountNumber: '1234', txns: [] }],
+      });
+      await jobPromise;
+
+      const waitingEvents = events.filter((e) => e.type === 'sign-in-waiting');
+      expect(waitingEvents).toEqual([
+        { v: 1, accountId: 'acct-wait', type: 'sign-in-waiting', signInWaiting: true },
+        { v: 1, accountId: 'acct-wait', type: 'sign-in-waiting', signInWaiting: false },
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('prepareJobSpec ride-along: missing banks', () => {
@@ -2381,5 +2445,481 @@ describe('runSyncJob: a check job', () => {
       { v: 1, accountId: 'B1', type: 'waiting', waitMs: 45_000 },
     ]);
     expect(r.checks.map((c) => c.ynabAccountId)).toEqual(['A1', 'B1']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The balance check a sync saves from its own sign-in: beside the session, and never changing what
+// the sync does or reports.
+// ---------------------------------------------------------------------------
+
+describe('runSyncJob: the check a sync saves', () => {
+  const CHECKS_DIR = '/tmp/checks';
+  const account = (
+    id: string,
+    number: string,
+    over: Partial<AccountSyncInput> = {}
+  ): AccountSyncInput =>
+    makeInput({
+      ynabAccountId: id,
+      ynabAccountName: id,
+      providerAccountNumber: number,
+      startDate: '2026-05-01',
+      ...over,
+    });
+  const card = (id: string, number: string): AccountSyncInput =>
+    account(id, number, { provider: 'isracard', itemName: 'Isracard-A' });
+  const bankRows = (number: string): ScrapedAccount => ({
+    accountNumber: number,
+    balance: 1,
+    txns: [scrapedTxn({ identifier: `id-${number}`, description: `Shop ${number}` })],
+  });
+  const login = (...numbers: string[]): ScraperFetchResult => ({
+    success: true,
+    accounts: numbers.map(bankRows),
+  });
+
+  interface Synced {
+    events: SyncEvent[];
+    logged: WorkerLogged[];
+    checks: ReconcileCheck[];
+    sessions: SyncSession[];
+    /** Sessions and checks, in the order they were written. */
+    writes: string[];
+    options: unknown[];
+    accountReads: number;
+  }
+
+  async function sync(
+    accounts: AccountSyncInput[],
+    results: ScraperFetchResult[],
+    over: Partial<SyncJobDeps> = {},
+    /** Null for a job that names no folder. */
+    checksDir: string | null = CHECKS_DIR,
+    staggerMs = 0
+  ): Promise<Synced> {
+    const events: SyncEvent[] = [];
+    const checks: ReconcileCheck[] = [];
+    const sessions: SyncSession[] = [];
+    const writes: string[] = [];
+    const options: unknown[] = [];
+    const { log, logged } = workerLogRecorder();
+    const bank = scriptedScraper(results);
+    let accountReads = 0;
+    await runSyncJob(
+      makeJobSpec({ accounts, staggerMs, ...(checksDir !== null ? { checksDir } : {}) }),
+      makeJobDeps({
+        scraperFor: () => ({
+          fetchTransactions: (...args) => {
+            options.push(args[5]);
+            return bank.fetchTransactions(...args);
+          },
+        }),
+        log,
+        ynab: makeYnabPort({
+          getAccounts: () => {
+            accountReads++;
+            return Promise.resolve({
+              accounts: accounts.map((a) => ({
+                id: a.ynabAccountId,
+                name: a.ynabAccountName,
+                transfer_payee_id: `tp-${a.ynabAccountId}`,
+                deleted: false,
+                closed: false,
+                cleared_balance: 5_000,
+              })),
+            });
+          },
+        }),
+        writeSession: (session) => {
+          sessions.push(session);
+          writes.push(`session ${session.ynabAccountId}`);
+          return Promise.resolve('/tmp/x.json');
+        },
+        writeCheck: (check, dir) => {
+          expect(dir).toBe(CHECKS_DIR);
+          checks.push(check);
+          writes.push(`check ${check.ynabAccountId}`);
+          return Promise.resolve();
+        },
+        ...over,
+      }),
+      (e) => events.push(e)
+    );
+    return { events, logged, checks, sessions, writes, options, accountReads };
+  }
+
+  /** The events without the session ids, which are new on every run. */
+  const comparable = (events: SyncEvent[]): unknown[] =>
+    events.map(({ sessionId, ...event }) => ({ ...event, hasSession: sessionId !== undefined }));
+
+  it('a sync saves one check per account', async () => {
+    const r = await sync([account('A1', '7101'), account('A2', '7102')], [login('7101', '7102')]);
+
+    expect(r.writes).toEqual(['session A1', 'check A1', 'session A2', 'check A2']);
+    expect(r.checks.map((c) => c.savedBy)).toEqual(['sync', 'sync']);
+    expect(r.checks.map((c) => c.ynabClearedAtCheck)).toEqual([5_000, 5_000]);
+    // Each names the session its sync wrote.
+    expect(r.checks.map((c) => c.sessionId)).toEqual(r.sessions.map((s) => s.id));
+    // The cleared balance comes from the accounts setup already read.
+    expect(r.accountReads).toBe(1);
+    expect(r.events.at(-1)).toMatchObject({ type: 'all-done' });
+  });
+
+  it('two cards on one login sign in once', async () => {
+    const billed = (number: string, shekel: number): ScrapedAccount => ({
+      ...bankRows(number),
+      bills: [{ billingDate: '2026-06-01T21:00:00.000Z', shekel, dollar: 0, euro: 0 }],
+      offCycleDebits: [],
+    });
+    const r = await sync(
+      [card('A1', '7101'), card('A2', '7102')],
+      [{ success: true, accounts: [billed('7101', 100), billed('7102', 200)] }]
+    );
+
+    expect(r.options).toEqual([{ keepAllRows: true }]);
+    expect(r.checks.map((c) => c.source?.rows.map((row) => row.description))).toEqual([
+      ['Shop 7101'],
+      ['Shop 7102'],
+    ]);
+    expect(r.checks.map((c) => c.source?.bills?.map((bill) => bill.shekel))).toEqual([
+      [100],
+      [200],
+    ]);
+    expect(JSON.stringify(r.sessions)).not.toContain('billingDate');
+  });
+
+  it('a check that cannot be saved leaves the sync as it was', async () => {
+    const accounts = [account('A1', '7101'), account('A2', '7102')];
+    const without = await sync(accounts, [login('7101', '7102')], {}, null);
+    const failure = new Error('disk full');
+    const r = await sync(accounts, [login('7101', '7102')], {
+      writeCheck: () => Promise.reject(failure),
+    });
+
+    expect(comparable(r.events)).toEqual(comparable(without.events));
+    expect(r.sessions).toHaveLength(2);
+    expect(r.logged.filter((l) => l.event !== 'worker.check_not_saved')).toEqual(without.logged);
+    expect(r.logged.filter((l) => l.event === 'worker.check_not_saved')).toMatchObject(
+      ['A1', 'A2'].map((accountId) => ({
+        fields: { accountId, provider: 'max', error: failure, code: 'CHECK_NOT_SAVED' },
+      }))
+    );
+  });
+
+  it('a check that cannot be built leaves the sync as it was', async () => {
+    let saved = false;
+    // The rules are read again to classify the check's rows, after the session is written.
+    const rules: ProviderRules = {
+      get providers() {
+        if (saved) throw new Error('rules gone');
+        return {};
+      },
+    };
+    const r = await sync([account('A1', '7101')], [login('7101')], {
+      loadProviderRules: () => Promise.resolve(rules),
+      writeSession: () => {
+        saved = true;
+        return Promise.resolve('/tmp/x.json');
+      },
+    });
+
+    expect(r.checks).toEqual([]);
+    expect(r.events.map((e) => e.type).slice(-2)).toEqual(['account-done', 'all-done']);
+    expect(r.events.some((e) => e.type === 'account-error')).toBe(false);
+    expect(r.logged.map((l) => l.event).filter((e) => e.startsWith('worker.'))).toEqual([
+      'worker.check_not_saved',
+    ]);
+  });
+
+  const notSaved = (logged: WorkerLogged[]): WorkerLogged[] =>
+    logged.filter((l) => l.event === 'worker.check_not_saved');
+
+  it('an account with no cleared balance says that no check could be made', async () => {
+    const accounts = [account('A1', '7101')];
+    const ynab = makeYnabPort({
+      getAccounts: () =>
+        Promise.resolve({
+          accounts: [
+            { id: 'A1', name: 'A1', transfer_payee_id: 'tp', deleted: false, closed: false },
+          ],
+        }),
+    });
+    const without = await sync(accounts, [login('7101')], { ynab }, null);
+    const r = await sync(accounts, [login('7101')], { ynab });
+
+    expect(comparable(r.events)).toEqual(comparable(without.events));
+    expect(r.writes).toEqual(['session A1']);
+    expect(r.logged.filter((l) => l.event !== 'worker.check_not_saved')).toEqual(without.logged);
+    expect(notSaved(r.logged)).toMatchObject([
+      { fields: { accountId: 'A1', provider: 'max', code: 'CHECK_NOT_SAVED' } },
+    ]);
+    expect(notSaved(r.logged)[0]?.fields.msg).toContain('no balance check could be made');
+  });
+
+  describe.each([
+    ['a Max account', { provider: 'max' }],
+    ['a card', { provider: 'isracard', itemName: 'Isracard-A' }],
+  ] as const)('the bank answer for %s', (_name, over) => {
+    const acct = account('A1', '', over);
+
+    it('with no account listed keeps the earlier check, and says so', async () => {
+      const r = await sync([acct], [login()]);
+
+      expect(r.writes).toEqual(['session A1']);
+      expect(notSaved(r.logged)).toHaveLength(1);
+    });
+
+    it('with an account that has a balance and no rows is a check', async () => {
+      const r = await sync(
+        [acct],
+        [{ success: true, accounts: [{ accountNumber: '7101', balance: 1, txns: [] }] }]
+      );
+
+      expect(r.writes).toEqual(['session A1', 'check A1']);
+      expect(notSaved(r.logged)).toEqual([]);
+    });
+  });
+
+  describe('leaves the earlier check file as it was', () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-check-'));
+    });
+    afterEach(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const noBalance: ScraperFetchResult = {
+      success: true,
+      accounts: [{ accountNumber: '7101', txns: [scrapedTxn({ identifier: 'id-7101' })] }],
+    };
+    it.each([
+      ['a bank that gave no balance', { provider: 'hapoalim' as const }, noBalance],
+      ['Max, which gave no balance', { provider: 'max' as const }, noBalance],
+      [
+        'a card whose sign-in listed no card, so no bills',
+        { provider: 'isracard' as const, itemName: 'Isracard-A' },
+        login(),
+      ],
+    ])('for %s', async (_name, over, answer) => {
+      const earlier = reconcileCheck({ ynabAccountId: 'A1', provider: over.provider });
+      await writeReconcileCheck(earlier, dir);
+      const acct = account('A1', '', over);
+      const without = await sync([acct], [answer], {}, null);
+      const r = await sync([acct], [answer], {
+        writeCheck: (check) => writeReconcileCheck(check, dir),
+      });
+
+      expect(await readReconcileCheck(dir, 'A1')).toEqual(earlier);
+      expect(r.sessions).toHaveLength(1);
+      expect(comparable(r.events)).toEqual(comparable(without.events));
+      expect(notSaved(r.logged)).toMatchObject([
+        { fields: { accountId: 'A1', provider: over.provider, code: 'CHECK_NOT_SAVED' } },
+      ]);
+    });
+  });
+
+  it('saves no check from a retry of missing dates, whose capture has holes', async () => {
+    const missing = [{ start: '2026-04-01', end: '2026-05-31' }];
+    const writeCheck = jest.fn(() => Promise.resolve());
+    const r = await sync(
+      [
+        account('A1', '7101', {
+          startDate: '2026-01-01',
+          windows: missing,
+          priorSessionId: 'prior',
+        }),
+      ],
+      [login('7101')],
+      {
+        writeCheck,
+        loadPriorSession: async () => ({
+          status: 'ok',
+          session: sessionOf({
+            id: 'prior',
+            provider: 'max',
+            ynabAccountId: 'A1',
+            partialSync: {
+              source: { providerAccountNumber: '7101' },
+              succeededWindows: [{ start: '2026-01-01', end: '2026-03-31' }],
+              missingWindows: missing,
+              fetchedRows: [],
+            },
+          }),
+        }),
+      }
+    );
+
+    expect(r.sessions).toHaveLength(1);
+    expect(writeCheck).not.toHaveBeenCalled();
+    expect(r.logged.some((l) => l.event === 'worker.check_not_saved')).toBe(false);
+  });
+
+  describe('keeps the earlier check', () => {
+    it.each([
+      [
+        'of an account that failed',
+        account('A1', '7101'),
+        [{ success: false, errorType: 'invalidPassword', errorMessage: 'no' }],
+        {},
+      ],
+      [
+        'of an account whose session could not be written',
+        account('A1', '7101'),
+        [login('7101')],
+        { writeSession: () => Promise.reject(new Error('disk full')) },
+      ],
+      [
+        'of an account with nothing in range',
+        account('A1', '7101', { startDate: '2027-01-01' }),
+        [],
+        {},
+      ],
+      [
+        'of a partly synced account (one window fails, another succeeds)',
+        account('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 }),
+        [login('7101'), { success: false, errorType: 'GENERIC', errorMessage: 'timed out' }],
+        {},
+      ],
+    ] as const)('%s', async (_name, acct, results, over) => {
+      const writeCheck = jest.fn(() => Promise.resolve());
+      const r = await sync([acct], [...results], { ...over, writeCheck });
+
+      expect(writeCheck).not.toHaveBeenCalled();
+      expect(r.logged.some((l) => l.event === 'worker.check_not_saved')).toBe(false);
+    });
+  });
+
+  it('of an account cancelled at the pause between two windows', async () => {
+    let cancelled = false;
+    const r = await sync(
+      // Five months at three a request: two windows.
+      [account('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 })],
+      [login('7101')],
+      {
+        isCancelled: () => cancelled,
+        sleep: () => {
+          cancelled = true;
+          return Promise.resolve();
+        },
+      },
+      CHECKS_DIR,
+      45_000
+    );
+
+    expect(r.options).toHaveLength(1);
+    expect(r.writes).toEqual([]);
+    expect(notSaved(r.logged)).toEqual([]);
+  });
+
+  it('of an account refused before any sign-in for a rule target', async () => {
+    const r = await sync([account('A1', '7101')], [], {
+      loadProviderRules: () =>
+        Promise.resolve({
+          providers: {
+            max: { transferRules: [{ descriptionPattern: '^X$', targetAccount: 'No Such' }] },
+          },
+        }),
+    });
+
+    expect(r.events.find((e) => e.type === 'account-error')?.errorType).toBe('config');
+    expect(r.options).toEqual([]);
+    expect(r.writes).toEqual([]);
+    expect(notSaved(r.logged)).toEqual([]);
+  });
+
+  it.each([
+    ['no folder', {}, null],
+    ['no way to write', { writeCheck: undefined }, CHECKS_DIR],
+  ] as const)(
+    'a sync with nowhere to store checks (%s) fetches as before',
+    async (_n, over, dir) => {
+      const r = await sync(
+        [card('A1', '7101')],
+        [login('7101')],
+        over as Partial<SyncJobDeps>,
+        dir
+      );
+
+      expect(r.options).toEqual([undefined]);
+      expect(r.checks).toEqual([]);
+      expect(r.sessions).toHaveLength(1);
+    }
+  );
+});
+
+describe('runSyncJob — original currency/amount, instalments, and detailsInMemo wiring', () => {
+  it('forwards foreign currency, instalments, chargedCurrency, and loadPreferences into the written session', async () => {
+    const written: SyncSession[] = [];
+    const usdTxn = scrapedTxn({
+      date: '2026-05-15T00:00:00.000Z',
+      chargedAmount: -148,
+      chargedCurrency: 'ILS',
+      originalAmount: -40,
+      originalCurrency: 'USD',
+      description: 'Foreign Shop',
+      type: 'installments',
+      installments: { number: 4, total: 12 },
+    });
+    const sameCurrencyTxn = scrapedTxn({
+      date: '2026-05-16T00:00:00.000Z',
+      chargedAmount: -25,
+      chargedCurrency: 'USD',
+      originalAmount: -25,
+      originalCurrency: 'USD',
+      description: 'Same Currency Shop',
+    });
+
+    const scraper = scriptedScraper([
+      {
+        success: true,
+        accounts: [{ accountNumber: '7101', txns: [usdTxn, sameCurrencyTxn] }],
+      },
+    ]);
+
+    const acct = makeInput({ provider: 'max', providerAccountNumber: '7101' });
+    const deps = makeJobDeps({
+      scraperFor: () => scraper,
+      ynab: makeYnabPort({
+        getAccounts: () =>
+          Promise.resolve({
+            accounts: [
+              {
+                id: acct.ynabAccountId,
+                name: acct.ynabAccountName,
+                transfer_payee_id: 'tp-1',
+                cleared_balance: 0,
+                deleted: false,
+                closed: false,
+              },
+            ],
+          }),
+      }),
+      loadPreferences: () => Promise.resolve({ detailsInMemo: true }),
+      writeSession: (s) => {
+        written.push(s);
+        return Promise.resolve(`sessions/${s.id}.json`);
+      },
+    });
+
+    await runSyncJob(makeJobSpec({ accounts: [acct] }), deps, () => {});
+
+    expect(written).toHaveLength(1);
+    const session = itemAt(written, 0);
+    const foreign = session.newTransactions.find((r) => r.provider.description === 'Foreign Shop');
+    const same = session.newTransactions.find(
+      (r) => r.provider.description === 'Same Currency Shop'
+    );
+
+    expect(foreign).toBeDefined();
+    expect(foreign?.provider.originalAmount).toBe(-40);
+    expect(foreign?.provider.originalCurrency).toBe('USD');
+    expect(foreign?.provider.installments).toEqual({ number: 4, total: 12 });
+    expect(foreign?.memo).toBe('USD 40.00 · 4 of 12');
+
+    expect(same).toBeDefined();
+    expect(same?.provider.originalAmount).toBeUndefined();
+    expect(same?.provider.originalCurrency).toBeUndefined();
   });
 });

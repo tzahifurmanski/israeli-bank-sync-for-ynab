@@ -8,13 +8,14 @@
  * Returns a discriminated union instead of throwing so both routes surface the
  * same clear, secret-free failure messages with the same status codes:
  *  - 400 — a config problem the user fixes in a file (no oneZero account
- *    mapped; item absent from the bundle → re-run the migration script).
+ *    mapped; its login not loaded, or since pointed elsewhere → restart the app).
  *  - 503 — the credential store isn't `ready` (locked 1Password at boot);
  *    recoverable via the gate's "Unlock 1Password & Retry".
  */
 
 import { loadSyncAccounts } from './accounts-config';
-import { getBankCredentialsMap } from './credentials';
+import { getBankCredentialsMap, type LoadedLogin } from './credentials';
+import { unchangedLogin } from './login-source';
 import { CredentialsNotLoadedError } from '@credentials/types';
 import { resolveCredentialItemName } from '../../../mcp-servers/israeli-banks/src/types.js';
 
@@ -28,7 +29,7 @@ export const ONEZERO_PHONE_FIELD = 'phone';
 export const ONEZERO_TOKEN_FIELD = 'otpLongTermToken';
 
 export type OneZeroItemResolution =
-  | { ok: true; itemName: string; fields: Record<string, string> }
+  | { ok: true; itemName: string; login: LoadedLogin; fields: Record<string, string> }
   | { ok: false; status: 400 | 503; error: string };
 
 export async function resolveOneZeroCredentialItem(): Promise<OneZeroItemResolution> {
@@ -64,9 +65,19 @@ export async function resolveOneZeroCredentialItem(): Promise<OneZeroItemResolut
     return {
       ok: false,
       status: 400,
-      error: `No credentials found in the loaded bundle for 1Password item "${itemName}" — re-run the migration script, or fix the itemName in config/accounts.json`,
+      error: `The 1Password login "${itemName}" is not loaded: restart the app so it reads config/accounts.json again`,
     };
   }
 
-  return { ok: true, itemName, fields };
+  const login = await unchangedLogin(itemName);
+  if (login === null) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'config/accounts.json changed since the logins were loaded: restart the app so it reads the file again',
+    };
+  }
+
+  return { ok: true, itemName, login, fields };
 }

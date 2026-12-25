@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import fs from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -22,6 +22,7 @@ import {
 } from './config-files.js';
 import { CONFIG_DIR, FIXTURES_DIR, readConfigJson } from './test-support/config-files.js';
 import { SYNC_PROVIDERS } from './sync-providers.js';
+import { OP_NAME_PATTERN } from '../../mcp-servers/israeli-banks/src/op-name.js';
 
 /**
  * The ONE config validator (DECISIONS #122): every live file is read, parsed and checked
@@ -168,6 +169,7 @@ describe('readConfigFile', () => {
     await expect(readConfigFile(dir, 'accounts')).resolves.toEqual({
       status: 'ok',
       doc: { comment: 'mine', mappings: [{ ...MAPPING, nickname: 'x' }] },
+      text: await readFile(path.join(dir, 'accounts.json'), 'utf8'),
       warnings: ['(top level): unknown key "comment"', '/mappings/0: unknown key "nickname"'],
     });
   });
@@ -361,6 +363,53 @@ describe('a schema failure names at most five paths, with the schema’s words, 
       'does not match config/provider-rules.schema.json at ' +
         '/providers/hapoalim/cardTransferRules/0/memoLast4: must be exactly 4 digits'
     );
+  });
+});
+
+describe('the logins of accounts.json (where each login is in 1Password)', () => {
+  const logins = (source: unknown) => ({ mappings: [MAPPING], logins: { Max: source } });
+
+  it('accepts a vault, an item and field names, each on its own', async () => {
+    for (const source of [
+      {},
+      { vault: 'Alex' },
+      { item: 'abcdefghijklmnopqrstuvwxyz' },
+      { vault: 'Sam', item: 'Max website', fields: { username: 'email_1' } },
+    ]) {
+      await writeLive('accounts', logins(source));
+      await expect(readConfigFile(dir, 'accounts')).resolves.toMatchObject({
+        status: 'ok',
+        warnings: [],
+      });
+    }
+  });
+
+  it.each(['vault', 'item'])('a %s name op refuses says to use the ID, unquoted', async (key) => {
+    await writeLive('accounts', logins({ [key]: 'Alex & Sam' }));
+
+    const { reason } = await readError('accounts');
+
+    expect(reason).toBe(
+      `does not match config/accounts.schema.json at /logins/(entry 1)/${key}: must be a 1Password ` +
+        'name of letters, digits, spaces and . _ ( ) - only; for any other name, use the ID'
+    );
+  });
+
+  it('a field name with a space is refused, in words', async () => {
+    await writeLive('accounts', logins({ fields: { username: 'user name' } }));
+
+    expect((await readError('accounts')).reason).toBe(
+      'does not match config/accounts.schema.json at /logins/(entry 1)/fields/(entry 1): must be a ' +
+        '1Password field name or ID of letters, digits and _ only'
+    );
+  });
+
+  it("the schema's name pattern is the one op names are checked with", () => {
+    const schema = readConfigJson('accounts.schema.json') as {
+      definitions: { LoginSource: { properties: Record<'vault' | 'item', { pattern: string }> } };
+    };
+    const { vault, item } = schema.definitions.LoginSource.properties;
+    expect([vault.pattern, item.pattern]).toEqual([OP_NAME_PATTERN.source, OP_NAME_PATTERN.source]);
   });
 });
 

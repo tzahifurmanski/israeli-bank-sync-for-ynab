@@ -33,6 +33,8 @@
  * would not be shared between them.
  */
 
+import type { LoadedLogin } from './credentials';
+
 /** How long a requested code stays verifiable. */
 export const FLOW_TTL_MS = 5 * 60 * 1000;
 
@@ -43,6 +45,8 @@ export const MAX_VERIFY_ATTEMPTS = 5;
 export const REQUEST_MIN_INTERVAL_MS = 30_000;
 
 export interface OtpFlowEntry {
+  /** The loaded login the sign-in is for, and where it was read from (DECISIONS #1082). */
+  login: LoadedLogin;
   /** Identity-API context for this code — only ever handed to `verifyOneZeroOtp`. */
   otpContext: string;
   /** The phone the code was sent to (E.164). */
@@ -116,7 +120,7 @@ export function recordRequestAttempt(nowMs: number = Date.now()): void {
  * stamping point. `nowMs` is injectable for tests.
  */
 export function createFlow(
-  entry: { otpContext: string; phone: string; phoneFromClient: boolean },
+  entry: Pick<OtpFlowEntry, 'login' | 'otpContext' | 'phone' | 'phoneFromClient'>,
   nowMs: number = Date.now()
 ): string {
   const state = getState();

@@ -43,9 +43,9 @@ import { loadProviderRules } from '../src/sync/provider-rules.js';
 import { loadCategoryRules } from '../src/sync/category-rules-io.js';
 import { loadAliasStore } from '../src/sync/payee-aliases.js';
 import { loadDecisionLookup } from '../src/sync/sync-decisions-io.js';
-import { writeSyncSession } from '../src/sync/session-writer.js';
+import { loadPreferences } from '../src/sync/preferences.js';
+import { loadPriorSyncSession, writeSyncSession } from '../src/sync/session-writer.js';
 import { writeReconcileCheck } from '../src/sync/reconcile-check-io.js';
-import { redact } from '../src/sync/redact.js';
 import { resolveYnabBaseUrl, YNAB_BASE_URL_ENV } from '../src/sync/ynab-base-url.js';
 import {
   DIE_FLUSH_MS,
@@ -54,7 +54,14 @@ import {
   nodeChildProcesses,
   nodeSchedule,
   reportSpawnedChildren,
+  workerCrashLine,
+  type WorkerGuards,
 } from '../src/sync/worker-lifecycle.js';
+import { logAsWorker, logEvent, type WorkerLog } from '../src/sync/log-file.js';
+import { ynabCallLogger } from '../src/sync/ynab-call-log.js';
+import { stepWatcher } from '../src/sync/step-log.js';
+import type { JobSpec } from '../src/sync/sync-events.js';
+import { currentTrace, runWithTrace, traceFromHeader } from '../src/sync/trace-context.js';
 import { createTimingRecorder } from '../src/sync/sync-timings.js';
 import { loadLoginOutcomes, recordRunTimings } from '../src/sync/sync-timings-io.js';
 
@@ -125,9 +132,32 @@ async function main(): Promise<void> {
   // in `sync-cli-core.ts`.
   const spec = prepareJobSpec(await readStdin());
 
+  // From here on the worker is a step of the request that started the job (DECISIONS #173): each
+  // record it logs carries that trace. One written before this line, or by a guard, has none, and
+  // the server gives it the job's.
+  await runWithTrace(traceFromHeader(spec.traceparent), () => runJob(spec, guards, demo));
+}
+
+/** The job itself: build the real adapters, sync, write the timing report, end the process. */
+async function runJob(spec: JobSpec, guards: WorkerGuards, demo: boolean): Promise<void> {
+  // Records go to stderr like the diagnostics below, for the server to check and write.
+  logAsWorker((line) => process.stderr.write(line + '\n'));
+  const log: WorkerLog = logEvent;
+  const trace = currentTrace();
+  log('worker.started', {
+    msg: `[sync-cli] worker ${process.pid} started`,
+    attrs: {
+      pid: process.pid,
+      node: process.version,
+      kind: spec.kind ?? 'sync',
+      accounts: spec.accounts.length,
+    },
+  });
+
   // Every run is timed; the report lands in spec.timingsDir (data/sync-timings) when the
   // server names one — see sync-timings-io.ts.
-  const timer = createTimingRecorder(Date.now);
+  // Each step is also logged as it opens and ends, for a run that never reaches its report.
+  const timer = createTimingRecorder(Date.now, stepWatcher(log));
 
   // Demo mode: this cwd must be the launcher's temporary root, and YNAB its loopback stand-in
   // with the demo token. Otherwise the test-only loopback override. Either is validated, and a
@@ -149,13 +179,21 @@ async function main(): Promise<void> {
     ynab: new YnabClient({
       accessToken: spec.credentials.ynabAccessToken,
       ...(baseUrl !== undefined ? { baseUrl } : {}),
+      onCall: ynabCallLogger(log),
     }),
+    log,
+    origin: {
+      ...(trace !== undefined ? { traceId: trace.traceId } : {}),
+      ...(spec.jobId !== undefined ? { jobId: spec.jobId } : {}),
+    },
     scraperFor: makeScraperSelector(makeScraper, spec.credentials.banks, spec.showBrowser),
     loadProviderRules,
     loadCategoryRules,
     loadAliasStore,
     loadDecisionLookup,
+    loadPreferences,
     writeSession: writeSyncSession,
+    loadPriorSession: loadPriorSyncSession,
     writeCheck: writeReconcileCheck,
     // The rejected-sign-in retry guard reads each login's last attempt from the run reports.
     loadLoginOutcomes: () => loadLoginOutcomes(spec.timingsDir),
@@ -185,15 +223,13 @@ async function main(): Promise<void> {
 
 main().catch((err) => {
   // Last-resort: redact and report on stderr (server-only); non-zero exit signals the route.
-  // Unlike the guards' one-line handlers this keeps the STACK: a startup crash (stdin
+  // Like the guards' lines this is a record with the STACK: a startup crash (stdin
   // parse, config load) happens before any event stream exists, and the stack is what an
-  // operator needs then. `redact` scrubs it like any other line. Then the same exit as a
+  // operator needs then. The record is redacted like any other line. Then the same exit as a
   // finished run, once stdout and stderr have flushed (a pipe write is asynchronous on macOS
-  // and process.exit drops what is still queued), with DIE_FLUSH_MS as the guards' die()
+  // and Linux, and process.exit drops what is still queued), with DIE_FLUSH_MS as the guards' die()
   // has it: the bound for a flush callback that never comes.
-  process.stderr.write(
-    redact(err instanceof Error ? (err.stack ?? err.message) : String(err)) + '\n'
-  );
+  process.stderr.write(workerCrashLine('main', '[sync-cli] the worker could not run', err) + '\n');
   exitAfterOutput(1);
   setTimeout(() => process.exit(1), DIE_FLUSH_MS);
 });

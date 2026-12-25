@@ -23,6 +23,17 @@ afterEach(() => {
 });
 
 describe('/sessions page', () => {
+  it('says to sync from the dashboard, with a link to it, when there are no sessions', async () => {
+    render(<Sessions />);
+    const heading = await screen.findByText('No sync sessions yet');
+
+    const link = screen.getByRole('link', { name: 'dashboard' });
+    expect(link.getAttribute('href')).toBe('/');
+    expect(heading.nextElementSibling?.textContent).toBe(
+      'Run a bank sync from the dashboard to create a review session'
+    );
+  });
+
   // The page destructured the WHOLE store (`useSessionStore()`), so every store change —
   // a search keystroke on another screen, a row toggle — re-rendered it. Three selectors now.
   it('does not re-render when an unrelated store slice changes', async () => {

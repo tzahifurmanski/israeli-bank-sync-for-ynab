@@ -84,9 +84,20 @@ export function clearRegisteredSecretValues(): void {
   registeredSecretValues().clear();
 }
 
-/** Replace each secret-bearing fragment with a `[redacted]` marker, preserving surrounding text. */
+/**
+ * `JSON.parse` quotes what it could not parse, up to some 40 characters, in its error's message.
+ * Of a session file or a bank's answer that can be a payee or an amount. Taken out here, where
+ * the worker's error output passes before it is split into lines, and the log's texts too.
+ */
+const QUOTED_JSON = /(?:\.\.\.)?"[\s\S]{0,120}?"(?:\.\.\.)? is not valid JSON/g;
+
+/**
+ * Replace each secret-bearing fragment with a `[redacted]` marker, and a quoted piece of a file
+ * that is not valid JSON with a note, preserving the surrounding text.
+ */
 export function redact(text: string): string {
   let result = text
+    .replace(QUOTED_JSON, '[quoted text left out] is not valid JSON')
     .replace(OP_REF, (match) => {
       // Don't swallow trailing sentence punctuation (e.g. the "." in "…/password.").
       const core = match.replace(/[.,;:]+$/, '');
@@ -109,6 +120,21 @@ export function redact(text: string): string {
   }
 
   return result;
+}
+
+/**
+ * `text`, which ends where a cut was made, without the start of a registered value the cut went
+ * through: `redact` matches whole values only. A start shorter than the registry's own minimum
+ * is left, like a value of that length.
+ */
+export function redactCutEnd(text: string): string {
+  let longest = 0;
+  for (const value of registeredSecretValues()) {
+    for (let n = value.length - 1; n >= MIN_SECRET_VALUE_LENGTH && n > longest; n--) {
+      if (text.endsWith(value.slice(0, n))) longest = n;
+    }
+  }
+  return longest === 0 ? text : `${text.slice(0, -longest)}[redacted]`;
 }
 
 /**

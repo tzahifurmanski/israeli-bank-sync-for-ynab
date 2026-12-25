@@ -1,5 +1,6 @@
+import { logCapture } from '@/lib/test-support/log-capture';
 import { routeRequest } from '@/lib/test-support/route-request';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CredentialsNotLoadedError } from '@credentials/types';
 import { OneZeroOtpError } from '@sync/onezero-otp';
 import { oneZeroJwt } from '@sync/test-support';
@@ -30,6 +31,11 @@ vi.mock('@/lib/credentials', () => ({
   getBankCredentialsMap: mocks.getBankCredentialsMap,
   updateBankField: mocks.updateBankField,
 }));
+// `onezero-login-source.test.ts` covers a login that changed.
+vi.mock('@/lib/login-source', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/login-source')>()),
+  unchangedLogin: (itemName: string) => Promise.resolve({ itemName, provider: 'oneZero' }),
+}));
 vi.mock('@sync/onezero-otp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sync/onezero-otp')>()),
   requestOneZeroOtp: mocks.requestOneZeroOtp,
@@ -52,7 +58,13 @@ function req(body: unknown) {
 
 function storedFlow(over: Partial<Parameters<typeof createFlow>[0]> = {}, nowMs?: number): string {
   return createFlow(
-    { otpContext: 'SECRET_CTX', phone: '+972500000000', phoneFromClient: false, ...over },
+    {
+      login: { itemName: 'OneZero', provider: 'oneZero' },
+      otpContext: 'SECRET_CTX',
+      phone: '+972500000000',
+      phoneFromClient: false,
+      ...over,
+    },
     nowMs
   );
 }
@@ -152,7 +164,7 @@ describe('POST /api/onezero/otp/verify', () => {
     expect(mocks.updateBankField).toHaveBeenNthCalledWith(2, 'OneZero', 'phone', '+15550001111');
   });
 
-  it('phoneFromClient persisted is LAST-write-wins: failed token write + successful phone write → persisted:true (writeNote saves the whole bundle)', async () => {
+  it('phoneFromClient persisted is LAST-write-wins: failed token write + successful phone write → persisted:true (one save writes both fields)', async () => {
     const flowId = storedFlow({ phone: '+15550001111', phoneFromClient: true });
     mocks.updateBankField
       .mockReturnValueOnce({ persisted: false, error: 'transient op failure' }) // token write
@@ -303,7 +315,7 @@ describe('POST /api/onezero/otp/verify', () => {
   // The exchange failing must not cost a second phone call when the OTP token may still be
   // unspent: it is saved exactly as before #94, good for one sync.
   it('a failed exchange saves the single-use OTP token instead, marks it unused and says it is not reusable', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     mocks.getOneZeroIdToken.mockRejectedValueOnce(
       new OneZeroOtpError('POST /getIdToken failed: 503', {
         path: '/getIdToken',
@@ -474,5 +486,69 @@ describe('POST /api/onezero/otp/verify', () => {
     expect(res.status).toBe(403);
     expect(mocks.verifyOneZeroOtp).not.toHaveBeenCalled();
     expect(mocks.updateBankField).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/onezero/otp/verify — what the log keeps (DECISIONS #174)', () => {
+  const log = logCapture();
+  beforeEach(() => log.start());
+  afterEach(() => log.stop());
+  const failed = (path: string, status: number) =>
+    new OneZeroOtpError(`POST ${path} failed: ${status}`, { path, kind: 'http', status });
+  const verify = () => POST(req({ flowId: storedFlow(), otpCode: '123456' }));
+  const last = async () => (await log.records()).at(-1);
+
+  it('which token was saved, and whether 1Password has it', async () => {
+    mocks.updateBankField.mockReturnValue({ persisted: false });
+    await verify();
+    expect(await log.records()).toMatchObject([
+      { event: 'onezero.token_saved', attrs: { reusable: true, persisted: false } },
+      { event: 'route.completed' },
+    ]);
+  });
+
+  it('what OneZero answered to a code it did not accept', async () => {
+    mocks.verifyOneZeroOtp.mockRejectedValueOnce(failed('/otp/verify', 401));
+    await verify();
+    expect(await last()).toMatchObject({
+      event: 'route.refused',
+      attrs: { reason: 'badCode' },
+      error: { message: 'The code was not accepted: POST /otp/verify failed: 401' },
+    });
+  });
+
+  it('why OneZero could not check the code', async () => {
+    mocks.verifyOneZeroOtp.mockRejectedValueOnce(failed('/otp/verify', 503));
+    await verify();
+    expect((await last())?.error?.causes?.[0]).toMatchObject({
+      name: 'OneZeroOtpError',
+      message: 'POST /otp/verify failed: 503',
+    });
+  });
+
+  it('why the long-lived token could not be had', async () => {
+    mocks.getOneZeroIdToken.mockRejectedValueOnce(failed('/getIdToken', 503));
+    await verify();
+    expect((await log.records())[0]).toMatchObject({
+      event: 'onezero.exchange_failed',
+      level: 'warn',
+      error: { code: 'ONEZERO_EXCHANGE_FAILED', message: 'POST /getIdToken failed: 503' },
+    });
+  });
+
+  it('why the token could not be stored after the code was spent', async () => {
+    mocks.updateBankField.mockImplementation(() => {
+      throw new CredentialsNotLoadedError();
+    });
+    await verify();
+    expect(await last()).toMatchObject({
+      event: 'route.failed',
+      attrs: { status: 503 },
+      error: { causes: [{ name: 'CredentialsNotLoadedError' }] },
+    });
+    const text = await log.text();
+    for (const secret of ['NEW_SECRET_TOKEN', ID_TOKEN, 'SECRET_CTX', 'SECRET_PW', '123456']) {
+      expect(text).not.toContain(secret);
+    }
   });
 });

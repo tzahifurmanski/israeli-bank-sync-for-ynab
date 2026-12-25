@@ -35,6 +35,12 @@ function createWriteLock(): WriteLock {
   };
 }
 
+/**
+ * The lock over `config/accounts.json`: the account route holds it from read to rename, and a
+ * job start waits on it before it reads the mappings (DECISIONS #1082).
+ */
+export const ACCOUNTS_CONFIG_LOCK = 'accounts-config';
+
 const SHARED_LOCKS_KEY = '__ynabSyncWriteLocks';
 
 /**

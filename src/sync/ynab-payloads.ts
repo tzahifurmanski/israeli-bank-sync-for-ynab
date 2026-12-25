@@ -26,18 +26,17 @@ import type {
 
 /**
  * Render a `SplitValidation`'s problems as a short human-readable string for an error message.
- * Not exported — an internal detail of the two `toYnab*` throw messages below.
+ * It names no amount: the text can reach the log. Not exported — an internal detail of the two `toYnab*` throw messages below.
  */
 function describeSplitProblems(problems: readonly SplitProblem[]): string {
   return problems
     .map((p) => {
       switch (p.kind) {
         case 'unbalanced':
-          return `unbalanced (remainder ${p.remainder} milliunits)`;
+        case 'no_lines':
+          return p.kind;
         case 'too_few_lines':
           return `too_few_lines (${p.count})`;
-        case 'no_lines':
-          return 'no_lines';
         case 'disallowed_category':
           return `income-only category on line(s) ${p.lineIds.join(', ')}`;
         case 'malformed_amount':
@@ -193,6 +192,8 @@ export interface ToYnabUpdateOptions {
  * 3. else `categoryId` → `category_id` + bank truth.
  * 4. else → throws.
  *
+ * What it throws names the row by its YNAB id: the text can reach the log (DECISIONS #174).
+ *
  * Every body carries `memo` only when `match.memo` differs from the YNAB memo (`memoChange`),
  * and bank truth (`bankTruth`) is itself skipped when the YNAB row is already a split.
  */
@@ -217,7 +218,7 @@ export function toYnabUpdateTransactions(
     if (splitLines?.length) {
       if (!allowSplitConversion) {
         throw new Error(
-          `Cannot convert pending transaction to a split (unsupported): ${provider.description} on ${provider.date}`
+          `Cannot convert pending transaction to a split (unsupported): YNAB row ${ynab.id}`
         );
       }
       const validation = validateSplitLines(
@@ -227,16 +228,14 @@ export function toYnabUpdateTransactions(
       );
       if (!validation.ok) {
         throw new Error(
-          `Invalid split for ${provider.description} on ${provider.date}: ${describeSplitProblems(validation.problems)}`
+          `Invalid split for YNAB row ${ynab.id}: ${describeSplitProblems(validation.problems)}`
         );
       }
       return { ...base, category_id: null, subtransactions: toSaveSubtransactions(splitLines) };
     }
 
     if (!categoryId) {
-      throw new Error(
-        `Pending match missing category_id: ${provider.description} on ${provider.date}`
-      );
+      throw new Error(`Pending match missing category_id: YNAB row ${ynab.id}`);
     }
 
     return { ...base, category_id: categoryId, ...bankTruth(provider, ynab) };

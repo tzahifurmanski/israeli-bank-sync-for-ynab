@@ -45,7 +45,7 @@ npm run app
 npm run app -- --build
 
 # What a real sync still needs on this machine, one line per check, exit 1 on a problem
-# (DECISIONS #149). It runs one `op item list` (1Password may ask); --no-op skips it.
+# (DECISIONS #149). It lists the vaults your logins are in (1Password may ask); --no-op skips it.
 npm run doctor
 npm run doctor -- --no-op
 
@@ -53,11 +53,6 @@ npm run doctor -- --no-op
 # Read only. How to investigate: observability.md.
 npm run logs -- failures
 npm run logs -- job <id>
-
-# Build the single secure note from the per-item 1Password credentials and the YNAB token
-# (see setup-and-integrations.md, "Credentials"). --force keeps every field only the old note holds.
-npm run setup:credentials
-npm run setup:credentials -- --force
 
 # Regenerate the israeli-bank-scrapers patch after a library upgrade
 npx patch-package israeli-bank-scrapers
@@ -188,7 +183,7 @@ this is the local half, for what only you know.
 - `child_process` and `writeFile`/`writeFileSync` imports are restricted to the allow-lists in
   `eslint.config.mjs`; an exception is an entry with a one-line reason. `src` and `web/src` carry
   no `eslint-disable`, hook dependencies included: an effect that answers a request reads the rest
-  of the component through `useEffectEvent` (`use-split-editor-request.ts`), and a memo calls a
+  of the component through `useEffectEvent` (`use-row-editor-request.ts`), and a memo calls a
   pure view on its real inputs (`getSessionView`). `scripts/` gets `no-console` off and nothing
   else.
 - `eslint --fix` can drop a needed type assertion, so an auto-fix pass is committed only with a
@@ -209,17 +204,17 @@ this is the local half, for what only you know.
   `changes` job, and a bounded `timeout-minutes`; no path filter; a coverage-gated sync step that
   covers `src/ci`; a root typecheck that covers every `src/` file; and `failOnFlakyTests` and
   `forbidOnly` in the Playwright CI profile.
-- **`changes` decides whether the heavy jobs run (DECISIONS #165).** `unit-utc`, `unit-node22`,
-  `unit-macos` and `e2e` wait for this short job alone, then start together, so a pull request
-  waits for the slowest job, not the sum (DECISIONS #95). They are skipped only for a pull request
+- **`changes` decides whether the heavy jobs run (DECISIONS #165).** `unit-utc`, `unit-node22`
+  and `e2e` wait for this short job alone, then start together, so a pull request waits for
+  the slowest job, not the sum (DECISIONS #95). They are skipped only for a pull request
   to `main` whose every changed path is `*.md`, `docs/**`, `scripts/demo-screenshots.ts` or
   `scripts/demo-recording.ts`. GitHub reads a skipped job as passed, so every doubtful case runs
   them: a failed `changes`, a manual run, a pull request to another branch, a file moved out of
   the code, an empty diff. `ci-gates.test.ts` runs the job's script on real merge
   commits. `unit-gates` waits for nothing and always runs.
-- **Platform legs.** `unit-macos` runs `npm test`, the build and the MCP boot check on
-  `macos-latest`, the platform real syncs run on: no coverage, Playwright or gitleaks
-  (DECISIONS #138). `unit-node22` runs `npm test` on the minimum Node (DECISIONS #146).
+- **Linux only (DECISIONS #171).** Every job runs on `ubuntu-latest`, and `ci-gates.test.ts` fails
+  on any other runner. macOS, the platform real syncs run on, is covered by running `npm test` on
+  a Mac before the pull request. `unit-node22` runs `npm test` on the minimum Node (DECISIONS #146).
   Next's telemetry is off in `ci.yml` and in the launchers.
 - **Secret scan (DECISIONS #108).** `unit-gates` runs `gitleaks dir . --config .gitleaks.toml
   --redact --no-banner` on the tree, before `npm ci`. The binary is a release pinned by version
@@ -239,22 +234,25 @@ this is the local half, for what only you know.
 - **Decision records (DECISIONS #67).** One file per decision under `docs/decisions/`, named after
   its whole title. Its header is a block of `- **Key:** value` lines: `Status` (`Active`,
   `Amended by`, `Superseded by`), `Date`, `Area`, and where they apply `Original title`,
-  `Supersedes`, `Amends`, `Recorded`, `Since then`. The header is the source; `docs/DECISIONS.md`
-  is the index it renders to. A relation is stated at both ends, and the body of an earlier
+  `Supersedes`, `Amends`, `Recorded`, `Since then`. `npm run decisions` prints
+  the index from the headers (DECISIONS #1122). A relation is stated at both ends, and the body of an earlier
   decision is never rewritten. A decision record may cite this repository's pull requests,
   tickets and commits; no other file may (DECISIONS #118, #142).
 - **Docs guard (`src/ci/docs-guards.test.ts`).** It compares each document with its source, in
   both directions where it can. It fails on a malformed decision header or an unknown key; a
   relation stated at one end only; a decision no longer simply active without a `Since then` line
-  naming every decision in its status; an index that is not exactly what the headers render to; a
+  naming every decision in its status; an index row in `docs/DECISIONS.md`; a
   repository path in `docs/ARCHITECTURE.md` or the module map that does not exist; a module map
   table that is not exactly its directory's source files; a source directory neither mapped nor
   left out by name; architecture `/api/...` paths that are not exactly the routes on disk; a
   broken decision link label; a broken relative link in any Markdown document; a `DECISIONS #N`
-  past the last decision; a claude.ai or linear.app link, a link to this repository's pull
+  with no such decision; a claude.ai or linear.app link, a link to this repository's pull
   requests or runs, or a home-directory path in a published doc; and a `docs/STATUS.md` that loses
   a section, reaches 400 lines, or gains a dated heading, a checkbox or a pull request or ticket
   number. It cannot check prose.
+- **Changelog entries (`src/ci/changelog-entries.test.ts`).** A change adds a file to `changelog.d/`,
+  and only a release edits `CHANGELOG.md` (DECISIONS #1122). It fails on a badly named or formed
+  entry and on an unreleased line in `CHANGELOG.md`.
 - **Private references (`src/ci/private-references.test.ts`).** No tracked file outside the
   decision records names a ticket id, this repository's pull requests, an internal change label or
   a short commit hash (DECISIONS #142).
@@ -272,8 +270,8 @@ this is the local half, for what only you know.
 
 - Never commit to `main`; branch and open a pull request. A ruleset on `main` requires the CI
   checks, and the process holds either way: before `gh pr merge`, run
-  `gh pr checks <N> --watch --fail-fast` and merge only on exit 0, with all five CI jobs
-  (`unit-gates`, `unit-utc`, `unit-node22`, `unit-macos`, `e2e`) green. `gh pr checks` counts a
+  `gh pr checks <N> --watch --fail-fast` and merge only on exit 0, with all four required jobs
+  (`unit-gates`, `unit-utc`, `unit-node22`, `e2e`) green. `gh pr checks` counts a
   skipped job as a pass, so a skipped heavy job counts only when `changes` is green (DECISIONS #165).
   `gh pr merge --auto` is not a substitute: where no check is required, it merges at once.
 - Merge `origin/main` into the branch (never rebase) before opening the pull request and again
@@ -282,6 +280,54 @@ this is the local half, for what only you know.
 - A pull request that was a draft: its skipped check and the later real run land on the same head
   SHA, so `gh pr checks --watch` right after `gh pr ready` can exit on the stale skipped one. Wait
   for the new run to appear.
+
+## Release
+
+A release is cut when a milestone closes, or monthly, whichever comes first.
+
+### Who does what
+
+- **Agent.** May prepare one pull request updating `CHANGELOG.md` and every versioned file
+  listed below, and run the checks (`npm run lint`, `npm run typecheck`,
+  `npm run format:check`, `npm test`, `npm run build`).
+- **Maintainer only.** Approves and merges the pull request, runs a real sync on the maintainer's
+  own accounts before tagging, creates and pushes the `v<x.y.z>` tag, and publishes the GitHub
+  release.
+
+### Steps
+
+1. **Update the changelog and every versioned file in one pull request** (DECISIONS #144).
+   `src/ci/release-version.test.ts` holds all of these equal to the topmost versioned heading in
+   `CHANGELOG.md`:
+   - `CHANGELOG.md` — run `npm run changelog -- --release x.y.z` to collect the entries from
+     `changelog.d/` under `## [x.y.z] - YYYY-MM-DD`, leave the `## [Unreleased]` pointer above it,
+     delete the collected entry files, and update the `[Unreleased]` and `[x.y.z]` comparison links
+     at the bottom of the file to use the new tag.
+   - Every package manifest (`version`): `package.json`, `web/package.json`,
+     `mcp-servers/israeli-banks/package.json`, `mcp-servers/review/package.json`.
+   - `package-lock.json` — its top-level `version` and its `packages[""]`, `packages["web"]`,
+     `packages["mcp-servers/israeli-banks"]`, and `packages["mcp-servers/review"]` entries,
+     refreshed with `npm install --package-lock-only` so only the version fields change.
+   - Each MCP server's reported version literal in `new Server({ name, version })`:
+     `mcp-servers/israeli-banks/src/index.ts`, `mcp-servers/review/src/index.ts`.
+   - `docs/openapi.yaml` — `info.version`.
+2. **Merge the pull request** through the [merge gate](#merge-gate). The maintainer alone
+   performs this and all remaining steps.
+3. **Run a real sync on the maintainer's own accounts.** Check out the merged release commit on
+   `main`, record its SHA with `git rev-parse HEAD`, and run the sync from that checkout.
+4. **Tag that exact commit only after the real sync passes.** Replace `x.y.z` with the version
+   from `CHANGELOG.md` and `commit-sha` with the SHA recorded before the sync.
+
+   ```sh
+   version="x.y.z"
+   commit="commit-sha"
+   git tag -a "v$version" -m "v$version" "$commit"
+   git push origin "v$version"
+   ```
+
+5. **Publish the GitHub release** for the pushed tag. Take the release notes from that version's
+   section in `CHANGELOG.md`. Remove every private reference and any mention of repository tickets
+   or pull requests, internal change labels, short commit hashes or personal data.
 
 ## The automated review (`claude-review`)
 

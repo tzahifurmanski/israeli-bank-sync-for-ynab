@@ -208,6 +208,7 @@ function AcctRow({
             reconciledAt={reconcile.reconciledAt ?? null}
             billingDate={reconcile.billingDate ?? null}
             paymentsToClear={reconcile.paymentsToClear ?? 0}
+            notCompared={reconcile.notCompared === true}
             accountName={a.name}
             href={`/reconcile/${encodeURIComponent(a.id)}`}
           />
@@ -332,19 +333,37 @@ export function Dashboard({
   const windowLabel = monthsLabel(months);
   const requestSyncAll = () => (months > 1 ? setConfirmSyncAll(true) : onSyncAll());
 
-  const checkableIds = useMemo(() => accounts.map((a) => a.id), [accounts]);
+  const accountIds = useMemo(() => accounts.map((a) => a.id), [accounts]);
   // A current check is reused (DECISIONS #168): only the accounts without one are signed in to,
   // unless the person asks for a new check.
   const checkPlan = useMemo(
     () =>
       reconcileReadAt === undefined
         ? null
-        : planBalanceCheck(checkableIds, reconcile ?? [], reconcileReadAt),
-    [checkableIds, reconcile, reconcileReadAt]
+        : planBalanceCheck(accountIds, reconcile ?? [], reconcileReadAt),
+    [accountIds, reconcile, reconcileReadAt]
   );
   const reused = checkPlan?.reused ?? 0;
-  const dueIds = checkPlan !== null && checkPlan.due.length > 0 ? checkPlan.due : checkableIds;
-  const allReused = reused > 0 && reused === checkableIds.length;
+  const nothingDue = checkPlan !== null && checkPlan.due.length === 0;
+  // An account whose rows wait for review is in neither list: the button never promises to check it.
+  const againIds = checkPlan?.checkable ?? accountIds;
+  const buttonIds = checkPlan === null || nothingDue ? againIds : checkPlan.due;
+  const allReused = reused > 0 && reused === accountIds.length;
+  /** ` (2)` when a button covers only some of the accounts. */
+  const countNote = (ids: readonly string[]): string =>
+    ids.length > 0 && ids.length < accountIds.length ? ` (${ids.length})` : '';
+  // With no account to check, the button is disabled and this says what each one waits for.
+  const noCheckReason =
+    accountIds.length > 0 && buttonIds.length === 0
+      ? [
+          ...(reconcile?.some((r) => r.waitingRows === true)
+            ? ['Finish the waiting reviews first: their rows are not in YNAB yet.']
+            : []),
+          ...(reconcile?.some((r) => r.notCompared === true)
+            ? ['YNAB could not be read to compare the balances. Reload the page.']
+            : []),
+        ].join(' ')
+      : null;
   const reconcileById = useMemo(
     () => new Map((reconcile ?? []).map((r) => [r.ynabAccountId, r])),
     [reconcile]
@@ -432,20 +451,19 @@ export function Dashboard({
                 <Button
                   size="lg"
                   variant="outline"
-                  disabled={checkableIds.length === 0 || reconcileLoading}
-                  onClick={() => onCheck(dueIds)}
+                  disabled={buttonIds.length === 0 || reconcileLoading}
+                  onClick={() => onCheck(buttonIds)}
                 >
                   <Scale className="size-[18px]" />{' '}
-                  {allReused
-                    ? 'Check again'
-                    : reused > 0
-                      ? `Check balances (${dueIds.length})`
-                      : 'Check balances'}
+                  {nothingDue && reused > 0 ? 'Check again' : 'Check balances'}
+                  {countNote(buttonIds)}
                 </Button>
               )}
-              {onCheck && reused > 0 && !allReused && (
-                <Button size="lg" variant="outline" onClick={() => onCheck(checkableIds)}>
-                  Check all again
+              {onCheck && reused > 0 && !nothingDue && (
+                <Button size="lg" variant="outline" onClick={() => onCheck(againIds)}>
+                  {againIds.length === accountIds.length
+                    ? 'Check all again'
+                    : `Check again${countNote(againIds)}`}
                 </Button>
               )}
               {reconcile && <ReconcileAll views={reconcile} onReconciled={onReconciled} />}
@@ -474,15 +492,16 @@ export function Dashboard({
             {onCheck && checkPlan?.oldestCheckedAt != null && reconcileReadAt !== undefined && (
               <p className="max-w-[420px] text-right text-xs text-text-secondary">
                 {allReused
-                  ? 'Balances checked'
-                  : `${reused} of ${checkableIds.length} balances checked`}{' '}
+                  ? 'Balances read by a check or a sync'
+                  : `${reused} of ${accountIds.length} balances read by a check or a sync`}{' '}
                 {checkedAtLabel(checkPlan.oldestCheckedAt, reconcileReadAt)}. Results are kept for a
                 day.
               </p>
             )}
             {onCheck && (
               <p className="max-w-[420px] text-right text-xs text-text-muted">
-                Signs in to each bank once to read its balance. Nothing is written to YNAB.
+                {noCheckReason ??
+                  'Signs in to each bank once to read its balance. Nothing is written to YNAB.'}
               </p>
             )}
             {reconcileError && (

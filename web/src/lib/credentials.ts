@@ -1,9 +1,9 @@
 /**
  * Web-side credential lifecycle — in-memory, globalThis-backed state around the
- * ONE `op read` the app does at startup.
+ * ONE read of 1Password the app does at startup.
  *
  * SERVER-ONLY. This module (transitively) pulls in `node:child_process` via
- * `@credentials/credential-store` and `@credentials/op-token-item` — it must never be
+ * `@credentials/credential-load` and `@credentials/op-token-item` — it must never be
  * imported by a client component. `credentials-gate.tsx` talks to it only through
  * the `/api/credentials/*` routes; it does NOT import this module directly.
  *
@@ -19,42 +19,55 @@
  * across them — see the identical rationale + pattern in `web/src/lib/sync-jobs.ts`.
  * A globalThis singleton survives that.
  *
- * The app never writes the credentials note (DECISIONS #162): it reads it, and lays the token
- * item (`<item>-tokens`, `@credentials/op-token-item`) over its OneZero logins. The one thing the
- * app saves, a OneZero sign-in's token and phone, goes to that item alone.
+ * The loader (`@credentials/credential-load`, DECISIONS #175) reads each login from its own
+ * 1Password item, as `config/accounts.json` says, in one `op inject`. The app never writes a
+ * login: the one thing it saves, a OneZero sign-in's token and phone, goes to an item of its own
+ * (`<item>-tokens`, `@credentials/op-token-item`, DECISIONS #162).
  */
 
-import { loadCredentialBundle, collectSecretValues } from '@credentials/credential-store';
+import type { PlannedLogin } from '@credentials/credential-plan';
+import { collectSecretValues } from '@credentials/credential-store';
+import { loadConfiguredCredentials } from '@credentials/credential-load';
 import {
-  emptyTokenItem,
   isTokenItemOneZeroField,
-  readTokenItem,
   TOKEN_ITEM_ONEZERO_FIELDS,
+  withOneZeroToken,
   writeTokenItem,
   type TokenItemContent,
 } from '@credentials/op-token-item';
 import {
   CredentialBundleParseError,
+  CredentialConfigError,
   CredentialReadError,
   CredentialsNotLoadedError,
   type CredentialBundle,
 } from '@credentials/types';
 import { describeError, redact, registerSecretValues } from '@sync/redact';
 import { demoCredentialBundle, isDemoMode } from '@sync/demo-mode';
-import { activeLogFile } from '@sync/log-file';
+import { activeLogFile, logEvent } from '@sync/log-file';
+import { getConfigDir } from './accounts-config';
 import { requireYnabAcknowledged } from './ynab-acknowledgement';
 
 export type CredentialStatusValue = 'unloaded' | 'loading' | 'ready' | 'error';
-export type CredentialErrorKind = 'read' | 'parse' | 'unknown';
+export type CredentialErrorKind = 'read' | 'parse' | 'config' | 'unknown';
 
 interface CredentialState {
   status: CredentialStatusValue;
   bundle?: CredentialBundle;
   /**
-   * The token item's content as last read or saved (DECISIONS #162). Absent when the note has no
+   * The token item's content as last read or saved (DECISIONS #162). Absent when there is no
    * OneZero login, or before the first save when the item does not exist yet.
    */
   tokens?: TokenItemContent;
+  /** What the bundle was read for; absent for the fake and demo bundles, which read nothing. */
+  logins?: PlannedLogin[];
+  /**
+   * The OneZero logins with something saved in the token item; absent while that is not known. It
+   * outlives a failed load: only this process saves there, and it saves nothing while not ready.
+   */
+  savedOneZero?: Set<string>;
+  /** Set by `readSavedTokensOnNextLoad`, for one load: if that one fails, the next is as before. */
+  wantTokens?: boolean;
   errorMessage?: string;
   errorKind?: CredentialErrorKind;
   /** True when an in-memory edit (`updateBankField`) hasn't made it back to the token item. */
@@ -85,7 +98,7 @@ type LoadResult = { status: CredentialStatusValue; errorMessage?: string };
 
 const globalForCredentials = globalThis as typeof globalThis & {
   __credentialState?: CredentialState;
-  /** The in-flight `loadCredentials()` promise, so concurrent callers share ONE `op read`. */
+  /** The in-flight `loadCredentials()` promise, so concurrent callers share ONE read. */
   __credentialLoad?: Promise<LoadResult>;
 };
 
@@ -102,7 +115,7 @@ export function __resetCredentialStateForTests(): void {
 /**
  * TEST-ONLY escape hatch: when the env var `YNAB_SYNC_FAKE_CREDENTIALS` is set
  * to `'1'`, `loadCredentials()` (and the write paths below) short-circuit —
- * no `op` invocation, no `loadCredentialBundle`/`readTokenItem`/`writeTokenItem` call at all — so
+ * no `op` invocation, no `loadConfiguredCredentials`/`writeTokenItem` call at all — so
  * the app boots to a `'ready'` state without 1Password installed or unlocked.
  * This exists so the Playwright e2e suite can run hermetically; it must never
  * change behavior when the var is unset. Demo mode (`isDemoMode()`, DECISIONS #129) takes
@@ -118,7 +131,7 @@ export function __resetCredentialStateForTests(): void {
  * that flip it via `vi.stubEnv`/`process.env` mid-run stay deterministic, and
  * so this can never accidentally "stick" from an earlier import.
  */
-function isFakeCredentialsMode(): boolean {
+export function isFakeCredentialsMode(): boolean {
   return process.env.YNAB_SYNC_FAKE_CREDENTIALS === '1' || isDemoMode();
 }
 
@@ -144,9 +157,9 @@ function makeFakeBundle(): CredentialBundle {
 }
 
 /**
- * Run (or re-run) the one `op read` for the credentials note — never throws; see
+ * Run (or re-run) the one read of every credential — never throws; see
  * `loadCredentialsOnce` for the state machine. SINGLE-FLIGHT: while a load is in flight,
- * every further call returns that same promise. `loadCredentialBundle()` is a blocking
+ * every further call returns that same promise. The read is a blocking
  * `execFileSync` that can sit on the 1Password biometric prompt, and two `POST
  * /api/credentials/reload` requests in flight at once (the gate's button clicked twice, a
  * second tab) would otherwise each run their own — two prompts for one unlock. The
@@ -162,33 +175,18 @@ export function loadCredentials(): Promise<LoadResult> {
   return inFlight;
 }
 
+/** Every load is logged here, so one from the credentials screen is recorded like the boot's. */
+function logLoaded(bundle: CredentialBundle): void {
+  const bankItems = Object.keys(bundle.banks).length;
+  logEvent('credentials.loaded', {
+    msg: `[credentials] loaded OK (${bankItems} bank item(s))`,
+    attrs: { bankItems },
+  });
+}
+
 /** Whether a bundle entry is a OneZero login, the only kind the token item holds. */
 function isOneZero(entry: { provider: string }): boolean {
   return entry.provider === 'oneZero';
-}
-
-/**
- * The note, then the token item laid over its OneZero logins (DECISIONS #162). The token item is
- * read only when the note has a OneZero login, so a setup without one runs one `op` call as
- * before. A missing item is "nothing saved yet": the note's own `otpLongTermToken` and `phone`
- * (an install from before the item existed) stay as they are. An entry for a login the note no
- * longer has is kept in the item and ignored.
- */
-function loadBundleWithTokens(): { bundle: CredentialBundle; tokens: TokenItemContent | null } {
-  const bundle = loadCredentialBundle();
-  if (!Object.values(bundle.banks).some(isOneZero)) return { bundle, tokens: null };
-  const tokens = readTokenItem();
-  if (tokens) {
-    for (const [itemName, saved] of Object.entries(tokens.oneZero)) {
-      const entry = bundle.banks[itemName];
-      if (!entry || !isOneZero(entry)) continue;
-      for (const field of TOKEN_ITEM_ONEZERO_FIELDS) {
-        const value = saved[field];
-        if (value !== undefined) entry.fields[field] = value;
-      }
-    }
-  }
-  return { bundle, tokens };
 }
 
 /**
@@ -196,7 +194,7 @@ function loadBundleWithTokens(): { bundle: CredentialBundle; tokens: TokenItemCo
  * `errorMessage` and reflected in the returned object instead. Safe to call
  * repeatedly: a later call fully overwrites whatever state an earlier call left
  * (including clearing a stale `dirty`/`pendingPersistError` — a successful reload
- * reflects the note's actual current content, so any prior "in-memory edit not
+ * reflects what 1Password holds now, so any prior "in-memory edit not
  * yet persisted" is moot).
  *
  * DIRTY GUARD: if a previous in-memory edit is still `dirty` (its write to the
@@ -212,12 +210,8 @@ function loadBundleWithTokens(): { bundle: CredentialBundle; tokens: TokenItemCo
  * `errorMessage` WITHOUT flipping `status` to `'error'` — the session keeps
  * working with the pending edit rather than losing it.
  *
- * `loadCredentialBundle()` itself is synchronous (a blocking `execFileSync` call
- * that can sit on the 1Password biometric prompt) — this function is `async`
- * purely so callers (the `/api/credentials/reload` route, `instrumentation.ts`)
- * have a uniform awaitable API. The `await Promise.resolve()` below is what makes
- * that `async` genuine (rather than a body with no `await` at all) — it just defers
- * the actual (synchronous, blocking) load to the next microtask.
+ * The read of `config/accounts.json` is asynchronous; the `op` call after it is a blocking
+ * `execFileSync` that can sit on the 1Password biometric prompt.
  */
 async function loadCredentialsOnce(): Promise<LoadResult> {
   const state = getState();
@@ -231,10 +225,13 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     state.status = 'ready';
     state.bundle = makeFakeBundle();
     delete state.tokens;
+    delete state.logins;
+    state.savedOneZero = new Set();
     delete state.errorMessage;
     delete state.errorKind;
     delete state.dirty;
     delete state.pendingPersistError;
+    logLoaded(state.bundle);
     return { status: 'ready' };
   }
 
@@ -257,9 +254,19 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
   delete state.dirty;
   delete state.pendingPersistError;
 
+  const readSavedTokens = state.wantTokens === true;
+  delete state.wantTokens;
   try {
-    const { bundle, tokens } = await Promise.resolve().then(loadBundleWithTokens);
+    const { bundle, tokens, logins } = await loadConfiguredCredentials(getConfigDir(), {
+      readSavedTokens,
+    });
     state.bundle = bundle;
+    state.logins = logins;
+    if (readSavedTokens || logins.some(isOneZero)) {
+      state.savedOneZero = new Set(Object.keys(tokens?.oneZero ?? {}));
+    } else {
+      delete state.savedOneZero;
+    }
     if (tokens) state.tokens = tokens;
     else delete state.tokens;
     state.status = 'ready';
@@ -270,20 +277,31 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     // Additive for the process lifetime: after a reload with rotated values the old ones
     // stay registered too — over-redacting a stale secret is harmless.
     registerSecretValues(collectSecretValues(bundle));
+    logLoaded(bundle);
   } catch (error) {
     state.status = 'error';
     delete state.bundle;
     delete state.tokens;
+    delete state.logins;
     if (error instanceof CredentialReadError) {
       state.errorKind = 'read';
       state.errorMessage = redact(error.message);
     } else if (error instanceof CredentialBundleParseError) {
       state.errorKind = 'parse';
       state.errorMessage = redact(error.message);
+    } else if (error instanceof CredentialConfigError) {
+      state.errorKind = 'config';
+      state.errorMessage = redact(error.message);
     } else {
       state.errorKind = 'unknown';
       state.errorMessage = describeError(error);
     }
+    logEvent('credentials.load_failed', {
+      msg: '[credentials] failed to load',
+      code: 'CREDENTIALS_LOAD_FAILED',
+      error,
+      attrs: { kind: state.errorKind },
+    });
   }
 
   return state.errorMessage !== undefined
@@ -313,6 +331,45 @@ export function getCredentialStatus(): CredentialStatusProjection {
   const logFile = activeLogFile();
   if (logFile !== null) projection.logFile = logFile;
   return projection;
+}
+
+/** One login of the loaded bundle; `refs` is absent for a fake or demo one. */
+export interface LoadedLogin {
+  itemName: string;
+  provider: string;
+  refs?: Record<string, string>;
+}
+
+/**
+ * The logins the running bundle holds, or null unless it is ready. The references name vaults and
+ * items: they stay on the server.
+ */
+export function getLoadedLogins(): LoadedLogin[] | null {
+  const state = getState();
+  if (state.status !== 'ready' || !state.bundle) return null;
+  if (state.logins) return state.logins;
+  return Object.entries(state.bundle.banks).map(([itemName, { provider }]) => ({
+    itemName,
+    provider,
+  }));
+}
+
+/**
+ * The names of the OneZero logins with a saved token or phone, or null when the token item has
+ * not been read in this process, or the last good load had no OneZero account and nobody had asked
+ * for the tokens (`readSavedTokensOnNextLoad`). A failed load keeps the last answer, so a source
+ * that cannot be loaded can still be corrected.
+ */
+export function getSavedOneZeroLogins(): ReadonlySet<string> | null {
+  return getState().savedOneZero ?? null;
+}
+
+/**
+ * Make the next load read the token item even with no OneZero account, so that the first one can
+ * be added knowing which names have a token (DECISIONS #1082). Reads nothing itself.
+ */
+export function readSavedTokensOnNextLoad(): void {
+  getState().wantTokens = true;
 }
 
 /** Internal accessor — throws {@link CredentialsNotLoadedError} unless the bundle is ready. */
@@ -352,7 +409,7 @@ export function getBankCredentialsMap(): Record<string, Record<string, string>> 
 /**
  * Save one field of a OneZero login: its long-lived token (`otpLongTermToken`) or its phone, the
  * only values the app obtains itself (DECISIONS #162). Updates the in-memory bundle, then writes
- * the token item (`<item>-tokens`). It never writes the credentials note, so no save rewrites a
+ * the token item (`<item>-tokens`). It never writes a login, so no save rewrites a
  * bank password.
  *
  * Throws {@link CredentialsNotLoadedError} unless ready. Throws a plain `Error` for an unknown
@@ -390,11 +447,9 @@ export function updateBankField(
   // only after the next full load or the next sync registers a job's subset.
   if (!isFakeCredentialsMode()) registerSecretValues([value]);
 
-  const now = new Date();
-  const tokens = state.tokens ?? emptyTokenItem(now);
-  tokens.oneZero[itemName] = { ...tokens.oneZero[itemName], [field]: value };
-  tokens.updatedAt = now.toISOString();
+  const tokens = withOneZeroToken(state.tokens ?? null, itemName, { [field]: value });
   state.tokens = tokens;
+  (state.savedOneZero ??= new Set()).add(itemName);
 
   // TEST-ONLY: never call the real (op-backed) write in fake-credentials mode — report
   // success as if persisted, keeping this path fully hermetic.
@@ -407,7 +462,15 @@ export function updateBankField(
   return writeTokens(state, tokens);
 }
 
-/** One token-item write; records the outcome on `state`. Never throws. */
+function logSaveFailed(error: unknown): void {
+  logEvent('credentials.save_failed', {
+    msg: '[credentials] could not save to 1Password; the value is in memory only',
+    code: 'CREDENTIALS_SAVE_FAILED',
+    error,
+  });
+}
+
+/** One token-item write; records the outcome on `state` and in the log. Never throws. */
 function writeTokens(
   state: CredentialState,
   tokens: TokenItemContent
@@ -416,8 +479,10 @@ function writeTokens(
     writeTokenItem(tokens);
     delete state.dirty;
     delete state.pendingPersistError;
+    logEvent('credentials.saved', { msg: '[credentials] saved to 1Password' });
     return { persisted: true };
   } catch (error) {
+    logSaveFailed(error);
     const message = describeError(error);
     state.dirty = true;
     state.pendingPersistError = message;
@@ -429,7 +494,7 @@ function writeTokens(
  * Retry the token-item write when a previous one is still pending (`dirty === true`). A no-op
  * (`{ persisted: true }`) when there is nothing pending. Never throws — if credentials aren't
  * ready (shouldn't happen given `dirty` is only ever set from `updateBankField`, which requires
- * ready), it reports `{ persisted: false, error }` instead. Never writes the credentials note.
+ * ready), it reports `{ persisted: false, error }` instead. Never writes a login.
  */
 export function persistPendingChanges(): { persisted: boolean; error?: string } {
   const state = getState();
@@ -444,6 +509,7 @@ export function persistPendingChanges(): { persisted: boolean; error?: string } 
     return { persisted: true };
   }
   if (state.status !== 'ready' || !state.bundle || !state.tokens) {
+    logSaveFailed(new CredentialsNotLoadedError());
     return { persisted: false, error: 'credentials not loaded' };
   }
   return writeTokens(state, state.tokens);

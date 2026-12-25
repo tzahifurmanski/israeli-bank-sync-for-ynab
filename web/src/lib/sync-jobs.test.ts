@@ -10,11 +10,13 @@ import { jobErrorEvent, type SyncEvent, type WorkerChildReport } from '@sync/syn
 import { splitDateRange, maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
 import { workerCommand } from '@sync/worker-command';
 import { isWorkerEnvName } from '@sync/worker-env';
-import { oneZeroJwt, itemAt, readableLog, sessionSummary } from '@sync/test-support';
+import { oneZeroJwt, itemAt, logRecordsOf, readableLog, sessionSummary } from '@sync/test-support';
 import { SYNC_MONTHS_MAX } from './sync-months';
 import { getProjectRoot } from './project-root';
 import { createDemoRoot } from '../../../src/demo/demo-root';
-import { configureLogFile, flushLogFile } from '@sync/log-file';
+import { configureLogFile, flushLogFile, workerRecordLine } from '@sync/log-file';
+import type { LogRecord } from '@sync/log-record';
+import { newTrace, runWithTrace, traceFromHeader } from '@sync/trace-context';
 import { LOG_FILE_NAME } from '@sync/log-path';
 import { OneZeroClientCertError } from 'israeli-bank-scrapers/lib/scrapers/one-zero-client-cert.js';
 
@@ -31,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   registerSecretValues: vi.fn(),
   prepareOneZeroClientCert: vi.fn(),
   listSessions: vi.fn(),
+  closeSupersededSessionsFor: vi.fn(),
   requireYnabAcknowledged: vi.fn(),
 }));
 
@@ -41,7 +44,10 @@ vi.mock('./accounts-config', () => ({ loadSyncAccounts: mocks.loadSyncAccounts }
 vi.mock('./onezero-client-cert', () => ({
   prepareOneZeroClientCert: mocks.prepareOneZeroClientCert,
 }));
-vi.mock('./session-store', () => ({ listSessions: mocks.listSessions }));
+vi.mock('./session-store', () => ({
+  listSessions: mocks.listSessions,
+  closeSupersededSessionsFor: mocks.closeSupersededSessionsFor,
+}));
 // YNAB's third-party notice (DECISIONS #158): acknowledged unless a test says otherwise.
 vi.mock('./ynab-acknowledgement', () => ({
   requireYnabAcknowledged: mocks.requireYnabAcknowledged,
@@ -50,6 +56,8 @@ vi.mock('./credentials', () => ({
   getYnabToken: mocks.getYnabToken,
   getBankCredentialsMap: mocks.getBankCredentialsMap,
 }));
+// Only the two code routes ask it, and it reaches `op`'s runner, which needs `child_process`.
+vi.mock('./login-source', () => ({ unchangedLogin: vi.fn() }));
 vi.mock('@sync/redact', () => ({
   redact: mocks.redact,
   registerSecretValues: mocks.registerSecretValues,
@@ -61,6 +69,7 @@ vi.mock('@sync/redact', () => ({
 import {
   startSyncJob,
   getJob,
+  getRunningJob,
   cancelJob,
   buildJobCredentials,
   orderAccountsForSync,
@@ -73,17 +82,21 @@ import {
   __resetJobsForTests,
   __setLifecycleTimingsForTests,
   ONEZERO_NEEDS_CODE_MESSAGE,
+  ONEZERO_NO_TOKEN_MESSAGE,
   MAX_WORKER_CHILDREN,
   NO_REQUESTED_ACCOUNTS_MESSAGE,
   notConfiguredMessage,
   STDOUT_LINE_CAP_CHARS,
   WAITING_SESSION_REFUSAL,
 } from './sync-jobs';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 import {
   markOneZeroTokenFresh,
   oneZeroTokenState,
   __resetOneZeroTokenFreshnessForTests,
 } from './onezero-token-freshness';
+import { subscribeNotifications, __resetNotificationSubscribersForTests } from './notifications';
+import type { SyncNotification } from '@sync/notifications';
 
 interface FakeChild extends EventEmitter {
   /** An EventEmitter so a test can raise the stream's 'error' event, plus the `end` spy the spec assertions read. */
@@ -165,7 +178,7 @@ function finishJob(child: FakeChild, accountIds: string[]) {
  */
 async function startJobWithFakeChild(
   mappings: SyncAccountMapping[],
-  opts: { pid?: number; months?: number } = {}
+  { pid, ...opts }: { pid?: number } & NonNullable<Parameters<typeof startSyncJob>[1]> = {}
 ) {
   mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings });
   mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
@@ -176,11 +189,11 @@ async function startJobWithFakeChild(
   // OneZero is this file's generic second account: give it an unused token, so it
   // reaches the worker like any other provider (the gate has its own describe below).
   markOneZeroTokenFresh('OneZero');
-  const child = makeFakeChild(opts.pid);
+  const child = makeFakeChild(pid);
   mocks.spawn.mockReturnValue(child);
   const { jobId } = await startSyncJob(
     mappings.map((m) => m.ynabAccountId),
-    opts.months === undefined ? {} : { months: opts.months }
+    opts
   );
   return { child, jobId };
 }
@@ -198,6 +211,8 @@ beforeEach(() => {
   mocks.prepareOneZeroClientCert.mockReset();
   mocks.listSessions.mockReset();
   mocks.listSessions.mockResolvedValue([]);
+  mocks.closeSupersededSessionsFor.mockReset();
+  mocks.closeSupersededSessionsFor.mockResolvedValue([]);
   mocks.requireYnabAcknowledged.mockReset();
 });
 
@@ -639,6 +654,55 @@ describe('startSyncJob', () => {
     expect(splitDateRange(startDate, undefined, maxMonths)).toHaveLength(1);
   });
 
+  it("hands the worker a partly synced account's missing windows and session id", async () => {
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [MAPPING_HAPOALIM] });
+    mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
+    mocks.getBankCredentialsMap.mockReturnValue({
+      Hapoalim: { userCode: 'U', password: 'P' },
+    });
+    const fakeChild = makeFakeChild();
+    mocks.spawn.mockReturnValue(fakeChild);
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+
+    await startSyncJob(['acct-1'], {
+      windows: { 'acct-1': windows },
+      priorSessionIds: { 'acct-1': 'sess-1' },
+    });
+
+    const written = itemAt(fakeChild.stdin.end.mock.calls, 0)[0] as string;
+    const spec = JSON.parse(written) as { accounts: object[] };
+    expect(itemAt(spec.accounts, 0)).toMatchObject({
+      startDate: '2025-10-02',
+      windows,
+      priorSessionId: 'sess-1',
+    });
+  });
+
+  it('keeps what a retry asks for in the job, through its failure', async () => {
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      windows: { 'acct-1': windows },
+      priorSessionIds: { 'acct-1': 'sess-1' },
+    });
+    // A page that re-attaches before the worker says anything can still retry the same dates.
+    const asked = { windows, priorSessionId: 'sess-1' };
+    expect(getJob(jobId)?.accounts[0]).toMatchObject({ phase: 'queued', retry: asked });
+
+    emitEvents(child, [
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-error',
+        errorType: 'stale',
+        message: 'A newer sync session superseded the partial sync.',
+      },
+      { v: 1, accountId: '', type: 'all-done' },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(getJob(jobId)?.accounts[0]).toMatchObject({ phase: 'error', retry: asked });
+  });
+
   // The derived start, pinned against the clock and the host's time zone: every row must
   // split into exactly ceil(months / cap) windows (one bank login each) ending today.
   // Every row runs with TZ=Asia/Jerusalem, the time zone real syncs run in. Rows:
@@ -758,7 +822,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
       expect(account.phase).toBe('error');
       expect(account.error?.type).toBe('unknown');
       expect(account.error?.message).toContain('code 1');
-      expect(account.error?.message).toContain('the crash output is in data/logs/events.jsonl');
+      expect(account.error?.message).toContain('what it logged is in data/logs/events.jsonl');
     }
   });
 
@@ -781,7 +845,7 @@ describe('startSyncJob — worker exit while the job is still running', () => {
     expect(done?.error).toBeUndefined();
     expect(dead?.phase).toBe('error');
     expect(dead?.error?.message).toContain('code 0');
-    expect(dead?.error?.message).toContain('the crash output is in data/logs/events.jsonl');
+    expect(dead?.error?.message).toContain('what it logged is in data/logs/events.jsonl');
   });
 
   it('a worker job-error (a rules file it cannot use) ends the job as a config error; its clean exit changes nothing (DECISIONS #122)', async () => {
@@ -800,6 +864,47 @@ describe('startSyncJob — worker exit while the job is still running', () => {
     ]);
     // Never the worker-death text: the job already had its verdict.
     expect(JSON.stringify(job)).not.toContain('exited unexpectedly');
+  });
+
+  it('closes superseded sessions when the worker emits a session event', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    emitEvents(child, [
+      { v: 1, accountId: 'acct-1', type: 'session', sessionId: 's-new-1' },
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-done',
+        fetched: 2,
+        matched: 1,
+        sessionId: 's-new-1',
+      },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(mocks.closeSupersededSessionsFor).toHaveBeenCalledTimes(1);
+    expect(mocks.closeSupersededSessionsFor).toHaveBeenCalledWith('s-new-1');
+    expect(getJob(jobId)?.status).toBe('done');
+  });
+
+  it('keeps the job healthy if closing superseded sessions rejects', async () => {
+    mocks.closeSupersededSessionsFor.mockRejectedValueOnce(new Error('disk full'));
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    emitEvents(child, [
+      { v: 1, accountId: 'acct-1', type: 'session', sessionId: 's-new-2' },
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-done',
+        fetched: 1,
+        matched: 0,
+        sessionId: 's-new-2',
+      },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(mocks.closeSupersededSessionsFor).toHaveBeenCalledWith('s-new-2');
+    await Promise.resolve();
+    expect(getJob(jobId)?.status).toBe('done');
   });
 
   it('a worker that exits non-zero WITHOUT a job-error is still a worker death', async () => {
@@ -1085,6 +1190,19 @@ describe('startSyncJob — OneZero single-use token gate', () => {
     expect(getJob(jobId)?.status).toBe('done');
   });
 
+  it('no saved token yet: says so instead of calling it spent, and starts no worker', async () => {
+    seed([MAPPING_ONEZERO]);
+    mocks.getBankCredentialsMap.mockReturnValue({ OneZero: { email: 'E', password: 'P2' } });
+
+    const { jobId } = await startSyncJob(['acct-2']);
+
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(getJob(jobId)?.accounts[0]?.error).toEqual({
+      type: 'tokenExpired',
+      message: ONEZERO_NO_TOKEN_MESSAGE,
+    });
+  });
+
   it('a used token on a OneZero-only sync: no spawn at all, a terminal job showing "Refresh token"', async () => {
     seed([MAPPING_ONEZERO]);
 
@@ -1210,6 +1328,28 @@ describe('startSyncJob — one job at a time', () => {
     expect((err as SyncAlreadyRunningError).message).toBe('A sync is already running');
     expect(mocks.spawn).toHaveBeenCalledTimes(1);
     expect(mocks.loadSyncAccounts).toHaveBeenCalledTimes(1); // the guard runs before any I/O
+  });
+
+  it('getRunningJob names the running job and its window, and nothing once it ended', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+
+    expect(getRunningJob()).toMatchObject({ job: { jobId, status: 'running' }, months: 1 });
+    finishJob(child, ['acct-1']);
+    expect(getRunningJob()).toBeNull();
+  });
+
+  it('getRunningJob has the window while the start still waits for an account write', async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const write = sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(() => held);
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [] });
+    const start = startSyncJob(['acct-1'], { months: 3 });
+
+    const running = getRunningJob();
+    release();
+    await Promise.all([write, start]);
+
+    expect(running).toMatchObject({ job: { status: 'running' }, months: 3 });
   });
 
   it('allows a new start once the running job has ended', async () => {
@@ -1843,6 +1983,23 @@ describe('startSyncJob — a previous worker that is still shutting down', () =>
 });
 
 describe('startSyncJob — a worker that goes silent', () => {
+  it('by default, stops a stuck worker after 40 minutes of silence, not before', async () => {
+    vi.useFakeTimers();
+    try {
+      const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const { jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 769 });
+
+      await vi.advanceTimersByTimeAsync(40 * 60_000 - 1);
+      expect(getJob(jobId)?.status).toBe('running');
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(killSpy).toHaveBeenCalledWith(-769, 'SIGTERM');
+      expect(getJob(jobId)?.status).toBe('error');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a worker silent from birth (the initial arm) is killed after the bound', async () => {
     const killSpy = vi.spyOn(process, 'kill').mockImplementation(() => true);
     __setLifecycleTimingsForTests({ workerSilenceLimitMs: 200 });
@@ -1997,7 +2154,7 @@ describe('startSyncJob — a bank pause is stamped when the server reads it (DEC
 });
 
 describe('startSyncJob — event-fold failures are logged, not swallowed', () => {
-  it('a line that is not JSON: redacted, truncated, logged under its own prefix; the job keeps running', async () => {
+  it('a line that is not JSON: its length alone is logged, under its own prefix; the job keeps running', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     mocks.redact.mockImplementation((s: string) => s.replace(/TOKEN\w*/g, '[x]'));
     const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
@@ -2007,10 +2164,9 @@ describe('startSyncJob — event-fold failures are logged, not swallowed', () =>
 
     const calls = errorSpy.mock.calls.filter((c) => c[0] === '[sync-cli malformed line]');
     expect(calls).toHaveLength(1);
-    const text = String(calls[0]?.[1]);
-    expect(text).toContain('not json [x]');
-    expect(text).not.toContain('TOKEN123');
-    expect(text.length).toBeLessThan(400);
+    // Its length only: a library that prints on stdout could print a row.
+    expect(String(calls[0]?.[1])).toContain('2018 characters');
+    expect(JSON.stringify(calls)).not.toMatch(/not json|TOKEN|yyy/);
     expect(getJob(jobId)?.status).toBe('running');
     expect(getJob(jobId)?.accounts[0]?.phase).toBe('fetch');
   });
@@ -2684,7 +2840,7 @@ describe('startSyncJob — the browser profiles a killed worker leaves behind', 
   });
 
   it('a directory that cannot be removed is logged, and the close still completes', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(process, 'kill').mockImplementation(() => true);
     const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 5413 });
     const dir = browserTmpDirOf();
@@ -2696,7 +2852,7 @@ describe('startSyncJob — the browser profiles a killed worker leaves behind', 
       fs.chmodSync(tmpParent, 0o700);
     }
 
-    expect(errorSpy).toHaveBeenCalledWith(
+    expect(warnSpy).toHaveBeenCalledWith(
       '[sync-cli] could not remove the browser profile directory',
       expect.any(String)
     );
@@ -2732,7 +2888,7 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
     child.stderr.emit('data', Buffer.from('ne\nthe tail'));
     finishJob(child, ['acct-1']);
 
-    const lines = (await logText()).split('\n').filter((l) => l.includes(' worker '));
+    const lines = (await logText()).split('\n').filter((l) => l.includes(' stderr: '));
     expect(lines.map((l) => l.replace(/^\S+ /, ''))).toEqual([
       `worker job=${jobId} stderr: [sync] provider-rules: no rules`,
       `worker job=${jobId} stderr: second line`,
@@ -2754,6 +2910,46 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
     expect(text).not.toContain('word123');
   });
 
+  it('records output it cannot use by its kind, never by its text', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    child.stdout.emit('data', Buffer.from('Cafe Example 41.90\n'));
+    finishJob(child, ['acct-1']);
+    await flushLogFile();
+
+    const text = await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8');
+    const records = logRecordsOf(text).filter((r) => r.event === 'worker.output_unusable');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      jobId,
+      error: { code: 'WORKER_OUTPUT_UNUSABLE' },
+      attrs: { why: 'malformed' },
+    });
+    expect(text).not.toContain('Cafe Example');
+  });
+
+  it.each([
+    ['could not be started', 'spawn', (child: FakeChild) => child.emit('error', new Error('no'))],
+    [
+      'did not take its job',
+      'stdin',
+      (child: FakeChild) => child.stdin.emit('error', new Error('no')),
+    ],
+  ])('records a worker that %s', async (_what, stage, fail) => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    fail(child);
+    child.emit('close', 1, null);
+    await flushLogFile();
+
+    const text = await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8');
+    const records = logRecordsOf(text).filter((r) => r.event === 'worker.spawn_failed');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      jobId,
+      error: { code: 'WORKER_SPAWN_FAILED', message: 'no' },
+      attrs: { stage },
+    });
+  });
+
   it('records a job that failed as a whole (a config file it cannot use), once', async () => {
     mocks.loadSyncAccounts.mockResolvedValue({
       ok: false,
@@ -2765,7 +2961,7 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
     const lines = (await logText()).split('\n').filter((l) => l.includes(`job=${jobId}`));
     expect(lines.filter((l) => l.includes('[sync] job failed [config]'))).toEqual([
       expect.stringContaining(
-        `server job=${jobId} warn: [sync] job failed [config]: config/accounts.json is not valid JSON`
+        `server job=${jobId} error job.failed [JOB_FAILED]: [sync] job failed [config]: config/accounts.json is not valid JSON`
       ),
     ]);
   });
@@ -2795,15 +2991,34 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
 
     const text = await logText();
     expect(text).toContain(
-      `server job=${jobId} info: [sync] job started: 2 account(s) (hapoalim, oneZero)`
+      `server job=${jobId} info job.started: [sync] job started: 2 account(s) (hapoalim, oneZero)`
     );
     expect(text).toContain(
-      `server job=${jobId} warn: [sync] account acct-2 (oneZero) failed [blocked]: Sign-in failed — the bank refused the request`
+      `server job=${jobId} warn job.account_failed [BANK_BLOCKED]: [sync] account acct-2 (oneZero) failed [blocked]: Sign-in failed — the bank refused the request`
     );
     expect(text).toContain(
-      `server job=${jobId} info: [sync] job done: 1 account(s) synced, 1 failed`
+      `server job=${jobId} info job.completed: [sync] job done: 1 account(s) synced, 1 failed`
     );
     expect(text).not.toContain('Checking - One Zero'); // account names stay out of the log
+  });
+
+  it('logs a retry that is out of date with its own code', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    emitEvents(child, [
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-error',
+        errorType: 'stale',
+        message: 'A newer sync session superseded the partial sync.',
+      },
+      { v: 1, accountId: '', type: 'all-done' },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(await logText()).toContain(
+      `server job=${jobId} warn job.account_failed [RETRY_OUT_OF_DATE]: [sync] account acct-1 (hapoalim) failed [stale]`
+    );
   });
 
   it("writes the job's end once, however many commits follow it", async () => {
@@ -2818,6 +3033,131 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
 
     const ends = (await logText()).split('\n').filter((l) => l.includes('[sync] job '));
     expect(ends.filter((l) => !l.includes('job started'))).toHaveLength(1);
+  });
+
+  const records = async (): Promise<LogRecord[]> => {
+    await flushLogFile();
+    return logRecordsOf(await fs.promises.readFile(path.join(logDir, LOG_FILE_NAME), 'utf-8'));
+  };
+  const oneOf = async (event: string): Promise<LogRecord> => {
+    const found = (await records()).filter((r) => r.event === event);
+    expect(found.map((r) => r.msg)).toHaveLength(1);
+    return itemAt(found, 0);
+  };
+
+  it("keeps a job's records in the trace of the request that started it, to the end", async () => {
+    const request = newTrace();
+    const { child, jobId } = await runWithTrace(request, () =>
+      startJobWithFakeChild([MAPPING_HAPOALIM])
+    );
+    // The worker is told the job's place in that trace.
+    const spec = JSON.parse(itemAt(child.stdin.end.mock.calls, 0)[0] as string) as {
+      traceparent?: string;
+    };
+    const worker = traceFromHeader(spec.traceparent);
+    expect(worker.traceId).toBe(request.traceId);
+    const line = runWithTrace(worker, () => workerRecordLine('worker.started', { msg: 'hello' }));
+    child.stderr.emit('data', Buffer.from(`${line}\nplain text\n`));
+    finishJob(child, ['acct-1']); // later, outside the request
+
+    const ofJob = (await records()).filter((r) => r.jobId === jobId);
+    expect(ofJob.map((r) => r.event)).toEqual([
+      'job.started',
+      'worker.spawned',
+      'worker.started',
+      'worker.stderr',
+      'job.completed',
+      'worker.exited',
+    ]);
+    expect(new Set(ofJob.map((r) => r.traceId))).toEqual(new Set([request.traceId]));
+    const started = itemAt(ofJob, 2);
+    expect(started).toMatchObject({ service: 'worker', spanId: worker.spanId });
+    expect(started.parentSpanId).toBe(itemAt(ofJob, 0).spanId);
+  });
+
+  it("reads the worker's record before it redacts it, so a redacted text cannot break it", async () => {
+    // What redaction does to a quoted secret: it takes the backslash JSON put before the quote.
+    mocks.redact.mockImplementation((s: string) => s.replace(/(token=)[^\s"&]+/g, '$1[x]'));
+    const { child } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    const error = new Error('Navigation to "https://bank.example/x/token=abc" failed');
+    const line = workerRecordLine('worker.crashed', {
+      msg: 'crashed',
+      error,
+      code: 'WORKER_CRASHED',
+      attrs: { origin: 'main' },
+    });
+    child.stderr.emit('data', Buffer.from(`${line}\n`));
+    expect((await oneOf('worker.crashed')).error?.message).toContain('failed');
+  });
+
+  it('gives a job that no request started a trace of its own', async () => {
+    await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    expect((await oneOf('job.started')).traceId).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('says how a worker that died in the middle of its job ended', async () => {
+    const { child } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 5150 });
+    child.emit('close', null, 'SIGKILL');
+
+    expect(await oneOf('worker.died')).toMatchObject({
+      level: 'error',
+      error: { code: 'WORKER_DIED' },
+      attrs: { pid: 5150, signal: 'SIGKILL' },
+    });
+    expect(await oneOf('job.failed')).toMatchObject({ attrs: { failed: 1, synced: 0 } });
+  });
+
+  it('says how a worker ended after its job was over, and does not call it a failure', async () => {
+    const { child } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 5151 });
+    finishJob(child, ['acct-1']);
+    expect(await oneOf('worker.exited')).toMatchObject({ attrs: { pid: 5151, exitCode: 0 } });
+    expect((await records()).filter((r) => r.level === 'error')).toEqual([]);
+  });
+
+  it('records a cancel in the trace of the click, and each signal in the trace of the job', async () => {
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], { pid: 5152 });
+    const click = newTrace();
+    runWithTrace(click, () => cancelJob(jobId));
+    child.emit('close', null, 'SIGTERM');
+
+    expect(await oneOf('job.cancel_requested')).toMatchObject({
+      jobId,
+      traceId: click.traceId,
+      attrs: { workerRunning: true },
+    });
+    const signal = await oneOf('worker.signalled');
+    expect(signal.attrs).toEqual({
+      target: 'worker',
+      pid: 5152,
+      signal: 'SIGTERM',
+      delivered: true,
+    });
+    expect(signal.traceId).toBe((await oneOf('job.started')).traceId);
+    expect((await oneOf('job.cancelled')).attrs).toMatchObject({ failed: 1 });
+    expect((await records()).filter((r) => r.event === 'worker.died')).toEqual([]);
+  });
+
+  it('says when a signal reached nothing', async () => {
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    });
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    cancelJob(jobId);
+    child.emit('close', null, 'SIGTERM');
+    expect((await oneOf('worker.signalled')).attrs).toMatchObject({ delivered: false });
+  });
+
+  it('names a silent worker before it stops it', async () => {
+    vi.spyOn(process, 'kill').mockImplementation(() => true);
+    __setLifecycleTimingsForTests({ workerSilenceLimitMs: 20 });
+    const { child } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    await realSleep(60);
+    child.emit('close', null, 'SIGTERM');
+    expect(await oneOf('worker.silent')).toMatchObject({
+      error: { code: 'WORKER_SILENT' },
+      attrs: { limitMs: 20 },
+    });
   });
 
   it('tells the screen where the log is while the server writes one, and only then', async () => {
@@ -2961,7 +3301,7 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     expect(itemAt(spec.accounts, 0).startDate).toBe(syncLookbackStart(SYNC_MONTHS_MAX));
   });
 
-  it('a sync job writes no kind and no checksDir (its spec is unchanged)', async () => {
+  it('a sync job writes no kind, and the checks directory', async () => {
     seed([MAPPING_HAPOALIM]);
     const child = makeFakeChild();
     mocks.spawn.mockReturnValue(child);
@@ -2971,7 +3311,7 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     expect(getJob(jobId)?.kind).toBeUndefined();
     const spec = specOf(child);
     expect(spec).not.toHaveProperty('kind');
-    expect(spec).not.toHaveProperty('checksDir');
+    expect(spec.checksDir).toBe(path.join(getProjectRoot(), 'data', 'reconcile', 'checks'));
     expect(mocks.listSessions).not.toHaveBeenCalled();
   });
 
@@ -3133,5 +3473,57 @@ describe('startSyncJob — a balance check (kind "check")', () => {
     await second;
     expect(mocks.spawn).toHaveBeenCalledTimes(2);
     expect(tracker.maxLive()).toBe(1);
+  });
+});
+
+describe('sync notifications integration', () => {
+  afterEach(() => {
+    __resetNotificationSubscribersForTests();
+  });
+
+  it('dispatches sign-in-waiting and review-waiting notifications from worker stdout events', async () => {
+    const received: SyncNotification[] = [];
+    const unsubscribe = subscribeNotifications((n) => received.push(n));
+    try {
+      const { jobId, child } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+      const send = (ev: SyncEvent) => child.stdout.emit('data', `${JSON.stringify(ev)}\n`);
+
+      send({ v: 1, accountId: 'acct-1', type: 'phase', phase: 'connect' });
+      send({ v: 1, accountId: 'acct-1', type: 'phase', phase: 'fetch' });
+      expect(received).toEqual([]);
+
+      send({ v: 1, accountId: 'acct-1', type: 'sign-in-waiting' });
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({
+        kind: 'sign-in-waiting',
+        href: `/sync?job=${encodeURIComponent(jobId)}`,
+      });
+
+      send({ v: 1, accountId: 'acct-1', type: 'account-done', fetched: 5, neu: 4, pending: 1 });
+      send({ v: 1, accountId: '', type: 'all-done' });
+
+      expect(received).toHaveLength(2);
+      expect(received[1]).toMatchObject({
+        kind: 'review-waiting',
+        body: '5 transactions waiting to review (Bank Hapoalim).',
+        href: '/review?accounts=acct-1',
+      });
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('records months on JobState for sync jobs and omits it for check jobs', async () => {
+    const { jobId: syncId, child: syncChild } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      months: 3,
+    });
+    expect(getJob(syncId)?.months).toBe(3);
+    finishJob(syncChild, ['acct-1']);
+
+    const { jobId: checkId, child: checkChild } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      kind: 'check',
+    });
+    expect(getJob(checkId)?.months).toBeUndefined();
+    finishJob(checkChild, ['acct-1']);
   });
 });

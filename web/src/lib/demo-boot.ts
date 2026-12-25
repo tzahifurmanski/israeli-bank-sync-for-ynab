@@ -24,7 +24,7 @@ import {
 } from '@sync/demo-mode';
 import path from 'path';
 import { installDemoNetGuardInProcess } from '@sync/demo-net-guard';
-import { logServerAtExit } from '@sync/log-file';
+import { logEventAtExit } from '@sync/log-file';
 import { ONE_ZERO_CLIENT_PEM_ENV } from '@sync/onezero-client-pem';
 import { getProjectRoot } from './project-root';
 
@@ -33,7 +33,14 @@ export async function bootDemoMode(): Promise<string | false> {
   if (!isDemoMode()) return false;
   // Its exit report goes through the log writer (DECISIONS #125), into the demo root's log file.
   await installDemoNetGuardInProcess('server', {
-    report: (line, refused) => logServerAtExit(refused > 0 ? 'error' : 'info', line),
+    report: (line, refused) =>
+      refused > 0
+        ? logEventAtExit('demo.network_refused', {
+            msg: line,
+            code: 'DEMO_NETWORK_REFUSED',
+            attrs: { count: refused },
+          })
+        : logEventAtExit('demo.network_report', { msg: line }),
   });
   const root = getProjectRoot();
   demoYnabBaseUrl(process.env, DEMO_YNAB_TOKEN, readDemoMarker(root));

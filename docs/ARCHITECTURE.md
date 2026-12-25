@@ -80,7 +80,7 @@ Who talks to what:
 
 | Outside system | Reached by | For |
 |---|---|---|
-| 1Password, through the `op` command | The server only | One read of the credentials note at boot; a write when a token or field changes |
+| 1Password, through the `op` command | The server only | One read of every login at boot; a write when a OneZero token or phone is saved |
 | Banks and card companies | The worker only | Scraping, through `israeli-bank-scrapers` and a Chromium it controls |
 | YNAB API | The worker reads; the server reads and writes | History for matching; creating and updating transactions on import |
 
@@ -110,6 +110,10 @@ Three processes, each started by the one before it.
 3. Start `next start` on port 3141, bound to the loopback interface only, and stay attached so
    1Password can prompt in the same terminal. Forward Ctrl-C to it. [68][d68]
 4. Open the browser once the server answers.
+
+On macOS, `npm run service -- install` adds a launchd agent that starts the same server at
+login, through `scripts/service-start.ts`: no build, no browser, and nothing when the port is held
+([decision 182](decisions/0182-a-launchd-agent-starts-the-app-at-login.md)).
 
 The launcher never calls `op` itself. `npm run app` runs it as `node --import tsx`, so the
 process a signal reaches is the launcher itself, the one that forwards it to the server. Under
@@ -158,20 +162,18 @@ to `bootServer()` in `web/src/lib/server-boot.ts`. It first points the log file 
 exactly once, then, when retention is switched on, starts the session prune in the background
 ([section 10](#10-data-at-rest)):
 
-- One `op read` of the credentials note. Default location: vault `YNAB-Automation`, item
-  `YNAB-Sync-Credentials`. Like every `op` call it is bounded at 120 seconds, so a 1Password
-  prompt nobody answers ends in the gate's Retry instead of holding the server. [130][d130]
+- `config/accounts.json` says which logins there are and where each one is in 1Password; one
+  `op inject` reads them all, with the YNAB token and the saved OneZero token. Like every `op`
+  call it is bounded at 120 seconds, so a 1Password prompt nobody answers ends in the gate's
+  Retry instead of holding the server. [175][d175] [130][d130]
 - The bundle is held in memory for the life of the process. Its state is one of `unloaded`,
   `loading`, `ready`, `error`.
 - Every secret value is registered with `src/sync/redact.ts` before anything can log.
 - A failed load does not stop the server. The UI shows a blocking gate
   (`web/src/components/credentials-gate.tsx`) with "Unlock 1Password & Retry".
-- When a value changes in the app, memory is updated first and the note second. If the write
-  fails the bundle is marked `dirty` and the gate offers "Retry save". The write sets the old
-  note aside, creates the new one under its name and only then deletes the old one, and looks
-  at the vault again after any failed step, so no single failure leaves the note missing. Two
-  failures in a row can leave it only under `<item>-previous`; the next start names it.
-  [130][d130]
+- The app writes one item of its own, `<item>-tokens`, when a OneZero sign-in gives it a token or
+  a phone. Memory is updated first and the item second. If the write fails the bundle is marked
+  `dirty` and the gate offers "Retry save". A login item is never written. [162][d162]
 
 Server state that must be shared across routes lives on `globalThis`: the credential bundle,
 the job registry, the per-session locks, the pending OneZero code request, the OneZero token
@@ -199,7 +201,7 @@ a session file.
 
 Every run is timed (`src/sync/sync-timings.ts`): the job, setup, each pause, each account and
 each login, the login split by the scraper library's progress events. The worker writes one
-report per run and prints a summary on standard error; `scripts/sync-timings.ts` shows runs,
+report per run and says on standard error where it is; `scripts/sync-timings.ts` shows runs,
 builds a baseline and compares a run against it. [90][d90]
 
 ### Logs
@@ -210,13 +212,24 @@ record, the events, the error codes and how to investigate a failure.
 
 - Server code logs through `logEvent`: an event of the catalogue (`log-events.ts`), which fixes
   its level and the attributes it may carry, and for a failure a code (`error-codes.ts`) that says
-  what to check. `logServer` is the older helper, a text with no event name or code. Both print
-  text to the terminal and append the record. The worker's stderr, which the server already reads,
-  is appended by the server through `logWorkerLine`, with the job id. The worker never opens the
-  file: only the server configures one, at boot, so a log call inside the worker only prints, and
-  reaches the file as a worker record.
+  what to check. It prints text to the terminal and appends the record.
+- A failure that is caught acts on every path or says beside the `catch` why it is quiet
+  (`silent-ok:`). `src/ci/silent-failure.test.ts` reads every one. [176][d176]
+- The worker never opens the file: only the server configures one, at boot. The worker prints each
+  of its records on stderr as one marked line (`workerRecordLine`), and the server, which reads that
+  stream anyway, checks it and writes it under the job's ids (`logWorkerOutput`). Any other line is
+  kept as text. In the worker `logEvent` prints such a line too (`logAsWorker`), so a module both
+  share logs the same way in each. [173][d173], [176][d176]
+- A sync or a check is a step of the request that started it: the job carries a `traceparent`, and
+  each timed step of the worker (`step-log.ts`) and each YNAB call (`ynab-call-log.ts`) is logged
+  inside it. The session file names the job and the trace that wrote it, and the rule behind each
+  match. [173][d173]
 - A record takes its trace from the running code (`trace-context.ts`), so nothing passes it along.
   The boot is one trace.
+- A page calls the app only through `apiFetch` (`web/src/lib/api-fetch.ts`), which starts a trace
+  and sends it. `observeRoute` (`web/src/lib/observed-route.ts`) continues it, answers with it in
+  `x-trace-id`, and writes one record for each write and each failed request. A failure on the
+  screen shows the trace's first eight characters as its reference. [172][d172]
 - The boot records what runs: version, commit, Node, the state of each config file and whether a
   budget is configured (`web/src/lib/server-run.ts`). The exit is recorded too, so the next boot
   can say that a run ended without one. An error nothing caught is recorded; Next only prints it.
@@ -252,6 +265,9 @@ a full-page link home) and `not-found.tsx` (an address with no page, a 404) rend
 `web/src/components/error-screen.tsx`. Every one shows fixed text: a thrown error can quote bank
 text, a payee or a file path, so its message and stack never reach the page. The one thing taken
 from the error is Next's `digest`, and only when it has a reference's shape (`errorReference`).
+An error in the page has no digest: the screen reports it to `POST /api/client-errors`, without
+its message, and shows that report's reference once the server has it. `browser-error-reporter.tsx`,
+in the root layout, reports what no screen caught. [172][d172]
 "Try again" is Next's `retry` (refresh the route, then render it again). There is no
 `loading.tsx`: every page is a client component that renders its own loading state at once.
 
@@ -275,6 +291,7 @@ sequenceDiagram
         W->>Y: this account's transactions
         Note over W: classify, match, categorise,<br/>write the session file
         W-->>S: events: phase, counts, session, done or error
+        Note over W: store the account's balance check
     end
     W-->>S: all-done
     loop every second
@@ -336,7 +353,9 @@ and counts each pause down. [105][d105]
 **Stopping.** "Cancel sync" calls `POST /api/sync/cancel`. The server sends SIGTERM to the
 worker's process group, and SIGKILL five seconds later. The worker gives the current step 1.5
 seconds and then exits. It also watches its parent process, and stops when the server dies.
-[36][d36] [52][d52] A hard refresh of the page does not cancel.
+[36][d36] [52][d52] The screen says "Sync cancelled" only once the server has confirmed it. Leaving
+the screen, closing the tab or reloading does not cancel: the header shows the running job, found
+through `GET /api/sync/current`, and the sync screen re-attaches to it. [1089][d1089]
 
 A finished worker ends itself once its stdout and stderr have flushed. It does not wait for its
 event loop to drain, because the scraper library leaves timers armed after a sign-in (120 s
@@ -533,7 +552,7 @@ sequenceDiagram
 
 The route file is this sequence and nothing more. Each step is a stage module under
 `web/src/lib/import/`: the approval gate and partitions, the batch create with its read-back,
-the pending updates, the fold into rows and answer, and the captures. The route takes the YNAB
+the pending updates, the fold into rows and answer, the record of the attempt, and the captures. The route takes the YNAB
 client inside the lock and hands it to the two stages that call YNAB; no stage can reach YNAB,
 the session or the stores any other way. [135][d135]
 
@@ -614,11 +633,27 @@ A person can check whether an account is ready to reconcile. `POST /api/reconcil
 worker job of `kind: 'check'`. It runs through the same lanes, pauses and shared sign-ins as a
 sync, reads each account's provider balance and a short window of rows, and compares them with
 the same account in YNAB (`src/sync/reconcile-check.ts`, exact match tiers only). It writes one
-result file per account and nothing else: no session, and nothing to YNAB. `GET /api/reconcile`
+result file per account and nothing else: no session, and nothing to YNAB.
+
+A sync leaves the same file beside each session it writes, so a person who syncs and imports needs
+no check to reconcile. `src/sync/sync-check-capture.ts` keeps what the sync's own sign-in returned:
+the balance or the bills, and the rows. Nothing is compared then, because the sync's rows are not
+in YNAB yet; the file is marked `savedBy: 'sync'` and its lists are empty. The sync gets exactly
+the rows it would get without this. A check that cannot be saved is logged and leaves the sync as
+it was. [178][d178]
+
+`GET /api/reconcile`
 turns the files and YNAB's cleared balance now into a state per account: matches, mismatch,
-no balance, stale (older than an hour), not checked, or reconciled. The gate is exact, in
-milliunits, with no adjustment row. An account whose review still has pending rows is refused
-before any sign-in. [155][d155]
+no balance, stale (older than a day), waiting for review (the last sync's rows are not in YNAB yet,
+so nothing is compared), not checked, or reconciled. It also compares a fresh
+check with YNAB's rows again: a card's and a sync's every time, a check job's of a bank or Max
+account when it lists rows or its cleared balance moved. [177][d177] When YNAB cannot be read, a
+check job's result is shown as stored and a sync's as not compared. [178][d178] With
+`?accountId=` it answers for that account alone and reads no other account's check, record or
+rows: the account's own page asks that way, so a row click there does not read every card's
+history again. The gate is exact, in
+milliunits, with no adjustment row. A check of an account whose review still has pending rows is
+refused before any sign-in. [155][d155]
 
 A card of Isracard, Amex or Visa Cal is checked against its bill, not its cleared balance. The
 patch keeps the bills the scraper already reads, the worker carries each row's billing date and
@@ -626,17 +661,20 @@ the bills into the check, and `src/sync/reconcile-bill.ts` picks the newest bill
 the sum of YNAB's rows up to it (the upcoming bill, else the last one charged). The check
 stores that bill and the ids that would be reconciled, and the chip names the bill. A card
 payment created from the bank stays uncleared on the card's side, so the check also lists the
-payments the bill waits for, and a person marks them cleared on the page first. The commit of a
-bill check has its own gate over the stored ids, those payments and the reconciled sum, never
-the account's cleared balance, and records the bill's date. [163][d163] [164][d164]
+payments the bill waits for, and a person marks them cleared on the page first. The check also
+keeps the bills, so it can be compared again. The commit of a bill check compares it with its
+own read of the account and has its own gate over the rows up to the bill, those payments and
+the reconciled sum, never the account's cleared balance. It refuses another bill than the page
+showed, or more rows, and records the bill's date. [163][d163] [164][d164] [177][d177]
 
 ### Reconciling an account
 
 A matching account is reconciled by a person's click. `POST /api/reconcile/[accountId]`
 (`web/src/lib/reconcile-commit.ts`, the rules in `src/sync/reconcile-commit.ts`) runs under one
 lock per account. It refuses, in a fixed order and before anything is sent, a running job, a
-waiting review session, a missing, changed or stale check, a missing or different balance and
-a YNAB balance that moved since the check. It then reads the account once and (a bank or Max account) requires four
+waiting review session, a session file that cannot be read (it may hold one), a missing, changed
+or stale check, a missing or different balance and, for a bank or Max account, a YNAB balance that
+moved since the check. A bank or Max account is then read once and requires four
 numbers to be equal: the check's provider balance, the balance the page showed, YNAB's cleared
 balance and the sum of the `cleared` and `reconciled` rows. The write is a bulk
 `PATCH /transactions` of `{ id, cleared: 'reconciled' }` only, in chunks of 200, and each answer
@@ -644,9 +682,13 @@ is verified: every sent id must come back `reconciled`. A chunk that is not conf
 failed, stops the run and the account is read back; only a read-back that finds every row
 reconciled turns it into a success, and otherwise the answer is a 502 with the counts. A success
 writes `data/reconcile/reconciled/<account>.json`, which makes `GET /api/reconcile` say
-`reconciled` while it is newer than the check and YNAB's balance has not moved.
+`reconciled` while it is newer than the check and, for a bank or Max account, YNAB's balance has
+not moved. A card checked by its bill does not compare the balance: once its check is compared
+again, it is `reconciled` only while that check still agrees with the recorded bill, and
+otherwise shows the check's own state. [177][d177]
 `POST /api/reconcile/[accountId]/cleared` changes one listed row's cleared status, `uncleared` or
-`cleared`, for at most 200 ids from the stored check. The app never changes a `reconciled` row
+`cleared`, for at most 200 ids that the check lists once it is compared again with YNAB. The app
+never changes a `reconciled` row
 and has no un-reconcile. [157][d157]
 
 ## 7. State models
@@ -702,11 +744,19 @@ has both. [68][d68]
 | Method | Path | What it does | Changes |
 |---|---|---|---|
 | GET | `/api/credentials/status` | Credential status and item names, never a value; the build it runs | nothing |
-| POST | `/api/credentials/reload` | Reads the credentials note again | memory |
-| POST | `/api/credentials/persist` | Retries a failed write to the note | 1Password |
+| POST | `/api/credentials/reload` | Reads the logins from 1Password again | memory |
+| POST | `/api/credentials/persist` | Retries a failed save of the OneZero token | 1Password |
 | GET | `/api/acknowledgement` | Whether YNAB's third-party notice is acknowledged, and the notice's hash | nothing |
 | POST | `/api/acknowledgement` | Records the acknowledgement for the current notice | acknowledgement file |
+| GET | `/api/notifications/settings` | Whether macOS notifications (when no tab is open) are enabled | nothing |
+| POST | `/api/notifications/settings` | Persists the macOS notifications setting | notification settings file |
+| GET | `/api/notifications/stream` | Server-Sent Events stream for open app tabs; tracks tab presence | nothing |
+| POST | `/api/accounts` | Adds, edits, or removes an account mapping or `logins` entry under the lock | `config/accounts.json` |
+| POST | `/api/category-rules` | Adds or updates an exact-payee rule in `config/category-rules.json` from a review correction | `config/category-rules.json` |
+| GET | `/api/preferences` | Per-user review preferences (`detailsInMemo`, off by default) | nothing |
+| PATCH | `/api/preferences` | Updates per-user review preferences | preferences file |
 | GET | `/api/dashboard` | Accounts joined with their sessions, the sync plan, and the state of every config file | nothing |
+| GET | `/api/setup` | The doctor's checks with 1Password skipped, or just 1Password on an explicit click (`X-Check-1Password: 1`) | nothing |
 | GET | `/api/sessions` | Session summaries; with `?waiting=1`, each account's waiting session only (for the review MCP server) | nothing |
 | GET | `/api/sessions/[id]` | One full session | nothing |
 | PATCH | `/api/sessions/[id]/transaction/[rowId]` | Edits one row; with `agentProposal`, an agent's proposal on a pending row only | session file |
@@ -716,20 +766,24 @@ has both. [68][d68]
 | POST | `/api/sessions/[id]/ignored/[rowId]/restore` | Un-ignores a row | ledger, session file |
 | POST | `/api/sync` | Starts a sync job | spawns the worker |
 | GET | `/api/sync/status` | The job's state | nothing |
+| GET | `/api/sync/current` | The job running now, if any | nothing |
 | POST | `/api/sync/cancel` | Stops the job | signals the worker |
-| GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance | nothing |
+| GET | `/api/reconcile` | Each account's balance-check state against YNAB's cleared balance; `?accountId=` gives one account and reads no other | nothing |
 | POST | `/api/reconcile/check` | Starts a balance-check job | spawns the worker |
-| POST | `/api/reconcile/[accountId]` | Marks the account's cleared YNAB rows reconciled, when its check is fresh and the balances agree | YNAB, reconcile record |
+| POST | `/api/reconcile/[accountId]` | Marks YNAB rows reconciled when the check is fresh: every cleared row when the balances agree (bank, Max), or a card's rows up to its bill when their sum equals it | YNAB, reconcile record |
 | POST | `/api/reconcile/[accountId]/cleared` | Marks listed rows uncleared or cleared so the balance can match | YNAB |
 | POST | `/api/onezero/otp/request` | Asks OneZero to phone a code through | OneZero, memory |
 | POST | `/api/onezero/otp/verify` | Checks the code and stores the new token | OneZero, 1Password |
 | GET | `/api/ynab/accounts` | YNAB accounts, for the transfer picker | nothing |
+| POST | `/api/client-errors` | Records an error in a page, without its message | log file |
 
 Route conventions:
 
 - A body is parsed, never cast. [32][d32]
 - The catch-all of every route is `errorResponse` in `web/src/lib/api-errors.ts`, so an internal
   message is never echoed to the client. [35][d35]
+- Every handler runs in `observeRoute`, after the origin guard. A failure a route words itself is
+  `refusal(status, message)`, so its record says why. [172][d172]
 - A session id is checked against a strict pattern before it is joined to a path.
 
 Each route's parameters, request body, responses and status codes are in
@@ -783,13 +837,13 @@ is ignored by git.
 |---|---|---|---|---|
 | `data/sessions/` | One file per account per sync: the rows to review, the suggestions, and a copy of the categories and payees at sync time | The worker creates; the server updates, and removes old finished ones | Server, worker | Sync again. Edits not yet imported are gone |
 | `data/sync-decisions.json` | The ledger: reconciliations and ignores | Server | Server, worker | Reconciled rows are offered once more. **Ignored rows all come back**. Restore from `data/backups/` |
-| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window, the row differences and the bank rows it compared, which the server matches again and never returns) | The worker, in a check job | Server (`GET /api/reconcile`) | The account shows "Not checked" until the next check |
+| `data/reconcile/checks/` | One file per YNAB account: the latest balance check (the provider's balance, the window, the row differences, and what it compared, the bank rows and a card's bills and off-cycle debits, which the server compares again and never returns as kept) | The worker, in a check job or beside a sync's session | Server (`GET /api/reconcile`, and the two routes that change YNAB for it) | The account shows "Not checked" until the next sync or check |
 | `data/reconcile/reconciled/` | One file per YNAB account: when the app last reconciled it and the cleared balance it reconciled (the schema version, the account, the time, the balance in milliunits) | Server (`POST /api/reconcile/[accountId]`) | Server (`GET /api/reconcile`) | The account reads `matches` again after the next check; reconciling it again changes 0 rows |
 | `data/sync-timings/` | One timing report per sync run (the newest 100), and `baseline.json`, the median of runs the user chose | The worker; the timings script writes the baseline | The timings script | Past timings, and the baseline to compare against |
-| `data/backups/`, `config/backups/` | For the ledger and the learned aliases: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
-| `config/accounts.json` | Which YNAB account maps to which provider and card | The user, by hand | Server | No account can be synced |
+| `data/backups/`, `config/backups/` | For the ledger, the learned aliases and category rules: one snapshot per day the file was rewritten (the newest 14), and any file that was moved or copied aside before a write | Server | The user, to restore | Nothing is lost, but there is nothing to restore from |
+| `config/accounts.json` | Which YNAB account maps to which provider and card | The user, or the server (`POST /api/accounts`) | Server | No account can be synced |
 | `config/provider-rules.json` | Provider rules: the only copy (the committed example is a template no loader reads) | The user | Worker; the server reads its state for the dashboard | No row is classified; the dashboard's "Configuration files" list and the worker's stderr say so |
-| `config/category-rules.json` | Category rules: the only copy | The user | Worker; the server reads its state for the dashboard | No convention suggests a category; the dashboard's "Configuration files" list and the worker's stderr say so |
+| `config/category-rules.json` | Category rules: the only copy | The user, and the server from review corrections | Worker; the server reads its state for the dashboard | No convention suggests a category; the dashboard's "Configuration files" list and the worker's stderr say so. Restore from `config/backups/` |
 | `config/payee-aliases.json` | Learned payee aliases: the only copy | Server, on import | Worker | Renames must be made again. Restore from `config/backups/` |
 | `data/logs/` | `events.jsonl` and up to nine rotated copies (`.1` is the newest): the server's records and the worker's stderr, redacted | Server only | The user | Only the history of what went wrong |
 
@@ -820,9 +874,12 @@ is ignored by git.
   file whose name is not its id (`src/sync/session-retention.ts`). The server prunes at boot
   and after an import or a close, in the background. It logs how many it will remove first;
   each removal is then decided again, against the directory as it is, and done under that
-  session's lock, with any temp file a crash left beside it. A GET never prunes. Superseded open
-  sessions are not reached by this rule and stay on disk. [125][d125]
-- Credentials are never on disk. They live in the 1Password note and in the server's memory.
+  session's lock, with any temp file a crash left beside it. A GET never prunes. When a newer
+  sync writes a session for an account, older open sessions of that account are closed
+  (`superseded: true`, `finishedAt` set) and become eligible for retention; un-imported
+  superseded sessions do not count toward the three newest finished slots. [125][d125]
+  [1084][d1084]
+- Credentials are never on disk. They live in 1Password and in the server's memory.
 
 ## 11. Security model
 
@@ -830,9 +887,12 @@ The app holds bank credentials in memory and can write to the budget. Its defenc
 they stop:
 
 **Credentials**
-- One 1Password note holds everything. The server reads it once at boot. [55][d55] [2][d2]
-- The app never writes that note. Its one write is the OneZero token and phone, to a second
-  item, `<item>-tokens`, laid over the note at boot. [162][d162]
+- Each login stays in its own 1Password item. The server reads the fields it needs once, at boot,
+  and never writes to a login. [175][d175] [2][d2]
+- Its one write is the OneZero token and phone, to an item of its own, `<item>-tokens`.
+  [162][d162]
+- One approval of `op` opens the whole 1Password account to that terminal session, whatever vault
+  a login is in. [175][d175]
 - No route returns a credential value. The status route returns names only.
 - The worker receives the credentials it needs on standard input, never as arguments or
   environment, and never calls `op`. Its environment is an allow-list (`src/sync/worker-env.ts`),
@@ -847,7 +907,7 @@ they stop:
   worker, since they are separate processes. Text sent to the browser passes through `redact`
   or is a fixed message, and the worker's stderr and the sync status messages are redacted
   before they are shown.
-- The server's own diagnostics go through `logServer` (`src/sync/log-file.ts`), which redacts
+- The server's own diagnostics go through `src/sync/log-file.ts`, which redacts
   the message and the error's stack before it prints them and again as it writes the log file.
   The registry of secret values is one per process (on `globalThis`), so the values the boot
   hook registers are known to every route. A test parses the server code and fails on any
@@ -855,7 +915,10 @@ they stop:
   own output (an exception it catches outside a route's `errorResponse`, its start-up
   messages): that reaches the terminal only, unredacted, and is never sent to a browser.
   [125][d125]
-- Routes answer errors through `errorResponse`, which returns a fixed message.
+- Routes answer errors through `errorResponse`, which returns a fixed message; the cause goes to the
+  request's record, redacted.
+- A page reports an error as a closed shape with no free text, so an error's message, which can
+  quote a payee, never reaches the log. [172][d172]
 
 **Reachable from this machine only**
 - The server listens on the loopback interface, `127.0.0.1`. A device on the same network
@@ -908,7 +971,7 @@ they stop:
 
 | Gap | Planned fix |
 |---|---|
-| Session files hold full bank rows in plain text, and are kept until the user sets a retention period. Even then open ones, and superseded open ones, stay until they are finished | none yet |
+| Session files hold full bank rows in plain text, and are kept until the user sets a retention period. Even then open ones stay until they are finished | none yet |
 | Next.js's own console output is not redacted and not in the log file | none yet |
 
 ## 12. Invariants
@@ -929,6 +992,8 @@ Rules the code relies on. "Held by" says what stops a change from breaking the r
 | Every route handler, GET included, calls `requireSameOrigin` as its first statement | `web/src/lib/route-guard-coverage.test.ts` calls each handler with four foreign requests and reads its source | [68][d68] |
 | `/_next/image` does not exist | `web/src/lib/security-headers.test.ts`; `web/e2e/host-guard.spec.ts` | [68][d68] |
 | Route errors go through `errorResponse` | `web/src/lib/route-error-coverage.test.ts` | [35][d35] |
+| Every route handler runs in `observeRoute`, named by its own method and path, and answers a failure through `refusal` or `errorResponse` | `web/src/lib/route-observed-coverage.test.ts` | [172][d172] |
+| A page calls the app only through `apiFetch` | `web/src/lib/client-fetch-coverage.test.ts` | [172][d172] |
 | A bank date becomes a calendar day only through `src/sync/calendar.ts` | Convention; time-zone matrix tests | [34][d34] |
 | Finished means `isSessionDone`, never `status === 'imported'` | Convention | [58][d58] |
 | Nothing is imported without a category, a transfer target or a complete split | `toYnabTransactions` throws; `rowIsApprovable` | [8][d8] |
@@ -955,7 +1020,7 @@ not need them. They share code or routes with it, which is why they are here. [1
 
 **`mcp-servers/israeli-banks/`** has two tools: `israeli_banks_list_providers` and
 `israeli_banks_fetch_transactions`. It reads each credential field from 1Password on every
-fetch, from per-provider items, not from the app's note. Dates are `YYYY-MM-DD` in Israel time
+fetch, from where `config/accounts.json` says each login is. Dates are `YYYY-MM-DD` in Israel time
 and the end date is inclusive. [2][d2] [3][d3]
 
 There is no YNAB server here. An agent that needs the budget uses YNAB's own MCP server
@@ -1067,6 +1132,7 @@ account.
 [d47]: decisions/0047-skip-means-ignore-skipped-rows-are-recorded-hidden-and-restorable.md
 [d48]: decisions/0048-match-bank-rows-that-ynab-merged-into-a-scheduled.md
 [d52]: decisions/0052-add-a-confirmed-cancel-sync-button-defer-pre-start.md
+[d1089]: decisions/1089-a-sync-runs-until-cancel-or-the-app-stops.md
 [d54]: decisions/0054-treat-a-refused-login-page-as-blocked-all-failed-sync-is-a-failure.md
 [d55]: decisions/0055-keep-every-credential-in-one-1password-note-read-once-at-boot.md
 [d56]: decisions/0056-guard-every-mutating-route-with-a-same-origin-check.md
@@ -1122,3 +1188,10 @@ account.
 [d163]: decisions/0163-a-card-is-reconciled-against-its-bill-not-its-cleared-balance.md
 [d164]: decisions/0164-a-card-is-reconciled-up-to-its-bill-after-its-payment-is-cleared.md
 [d170]: decisions/0170-log-json-records-with-event-names-error-codes-and-traces.md
+[d172]: decisions/0172-take-error-reports-from-the-app-s-pages-without-their-message.md
+[d173]: decisions/0173-log-the-sync-worker-s-steps-failures-ynab-calls-and-matching-rules.md
+[d175]: decisions/0175-read-each-login-from-its-own-1password-item-in-one-call.md
+[d176]: decisions/0176-act-on-every-caught-failure-or-say-why-it-is-quiet.md
+[d177]: decisions/0177-a-card-s-check-is-compared-again-with-ynab-when-read-and-reconciled.md
+[d178]: decisions/0178-a-sync-saves-the-balance-or-bill-that-a-reconcile-needs.md
+[d1084]: decisions/1084-close-superseded-sessions-and-bind-each-session-to-its-budget.md

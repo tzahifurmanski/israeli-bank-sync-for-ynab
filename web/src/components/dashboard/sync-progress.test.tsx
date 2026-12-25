@@ -5,6 +5,8 @@ import { SyncProgress } from './sync-progress';
 import {
   SYNC_STEPS,
   type AccountStatus,
+  type CancelOptions,
+  type CancelOutcome,
   type SyncPhase,
   type SyncRunner,
   type SyncRunnerHandlers,
@@ -13,6 +15,9 @@ import {
 import type { SyncPlanItem } from '@sync/sync-plan';
 import { DemoModeProvider } from '@/lib/demo-context';
 import { itemAt } from '@sync/test-support';
+import { ERROR_CODES } from '@sync/error-codes';
+import { accountFailureCode } from '@sync/failure-code';
+import type { SyncErrorType } from '@sync/sync-events';
 
 afterEach(() => cleanup());
 
@@ -39,7 +44,7 @@ const doneRunner: SyncRunner = {
       overall: 100,
     });
     onDone();
-    return () => {};
+    return () => Promise.resolve('cancelled');
   },
 };
 
@@ -50,7 +55,7 @@ const queuedRunner: SyncRunner = {
       statuses: plan.map(() => ({ phase: 'queued', stepIdx: -1, fetched: 0 })),
       overall: 0,
     });
-    return () => {};
+    return () => Promise.resolve('cancelled');
   },
 };
 
@@ -66,7 +71,7 @@ function statusFor(phase: SyncPhase): AccountStatus {
  * `stop` is the cancel fn it hands the screen. */
 function makeManualRunner() {
   let handlers: SyncRunnerHandlers | null = null;
-  const stop = vi.fn();
+  const stop = vi.fn((_opts?: CancelOptions) => Promise.resolve<CancelOutcome>('failed'));
   const runner: SyncRunner = {
     start(_plan, h) {
       handlers = h;
@@ -100,7 +105,7 @@ function recordingRunner() {
   const runner: SyncRunner = {
     start(plan, handlers) {
       starts.push({ plan, handlers });
-      return () => {};
+      return () => Promise.resolve('cancelled');
     },
   };
   return { runner, starts };
@@ -477,7 +482,7 @@ describe('SyncProgress — tokenExpired refresh CTA', () => {
 });
 
 describe('SyncProgress — blocked error chip', () => {
-  it('a blocked error shows a short "Blocked or rate-limited" chip with the full message in its title', () => {
+  it('a blocked error shows a short "Blocked or rate-limited" chip with the full message as text', () => {
     const MESSAGE =
       "oneZero's server answered with a web page instead of data (HTTP 403) — usually its bot protection refusing the request.";
     const { runner, emit } = makeManualRunner();
@@ -491,8 +496,8 @@ describe('SyncProgress — blocked error chip', () => {
     );
     emit([{ ...statusFor('error'), error: MESSAGE, errorType: 'blocked' }]);
 
-    const chip = screen.getByText('Blocked or rate-limited');
-    expect(chip).toHaveAttribute('title', MESSAGE);
+    expect(screen.getByText('Blocked or rate-limited')).toBeInTheDocument();
+    expect(screen.getByText(MESSAGE)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /refresh token/i })).toBeNull();
   });
 });
@@ -601,7 +606,7 @@ describe('SyncProgress — every account failed', () => {
     const runner: SyncRunner = {
       start(_plan, h) {
         handlers = h;
-        return () => {};
+        return () => Promise.resolve('cancelled');
       },
     };
     render(
@@ -665,7 +670,7 @@ describe('SyncProgress — runner failure', () => {
         overall: 100,
       });
       onError(MESSAGE);
-      return () => {};
+      return () => Promise.resolve('cancelled');
     },
   };
 
@@ -696,7 +701,7 @@ describe('SyncProgress — runner failure', () => {
     const runner: SyncRunner = {
       start(_plan, h) {
         handlers = h;
-        return () => {};
+        return () => Promise.resolve('cancelled');
       },
     };
     render(
@@ -712,7 +717,7 @@ describe('SyncProgress — runner failure', () => {
 });
 
 describe('SyncProgress — Cancel sync', () => {
-  it('offers Cancel sync while running; confirming stops the job (even before it started) and calls onCancel', () => {
+  it('offers Cancel sync while running; confirming stops the job (even before it started) and calls onCancel', async () => {
     const { runner, stop } = makeManualRunner();
     const onCancel = vi.fn();
     const { unmount } = render(
@@ -727,6 +732,8 @@ describe('SyncProgress — Cancel sync', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalledWith({ evenBeforeStart: true });
     expect(onCancel).toHaveBeenCalledTimes(1);
+    // The runner's own outcome is handed on: the page says how the cancel really ended.
+    await expect(onCancel.mock.calls[0]?.[0]).resolves.toBe('failed');
 
     unmount(); // the effect cleanup calls the same idempotent fn, with no options
     expect(stop).toHaveBeenLastCalledWith();
@@ -1083,10 +1090,9 @@ describe('SyncProgress — configuration errors (DECISIONS #122)', () => {
     const banner = screen.getByRole('alert', { name: /fix the configuration/i });
     expect(banner).toHaveTextContent('Nothing was synced: fix the configuration, then sync again.');
     expect(banner).toHaveTextContent(MESSAGE);
-    // Said once, in the banner; each row carries the short chip with the text in its title.
+    // Said once, in the banner; each row carries the short chip.
     expect(screen.getAllByText(MESSAGE)).toHaveLength(1);
     expect(screen.getAllByText('Configuration error')).toHaveLength(2);
-    expect(screen.getAllByText('Configuration error')[0]).toHaveAttribute('title', MESSAGE);
     expect(screen.getByText('The configuration needs a fix')).toBeInTheDocument();
     expect(screen.getByText('Failed')).toBeInTheDocument();
     // Nothing that cannot help: no Refresh token, no Review, no "Sync complete".
@@ -1330,6 +1336,243 @@ describe('SyncProgress — Retry a failed account', () => {
     fail('The sync server stopped responding.');
     expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
   });
+
+  it('marks a partly synced account "Partly synced" with missing dates, retries only missing windows, and offers no retry on blocked/config/tokenExpired', () => {
+    const { runner, starts } = recordingRunner();
+    const onComplete = vi.fn();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a1', name: 'Max - 7101' }),
+          item({ acct: 'a2', name: 'Isracard - 8102', provider: 'isracard' }),
+        ]}
+        onComplete={onComplete}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+
+    const missing = [{ start: '2026-03-01', end: '2026-06-30' }];
+    finishFirst(starts, [
+      {
+        ...statusFor('error'),
+        fetched: 5,
+        matched: 2,
+        neu: 3,
+        pending: 0,
+        error: 'Request timed out',
+        errorType: 'network',
+        missingWindows: missing,
+      },
+      {
+        ...statusFor('error'),
+        fetched: 2,
+        matched: 0,
+        neu: 2,
+        pending: 0,
+        error: 'HTTP 429',
+        errorType: 'blocked',
+        missingWindows: [{ start: '2026-04-01', end: '2026-06-30' }],
+      },
+    ]);
+
+    expect(
+      screen.getByText(/Partly synced · missing 2026-03-01\.\.2026-06-30/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Partly synced · missing 2026-04-01\.\.2026-06-30/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText('No account synced')).toBeNull();
+    // Both partly synced accounts have new rows, so Review CTA is offered.
+    expect(screen.getByRole('button', { name: /Review 5 transactions/i })).toBeInTheDocument();
+
+    // Only the network-failed account gets a Retry button; blocked gets none.
+    expect(screen.getByRole('button', { name: 'Retry Max - 7101' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry Isracard - 8102' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Max - 7101' }));
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.plan).toEqual([expect.objectContaining({ acct: 'a1', windows: missing })]);
+  });
+});
+
+describe('SyncProgress — a partly synced account and what failed', () => {
+  it('shows the missing dates and the failure details, whose Retry fetches only those dates', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item({ name: 'Acct A' })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const missing = [{ start: '2025-10-02', end: '2026-02-01' }];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [
+          {
+            ...statusFor('error'),
+            error: 'Request timed out',
+            errorType: 'network',
+            missingWindows: missing,
+            jobId: 'job-1234',
+          },
+        ],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+
+    expect(screen.getByText('Partly synced · missing 2025-10-02..2026-02-01')).toBeInTheDocument();
+    const details = screen.getByRole('group', { name: 'What went wrong with Acct A' });
+    expect(details).toHaveTextContent('Request timed out');
+    expect(details).toHaveTextContent('BANK_UNREACHABLE');
+    const retry = screen.getByRole('button', { name: 'Retry Acct A' });
+    expect(details).toContainElement(retry);
+    fireEvent.click(retry);
+    expect(starts[1]?.plan[0]?.windows).toEqual(missing);
+  });
+});
+
+describe('SyncProgress — a re-attached retry of missing dates', () => {
+  it('still names the missing dates and retries only those after it failed', () => {
+    // Back on /sync, the plan is the rows the retry job runs, and the job is attached to by id.
+    const manual = makeManualRunner();
+    const start = vi.spyOn(manual.runner, 'start');
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+    render(
+      <SyncProgress
+        plan={[item({ windows, priorSessionId: 'prior' })]}
+        attachJobId="job-1"
+        runner={manual.runner}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    manual.emit([{ ...statusFor('error'), errorType: 'network' }], 100);
+    manual.done();
+
+    expect(screen.getByText('Partly synced · missing 2025-10-02..2026-02-01')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Retry/ }));
+    expect(start.mock.lastCall?.[0]).toMatchObject([{ windows, priorSessionId: 'prior' }]);
+  });
+});
+
+describe('SyncProgress — a retry of missing dates that could not start', () => {
+  it('is a failure, not "Done"', () => {
+    const manual = makeManualRunner();
+    const message = 'credentials not loaded';
+    render(
+      <SyncProgress
+        plan={[item({ windows: [{ start: '2025-10-02', end: '2026-02-01' }] })]}
+        runner={manual.runner}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    manual.snap({
+      statuses: [{ ...statusFor('error'), error: message, errorType: 'auth' }],
+      overall: 100,
+      jobError: { type: 'auth', message },
+    });
+    manual.done();
+
+    expect(screen.getByText(/^Failed$/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Done$/)).toBeNull();
+  });
+});
+
+describe('SyncProgress — a retry that could not start, after rows were saved', () => {
+  const message = 'credentials not loaded';
+  const failed = { ...statusFor('error'), error: 'x', errorType: 'network' as const };
+  const notStarted = {
+    statuses: [{ ...statusFor('error'), error: message, errorType: 'auth' as const }],
+    overall: 100,
+    jobError: { type: 'auth' as const, message },
+  };
+
+  it.each([
+    ['another account synced', [{ ...statusFor('done'), neu: 5 }, failed], 5],
+    [
+      'the account itself was partly synced',
+      [
+        failed,
+        {
+          ...failed,
+          neu: 3,
+          sessionId: 'prior',
+          missingWindows: [{ start: '2025-10-02', end: '2026-02-01' }],
+        },
+      ],
+      3,
+    ],
+  ])('still leads to the review when %s', (_what, first: AccountStatus[], rows) => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a', name: 'Acct A', neu: 0, pending: 0 }),
+          item({ acct: 'b', name: 'Acct B', neu: 0, pending: 0 }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({ statuses: first, overall: 100 });
+      itemAt(starts, 0).handlers.onDone();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct B' }));
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress(notStarted);
+      itemAt(starts, 1).handlers.onDone();
+    });
+
+    expect(screen.getByRole('button', { name: `Review ${rows} transactions` })).toBeInTheDocument();
+  });
+});
+
+describe('SyncProgress — a retry that is out of date', () => {
+  it('offers no retry and no saved counts, and links to the review', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[item({ neu: 0, pending: 0 })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const first: AccountStatus[] = [
+      {
+        ...statusFor('error'),
+        errorType: 'network',
+        neu: 3,
+        pending: 1,
+        sessionId: 'prior',
+        missingWindows: [{ start: '2025-10-02', end: '2026-02-01' }],
+      },
+    ];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({ statuses: first, overall: 100 });
+      itemAt(starts, 0).handlers.onDone();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress({
+        statuses: [{ ...statusFor('error'), errorType: 'stale', error: 'A newer sync' }],
+        overall: 100,
+      });
+      itemAt(starts, 1).handlers.onDone();
+    });
+
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull();
+    expect(screen.queryByText(/Partly synced/)).toBeNull();
+    expect(screen.queryByText('3 new')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open review' })).toHaveAttribute('href', '/review');
+  });
 });
 
 describe('SyncProgress — a balance check (kind: check)', () => {
@@ -1366,7 +1609,9 @@ describe('SyncProgress — a balance check (kind: check)', () => {
       itemAt(starts, 0).handlers.onProgress({ statuses: [{ ...NO_BANK }], overall: 100 });
       itemAt(starts, 0).handlers.onDone();
     });
-    expect(screen.getByText('Check failed', { selector: '[title]' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /what went wrong/i })).toHaveTextContent(
+      'Check failed'
+    );
     expect(screen.queryByText(/sync/i)).toBeNull();
   });
 
@@ -1422,7 +1667,8 @@ describe('SyncProgress — a balance check (kind: check)', () => {
       });
       itemAt(starts, 0).handlers.onDone();
     });
-    expect(screen.getByText('Finish the review first.')).toBeInTheDocument();
+    // In the configuration panel, and under the account.
+    expect(screen.getAllByText('Finish the review first.')).toHaveLength(2);
     expect(
       screen.getByText(/Fix the configuration for these accounts, then check them again\./)
     ).toBeInTheDocument();
@@ -1450,5 +1696,218 @@ describe('SyncProgress — a balance check (kind: check)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry Acct B' }));
     expect(starts).toHaveLength(2);
     expect(starts[1]?.plan.map((p) => p.acct)).toEqual(['b']);
+  });
+
+  it('keeps missingWindows, saved counts, priorSessionId, and the Review CTA when a retry fails completely on a zero-count plan', () => {
+    const { runner, starts } = recordingRunner();
+    const onComplete = vi.fn();
+    render(
+      <SyncProgress
+        plan={[item({ acct: 'a', name: 'Acct A', neu: 0, pending: 0, matched: 0, fetched: 0 })]}
+        onComplete={onComplete}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const missing = [{ start: '2025-10-02', end: '2026-02-01' }];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [
+          {
+            ...NO_BANK,
+            error: 'Request timed out',
+            errorType: 'network',
+            missingWindows: missing,
+            sessionId: 'sess-partial-1',
+            neu: 2,
+            pending: 0,
+            matched: 1,
+            fetched: 3,
+          },
+        ],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
+    expect(starts[1]?.plan[0]?.windows).toEqual(missing);
+    expect(starts[1]?.plan[0]?.priorSessionId).toBe('sess-partial-1');
+
+    // Retry fails completely without emitting missingWindows or counts:
+    act(() => {
+      itemAt(starts, 1).handlers.onProgress({
+        statuses: [{ ...NO_BANK, error: 'Request timed out again', errorType: 'network' }],
+        overall: 100,
+      });
+      itemAt(starts, 1).handlers.onDone();
+    });
+
+    expect(screen.getByText('Partly synced · missing 2025-10-02..2026-02-01')).toBeInTheDocument();
+    const reviewBtn = screen.getByRole('button', { name: /Review 2 transactions/i });
+    fireEvent.click(reviewBtn);
+    expect(onComplete).toHaveBeenCalledWith(['a']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Acct A' }));
+    expect(starts).toHaveLength(3);
+    expect(starts[2]?.plan[0]?.windows).toEqual(missing);
+    expect(starts[2]?.plan[0]?.priorSessionId).toBe('sess-partial-1');
+  });
+
+  it('offers no Retry on a partly synced account for a blocked, config or expired-token failure', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a', name: 'Blocked Acct' }),
+          item({ acct: 'b', name: 'Config Acct' }),
+          item({ acct: 'c', name: 'Token Acct', provider: 'onezero' }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const missingWindows = [{ start: '2025-10-02', end: '2026-02-01' }];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [
+          { ...NO_BANK, error: '429', errorType: 'blocked', missingWindows },
+          { ...NO_BANK, error: 'Bad rule', errorType: 'config', missingWindows },
+          { ...NO_BANK, error: 'Token expired', errorType: 'tokenExpired', missingWindows },
+        ],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+
+    expect(screen.getAllByText('Partly synced · missing 2025-10-02..2026-02-01')).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: /^retry/i })).toBeNull();
+  });
+
+  it('shows the error-type label beside "Partly synced" for blocked, config and auth failures', () => {
+    const { runner, starts } = recordingRunner();
+    render(
+      <SyncProgress
+        plan={[
+          item({ acct: 'a', name: 'Blocked Acct' }),
+          item({ acct: 'b', name: 'Config Acct' }),
+          item({ acct: 'c', name: 'Auth Acct' }),
+        ]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={runner}
+      />
+    );
+    const missing = [{ start: '2025-10-02', end: '2026-02-01' }];
+    act(() => {
+      itemAt(starts, 0).handlers.onProgress({
+        statuses: [
+          { ...NO_BANK, error: '429', errorType: 'blocked', missingWindows: missing },
+          { ...NO_BANK, error: 'Bad rule', errorType: 'config', missingWindows: missing },
+          { ...NO_BANK, error: 'Invalid credentials', errorType: 'auth', missingWindows: missing },
+        ],
+        overall: 100,
+      });
+      itemAt(starts, 0).handlers.onDone();
+    });
+
+    expect(screen.getByText('Blocked or rate-limited')).toBeInTheDocument();
+    expect(screen.getByText('Configuration error')).toBeInTheDocument();
+    expect(screen.getByText('Invalid credentials')).toBeInTheDocument();
+    expect(screen.getAllByText('Partly synced · missing 2025-10-02..2026-02-01')).toHaveLength(3);
+  });
+});
+
+describe('SyncProgress — what a failed account says', () => {
+  const TYPES = Object.keys({
+    requires2FA: 0,
+    auth: 0,
+    blocked: 0,
+    network: 0,
+    tokenExpired: 0,
+    config: 0,
+    stale: 0,
+    unknown: 0,
+  } satisfies Record<SyncErrorType, 0>) as SyncErrorType[];
+
+  function renderFailed(row: Partial<AccountStatus>) {
+    const manual = makeManualRunner();
+    render(
+      <SyncProgress
+        plan={[item({ name: 'Acct A' })]}
+        onComplete={vi.fn()}
+        onCancel={vi.fn()}
+        runner={manual.runner}
+      />
+    );
+    manual.emit([{ ...statusFor('error'), ...row }], 100);
+    manual.done();
+    return manual;
+  }
+
+  const details = () => screen.getByRole('group', { name: 'What went wrong with Acct A' });
+
+  it.each(TYPES)('%s: the message, a next step, the code and the reference', (errorType) => {
+    const error = `The full message of a ${errorType} failure.`;
+    renderFailed({ error, errorType, jobId: 'job-1234' });
+
+    const code = accountFailureCode({ type: errorType, message: error, provider: 'max' });
+    expect(details()).toHaveTextContent(error);
+    expect(details()).toHaveTextContent(`What to do: ${ERROR_CODES[code].todo}`);
+    expect(details()).toHaveTextContent(code);
+    expect(details()).toHaveTextContent('job-1234');
+  });
+
+  it('can be reached by keyboard, with nothing hidden from a screen reader', () => {
+    renderFailed({ error: 'It failed.', errorType: 'network' });
+
+    expect(details()).toHaveAttribute('tabindex', '0');
+    expect(details().closest('[aria-hidden="true"]')).toBeNull();
+    expect(screen.getByText('It failed.').closest('[title]')).toBeNull();
+    // The actions sit with the message.
+    expect(details()).toContainElement(screen.getByRole('button', { name: 'Retry Acct A' }));
+  });
+
+  it('copies the code and the reference, and says so', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderFailed({ error: 'It failed.', errorType: 'network', jobId: 'job-1234' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code and reference for Acct A' }));
+
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith('BANK_UNREACHABLE, reference job-1234');
+  });
+
+  it('says when the copy did not work', async () => {
+    const writeText = vi.fn(async () => Promise.reject(new Error('denied')));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    renderFailed({ error: 'It failed.', errorType: 'network' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code and reference for Acct A' }));
+
+    expect(await screen.findByText('Copy failed: select the text instead')).toBeInTheDocument();
+  });
+
+  it('a job-level failure says its next step, code and reference once, in the banner', () => {
+    const message = 'credentials not loaded — unlock 1Password and retry';
+    const { runner, snap, done } = makeManualRunner();
+    render(
+      <SyncProgress plan={[item()]} onComplete={vi.fn()} onCancel={vi.fn()} runner={runner} />
+    );
+    snap({
+      statuses: [{ ...statusFor('error'), error: message, errorType: 'auth', jobId: 'job-9' }],
+      overall: 100,
+      jobError: { type: 'auth', message },
+      jobId: 'job-9',
+    });
+    done();
+
+    const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent(`What to do: ${ERROR_CODES.JOB_FAILED.todo}`);
+    expect(banner).toHaveTextContent('JOB_FAILED');
+    expect(banner).toHaveTextContent('job-9');
+    expect(screen.queryByRole('group', { name: /what went wrong/i })).toBeNull();
   });
 });

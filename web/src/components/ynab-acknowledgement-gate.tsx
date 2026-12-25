@@ -24,6 +24,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/api-fetch';
 import { useDemoMode } from '@/lib/demo-context';
 import { isPlainObject } from '@/lib/sanitize-row-update';
 import { withTimeout } from '@/lib/with-timeout';
@@ -54,7 +55,7 @@ async function fetchAcknowledgement(): Promise<GateState> {
   const body = await withTimeout(
     ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS,
     async (signal): Promise<unknown> => {
-      const res = await fetch('/api/acknowledgement', { signal });
+      const res = await apiFetch('/api/acknowledgement', { signal });
       return res.ok ? await res.json() : undefined;
     }
   );
@@ -75,6 +76,7 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
     try {
       setState(await fetchAcknowledgement());
     } catch {
+      // silent-ok: the screen says that the app could not be reached.
       setState({ kind: 'failed' });
     }
   }, []);
@@ -88,7 +90,7 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
       setSending(true);
       try {
         const res = await withTimeout(ACKNOWLEDGEMENT_REQUEST_TIMEOUT_MS, (signal) =>
-          fetch('/api/acknowledgement', {
+          apiFetch('/api/acknowledgement', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ textSha256 }),
@@ -103,6 +105,7 @@ export function YnabAcknowledgementGate({ children }: { children: React.ReactNod
           await check();
         }
       } catch {
+        // silent-ok: the screen says that the app could not be reached.
         setState({ kind: 'failed' });
       } finally {
         setSending(false);

@@ -10,17 +10,18 @@
  * spends one (the worker would fail after its first event, DECISIONS #76).
  *
  * The file holds a private key, so the same step warns when its mode lets other users of the
- * machine open it (DECISIONS #130): one line through `logServer` per process for each
+ * machine open it (DECISIONS #130): one `config.file_open` record per process for each
  * path and mode, never a refusal. The setup messages that report the file's state carry the
  * same sentence (`oneZeroClientPemModeWarning`).
  */
+import path from 'path';
 import {
   loadOneZeroClientCertForApp,
   oneZeroClientPemOpenMode,
   oneZeroClientPemModeSentence,
   pinOneZeroClientPemPath,
 } from '@sync/onezero-client-pem';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 import { getProjectRoot } from './project-root';
 
 const globalForPemWarnings = globalThis as typeof globalThis & {
@@ -45,7 +46,11 @@ function warnOnceIfOpen(pemPath: string): void {
   const key = `${pemPath}\0${mode}`;
   if (warned.has(key)) return;
   warned.add(key);
-  logServer('warn', `[onezero] ${oneZeroClientPemModeSentence(pemPath, mode)}`);
+  logEvent('config.file_open', {
+    msg: `[onezero] ${oneZeroClientPemModeSentence(pemPath, mode)}`,
+    code: 'CONFIG_FILE_OPEN',
+    attrs: { file: path.basename(pemPath) },
+  });
 }
 
 /**

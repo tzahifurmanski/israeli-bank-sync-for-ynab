@@ -227,6 +227,109 @@ describe('when the worker must not sign in again', () => {
   });
 });
 
+describe('further windows after a failed sign-in (a timeout can be a password Cal rejected)', () => {
+  // Twelve months at Cal's 4-month cap: three windows, each its own sign-in.
+  const year = (over: Partial<AccountSyncInput> = {}): AccountSyncInput =>
+    cal({ startDate: '2025-06-01', ...over });
+  const none = new Map<string, SpanOutcome>();
+  const sibling = { ynabAccountId: 'acct-cal-2', ynabAccountName: 'Cal - 7102 (B)' };
+
+  it.each([
+    ['nothing says the sign-in works', none, [TIMED_OUT, SIGNED_IN, SIGNED_IN], 1],
+    ['the last sync failed too', new Map([['Visa-Sam', 'error']] as const), [TIMED_OUT], 1],
+    ['the last sync worked, then two failed', lastOk, [TIMED_OUT, TIMED_OUT, SIGNED_IN], 2],
+    [
+      'the one repeat of a dashboard that never loaded failed',
+      lastOk,
+      [DASHBOARD_NOT_LOADED, DASHBOARD_NOT_LOADED, SIGNED_IN],
+      2,
+    ],
+  ])('stops when %s', async (_why, history, script, logins) => {
+    const bank = scriptedScraper([...script]);
+    const r = await run(year(), bank, history);
+    expect(bank.logins).toHaveLength(logins);
+    expect(terminal(r)?.type).toBe('account-error');
+  });
+
+  it('names every window it did not try as missing', async () => {
+    const bank = scriptedScraper([SIGNED_IN, DASHBOARD_NOT_LOADED, DASHBOARD_NOT_LOADED]);
+    const r = await run(year(), bank, none);
+    expect(bank.logins).toHaveLength(3);
+    expect(terminal(r)).toMatchObject({
+      type: 'account-error',
+      missingWindows: [
+        { start: '2025-10-01', end: '2026-01-31' },
+        { start: '2026-02-01', end: '2026-05-31' },
+      ],
+    });
+  });
+
+  it.each([
+    ['an earlier window of this sync', none, [SIGNED_IN, TIMED_OUT, SIGNED_IN]],
+    ['the last sync', lastOk, [TIMED_OUT, SIGNED_IN, SIGNED_IN]],
+  ])('goes on after one failure when %s signed in', async (_what, history, script) => {
+    const bank = scriptedScraper([...script]);
+    const r = await run(year(), bank, history);
+    expect(bank.logins).toHaveLength(3);
+    const error = terminal(r);
+    expect(error?.type === 'account-error' && error.missingWindows).toHaveLength(1);
+  });
+
+  it('stops at a wrong password, whatever signed in before it', async () => {
+    const wrong = { ...REJECTED, loginCheck: { submitted: true, matchesSaved: true, status: 401 } };
+    const bank = scriptedScraper([SIGNED_IN, wrong, wrong, SIGNED_IN]);
+    const r = await run(year({ provider: 'max', startDate: '2024-06-01' }), bank, none);
+    expect(bank.logins).toHaveLength(2);
+    expect(terminal(r)).toMatchObject({ type: 'account-error', errorType: 'auth' });
+  });
+
+  it('a sign-in that works again clears an earlier card’s failure', async () => {
+    const bank = scriptedScraper([TIMED_OUT, SIGNED_IN, TIMED_OUT, SIGNED_IN]);
+    const r = await run([year({ endDate: '2025-06-10' }), year(sibling)], bank, none);
+    expect(bank.logins).toHaveLength(4);
+    const error = r.events.filter((e) => e.type === 'account-error').at(-1);
+    expect(error).toMatchObject({ accountId: 'acct-cal-2' });
+    expect(error?.missingWindows).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'one card, in the pause before it signs in again',
+      [year()],
+      [SIGNED_IN, SIGNED_IN, REJECTED],
+      3,
+    ],
+    [
+      'a second card on the login, in its own pause',
+      [year({ endDate: '2025-09-30' }), year(sibling)],
+      [SIGNED_IN, SIGNED_IN],
+      1,
+    ],
+  ])('a cancel saves nothing for %s', async (_who, accounts, script, sleepsAt) => {
+    let cancelled = false;
+    const bank = scriptedScraper([...script]);
+    const r = await run(accounts, bank, none, {
+      isCancelled: () => cancelled,
+      onSleep: () => {
+        if (bank.logins.length >= sleepsAt) cancelled = true;
+      },
+    });
+    const last = accounts.at(-1)?.ynabAccountId;
+    const own = r.events.filter((e) => e.accountId === last);
+    expect(own.filter((e) => e.type === 'session')).toEqual([]);
+    expect(own.filter((e) => 'missingWindows' in e)).toEqual([]);
+  });
+
+  it('a second card on the login makes no sign-in the first one stopped short of', async () => {
+    const bank = scriptedScraper([SIGNED_IN, DASHBOARD_NOT_LOADED, DASHBOARD_NOT_LOADED]);
+    const r = await run([year(), year(sibling)], bank, none);
+    expect(bank.logins).toHaveLength(3);
+    const errors = r.events.filter((e) => e.type === 'account-error');
+    expect(errors).toHaveLength(2);
+    expect(errors[1]?.missingWindows).toEqual(errors[0]?.missingWindows);
+  });
+});
+
 describe('login history is loaded once, in setup', () => {
   it('a history loader that rejects is no history, not a failed job', async () => {
     const bank = scriptedScraper([REJECTED]);

@@ -3,6 +3,7 @@ import {
   healLegacyPendingMemos,
   listSyncSessions,
   loadSyncSession,
+  preserveReviewEdits,
   readSessionDirectory,
   removeSyncSessionFiles,
   sessionDirectorySignature,
@@ -19,12 +20,17 @@ import {
   retentionCandidates,
   SESSION_RETENTION_ENV,
 } from '@sync/session-retention';
-import { logServer } from '@sync/log-file';
+import { logEvent } from '@sync/log-file';
 import { PRODUCT_NAME } from '@sync/product';
-import type { SyncSession, RowUpdate } from '@sync/types';
+import { belongsToAccount, withoutRowsFetchedAgain } from '@sync/waiting-session';
+import { decisionsForSession } from '@sync/sync-decisions';
+import { providerKey, toMilliunits } from '@sync/matcher';
+import { isSessionDone, type SyncSession, type RowUpdate, type StoreNotice } from '@sync/types';
 import { getProjectRoot } from './project-root';
 import { ApiError } from './api-errors';
 import { applyRowPatch } from './row-patch';
+import { captureWithNotices } from './store-notices';
+import { captureDecisions } from './sync-decisions-store';
 import { sharedWriteLock } from './write-lock';
 
 const VALID_SESSION_ID = /^[a-zA-Z0-9_-]+$/;
@@ -95,6 +101,15 @@ export async function listSessions() {
 }
 
 /**
+ * The same summaries, with the names of the files that could not be read as a session: for a
+ * caller that acts on "no session waits", which a list alone cannot prove.
+ */
+export async function readSessions() {
+  const { entries, skipped } = await readSessionDirectory(getSessionsDir());
+  return { sessions: entries.map((entry) => entry.summary), skipped };
+}
+
+/**
  * Read a session from disk, healing anything the category policy forbids.
  *
  * A session written before the sign-aware fix can carry the income-only `Inflow: Ready to Assign`
@@ -162,6 +177,10 @@ export interface MutateContext {
  * The callback mutates `session` in place and its return value is passed through. Throwing
  * skips the write (the file keeps its previous, still-atomic contents).
  *
+ * A retry's session (`retryOf`) first takes over the partly synced one it completes
+ * ({@link closeSuperseded}): nothing may be decided in it before the edits of that one are in it,
+ * or they would overwrite the decision.
+ *
  * `fn` may be sync OR async (`T | Promise<T>`) — several callers (a plain status flip, a bulk
  * predicate loop) touch nothing async and would otherwise trip `require-await`.
  */
@@ -169,9 +188,23 @@ export async function mutateSession<T>(
   id: string,
   fn: (session: SyncSession, ctx: MutateContext) => T | Promise<T>
 ): Promise<T> {
+  for (;;) {
+    const outcome = await mutateStored(id, fn, { unlessRetry: true });
+    if ('result' in outcome) return outcome.result;
+    await takeOverRetried(outcome.retry);
+  }
+}
+
+/** {@link mutateSession}'s critical section; with `unlessRetry`, hands a retry's session back. */
+async function mutateStored<T>(
+  id: string,
+  fn: (session: SyncSession, ctx: MutateContext) => T | Promise<T>,
+  opts: { unlessRetry?: boolean } = {}
+): Promise<{ result: T } | { retry: SyncSession }> {
   validateSessionId(id);
   return withSessionLock(id, async () => {
     const session = await readSession(id);
+    if (opts.unlessRetry && session.retryOf !== undefined) return { retry: session };
     let write = true;
     const result = await fn(session, {
       skipWrite: () => {
@@ -179,8 +212,22 @@ export async function mutateSession<T>(
       },
     });
     if (write) await writeSyncSession(session, getSessionsDir());
-    return result;
+    return { result };
   });
+}
+
+/** Close the session `newer` retried, handing its edits over. A deleted one has none to hand. */
+async function takeOverRetried(newer: SyncSession): Promise<void> {
+  if (newer.retryOf === undefined) return;
+  try {
+    await closeSuperseded(newer.retryOf, newer, Date.now());
+  } catch (error) {
+    // Gone: retention or a person removed the file, and the retry read its edits before that.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    await mutateStored(newer.id, (latest) => {
+      delete latest.retryOf;
+    });
+  }
 }
 
 /**
@@ -198,10 +245,11 @@ export async function mutateSession<T>(
 export async function updateTransaction(
   sessionId: string,
   rowId: string,
-  updates: RowUpdate
+  updates: RowUpdate,
+  undoIfUnchanged?: unknown
 ): Promise<SyncSession> {
   return mutateSession(sessionId, (session) => {
-    applyRowPatch(session, rowId, updates);
+    applyRowPatch(session, rowId, updates, undoIfUnchanged);
     return session;
   });
 }
@@ -212,7 +260,13 @@ function planRemovals(
   now: number,
   days: number
 ): { ids: string[]; strays: number; finishedDays: string[] } {
-  const entries = snapshot.entries.map((e) => ({ ...e.summary, fileId: e.fileId, entry: e }));
+  const entries = snapshot.entries.map((e) => ({
+    ...e.summary,
+    fileId: e.fileId,
+    ...(e.superseded ? { superseded: true } : {}),
+    ...(e.hasImportedRows ? { hasImportedRows: true } : {}),
+    entry: e,
+  }));
   const { candidates, strays } = retentionCandidates(entries);
   const due = candidates.filter((c) =>
     isPastRetention(finishedAtMs(c.entry, c.entry.mtimeMs), now, days)
@@ -260,7 +314,13 @@ function sameSignature(a: SessionDirectorySignature, b: SessionDirectorySignatur
 export async function pruneFinishedSessions(now: number = Date.now()): Promise<string[]> {
   return sharedWriteLock('session-prune')(async () => {
     const setting = parseRetentionDays(process.env[SESSION_RETENTION_ENV]);
-    if (setting.warning) logServer('warn', `[sessions] ${setting.warning}`);
+    if (setting.warning) {
+      logEvent('config.value_ignored', {
+        msg: `[sessions] ${setting.warning}`,
+        code: 'CONFIG_VALUE_IGNORED',
+        attrs: { name: SESSION_RETENTION_ENV },
+      });
+    }
     const days = setting.days;
     if (days === null) return [];
 
@@ -268,19 +328,22 @@ export async function pruneFinishedSessions(now: number = Date.now()): Promise<s
     let snapshot = await readSessionDirectory(dir);
     const plan = planRemovals(snapshot, now, days);
     if (plan.strays > 0) {
-      logServer(
-        'warn',
-        `[sessions] retention passes over ${plan.strays} session file(s) whose name does not ` +
-          'match the id inside them; they are left as they are'
-      );
+      logEvent('session.retention_passed_over', {
+        msg:
+          `[sessions] retention passes over ${plan.strays} session file(s) whose name does not ` +
+          'match the id inside them; they are left as they are',
+        code: 'SESSION_NAME_MISMATCH',
+        attrs: { count: plan.strays },
+      });
     }
     if (plan.ids.length === 0) return [];
-    logServer(
-      'info',
-      `[sessions] retention is on (${SESSION_RETENTION_ENV}=${days}): removing ${plan.ids.length} ` +
+    logEvent('session.retention_started', {
+      msg:
+        `[sessions] retention is on (${SESSION_RETENTION_ENV}=${days}): removing ${plan.ids.length} ` +
         `finished session(s) that finished between ${plan.finishedDays[0]} and ` +
-        `${plan.finishedDays[plan.finishedDays.length - 1]}`
-    );
+        `${plan.finishedDays[plan.finishedDays.length - 1]}`,
+      attrs: { count: plan.ids.length, days },
+    });
 
     const removed: string[] = [];
     for (const id of plan.ids) {
@@ -300,11 +363,18 @@ export async function pruneFinishedSessions(now: number = Date.now()): Promise<s
         });
         if (gone) removed.push(id);
       } catch (error) {
-        logServer('error', '[sessions] could not remove a finished session', { error });
+        logEvent('session.retention_failed', {
+          msg: '[sessions] could not remove a finished session',
+          error,
+          code: 'SESSION_RETENTION_FAILED',
+        });
       }
     }
     if (removed.length > 0) {
-      logServer('info', `[sessions] removed ${removed.length} finished session(s)`);
+      logEvent('session.retention_completed', {
+        msg: `[sessions] removed ${removed.length} finished session(s)`,
+        attrs: { count: removed.length },
+      });
     }
     return removed;
   });
@@ -345,11 +415,11 @@ export function scheduleSessionPrune(reason: 'boot' | 'import' | 'close'): void 
           try {
             await pruneFinishedSessions();
           } catch (error) {
-            logServer(
-              'error',
-              `[sessions] removing old finished sessions failed (after ${reason})`,
-              { error }
-            );
+            logEvent('session.retention_failed', {
+              msg: `[sessions] removing old finished sessions failed (after ${reason})`,
+              error,
+              code: 'SESSION_RETENTION_FAILED',
+            });
           }
         } while (schedule.again);
       } finally {
@@ -357,7 +427,7 @@ export function scheduleSessionPrune(reason: 'boot' | 'import' | 'close'): void 
       }
     })();
   } catch {
-    // Never into the caller: a prune is housekeeping.
+    // silent-ok: the run logs its own failures; one here must not reach the caller.
   }
 }
 
@@ -369,4 +439,119 @@ export function whenSessionPruneSettled(): Promise<void> {
 /** Tests only: how many prune runs the scheduler has started in this process. */
 export function __sessionPruneRunsForTests(): number {
   return pruneSchedule().runs;
+}
+
+/**
+ * Close any older open sessions of the same account when a new session is written.
+ * Runs in the server through `mutateSession` so each close holds the per-session lock
+ * and never races an in-flight import or row PATCH.
+ *
+ * A superseded session was never reviewed, so its skipped rows must NOT become ignores:
+ * `superseded: true` tells `POST /api/sessions/[id]/close` to skip `captureIgnores` while
+ * still allowing `captureDecisions` retry for any `partially_imported` rows.
+ *
+ * The session a retry completes (`newer.retryOf`) hands its latest edits over as it closes.
+ *
+ * Never throws: directory/newer-session read failures and per-session errors each log
+ * `session.superseded_close_failed` and continue so remaining sessions still close.
+ */
+export async function closeSupersededSessionsFor(
+  newerId: string,
+  nowMs: number = Date.now()
+): Promise<string[]> {
+  const dir = getSessionsDir();
+  let newer: SyncSession;
+  let entries: SessionDirectory['entries'];
+  try {
+    newer = await loadSession(newerId);
+    ({ entries } = await readSessionDirectory(dir));
+  } catch (error) {
+    logEvent('session.superseded_close_failed', {
+      msg: `[sessions] failed to close superseded sessions for ${newerId}`,
+      sessionId: newerId,
+      error,
+      code: 'SESSION_NOT_SAVED',
+    });
+    return [];
+  }
+
+  const account = { id: newer.ynabAccountId, name: newer.ynabAccountName };
+  const closedIds: string[] = [];
+
+  for (const entry of entries) {
+    if (entry.fileId === newer.id) continue;
+    if (!belongsToAccount(entry.summary, account)) continue;
+    // A finished one still hands over what it imported while the retry ran.
+    if (isSessionDone(entry.summary.status) && entry.fileId !== newer.retryOf) continue;
+    if (entry.summary.createdAt.localeCompare(newer.createdAt) > 0) continue;
+
+    try {
+      const didClose = await closeSuperseded(entry.fileId, newer, nowMs);
+      if (didClose) closedIds.push(entry.fileId);
+    } catch (error) {
+      logEvent('session.superseded_close_failed', {
+        msg: `[sessions] failed to close superseded session ${entry.fileId}`,
+        sessionId: entry.fileId,
+        accountId: newer.ynabAccountId,
+        error,
+        code: 'SESSION_NOT_SAVED',
+      });
+    }
+  }
+  return closedIds;
+}
+
+/**
+ * Close one session that `newer` supersedes; false when it was finished already, or when `newer` is
+ * partly synced and this one keeps its rows of the missing dates (`withoutRowsFetchedAgain`,
+ * DECISIONS #1088).
+ *
+ * When `newer` is its retry, its edits go over first: the worker read them earlier, and they may
+ * have changed since. Both locks are held, always the older session's first, so two of these never
+ * wait for each other. Until `retryOf` is gone nothing else can have changed `newer`
+ * ({@link mutateSession}), so the copy overwrites no decision made there.
+ */
+async function closeSuperseded(oldId: string, newer: SyncSession, nowMs: number): Promise<boolean> {
+  return mutateSession(oldId, async (old, ctx) => {
+    if (newer.retryOf === old.id) {
+      await mutateStored(newer.id, (latest, latestCtx) => {
+        if (latest.retryOf !== old.id) {
+          latestCtx.skipWrite();
+          return;
+        }
+        Object.assign(latest, preserveReviewEdits(old, latest));
+        delete latest.retryOf;
+      });
+    }
+    const partial = newer.retryOf === old.id ? undefined : newer.partialSync;
+    if (isSessionDone(old.status)) {
+      ctx.skipWrite();
+      return false;
+    }
+    const kept = partial && withoutRowsFetchedAgain(old, partial);
+    if (kept) {
+      Object.assign(old, kept);
+      return false;
+    }
+    if (old.status === 'partially_imported' && old.ledgerCaptured !== true) {
+      const drafts = decisionsForSession(old, providerKey, toMilliunits);
+      if (drafts.length > 0) {
+        const notices: StoreNotice[] = [];
+        const captured = await captureWithNotices(
+          'ledger',
+          notices,
+          {
+            msg: '[sessions] capturing decisions for superseded session failed (non-fatal)',
+            sessionId: old.id,
+          },
+          (onKept) => captureDecisions(drafts, nowMs, onKept)
+        );
+        old.ledgerCaptured = captured !== undefined;
+      }
+    }
+    old.status = 'closed';
+    old.finishedAt = new Date(nowMs).toISOString();
+    old.superseded = true;
+    return true;
+  });
 }

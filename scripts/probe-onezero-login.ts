@@ -15,22 +15,22 @@
  *
  * USAGE
  *   npx tsx scripts/probe-onezero-login.ts          → prints this plan; NO network, NO op.
- *   npx tsx scripts/probe-onezero-login.ts --run    → one `op read` of the credentials note,
- *     then ONE login exactly as patched one-zero.js does it with the stored token.
+ *   npx tsx scripts/probe-onezero-login.ts --run    → one `op` read of the logins
+ *     `config/accounts.json` names, then ONE login exactly as patched one-zero.js does it
+ *     with the stored token.
  *     ⚠️ A successful run is a real login; a legacy OTP token is spent by it.
- *   npx tsx scripts/probe-onezero-login.ts --otp    → one `op read`, then a PHONE CALL
- *     (CALL_OTP to the note's `phone`); type the code at the prompt. Nothing is saved: the
+ *   npx tsx scripts/probe-onezero-login.ts --otp    → the same read, then a PHONE CALL
+ *     (CALL_OTP to the saved `phone`); type the code at the prompt. Nothing is saved: the
  *     tokens live only in this process.
  *
  * SAFETY: never prints a value, never writes to 1Password, and every error goes through
  * `describeError` (redacted) with the bundle's values and every new token registered first.
  */
-import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
-import { loadCredentialBundle, collectSecretValues } from '../src/credentials/credential-store.js';
-import { resolveCredentialItemName } from '../mcp-servers/israeli-banks/src/types.js';
+import { loadConfiguredCredentials, pickLogin } from '../src/credentials/credential-load.js';
+import { collectSecretValues } from '../src/credentials/credential-store.js';
 import {
   describeOneZeroResponse,
   describeOneZeroToken,
@@ -51,15 +51,15 @@ import { describeError, registerSecretValues } from '../src/sync/redact.js';
 const SECOND_MINT_DELAY_MS = 5_000;
 
 const PLAN = `probe-onezero-login — dry run (no network, no 1Password).
---run  1. op read the credentials note (one 1Password prompt); pick the oneZero item named
-          by config/accounts.json (default "OneZero").
+--run  1. read the logins config/accounts.json names from 1Password (one op call, one prompt);
+          pick the first oneZero one.
        2. if the stored otpLongTermToken is an idToken JWT:
             POST ${ONEZERO_IDENTITY_URL}/sessions/token  { idToken, pass }
           else (a legacy single-use OTP token):
             POST ${ONEZERO_IDENTITY_URL}/getIdToken      { otpSmsToken, email, pass, pinCode: '' }
             POST ${ONEZERO_IDENTITY_URL}/sessions/token  { idToken, pass }
        ⚠️ A successful run is a real login, like one sync.
---otp  1. op read the credentials note, as above (the item's "phone" field, else a prompt).
+--otp  1. read the logins, as above (the saved phone, else a prompt).
        2. POST /devices/token + /otp/prepare (CALL_OTP) → a PHONE CALL with a code.
        3. prompt for the code; POST /otp/verify → an OTP token.
        4. POST /getIdToken with it → an idToken.
@@ -70,18 +70,6 @@ or YNAB_SYNC_ONEZERO_CLIENT_PEM) and stop, before 1Password, if it cannot be use
 Prints, per call: HTTP status, errorResponse.type and resultData KEY names; per token: JWT
 claim NAMES, a code-shaped tokenType and lifetime in days. Never a value.`;
 
-function oneZeroItemName(root: string): string {
-  const file = path.join(root, 'config', 'accounts.json');
-  // accounts.json is gitignored — a fresh worktree has none; use the provider default then.
-  if (!existsSync(file)) return resolveCredentialItemName('oneZero');
-  const config = JSON.parse(readFileSync(file, 'utf8')) as {
-    mappings?: { provider?: string; itemName?: string }[];
-  };
-  const mapping = config.mappings?.find((m) => m.provider === 'oneZero');
-  if (!mapping) throw new Error(`No oneZero account in ${file}`);
-  return resolveCredentialItemName('oneZero', mapping.itemName);
-}
-
 async function post(
   pathName: string,
   body: Record<string, string>
@@ -91,6 +79,7 @@ async function post(
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
   });
+  // silent-ok: the text in its place is printed.
   const json = await res.json().catch(() => '<non-JSON body>');
   return { json, shape: describeOneZeroResponse(res.status, json) };
 }
@@ -151,11 +140,9 @@ async function main(): Promise<void> {
   // The OneZero app's client certificate file (DECISIONS #119), before the 1Password prompt.
   pinOneZeroClientPemPath(root);
   loadOneZeroClientCertForApp();
-  const itemName = oneZeroItemName(root);
-  const bundle = loadCredentialBundle();
+  const { bundle } = await loadConfiguredCredentials(path.join(root, 'config'));
   registerSecretValues(collectSecretValues(bundle));
-  const fields = bundle.banks[itemName]?.fields;
-  if (!fields) throw new Error(`No "${itemName}" item in the credentials note`);
+  const { itemName, fields } = pickLogin(bundle, 'oneZero');
   const { email, password } = fields;
   if (!email || !password) throw new Error(`"${itemName}" is missing email or password`);
   console.log(`[probe] item "${itemName}" — ${mode} at ${new Date().toISOString()}`);
@@ -171,10 +158,8 @@ async function main(): Promise<void> {
     return;
   }
 
-  // The note may have lost the phone the in-app refresh saved (an earlier `--force` migration did);
-  // ask for it then, at a prompt, so it stays out of argv and the shell history.
-  const phone =
-    fields['phone'] ?? (await prompt('[probe] no "phone" in the note — phone (+972…): '));
+  // No phone saved yet: ask at a prompt, so it stays out of argv and the shell history.
+  const phone = fields['phone'] ?? (await prompt('[probe] no saved phone — phone (+972…): '));
   if (!phone.startsWith('+'))
     throw new Error('the phone number must start with + and a country code');
   const { otpContext } = await requestOneZeroOtp({ factorValue: phone });

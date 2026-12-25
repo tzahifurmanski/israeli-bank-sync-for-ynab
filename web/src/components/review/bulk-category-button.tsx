@@ -3,6 +3,7 @@
 import { Tags } from 'lucide-react';
 import { toast } from 'sonner';
 import { CategoryPicker } from '@/components/pickers/category-picker';
+import { offerCategoryRules } from '@/hooks/use-category-rule-offer';
 import type { BulkCategoryOutcome } from '@/stores/session-store';
 import type { SyncSessionCategory } from '@sync/types';
 
@@ -59,6 +60,9 @@ export function BulkCategoryButton({ categories, amount, onPick }: BulkCategoryB
         ...(description ? { description } : {}),
         action: { label: 'Undo', onClick: outcome.undo },
       });
+      if (outcome.offers?.length) {
+        offerCategoryRules(outcome.offers);
+      }
     });
   };
 

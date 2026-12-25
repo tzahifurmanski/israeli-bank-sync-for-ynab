@@ -14,7 +14,9 @@
  *    every non-terminal account to an error instead of a spinner) and exits 130 — the only
  *    way to end an in-flight scrape.
  *  - `unhandledRejection` / `uncaughtException` → one REDACTED stderr line, exit 1. Never
- *    stdout: that is the NDJSON event stream.
+ *    stdout: that is the NDJSON event stream. The line holds a log record with the stack and the
+ *    causes, which the server writes to its log (`workerRecordLine`, DECISIONS #173); so do the
+ *    lines about a cancel.
  *  - The parent's pid is polled every `PPID_POLL_MS`; a change (re-parented to init) means
  *    the server died — cancel, then the grace exit. The web's own `process.on('exit')`
  *    hook cannot cover a signal-killed parent; this can.
@@ -36,7 +38,7 @@
  * pid, the server can kill that group itself when the worker closes (DECISIONS #84).
  */
 import diagnosticsChannel from 'node:diagnostics_channel';
-import { describeError } from './redact.js';
+import { workerRecordLine } from './log-file.js';
 import type { SyncEvent, WorkerChildReport } from './sync-events.js';
 
 /** How long a cancelled run may keep going (finishing a write) before the worker force-exits. */
@@ -63,8 +65,8 @@ export interface WorkerGuardDeps {
   getPpid(): number;
   /**
    * Write one diagnostic line; call `flushed` once it has reached the OS (or failed). The
-   * spawned worker's stderr is a pipe, and a pipe write is ASYNCHRONOUS on macOS while
-   * `process.exit` drops pending stdio — so `die()` exits on this callback (or after
+   * spawned worker's stderr is a pipe, and a pipe write is ASYNCHRONOUS on macOS and
+   * Linux while `process.exit` drops pending stdio — so `die()` exits on this callback (or after
    * `DIE_FLUSH_MS` regardless), never right after the write, or the one line saying why
    * the worker died could be the line that is lost.
    */
@@ -102,6 +104,20 @@ export interface WorkerGuards {
   finished(): void;
 }
 
+/** The stderr line of a worker that is ending on `error`: where it surfaced, its stack, its causes. */
+export function workerCrashLine(
+  origin: 'unhandledRejection' | 'uncaughtException' | 'stdout' | 'main',
+  what: string,
+  error: unknown
+): string {
+  return workerRecordLine('worker.crashed', {
+    msg: what,
+    error,
+    code: 'WORKER_CRASHED',
+    attrs: { origin },
+  });
+}
+
 export function installWorkerGuards(deps: WorkerGuardDeps): WorkerGuards {
   let cancelled = false;
   let finished = false;
@@ -132,7 +148,10 @@ export function installWorkerGuards(deps: WorkerGuardDeps): WorkerGuards {
     if (cancelled) return;
     cancelled = true;
     deps.writeStderr(
-      `[sync-cli] ${why} — stopping after the current step, or within ${CANCEL_GRACE_MS} ms`
+      workerRecordLine('worker.stopping', {
+        msg: `[sync-cli] ${why} — stopping when the current work allows, or within ${CANCEL_GRACE_MS} ms`,
+        attrs: { reason: why },
+      })
     );
     for (const wake of [...sleepers]) wake();
     if (finished) return;
@@ -149,7 +168,13 @@ export function installWorkerGuards(deps: WorkerGuardDeps): WorkerGuards {
         // it names; this names the one in flight longest.
         const [oldest = ''] = inFlight;
         deps.emit({ v: 1, accountId: oldest, type: 'cancelled' });
-        die(EXIT_CANCELLED, `[sync-cli] cancelled: forced exit after ${CANCEL_GRACE_MS} ms`);
+        die(
+          EXIT_CANCELLED,
+          workerRecordLine('worker.forced_exit', {
+            msg: `[sync-cli] cancelled: forced exit after ${CANCEL_GRACE_MS} ms`,
+            attrs: { graceMs: CANCEL_GRACE_MS },
+          })
+        );
       },
       CANCEL_GRACE_MS,
       { keepAlive: true }
@@ -172,13 +197,13 @@ export function installWorkerGuards(deps: WorkerGuardDeps): WorkerGuards {
   deps.proc.on('SIGINT', () => cancel('received SIGINT'));
   deps.proc.on('SIGTERM', () => cancel('received SIGTERM'));
   deps.proc.on('unhandledRejection', (reason) =>
-    die(1, `[sync-cli] unhandled rejection: ${describeError(reason)}`)
+    die(1, workerCrashLine('unhandledRejection', '[sync-cli] unhandled rejection', reason))
   );
   deps.proc.on('uncaughtException', (error) =>
-    die(1, `[sync-cli] uncaught exception: ${describeError(error)}`)
+    die(1, workerCrashLine('uncaughtException', '[sync-cli] uncaught exception', error))
   );
   deps.stdout.on('error', (error) =>
-    die(1, `[sync-cli] stdout closed (${describeError(error)}) — nobody is reading events`)
+    die(1, workerCrashLine('stdout', '[sync-cli] stdout closed, nobody is reading events', error))
   );
   ppidTimer = deps.schedule(pollPpid, PPID_POLL_MS, { keepAlive: false });
 
@@ -227,10 +252,10 @@ export interface OutputStream {
  * polling. Each such timer kept a finished worker alive, and a job is busy until its worker has
  * closed (DECISIONS #76).
  *
- * `process.exit` drops output still queued: a pipe write is asynchronous on macOS. So each stream
- * gets an empty write first, and the process exits from the callbacks. A stream writes in order,
- * so an empty write's callback comes after every earlier write on it has reached the OS. A
- * callback that reports an error (the reader is gone) still counts as done. There is no fallback
+ * `process.exit` drops output still queued: a pipe write is asynchronous on macOS and Linux. So
+ * each stream gets an empty write first, and the process exits from the callbacks. A stream writes
+ * in order, so an empty write's callback comes after every earlier write on it has reached the OS.
+ * A callback that reports an error (the reader is gone) still counts as done. There is no fallback
  * timer: exiting with lines still queued would lose them, and the server keeps reading until the
  * worker closes.
  */

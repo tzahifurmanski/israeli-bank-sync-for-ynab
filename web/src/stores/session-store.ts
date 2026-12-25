@@ -1,6 +1,8 @@
 'use client';
 
 import { create, type StoreApi } from 'zustand';
+import { toast } from 'sonner';
+import { isSessionDone } from '@sync/types';
 import type {
   CloseRouteResponse,
   SyncSession,
@@ -12,10 +14,13 @@ import type {
 } from '@sync/types';
 import {
   getMergedView,
+  sectionTitle,
   getSessionView,
   gid as toGid,
   parseGid,
   withRowUnIgnored,
+  type ReviewFilter,
+  type ReviewSort,
   type TaggedCandidate,
   type TaggedPendingUpdate,
 } from '@sync/review-merge';
@@ -30,6 +35,12 @@ import {
 } from '@sync/category-propagation';
 import { waitingSession, type WaitingCounts } from '@sync/waiting-session';
 import type { FailedClose } from '@sync/review-notices';
+import { normalizePayeeName } from '@sync/payee-names';
+import { apiFetch, failureText } from '@/lib/api-fetch';
+import {
+  categoryRuleOfferFromRow,
+  type CategoryRuleOfferInput,
+} from '@/hooks/use-category-rule-offer';
 
 /** Summary returned by GET /api/sessions */
 export interface SessionSummary {
@@ -53,15 +64,8 @@ export interface AccountOption {
   transferPayeeId: string;
 }
 
-export interface FilterState {
-  tab: 'all' | 'new' | 'pending' | 'needs-review' | 'approved';
-  type: 'all' | 'new' | 'update';
-}
-
-export interface SortState {
-  field: 'date' | 'amount' | 'payee' | 'status';
-  direction: 'asc' | 'desc';
-}
+export type FilterState = ReviewFilter;
+export type SortState = ReviewSort;
 
 /** What a category propagation actually did, for the caller's toast + undo. */
 export interface PropagationOutcome {
@@ -81,11 +85,63 @@ export interface BulkCategoryOutcome {
   applied: Array<{ sessionId: string; rowId: string }>;
   /** Selected rows that cannot take a category this way (`bulkCategoryFor`). */
   skipped: number;
+  /** Eligible category-rule offers from the applied rows, before deduplication. */
+  offers?: CategoryRuleOfferInput[];
   /** Restore every set row to the category + suggestion it had before. */
   undo: () => void;
 }
 
+type ReviewView = {
+  filter: FilterState;
+  sort: SortState;
+  search: string;
+  accountFilter: string | null;
+};
+
+const defaultView: ReviewView = {
+  filter: { tab: 'all', type: 'all' },
+  sort: { field: 'date', direction: 'asc' },
+  search: '',
+  accountFilter: null,
+};
+
+function restoreView(key: string, accounts: string[] = []): ReviewView {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as ReviewView | null;
+    if (saved && typeof saved.search === 'string' && saved.filter?.tab && saved.sort?.field) {
+      return {
+        search: saved.search,
+        filter: saved.filter,
+        sort: saved.sort,
+        accountFilter:
+          saved.accountFilter && accounts.includes(saved.accountFilter)
+            ? saved.accountFilter
+            : null,
+      };
+    }
+  } catch {
+    // silent-ok: blocked storage or a damaged entry starts with the whole review.
+  }
+  return defaultView;
+}
+
+function changeView(state: SessionState, change: Partial<ReviewView>): ReviewView {
+  const { filter, sort, search, accountFilter, viewKey } = state;
+  const view = { filter, sort, search, accountFilter, ...change };
+  if (viewKey) {
+    try {
+      sessionStorage.setItem(viewKey, JSON.stringify(view));
+    } catch {
+      // silent-ok: filters still work in memory when storage is blocked.
+    }
+  }
+  return view;
+}
+
 interface SessionState {
+  viewKey: string | null;
+  collapsedSections: Set<string>;
+  toggleSection: (title: string) => void;
   // Data
   sessions: SessionSummary[];
   activeSession: SyncSession | null;
@@ -93,6 +149,8 @@ interface SessionState {
   error: string | null;
   /** Global transfer-target accounts for the review picker (fetched once). */
   transferAccounts: AccountOption[];
+  /** Per-user preference: offer/fill original currency & instalment details in new row memos. */
+  detailsInMemo: boolean;
 
   // Filter / sort / search
   filter: FilterState;
@@ -119,6 +177,8 @@ interface SessionState {
   fetchSession: (id: string) => Promise<void>;
   /** Load YNAB accounts for the transfer picker (idempotent — fetched once). */
   fetchTransferAccounts: () => Promise<void>;
+  fetchPreferences: () => Promise<void>;
+  setDetailsInMemo: (detailsInMemo: boolean) => Promise<void>;
   /**
    * Reload every session on screen (the single-session one, or /review's) and replace it in
    * place: no loading state, filter, sort, search and selection kept. The window-focus refresh
@@ -136,7 +196,14 @@ interface SessionState {
    * propagation after a pick or an approval — goes on only on true: after a refusal the row
    * holds what it had before, not what the person chose.
    */
-  updateTransaction: (sessionId: string, rowId: string, updates: RowUpdate) => Promise<boolean>;
+  updateTransaction: (
+    sessionId: string,
+    rowId: string,
+    updates: RowUpdate,
+    undo?: UndoWrite
+  ) => Promise<boolean>;
+  lastStatus: StatusAction | null;
+  undoLastStatus: () => Promise<void>;
 
   /**
    * Spread the category of a just-approved row onto the other still-uncategorized rows for
@@ -229,17 +296,80 @@ interface SessionState {
   };
 }
 
+/**
+ * Apply an optimistic row update, mirroring `applyRowUpdate`'s `resolvedPayeeName` capture so
+ * a hand-edited payee is detected immediately in the browser without waiting for a refetch.
+ */
+function applyOptimisticRowUpdate<T extends SyncSessionCandidate | SyncSessionPendingUpdate>(
+  t: T,
+  updates: RowUpdate
+): T {
+  const resolvedPayeeName =
+    updates.payeeName !== undefined &&
+    t.resolvedPayeeName === undefined &&
+    normalizePayeeName(updates.payeeName) !== normalizePayeeName(t.payeeName)
+      ? t.payeeName
+      : t.resolvedPayeeName;
+  return resolvedPayeeName !== t.resolvedPayeeName
+    ? { ...t, ...updates, resolvedPayeeName }
+    : { ...t, ...updates };
+}
+
 /** Helper to find and update a row in the active session locally */
 function updateRowInSession(session: SyncSession, rowId: string, updates: RowUpdate): SyncSession {
   return {
     ...session,
     newTransactions: session.newTransactions.map((t) =>
-      t.rowId === rowId ? { ...t, ...updates } : t
+      t.rowId === rowId ? applyOptimisticRowUpdate(t, updates) : t
     ),
     pendingUpdates: session.pendingUpdates.map((t) =>
-      t.rowId === rowId ? { ...t, ...updates } : t
+      t.rowId === rowId ? applyOptimisticRowUpdate(t, updates) : t
     ),
   };
+}
+
+function visibleIds(state: SessionState, merged: boolean): Set<string> {
+  const open = (row: SessionRow) => !state.collapsedSections.has(sectionTitle(row, state.sort));
+  if (merged) {
+    const view = state.getMergedTransactions();
+    return new Set(
+      [...view.newTransactions, ...view.pendingUpdates]
+        .filter(open)
+        .map((row) => toGid(row.__sessionId, row.rowId))
+    );
+  }
+  const view = state.getFilteredTransactions();
+  return new Set(
+    [...view.newTransactions, ...view.pendingUpdates].filter(open).map((row) => row.rowId)
+  );
+}
+
+// Recompute at the click: edits and focus refreshes can hide a checked row too.
+function visibleSelection(state: SessionState, merged: boolean): Set<string> {
+  const visible = visibleIds(state, merged);
+  return new Set([...state.selectedRows].filter((id) => visible.has(id)));
+}
+
+/**
+ * Keep the server's approval policy, narrowing its sweep to the visible selection, or to the rows
+ * on screen when nothing visible is checked. The selection is judged over the whole table, so an
+ * account with no checked row approves nothing while another account has one.
+ */
+function approvalScope(state: SessionState, session: SyncSession, merged: boolean) {
+  const selection = visibleSelection(state, merged);
+  const { newTransactions, pendingUpdates } = getSessionView(session, state);
+  const ids = new Set(
+    [...newTransactions, ...pendingUpdates]
+      .filter((row) => !state.collapsedSections.has(sectionTitle(row, state.sort)))
+      .map((row) => row.rowId)
+      .filter((id) => !selection.size || selection.has(merged ? toGid(session.id, id) : id))
+  );
+  // An explicit selection stays bounded even if another row arrives before the server writes.
+  const wholeSession =
+    selection.size === 0 &&
+    ids.size === session.newTransactions.length + session.pendingUpdates.length;
+  const scope = wholeSession ? {} : { rowIds: [...ids] };
+  return { ids, scope };
 }
 
 /** Group a set of composite gids by owning sessionId → that session's bare rowIds. */
@@ -254,11 +384,33 @@ function groupGidsBySession(gids: Set<string>): Map<string, Set<string>> {
   return bySession;
 }
 
-/** One row a bulk action flipped, with the status it had before — enough to undo exactly that. */
+/** What makes a row write an Undo: the server applies it only to the row as the action left it. */
+interface UndoWrite {
+  ifUnchanged: SessionRow;
+  /** The server refused (409): the row or its session changed. The caller reloads and says so. */
+  onConflict: (reason: string) => void;
+}
+
+/** JSON with every object's keys sorted: a reload may list an unchanged row's fields differently. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v
+  );
+}
+
+/** Save only the old status for restoration. The new row is a precondition, never a patch. */
 interface BulkTouch {
   sessionId: string;
   rowId: string;
   before: ReviewStatus;
+  after: SessionRow;
+}
+
+interface StatusAction {
+  order: number;
+  touches: BulkTouch[];
 }
 
 /** The wire body of `PATCH /api/sessions/[id]/transaction/bulk`. */
@@ -309,16 +461,35 @@ function replaceLoaded(
   };
 }
 
-/** GET one session and put it on screen; a failure keeps the screen as it is. */
-async function reloadLoaded(set: StoreApi<SessionState>['setState'], id: string): Promise<void> {
+/** GET one session and put it on screen. False when that failed: the screen stays as it is. */
+async function reloadLoaded(set: StoreApi<SessionState>['setState'], id: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/sessions/${id}`);
-    if (!res.ok) return;
+    const res = await apiFetch(`/api/sessions/${id}`);
+    if (!res.ok) return false;
     const fresh = (await res.json()) as SyncSession;
     set((state) => replaceLoaded(state, fresh));
+    return true;
   } catch {
-    // Keep what is on screen; the next focus or action tries again.
+    // silent-ok: the caller says it when the screen is known to be old; a focus tries again.
+    return false;
   }
+}
+
+/**
+ * Show what the server holds of a session a row of which changed meanwhile. When that fails, say
+ * that the screen is old after what the strip already says (`said`), which must stay readable.
+ */
+async function reloadStale(
+  set: StoreApi<SessionState>['setState'],
+  id: string,
+  said: string
+): Promise<void> {
+  if (await reloadLoaded(set, id)) return;
+  notify(
+    set,
+    `${said} This screen still shows the old values: reload the page.`,
+    FAILURE_NOTICE_MS
+  );
 }
 
 /** One bulk PATCH: the session it targets, its body, and the rows it optimistically flipped. */
@@ -349,9 +520,11 @@ function flipRows(
   const flip = <T extends SessionRow>(row: T): T => {
     // A row the server holds as `imported` is never flipped (the server skips it too), so the
     // optimistic update matches what the bulk route will actually do.
-    if (row.reviewStatus === 'imported' || !predicate(row)) return row;
-    touches.push({ sessionId: session.id, rowId: row.rowId, before: row.reviewStatus });
-    return { ...row, reviewStatus: status };
+    if (row.reviewStatus === 'imported' || row.reviewStatus === status || !predicate(row))
+      return row;
+    const after = { ...row, reviewStatus: status };
+    touches.push({ sessionId: session.id, rowId: row.rowId, before: row.reviewStatus, after });
+    return after;
   };
   return {
     session: {
@@ -419,25 +592,28 @@ async function serverErrorText(res: Response): Promise<string | null> {
     }
     return error;
   } catch {
+    // silent-ok: the caller words the failure from the status.
     return null;
   }
 }
 
 /** One bulk PATCH. A non-2xx is a failure exactly like a rejected fetch. */
 async function patchBulk(sessionId: string, body: BulkBody): Promise<void> {
-  const res = await fetch(`/api/sessions/${sessionId}/transaction/bulk`, {
+  const res = await apiFetch(`/api/sessions/${sessionId}/transaction/bulk`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    throw new Error((await serverErrorText(res)) ?? `Bulk update failed: ${res.status}`);
+    throw new Error(failureText(res, await serverErrorText(res), 'Bulk update failed'));
   }
 }
 
 // A failure gets twice the summary's time on screen; still not permanent, so it cannot outlive
 // the review or leak into the next one (the store is global — nothing else resets it).
 const FAILURE_NOTICE_MS = 8000;
+const NO_TRANSFER_ACCOUNTS = "Couldn't load your accounts, so no transfer can be picked";
+const REOPEN_TO_RETRY = 'Open the list again to retry.';
 
 /**
  * Fire the PATCH for every call — the caller has already applied the optimistic state — and for
@@ -446,7 +622,12 @@ const FAILURE_NOTICE_MS = 8000;
  * optimistic state. Resolves once every call has settled. Never writes `error`: on the
  * single-session screen a truthy `error` IS the full-page "Failed to load session".
  */
-async function runBulk(set: StoreApi<SessionState>['setState'], calls: BulkCall[]): Promise<void> {
+async function runBulk(
+  set: StoreApi<SessionState>['setState'],
+  calls: BulkCall[],
+  notReady?: number
+): Promise<void> {
+  const order = ++statusOrder;
   const outcomes = await trackWrite(() =>
     Promise.all(
       calls.map(async (call): Promise<BulkFailure | null> => {
@@ -460,6 +641,9 @@ async function runBulk(set: StoreApi<SessionState>['setState'], calls: BulkCall[
     )
   );
   const failed = outcomes.filter((f): f is BulkFailure => f !== null);
+  const saved = calls.flatMap((call, index) => (outcomes[index] === null ? call.touches : []));
+  if (notReady !== undefined && !failed.length) notify(set, approveSummary(saved.length, notReady));
+  offerStatusUndo({ order, touches: saved }, notReady);
   const first = failed[0];
   if (!first) return;
   set((state) =>
@@ -468,16 +652,13 @@ async function runBulk(set: StoreApi<SessionState>['setState'], calls: BulkCall[
       failed.flatMap((f) => f.call.touches)
     )
   );
-  notify(
-    set,
-    `Couldn't save changes (${first.message}) — those rows were reverted.`,
-    FAILURE_NOTICE_MS
-  );
+  const said = `Couldn't save changes (${first.message}) — those rows were reverted.`;
+  notify(set, said, FAILURE_NOTICE_MS);
   // An agent proposed on a row since this screen loaded it: show what it wrote (DECISIONS #131).
   const stale = new Set(
     failed.filter((f) => f.message === STALE_ROW_MESSAGE).map((f) => f.call.sessionId)
   );
-  await Promise.all([...stale].map((id) => reloadLoaded(set, id)));
+  await Promise.all([...stale].map((id) => reloadStale(set, id, said)));
 }
 
 /**
@@ -499,10 +680,36 @@ function approveSummary(ready: number, notReady: number): string {
   return `No transactions approved — ${notReady} selected are not ready (no category or incomplete split)`;
 }
 
+// A slow confirmation for an earlier click must not replace the latest confirmed action.
+let statusOrder = 0;
+/** An id of its own for each action: sonner drops a new message that reuses the id of one that was
+ *  just dismissed and is still leaving the screen. */
+const statusToast = ({ order }: StatusAction): string => `review-status-${order}`;
+
+function offerStatusUndo(action: StatusAction, notReady = 0): void {
+  const { lastStatus, undoLastStatus } = useSessionStore.getState();
+  const first = action.touches[0];
+  if (!first || (lastStatus && lastStatus.order > action.order)) return;
+  if (lastStatus) toast.dismiss(statusToast(lastStatus));
+  useSessionStore.setState({ lastStatus: action });
+  const count = action.touches.length;
+  const description =
+    first.after.reviewStatus === 'approved' ? approveSummary(count, notReady) : `Ignored ${count}`;
+  toast.success(description, {
+    id: statusToast(action),
+    action: {
+      label: 'Undo',
+      onClick: () => {
+        if (useSessionStore.getState().lastStatus === action) void undoLastStatus();
+      },
+    },
+  });
+}
+
 /** GET a same-origin JSON endpoint; a non-2xx becomes "Failed to fetch <what>: <status>". */
 async function getJson<T>(url: string, what: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch ${what}: ${res.status}`);
+  const res = await apiFetch(url);
+  if (!res.ok) throw new Error(failureText(res, null, `Failed to fetch ${what}`));
   return (await res.json()) as T;
 }
 
@@ -590,6 +797,7 @@ function afterEarlierRun<T>(key: string, run: () => Promise<T>): Promise<T> {
   const result = (propagationRuns.get(key) ?? Promise.resolve()).then(run);
   const done = result.then(
     () => undefined,
+    // silent-ok: the caller gets the failure from `result`; this only marks the end.
     () => undefined
   );
   propagationRuns.set(key, done);
@@ -648,10 +856,22 @@ async function setCategoryOnRows(
   picks: Array<{ sessionId: string; rowId: string }>,
   category: { categoryId: string; categoryName: string }
 ): Promise<BulkCategoryOutcome> {
-  const outcome = await writeCategoryWithUndo(get, picks, (row, session) =>
-    bulkCategoryFor(row, category, session.categories)
-  );
-  return { categoryName: category.categoryName, ...outcome };
+  const offerByKey = new Map<string, CategoryRuleOfferInput>();
+  const outcome = await writeCategoryWithUndo(get, picks, (row, session, pick) => {
+    const patch = bulkCategoryFor(row, category, session.categories);
+    if (!patch) return null;
+    const offer = categoryRuleOfferFromRow({
+      row,
+      updates: patch,
+      hasSplitSuggestion: Boolean(row.splitSuggestion),
+    });
+    if (offer) offerByKey.set(toGid(pick.sessionId, pick.rowId), offer);
+    return patch;
+  });
+  const offers = outcome.applied
+    .map((a) => offerByKey.get(toGid(a.sessionId, a.rowId)))
+    .filter((o): o is CategoryRuleOfferInput => o !== undefined);
+  return { categoryName: category.categoryName, ...outcome, offers };
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({
@@ -661,14 +881,21 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   loading: false,
   error: null,
   transferAccounts: [],
-  filter: { tab: 'all', type: 'all' },
-  sort: { field: 'date', direction: 'asc' },
-  search: '',
+  detailsInMemo: false,
+  ...defaultView,
+  viewKey: null,
+  collapsedSections: new Set(),
+  toggleSection: (title) => {
+    const collapsedSections = new Set(get().collapsedSections);
+    if (collapsedSections.has(title)) collapsedSections.delete(title);
+    else collapsedSections.add(title);
+    set({ collapsedSections });
+  },
   selectedRows: new Set(),
   activeSessions: [],
   reviewScope: [],
-  accountFilter: null,
   notification: null,
+  lastStatus: null,
 
   fetchSessions: async () => {
     set({ loading: true, error: null });
@@ -681,14 +908,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   fetchSession: async (id: string) => {
-    set({ loading: true, error: null });
+    set({ loading: true, error: null, lastStatus: null });
     try {
       const data = await getJson<SyncSession>(`/api/sessions/${id}`, 'session');
       // Drop any sessions left over from a previous /review visit. The two slices back
       // different screens (see the state comment), and `/review` re-fetches its own on
       // mount — but code that asks "which sessions are on screen?" (category propagation)
       // needs that invariant to actually hold, not just be documented.
-      set({ activeSession: data, activeSessions: [], loading: false });
+      const viewKey = 'session:' + id;
+      set({
+        activeSession: data,
+        activeSessions: [],
+        loading: false,
+        selectedRows: new Set(),
+        collapsedSections: new Set(),
+        viewKey,
+        ...restoreView(viewKey),
+      });
     } catch (err) {
       set({ error: (err as Error).message, loading: false });
     }
@@ -706,21 +942,65 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   fetchTransferAccounts: async () => {
     // Global (not per-session) → fetch once for the transfer picker. Non-critical: on
-    // failure (e.g. op locked, no budget) the picker simply offers no transfer targets.
+    // failure (e.g. op locked, no budget) the picker offers no transfer targets, and a notice
+    // says why it is short. Opening it again tries again.
     // Never surface a global `error` here — the single-session screen renders that as a
     // fatal "Failed to load session", which would wrongly mask a working review.
     if (get().transferAccounts.length > 0) return;
     try {
-      const res = await fetch('/api/ynab/accounts');
-      if (!res.ok) return;
+      const res = await apiFetch('/api/ynab/accounts');
+      if (!res.ok) {
+        const text = failureText(res, null, NO_TRANSFER_ACCOUNTS);
+        notify(set, `${text}. ${REOPEN_TO_RETRY}`, FAILURE_NOTICE_MS);
+        return;
+      }
       const transferAccounts = (await res.json()) as AccountOption[];
       if (Array.isArray(transferAccounts)) set({ transferAccounts });
     } catch {
-      // Degrade gracefully — transfers just won't be offered.
+      // silent-ok: the notice says it.
+      notify(set, `${NO_TRANSFER_ACCOUNTS}. ${REOPEN_TO_RETRY}`, FAILURE_NOTICE_MS);
     }
   },
 
-  updateTransaction: async (sessionId, rowId, updates) => {
+  fetchPreferences: async () => {
+    try {
+      const res = await apiFetch('/api/preferences');
+      if (!res.ok) {
+        notify(set, failureText(res, null, 'Could not load memo preference'), FAILURE_NOTICE_MS);
+        return;
+      }
+      const prefs = (await res.json()) as { detailsInMemo?: unknown };
+      if (typeof prefs.detailsInMemo === 'boolean') {
+        set({ detailsInMemo: prefs.detailsInMemo });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      notify(set, `Could not load memo preference (${message})`, FAILURE_NOTICE_MS);
+    }
+  },
+
+  setDetailsInMemo: async (detailsInMemo) => {
+    const prev = get().detailsInMemo;
+    set({ detailsInMemo });
+    try {
+      const res = await apiFetch('/api/preferences', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ detailsInMemo }),
+      });
+      if (!res.ok) {
+        set({ detailsInMemo: prev });
+        const text = await serverErrorText(res);
+        notify(set, failureText(res, text, 'Could not save memo preference'), FAILURE_NOTICE_MS);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      set({ detailsInMemo: prev });
+      notify(set, `Could not save memo preference (${message})`, FAILURE_NOTICE_MS);
+    }
+  },
+
+  updateTransaction: async (sessionId, rowId, updates, undo) => {
     const { activeSession, activeSessions } = get();
 
     // Route by sessionId: the single-session screen patches `activeSession`; the
@@ -756,6 +1036,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       row && sourceSession
         ? composeRowUpdate(row, updates, { categories: sourceSession.categories })
         : updates;
+    const status = healedUpdates.reviewStatus;
+    const action =
+      !undo && row && row.reviewStatus !== status && (status === 'approved' || status === 'skipped')
+        ? {
+            order: ++statusOrder,
+            touches: [
+              { sessionId, rowId, before: row.reviewStatus, after: { ...row, ...healedUpdates } },
+            ],
+          }
+        : null;
 
     // Snapshot for revert.
     const prevActive = activeSession;
@@ -780,16 +1070,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         ? { ...healedUpdates, agentRevision: shownRevision }
         : healedUpdates;
 
+    let conflict = false;
     try {
       await trackWrite(async () => {
-        const res = await fetch(`/api/sessions/${sessionId}/transaction/${rowId}`, {
+        const res = await apiFetch(`/api/sessions/${sessionId}/transaction/${rowId}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(wireBody),
+          body: JSON.stringify({ ...wireBody, undoIfUnchanged: undo?.ifUnchanged }),
         });
         if (!res.ok) {
+          conflict = res.status === 409;
           throw new Error(
-            (await serverErrorText(res)) ?? `Failed to update transaction: ${res.status}`
+            failureText(res, await serverErrorText(res), 'Failed to update transaction')
           );
         }
       });
@@ -799,20 +1091,88 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       // which would wrongly turn a reverted row edit into a fatal screen (and `/review`
       // doesn't read `error` at all, so the failure would otherwise be silent there).
       const message = err instanceof Error ? err.message : String(err);
-      set({ activeSession: prevActive, activeSessions: prevSessions });
-      notify(set, `Couldn't save changes (${message}) — the row was reverted.`, FAILURE_NOTICE_MS);
+      // A refused inverse must not roll back other rows restored in parallel.
+      if (undo && row) {
+        set((state) =>
+          revertTouches(state, [
+            { sessionId, rowId, before: row.reviewStatus, after: undo.ifUnchanged },
+          ])
+        );
+        if (conflict) {
+          undo.onConflict(message);
+          return false;
+        }
+      } else {
+        set({ activeSession: prevActive, activeSessions: prevSessions });
+      }
+      const said = `Couldn't save changes (${message}) — the row was reverted.`;
+      notify(set, said, FAILURE_NOTICE_MS);
       // The row changed since this screen loaded it: show what the agent wrote (DECISIONS #131).
-      if (message === STALE_ROW_MESSAGE) await reloadLoaded(set, sessionId);
+      if (message === STALE_ROW_MESSAGE) await reloadStale(set, sessionId, said);
       return false;
     }
+    if (action) offerStatusUndo(action);
     return true;
+  },
+
+  undoLastStatus: async () => {
+    const action = get().lastStatus;
+    if (!action) return;
+    set({ lastStatus: null });
+    toast.dismiss(statusToast(action));
+    let restored = 0;
+    let changed = 0;
+    let failed = 0;
+    const stale = new Map<string, string>();
+    await Promise.all(
+      action.touches.map(({ sessionId, rowId, before, after }) =>
+        afterEarlierRun(toGid(sessionId, rowId), async () => {
+          const live = liveRow(get(), sessionId, rowId);
+          // A focus refresh may have replaced even unchanged rows with fresh objects.
+          if (
+            !live ||
+            isSessionDone(live.session.status) ||
+            (live.row !== after && canonicalJson(live.row) !== canonicalJson(after))
+          ) {
+            changed++;
+            return;
+          }
+          let conflict = false;
+          const onConflict = (reason: string): void => {
+            conflict = true;
+            stale.set(sessionId, reason);
+          };
+          const saved = await get().updateTransaction(
+            sessionId,
+            rowId,
+            { reviewStatus: before },
+            { ifUnchanged: after, onConflict }
+          );
+          if (saved) restored++;
+          else if (conflict) changed++;
+          else failed++;
+        })
+      )
+    );
+    const summary = [`Restored ${restored}`];
+    if (changed) summary.push(`skipped ${changed} changed row${changed === 1 ? '' : 's'}`);
+    if (failed) summary.push(`${failed} failed`);
+    if (failed) toast.error(summary.join(', '));
+    else toast.success(summary.join(', '));
+    // Once, after every write settled: a reload in between could show a row from before its restore.
+    await Promise.all(
+      [...stale].map(([id, reason]) =>
+        reloadStale(set, id, `Some rows were not restored (${reason}).`)
+      )
+    );
   },
 
   propagateCategoryToSiblings: (sessionId, rowId) =>
     afterEarlierRun(toGid(sessionId, rowId), () => propagateFromRow(get, sessionId, rowId)),
 
   bulkSetCategorySelected: async (sessionId, categoryId, categoryName) => {
-    const { activeSession, selectedRows } = get();
+    const { activeSession } = get();
+    const selectedRows = visibleSelection(get(), false);
     const picks =
       activeSession?.id === sessionId
         ? [...activeSession.newTransactions, ...activeSession.pendingUpdates]
@@ -824,25 +1184,28 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   bulkApproveCategorized: async (sessionId) => {
     const { activeSession } = get();
-    if (!activeSession) return;
+    if (activeSession?.id !== sessionId) return;
+    const { ids, scope } = approvalScope(get(), activeSession, false);
+    if (!ids.size) return;
     const opts = { categories: activeSession.categories };
     const { session, touches } = flipRows(
       activeSession,
-      (row) => row.reviewStatus === 'pending' && rowIsApprovable(row, opts),
+      (row) => ids.has(row.rowId) && row.reviewStatus === 'pending' && rowIsApprovable(row, opts),
       'approved'
     );
     set({ activeSession: session });
     await runBulk(set, [
       {
         sessionId,
-        body: { action: 'approve-categorized', ...agentRevisionsOf(activeSession) },
+        body: { action: 'approve-categorized', ...scope, ...agentRevisionsOf(activeSession) },
         touches,
       },
     ]);
   },
 
   bulkApproveSelected: async (sessionId) => {
-    const { activeSession, selectedRows } = get();
+    const { activeSession } = get();
+    const selectedRows = visibleSelection(get(), false);
     if (!activeSession || selectedRows.size === 0) return;
     const opts = { categories: activeSession.categories };
     const { session, touches } = flipRows(
@@ -852,22 +1215,26 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     );
     set({ activeSession: session, selectedRows: new Set() });
     // `touches` IS the approvable part of the selection — no second pass to count it.
-    notify(set, approveSummary(touches.length, selectedRows.size - touches.length));
-    await runBulk(set, [
-      {
-        sessionId,
-        body: {
-          action: 'approve-selected',
-          rowIds: [...selectedRows],
-          ...agentRevisionsOf(activeSession),
+    await runBulk(
+      set,
+      [
+        {
+          sessionId,
+          body: {
+            action: 'approve-selected',
+            rowIds: [...selectedRows],
+            ...agentRevisionsOf(activeSession),
+          },
+          touches,
         },
-        touches,
-      },
-    ]);
+      ],
+      selectedRows.size - touches.length
+    );
   },
 
   bulkSkipSelected: async (sessionId) => {
-    const { activeSession, selectedRows } = get();
+    const { activeSession } = get();
+    const selectedRows = visibleSelection(get(), false);
     if (!activeSession || selectedRows.size === 0) return;
     const { session, touches } = flipRows(
       activeSession,
@@ -891,12 +1258,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     };
     for (const id of sessionIds) {
       try {
-        const res = await fetch(`/api/sessions/${id}/close`, { method: 'POST' });
+        const res = await apiFetch(`/api/sessions/${id}/close`, { method: 'POST' });
         if (!res.ok) {
-          const message = (await serverErrorText(res)) ?? `Failed to finish review: ${res.status}`;
+          const message = failureText(res, await serverErrorText(res), 'Failed to finish review');
           failed.push({ sessionId: id, accountName: accountName(id), message });
           continue;
         }
+        // silent-ok: the review is closed; an answer that is not JSON only has no notices.
         const body = (await res.json().catch(() => ({}))) as Partial<CloseRouteResponse>;
         storeNotices.push(...(body.storeNotices ?? []));
       } catch (err) {
@@ -909,12 +1277,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
   restoreIgnoredRow: async (sessionId, rowId) => {
     try {
-      const res = await fetch(`/api/sessions/${sessionId}/ignored/${rowId}/restore`, {
+      const res = await apiFetch(`/api/sessions/${sessionId}/ignored/${rowId}/restore`, {
         method: 'POST',
       });
       if (!res.ok) {
+        // silent-ok: an answer that is not JSON has no text; failureText words it from the status.
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `Failed to restore the ignored row: ${res.status}`);
+        throw new Error(failureText(res, body.error, 'Failed to restore the ignored row'));
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -942,15 +1311,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setFilter: (filter) => {
-    set((state) => ({ filter: { ...state.filter, ...filter } }));
+    set((state) => changeView(state, { filter: { ...state.filter, ...filter } }));
   },
 
   setSort: (sort) => {
-    set({ sort });
+    if (sort.groupByPayee !== get().sort.groupByPayee) set({ collapsedSections: new Set() });
+    set(changeView(get(), { sort }));
   },
 
   setSearch: (search) => {
-    set({ search });
+    set(changeView(get(), { search }));
   },
 
   toggleRowSelection: (rowId) => {
@@ -970,20 +1340,9 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   selectAllVisible: () => {
-    const { getFilteredTransactions, selectedRows } = get();
-    const { newTransactions, pendingUpdates } = getFilteredTransactions();
-    const allVisibleIds = [
-      ...newTransactions.map((t) => t.rowId),
-      ...pendingUpdates.map((t) => t.rowId),
-    ];
-    // If all visible are already selected, deselect all
-    const allSelected =
-      allVisibleIds.length > 0 && allVisibleIds.every((id) => selectedRows.has(id));
-    if (allSelected) {
-      set({ selectedRows: new Set() });
-    } else {
-      set({ selectedRows: new Set(allVisibleIds) });
-    }
+    const ids = visibleIds(get(), false);
+    const { selectedRows } = get();
+    set({ selectedRows: [...ids].every((id) => selectedRows.has(id)) ? new Set() : ids });
   },
 
   clearSelection: () => {
@@ -993,7 +1352,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   // ── Multi-account review ────────────────────────────────
 
   fetchSessionsForReview: async (accountIds) => {
-    set({ loading: true, error: null });
+    set({ loading: true, error: null, lastStatus: null });
     try {
       const summaries = await getJson<SessionSummary[]>('/api/sessions', 'sessions');
       // The ONE rule the dashboard and sync plan also use (`waitingSession`): per account, the
@@ -1008,8 +1367,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
       const sessions = await Promise.all(
         wanted.map(async (s) => {
-          const r = await fetch(`/api/sessions/${s.id}`);
-          if (!r.ok) throw new Error(`Failed to fetch session ${s.id}: ${r.status}`);
+          const r = await apiFetch(`/api/sessions/${s.id}`);
+          if (!r.ok) throw new Error(failureText(r, null, `Failed to fetch session ${s.id}`));
           return (await r.json()) as SyncSession;
         })
       );
@@ -1019,10 +1378,15 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       for (const s of sessions) {
         if (!reviewScope.includes(s.ynabAccountId)) reviewScope.push(s.ynabAccountId);
       }
+      // Keyed by the accounts asked for, not the sessions found: a finished or re-synced account
+      // must not lose the filters of the same review address.
+      const viewKey = 'review:' + JSON.stringify([...new Set(accountIds)].sort());
       set({
         activeSessions: sessions,
         reviewScope,
-        accountFilter: null,
+        viewKey,
+        ...restoreView(viewKey, reviewScope),
+        collapsedSections: new Set(),
         selectedRows: new Set(),
         loading: false,
       });
@@ -1032,7 +1396,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   setAccountFilter: (accountId) => {
-    set({ accountFilter: accountId });
+    set(changeView(get(), { accountFilter: accountId }));
   },
 
   getMergedTransactions: () => {
@@ -1041,21 +1405,16 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   selectAllVisibleReview: () => {
-    const { getMergedTransactions, selectedRows } = get();
-    const { newTransactions, pendingUpdates } = getMergedTransactions();
-    const visibleGids = [
-      ...newTransactions.map((t) => toGid(t.__sessionId, t.rowId)),
-      ...pendingUpdates.map((t) => toGid(t.__sessionId, t.rowId)),
-    ];
-    const allSelected = visibleGids.length > 0 && visibleGids.every((g) => selectedRows.has(g));
-    set({ selectedRows: allSelected ? new Set() : new Set(visibleGids) });
+    const ids = visibleIds(get(), true);
+    const { selectedRows } = get();
+    set({ selectedRows: [...ids].every((id) => selectedRows.has(id)) ? new Set() : ids });
   },
 
   bulkApproveSelectedReview: async () => {
-    const { activeSessions, selectedRows } = get();
+    const { activeSessions } = get();
+    const selectedRows = visibleSelection(get(), true);
     if (activeSessions.length === 0 || selectedRows.size === 0) return;
     const bySession = groupGidsBySession(selectedRows);
-    let ready = 0;
     let notReady = 0;
     const calls: BulkCall[] = [];
     const next = activeSessions.map((s) => {
@@ -1068,7 +1427,6 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         'approved'
       );
       // `touches` IS this session's approvable selection — no second pass to count it.
-      ready += touches.length;
       notReady += rowIds.size - touches.length;
       // One bulk PATCH per session — each carries only THAT session's bare rowIds.
       calls.push({
@@ -1079,12 +1437,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       return session;
     });
     set({ activeSessions: next, selectedRows: new Set() });
-    notify(set, approveSummary(ready, notReady));
-    await runBulk(set, calls);
+    await runBulk(set, calls, notReady);
   },
 
   bulkSkipSelectedReview: async () => {
-    const { activeSessions, selectedRows } = get();
+    const { activeSessions } = get();
+    const selectedRows = visibleSelection(get(), true);
     if (activeSessions.length === 0 || selectedRows.size === 0) return;
     const bySession = groupGidsBySession(selectedRows);
     const calls: BulkCall[] = [];
@@ -1104,7 +1462,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   bulkSetCategorySelectedReview: async (categoryId, categoryName) => {
-    const { activeSessions, selectedRows } = get();
+    const { activeSessions } = get();
+    const selectedRows = visibleSelection(get(), true);
     // Session order, then row order — the same order the table shows them in.
     const picks = activeSessions.flatMap((s) =>
       [...s.newTransactions, ...s.pendingUpdates]
@@ -1121,15 +1480,19 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     // Respect the active account chip: when filtered, apply only to that account.
     const next = activeSessions.map((s) => {
       if (accountFilter && s.ynabAccountId !== accountFilter) return s;
+      const { ids, scope } = approvalScope(get(), s, true);
+      if (!ids.size) return s;
       const { session, touches } = flipRows(
         s,
         (row) =>
-          row.reviewStatus === 'pending' && isAutoApprovable(row, { categories: s.categories }),
+          ids.has(row.rowId) &&
+          row.reviewStatus === 'pending' &&
+          isAutoApprovable(row, { categories: s.categories }),
         'approved'
       );
       calls.push({
         sessionId: s.id,
-        body: { action: 'approve-auto-categorized', ...agentRevisionsOf(s) },
+        body: { action: 'approve-auto-categorized', ...scope, ...agentRevisionsOf(s) },
         touches,
       });
       return session;

@@ -8,6 +8,12 @@ import {
   parseJsonObjectBody,
 } from './api-errors';
 import { itemAt } from '@sync/test-support';
+import { observeRoute } from './observed-route';
+import { routeRequest } from './test-support/route-request';
+
+/** `errorResponse` as a route answers with it: the wrapper every handler runs in logs the cause. */
+const answered = (error: unknown, fallback: string): Response =>
+  observeRoute(routeRequest('/api/x'), 'GET /api/x', () => errorResponse(error, fallback));
 
 describe('parseJsonBody', () => {
   it('resolves with the parsed value for a valid JSON body', async () => {
@@ -72,7 +78,7 @@ describe('errorResponse', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const error = new Error('upstream said hunter2-secret-value is wrong');
 
-    errorResponse(error, 'Failed to import transactions');
+    answered(error, 'Failed to import transactions');
 
     expect(spy).toHaveBeenCalledTimes(1);
     const logged = itemAt(spy.mock.calls, 0)
@@ -90,7 +96,7 @@ describe('errorResponse', () => {
     registerSecretValues(['hunter2-secret-value']);
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    errorResponse('boom hunter2-secret-value', 'Failed');
+    answered('boom hunter2-secret-value', 'Failed');
 
     const logged = itemAt(spy.mock.calls, 0)
       .map((a) => String(a))
@@ -120,7 +126,7 @@ describe('errorResponse', () => {
 
   it('treats ENOENT as an ordinary failure when no notFound message is configured — a spawn ENOENT is not a missing session', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const res = errorResponse(new Error('spawn tsx ENOENT'), 'Failed to start sync');
+    const res = answered(new Error('spawn tsx ENOENT'), 'Failed to start sync');
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Failed to start sync' });
     expect(spy).toHaveBeenCalledTimes(1);
@@ -129,7 +135,7 @@ describe('errorResponse', () => {
 
   it('logs and returns the generic fallback for anything else — never the raw message', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const res = errorResponse(new Error('token=hunter22'), 'Failed to import transactions');
+    const res = answered(new Error('token=hunter22'), 'Failed to import transactions');
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Failed to import transactions' });
     expect(spy).toHaveBeenCalledTimes(1);

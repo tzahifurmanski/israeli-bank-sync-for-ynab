@@ -5,10 +5,12 @@ import {
   buildDecisionLookup,
   DECISION_SCHEMA_VERSION,
   EMPTY_DECISION_LOOKUP,
+  isFallbackKey,
   type SyncDecision,
 } from './sync-decisions.js';
 import type { SyncEvent, SyncErrorType } from './sync-events.js';
-import { providerTx } from './test-support/index.js';
+import type { DateWindow } from './sync-windows.js';
+import { candidateRow, itemAt, providerTx, session as sessionOf } from './test-support/index.js';
 import { indexAccounts } from './account-names.js';
 import type {
   ProviderTransaction,
@@ -89,6 +91,25 @@ function collect(): { events: SyncEvent[]; onEvent: (e: SyncEvent) => void } {
 
 function freshState(): DepsState {
   return { written: [], fetchCalls: [] };
+}
+
+// A partly synced session with nothing fetched yet, for tests of a retry that need only a named
+// prior: the retry must always name the session it completes (and its exact missing dates).
+function emptyPrior(
+  missing: DateWindow[],
+  succeededWindows: DateWindow[] = [],
+  provider = 'max'
+): Partial<AccountSyncDeps> {
+  return {
+    loadPriorSession: async () => ({
+      status: 'ok',
+      session: sessionOf({
+        id: 'prior',
+        provider,
+        partialSync: { succeededWindows, missingWindows: missing, fetchedRows: [] },
+      }),
+    }),
+  };
 }
 
 describe('runAccountSync', () => {
@@ -538,6 +559,940 @@ describe('runAccountSync', () => {
     expect(errEvent).toBeDefined();
     expect(errEvent?.errorType).toBe('unknown');
     expect(events.some((e) => e.type === 'account-done')).toBe(false);
+  });
+
+  it('keeps rows of succeeded windows when one window of a multi-window sync fails, and names the missing dates', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          if (start === '2025-05-01') {
+            throw new Error('Request timed out');
+          }
+          return [
+            providerTx({
+              date: start === '2025-01-01' ? '2025-02-10' : '2025-10-10',
+              amount: -50,
+              description: `Coffee ${start}`,
+              identifier: `id-${start}`,
+            }),
+          ];
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      onEvent
+    );
+
+    expect(state.fetchCalls).toEqual([
+      { start: '2025-01-01', end: '2025-04-30' },
+      { start: '2025-05-01', end: '2025-08-31' },
+      { start: '2025-09-01', end: '2025-12-31' },
+    ]);
+    expect(state.written).toHaveLength(1);
+    expect(itemAt(state.written, 0).newTransactions.map((r) => r.provider.date)).toEqual([
+      '2025-02-10',
+      '2025-10-10',
+    ]);
+    expect(res.sessionId).toBeDefined();
+    expect(res.missingWindows).toEqual([{ start: '2025-05-01', end: '2025-08-31' }]);
+    expect(res.error?.type).toBe('network');
+    expect(events.some((e) => e.type === 'session' && e.sessionId === res.sessionId)).toBe(true);
+    expect(events.some((e) => e.type === 'account-done')).toBe(false);
+    expect(events.at(-1)).toMatchObject({
+      type: 'account-error',
+      errorType: 'network',
+      sessionId: res.sessionId,
+      fetched: 2,
+      neu: 2,
+      missingWindows: [{ start: '2025-05-01', end: '2025-08-31' }],
+    });
+  });
+
+  it('stops remaining windows on a blocked failure after a succeeded window, and still keeps the succeeded rows', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          if (start === '2025-05-01') {
+            const err = new Error('HTTP 429');
+            (err as Error & { syncErrorType?: string }).syncErrorType = 'blocked';
+            throw err;
+          }
+          return [
+            providerTx({
+              date: '2025-02-10',
+              amount: -50,
+              description: 'Coffee',
+              identifier: 'id-1',
+            }),
+          ];
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      onEvent
+    );
+
+    expect(state.fetchCalls).toEqual([
+      { start: '2025-01-01', end: '2025-04-30' },
+      { start: '2025-05-01', end: '2025-08-31' },
+    ]);
+    expect(state.written).toHaveLength(1);
+    expect(res.missingWindows).toEqual([
+      { start: '2025-05-01', end: '2025-08-31' },
+      { start: '2025-09-01', end: '2025-12-31' },
+    ]);
+    expect(events.at(-1)).toMatchObject({
+      type: 'account-error',
+      errorType: 'blocked',
+      missingWindows: [
+        { start: '2025-05-01', end: '2025-08-31' },
+        { start: '2025-09-01', end: '2025-12-31' },
+      ],
+    });
+  });
+
+  it('reports a non-retryable failure even when an earlier window failed with a retryable error', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          if (start === '2025-05-01') {
+            throw new Error('Request timed out');
+          }
+          if (start === '2025-09-01') {
+            const err = new Error('HTTP 429');
+            (err as Error & { syncErrorType?: string }).syncErrorType = 'blocked';
+            throw err;
+          }
+          return [
+            providerTx({
+              date: '2025-02-10',
+              amount: -50,
+              description: 'Coffee',
+              identifier: 'id-1',
+            }),
+          ];
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      onEvent
+    );
+
+    expect(res.error?.type).toBe('blocked');
+    expect(events.at(-1)).toMatchObject({
+      type: 'account-error',
+      errorType: 'blocked',
+      missingWindows: [
+        { start: '2025-05-01', end: '2025-08-31' },
+        { start: '2025-09-01', end: '2025-12-31' },
+      ],
+    });
+  });
+
+  it('fetches only input.windows when retrying missing dates', async () => {
+    const state = freshState();
+    const deps = makeDeps(
+      {
+        ...emptyPrior([{ start: '2025-05-01', end: '2025-08-31' }]),
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          return [
+            providerTx({
+              date: '2025-06-10',
+              amount: -30,
+              description: 'Retry row',
+              identifier: 'id-r',
+            }),
+          ];
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({
+        startDate: '2025-05-01',
+        endDate: '2025-08-31',
+        maxMonths: 4,
+        windows: [{ start: '2025-05-01', end: '2025-08-31' }],
+        priorSessionId: 'prior',
+      }),
+      deps,
+      collect().onEvent
+    );
+
+    expect(state.fetchCalls).toEqual([{ start: '2025-05-01', end: '2025-08-31' }]);
+    expect(res.error).toBeUndefined();
+    expect(res.missingWindows).toBeUndefined();
+    expect(res.stats?.neu).toBe(1);
+  });
+
+  it('does not release a fallback-keyed ledger row from the missing window to match a row in a fetched window', async () => {
+    const state = freshState();
+    const settledInMissingWindow = makeIdLessTx({
+      date: '2025-08-31',
+      amount: -100,
+      description: 'Pending Card Charge',
+    });
+    expect(isFallbackKey(providerKey(settledInMissingWindow))).toBe(true);
+    const decisions = buildDecisionLookup({
+      schemaVersion: DECISION_SCHEMA_VERSION,
+      decisions: [
+        {
+          ynabAccountId: 'acct-1',
+          providerKey: providerKey(settledInMissingWindow),
+          ynabTransactionId: 'ynab-settled',
+          bankAmount: -100_000,
+          at: '2025-09-01T00:00:00.000Z',
+        },
+      ],
+      ignored: [],
+    });
+
+    const deps = makeDeps(
+      {
+        decisions,
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          if (start === '2025-05-01') {
+            throw new Error('Request timed out');
+          }
+          if (start === '2025-09-01') {
+            // Same amount and within ±1 day of 2025-08-31, in a fetched window:
+            // must NOT claim ynab-settled because 2025-08-31 was in the missing window.
+            return [
+              providerTx({
+                date: '2025-09-01',
+                amount: -100,
+                description: 'Different Merchant',
+                identifier: 'id-sep-1',
+              }),
+            ];
+          }
+          return [];
+        },
+        getYnabTransactions: async () => [
+          {
+            id: 'ynab-settled',
+            account_id: 'acct-1',
+            date: '2025-08-31',
+            amount: -100_000,
+            payee_id: null,
+            payee_name: 'Pending Card Charge',
+            category_id: null,
+            category_name: null,
+            memo: null,
+            cleared: 'cleared',
+            approved: false,
+            import_id: null,
+            deleted: false,
+          },
+        ],
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      collect().onEvent
+    );
+
+    expect(res.stats?.matched).toBe(0);
+    expect(res.stats?.neu).toBe(1);
+    expect(itemAt(state.written, 0).newTransactions.map((r) => r.provider.date)).toEqual([
+      '2025-09-01',
+    ]);
+  });
+
+  it('does not re-split a month-end-clamped missing window on retry (one sign-in, not two)', async () => {
+    const state = freshState();
+    const deps = makeDeps(
+      {
+        ...emptyPrior([{ start: '2026-02-28', end: '2026-05-29' }], [], 'isracard'),
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          return [
+            providerTx({
+              date: '2026-04-01',
+              amount: -50,
+              description: 'Month-end retry row',
+              identifier: 'id-me-1',
+            }),
+          ];
+        },
+      },
+      state
+    );
+
+    // For startDate 2025-11-30 with maxMonths 3, window 2 is 2026-02-28..2026-05-29
+    // (91 days; re-splitting from 2026-02-28 would split into 02-28..05-27 and 05-28..05-29).
+    const res = await runAccountSync(
+      makeInput({
+        provider: 'isracard',
+        startDate: '2025-11-30',
+        endDate: '2026-05-29',
+        maxMonths: 3,
+        windows: [{ start: '2026-02-28', end: '2026-05-29' }],
+        priorSessionId: 'prior',
+      }),
+      deps,
+      collect().onEvent
+    );
+
+    expect(state.fetchCalls).toEqual([{ start: '2026-02-28', end: '2026-05-29' }]);
+    expect(res.error).toBeUndefined();
+    expect(res.stats?.neu).toBe(1);
+  });
+
+  it.each([
+    ['does not release', 'outside every fetched window', [], 1],
+    [
+      'releases',
+      'inside a window the partial sync fetched',
+      [{ start: '2025-06-02', end: '2025-10-01' }],
+      0,
+    ],
+  ])(
+    'on a retry %s a fallback-keyed ledger owner dated %s',
+    async (_does, _where, fetched, neu) => {
+      const state = freshState();
+      const settledOutsideRetry = makeIdLessTx({
+        date: '2025-10-01',
+        amount: -100,
+        description: 'Earlier Window Charge',
+      });
+      expect(isFallbackKey(providerKey(settledOutsideRetry))).toBe(true);
+      const decisions = buildDecisionLookup({
+        schemaVersion: DECISION_SCHEMA_VERSION,
+        decisions: [
+          {
+            ynabAccountId: 'acct-1',
+            providerKey: providerKey(settledOutsideRetry),
+            ynabTransactionId: 'ynab-settled',
+            bankAmount: -100_000,
+            at: '2025-10-02T00:00:00.000Z',
+          },
+        ],
+        ignored: [],
+      });
+
+      const deps = makeDeps(
+        {
+          ...emptyPrior([{ start: '2025-10-02', end: '2026-02-01' }], fetched),
+          decisions,
+          fetchWindow: async (_input, start, end) => {
+            state.fetchCalls.push({ start, end });
+            return [
+              providerTx({
+                date: '2025-10-02',
+                amount: -100,
+                description: 'Different Merchant In Retry',
+                identifier: 'id-oct-2',
+              }),
+            ];
+          },
+          getYnabTransactions: async () => [
+            {
+              id: 'ynab-settled',
+              account_id: 'acct-1',
+              date: '2025-10-01',
+              amount: -100_000,
+              payee_id: null,
+              payee_name: 'Earlier Window Charge',
+              category_id: null,
+              category_name: null,
+              memo: null,
+              cleared: 'cleared',
+              approved: false,
+              import_id: null,
+              deleted: false,
+            },
+          ],
+        },
+        state
+      );
+
+      const res = await runAccountSync(
+        makeInput({
+          startDate: '2025-10-02',
+          endDate: '2026-02-01',
+          maxMonths: 4,
+          windows: [{ start: '2025-10-02', end: '2026-02-01' }],
+          priorSessionId: 'prior',
+        }),
+        deps,
+        collect().onEvent
+      );
+
+      expect(res.stats?.neu).toBe(neu);
+      expect(res.stats?.matched).toBe(1 - neu);
+      expect(itemAt(state.written, 0).newTransactions.map((r) => r.provider.date)).toEqual(
+        neu ? ['2025-10-02'] : []
+      );
+    }
+  );
+
+  it('records the budget on a partly synced session, and what a later retry needs', async () => {
+    const state = freshState();
+    const deps = makeDeps(
+      {
+        budgetId: 'budget-123',
+        fetchWindow: async (_input, start) => {
+          if (start === '2025-05-01') throw new Error('Request timed out');
+          return [makeTx({ date: '2025-02-10' })];
+        },
+      },
+      state
+    );
+
+    await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      collect().onEvent
+    );
+
+    expect(itemAt(state.written, 0).partialSync).toBeDefined();
+    expect(itemAt(state.written, 0).budgetId).toBe('budget-123');
+  });
+
+  it('a retry that is partly synced itself keeps the rows of the first sync for the next', async () => {
+    const state = freshState();
+    const windows = [
+      { start: '2025-06-01', end: '2025-09-30' },
+      { start: '2025-10-01', end: '2026-01-31' },
+    ];
+    const first = [makeTx({ date: '2026-02-10', identifier: 'first' })];
+    await runAccountSync(
+      makeInput({
+        startDate: '2025-06-01',
+        endDate: '2026-01-31',
+        windows,
+        priorSessionId: 'prior',
+      }),
+      makeDeps(
+        {
+          loadPriorSession: async () => ({
+            status: 'ok',
+            session: sessionOf({
+              id: 'prior',
+              provider: 'max',
+              partialSync: {
+                succeededWindows: [{ start: '2026-02-01', end: '2026-05-31' }],
+                missingWindows: windows,
+                fetchedRows: [{ window: { start: '2026-02-01', end: '2026-05-31' }, rows: first }],
+              },
+            }),
+          }),
+          fetchWindow: async (_input, start) => {
+            if (start === '2025-10-01') throw new Error('Request timed out');
+            return [makeTx({ date: '2025-06-10', identifier: 'second' })];
+          },
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    const { partialSync } = itemAt(state.written, 0);
+    expect(partialSync?.missingWindows).toEqual([windows[1]]);
+    expect(partialSync?.fetchedRows?.flatMap((g) => g.rows.map((r) => r.identifier))).toEqual([
+      'second',
+      'first',
+    ]);
+  });
+
+  it('emits missingWindows when a windows-limited retry fails completely', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        ...emptyPrior([{ start: '2025-10-02', end: '2026-02-01' }]),
+        fetchWindow: async () => {
+          throw new Error('Request timed out');
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({
+        startDate: '2025-10-02',
+        endDate: '2026-02-01',
+        maxMonths: 4,
+        windows: [{ start: '2025-10-02', end: '2026-02-01' }],
+        priorSessionId: 'prior',
+      }),
+      deps,
+      onEvent
+    );
+
+    expect(res.missingWindows).toEqual([{ start: '2025-10-02', end: '2026-02-01' }]);
+    const errEvent = events.find((e) => e.type === 'account-error');
+    expect(errEvent).toMatchObject({
+      type: 'account-error',
+      missingWindows: [{ start: '2025-10-02', end: '2026-02-01' }],
+    });
+  });
+
+  const MISSING = { start: '2025-10-02', end: '2026-02-01' };
+  const retryInput = () =>
+    makeInput({
+      startDate: MISSING.start,
+      endDate: MISSING.end,
+      windows: [MISSING],
+      priorSessionId: 'prior',
+    });
+  const priorWith = (memo: string | null): SyncSession =>
+    sessionOf({
+      id: 'prior',
+      provider: 'max',
+      stats: { totalFetched: 4, matched: 3, pendingMatches: 0, new: 1, skipped: 0 },
+      newTransactions: [candidateRow({ rowId: 'new-1', provider: makeTx(), memo })],
+      partialSync: {
+        succeededWindows: [{ start: '2026-02-02', end: '2026-05-31' }],
+        missingWindows: [MISSING],
+        fetchedRows: [{ window: { start: '2026-02-02', end: '2026-05-31' }, rows: [makeTx()] }],
+      },
+    });
+
+  it('carries an edit saved while the retry was reading YNAB', async () => {
+    const state = freshState();
+    let onDisk = priorWith(null);
+    const deps = makeDeps(
+      {
+        loadPriorSession: async () => ({ status: 'ok', session: structuredClone(onDisk) }),
+        fetchWindow: async () => [makeTx({ identifier: 'tx-2', date: '2025-12-01' })],
+        getYnabTransactions: async () => {
+          onDisk = priorWith('typed meanwhile');
+          return [];
+        },
+      },
+      state
+    );
+
+    await runAccountSync(retryInput(), deps, collect().onEvent);
+
+    expect(itemAt(state.written, 0).newTransactions.map((r) => r.memo)).toContain(
+      'typed meanwhile'
+    );
+    expect(itemAt(state.written, 0).retryOf).toBe('prior');
+  });
+
+  it.each([
+    ['fetch', { fetchWindow: async () => Promise.reject(new Error('Request timed out')) }],
+    ['YNAB read', { getYnabTransactions: async () => Promise.reject(new Error('timed out')) }],
+  ])(
+    'a retry whose %s fails still names its session, its dates and its counts',
+    async (_what, failing: Partial<AccountSyncDeps>) => {
+      const { events, onEvent } = collect();
+      const deps = makeDeps(
+        { loadPriorSession: async () => ({ status: 'ok', session: priorWith(null) }), ...failing },
+        freshState()
+      );
+
+      await runAccountSync(retryInput(), deps, onEvent);
+
+      expect(events.find((e) => e.type === 'account-error')).toMatchObject({
+        sessionId: 'prior',
+        missingWindows: [MISSING],
+        fetched: 4,
+        matched: 3,
+        neu: 1,
+        pending: 0,
+      });
+    }
+  );
+
+  it.each(['before the sign-in', 'while the retry ran'])(
+    'refuses a retry whose session was superseded %s as stale, naming nothing to retry',
+    async (when) => {
+      const state = freshState();
+      const { events, onEvent } = collect();
+      let loads = 0;
+      const deps = makeDeps(
+        {
+          loadPriorSession: async () =>
+            when === 'before the sign-in' || ++loads > 1
+              ? { status: 'superseded', reason: 'A newer sync session superseded it.' }
+              : { status: 'ok', session: priorWith(null) },
+        },
+        state
+      );
+
+      await runAccountSync(retryInput(), deps, onEvent);
+
+      expect(state.written).toEqual([]);
+      const error = events.find((e) => e.type === 'account-error');
+      expect(error?.errorType).toBe('stale');
+      expect(error?.message).toContain('superseded');
+      expect(error).not.toHaveProperty('missingWindows');
+      expect(error).not.toHaveProperty('sessionId');
+    }
+  );
+
+  it.each([
+    ['another card', { providerAccountNumber: '7103' }],
+    ['another login', { itemName: 'Max-Other' }],
+    ['another bank', { provider: 'visaCal' }],
+  ])('refuses a retry once the account is mapped to %s', async (_what, mapped) => {
+    const state = freshState();
+    const mapping = { provider: 'max', itemName: 'Max-Login', providerAccountNumber: '7102' };
+    const from = { startDate: '2026-01-01', maxMonths: 3, ...mapping };
+    await runAccountSync(
+      makeInput(from),
+      makeDeps(
+        {
+          fetchWindow: async (_input, start) => {
+            if (start !== '2026-01-01') throw new Error('Request timed out');
+            return [makeTx({ date: '2026-01-10' })];
+          },
+        },
+        state
+      ),
+      collect().onEvent
+    );
+    const prior = itemAt(state.written, 0);
+    const windows = prior.partialSync?.missingWindows ?? [];
+    expect(windows).toHaveLength(1);
+
+    const retry = async (now: Partial<AccountSyncInput>): Promise<SyncEvent | undefined> => {
+      const { events, onEvent } = collect();
+      const deps = makeDeps(
+        { loadPriorSession: async () => ({ status: 'ok', session: structuredClone(prior) }) },
+        state
+      );
+      const input = makeInput({ ...from, windows, priorSessionId: prior.id, ...now });
+      await runAccountSync(input, deps, onEvent);
+      return events.at(-1);
+    };
+
+    expect(await retry(mapped)).toMatchObject({ type: 'account-error', errorType: 'stale' });
+    expect(state.fetchCalls).toEqual([]);
+    expect(state.written).toHaveLength(1);
+    expect(await retry({})).toMatchObject({ type: 'account-done' });
+  });
+
+  it('merges a prior waiting session into the new session on a windows-limited retry', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    // First run: windows 1 & 3 succeed, window 2 fails -> writes partial session.
+    const partialSession = makeDeps(
+      {
+        fetchWindow: async (_input, start) => {
+          if (start === '2025-05-01') throw new Error('Request timed out');
+          return [
+            providerTx({
+              date: start === '2025-01-01' ? '2025-02-10' : '2025-10-10',
+              amount: -40,
+              description: start === '2025-01-01' ? 'W1 row' : 'W3 row',
+              identifier: start === '2025-01-01' ? 'id-w1' : 'id-w3',
+            }),
+          ];
+        },
+      },
+      state
+    );
+    await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      partialSession,
+      collect().onEvent
+    );
+    const prior = itemAt(state.written, 0);
+    expect(prior.newTransactions.map((r) => r.provider.description)).toEqual(['W1 row', 'W3 row']);
+
+    // Second run: retry window 2 against the named partial session.
+    const retryDeps = makeDeps(
+      {
+        loadPriorSession: async () => ({ status: 'ok', session: prior }),
+        fetchWindow: async () => [
+          providerTx({
+            date: '2025-06-15',
+            amount: -25,
+            description: 'W2 row',
+            identifier: 'id-w2',
+          }),
+        ],
+      },
+      state
+    );
+    const retryRes = await runAccountSync(
+      makeInput({
+        startDate: '2025-05-01',
+        endDate: '2025-08-31',
+        maxMonths: 4,
+        windows: [{ start: '2025-05-01', end: '2025-08-31' }],
+        priorSessionId: prior.id,
+      }),
+      retryDeps,
+      onEvent
+    );
+
+    const merged = itemAt(state.written, 1);
+    // In window order, the order the first pass matched them in.
+    expect(merged.newTransactions.map((r) => r.provider.description)).toEqual([
+      'W1 row',
+      'W2 row',
+      'W3 row',
+    ]);
+    const rowIds = [
+      ...merged.newTransactions.map((r) => r.rowId),
+      ...merged.pendingUpdates.map((r) => r.rowId),
+      ...(merged.ignoredRows ?? []).map((r) => r.row.rowId),
+    ];
+    expect(new Set(rowIds).size).toBe(rowIds.length);
+    expect(merged.fetchDateRange).toEqual({ start: '2025-01-01', end: '2025-12-31' });
+    expect(retryRes.stats?.neu).toBe(3);
+    const doneEvent = events.find((e) => e.type === 'account-done');
+    expect(doneEvent).toMatchObject({ type: 'account-done', neu: 3, fetched: 3 });
+  });
+
+  it.each(['forward', 'reverse'] as const)(
+    'matches combined bank rows across partial and retry windows in one pass (%s order) without dropping a boundary charge, and preserves review edits',
+    async (order) => {
+      const state = freshState();
+      const pendingYnab: YnabTransaction = {
+        id: 'ynab-pending-boundary',
+        date: '2025-09-30',
+        amount: -75_000,
+        payee_name: 'Boundary Merchant',
+        category_id: null,
+        category_name: null,
+        memo: null,
+        cleared: 'uncleared',
+        import_id: null,
+      };
+      const chargeA = providerTx({
+        date: '2025-09-30',
+        amount: -75,
+        description: 'Charge Sep 30',
+        identifier: 'id-sep-30',
+      });
+      const chargeB = providerTx({
+        date: '2025-10-01',
+        amount: -75,
+        description: 'Charge Oct 1',
+        identifier: 'id-oct-1',
+      });
+      const w1 = { start: '2025-09-01', end: '2025-09-30' };
+      const w2 = { start: '2025-10-01', end: '2025-10-31' };
+      const firstSuccess = order === 'forward' ? chargeA : chargeB;
+      const retrySuccess = order === 'forward' ? chargeB : chargeA;
+      const failStart = order === 'forward' ? w2.start : w1.start;
+      const retryWindow = order === 'forward' ? w2 : w1;
+
+      await runAccountSync(
+        makeInput({ startDate: '2025-09-01', endDate: '2025-10-31', maxMonths: 1 }),
+        makeDeps(
+          {
+            fetchWindow: async (_input, start) => {
+              if (start === failStart) throw new Error('Request timed out');
+              return [firstSuccess];
+            },
+            getYnabTransactions: async () => [pendingYnab],
+          },
+          state
+        ),
+        collect().onEvent
+      );
+
+      const prior = itemAt(state.written, 0);
+      expect(prior.pendingUpdates).toHaveLength(1);
+      // Simulate user review edit on the prior pending update before clicking Retry.
+      itemAt(prior.pendingUpdates, 0).memo = 'User reviewed memo';
+      itemAt(prior.pendingUpdates, 0).reviewStatus = 'approved';
+
+      const retryRes = await runAccountSync(
+        makeInput({
+          startDate: retryWindow.start,
+          endDate: retryWindow.end,
+          maxMonths: 1,
+          windows: [retryWindow],
+          priorSessionId: prior.id,
+        }),
+        makeDeps(
+          {
+            loadPriorSession: async () => ({ status: 'ok', session: prior }),
+            fetchWindow: async () => [retrySuccess],
+            getYnabTransactions: async () => [pendingYnab],
+          },
+          state
+        ),
+        collect().onEvent
+      );
+
+      expect(retryRes.error).toBeUndefined();
+      const merged = itemAt(state.written, 1);
+      expect(merged.pendingUpdates).toHaveLength(1);
+      expect(merged.newTransactions).toHaveLength(1);
+      if (order === 'forward') {
+        expect(itemAt(merged.pendingUpdates, 0).memo).toBe('User reviewed memo');
+        expect(itemAt(merged.pendingUpdates, 0).reviewStatus).toBe('approved');
+      } else {
+        // The full lookback pairs the pending row with the exact-date charge, a different bank
+        // row than the first pass had: the edit was made on another row, so it is not carried.
+        expect(itemAt(merged.pendingUpdates, 0).provider.identifier).toBe('id-sep-30');
+        expect(itemAt(merged.pendingUpdates, 0).memo).toBeNull();
+        expect(itemAt(merged.pendingUpdates, 0).reviewStatus).toBe('pending');
+      }
+      const allIds = [
+        ...merged.newTransactions.map((r) => r.rowId),
+        ...merged.pendingUpdates.map((r) => r.rowId),
+      ];
+      expect(new Set(allIds).size).toBe(2);
+    }
+  );
+
+  it('fails explicitly without merging when priorSessionId was superseded by an intervening sync', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        loadPriorSession: async () => ({
+          status: 'superseded',
+          reason: 'A newer sync session superseded the partial sync.',
+        }),
+        fetchWindow: async () => {
+          throw new Error('should not fetch when already superseded');
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({
+        startDate: '2025-05-01',
+        endDate: '2025-08-31',
+        maxMonths: 4,
+        windows: [{ start: '2025-05-01', end: '2025-08-31' }],
+        priorSessionId: '2025-05-01T00-00-00_max_acct-1',
+      }),
+      deps,
+      onEvent
+    );
+
+    expect(res.error?.message).toContain('superseded');
+    expect(state.written).toHaveLength(0);
+    expect(state.fetchCalls).toHaveLength(0);
+    expect(events.some((e) => e.type === 'account-error')).toBe(true);
+  });
+
+  it('preserves a non-retryable blocked classification when post-fetch YNAB read fails', async () => {
+    const state = freshState();
+    const { events, onEvent } = collect();
+    const deps = makeDeps(
+      {
+        fetchWindow: async (_input, start, end) => {
+          state.fetchCalls.push({ start, end });
+          if (start === '2025-05-01') {
+            throw Object.assign(new Error('429 Block Automation'), { syncErrorType: 'blocked' });
+          }
+          return [makeTx({ date: '2025-02-10', identifier: 'w1-ok' })];
+        },
+        getYnabTransactions: async () => {
+          throw new Error('YNAB API request timed out after 30000ms');
+        },
+      },
+      state
+    );
+
+    const res = await runAccountSync(
+      makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4 }),
+      deps,
+      onEvent
+    );
+
+    expect(res.error?.type).toBe('blocked');
+    expect(res.error?.message).toContain('YNAB API request timed out');
+    const errEvent = events.find((e) => e.type === 'account-error');
+    expect(errEvent?.errorType).toBe('blocked');
+    expect(state.written).toHaveLength(0);
+  });
+
+  it('sorts reversed retry windows so YNAB history covers the earliest window', async () => {
+    const state = freshState();
+    let seenSinceDate: string | undefined;
+    const marchYnab: YnabTransaction = {
+      id: 'ynab-march',
+      date: '2025-03-10',
+      amount: -50_000,
+      payee_name: 'March Store',
+      category_id: null,
+      category_name: null,
+      memo: null,
+      cleared: 'cleared',
+      import_id: null,
+    };
+
+    const res = await runAccountSync(
+      makeInput({
+        startDate: '2025-03-01',
+        endDate: '2025-11-30',
+        maxMonths: 4,
+        windows: [
+          { start: '2025-11-01', end: '2025-11-30' },
+          { start: '2025-03-01', end: '2025-03-31' },
+        ],
+        priorSessionId: 'prior',
+      }),
+      makeDeps(
+        {
+          ...emptyPrior([
+            { start: '2025-11-01', end: '2025-11-30' },
+            { start: '2025-03-01', end: '2025-03-31' },
+          ]),
+          fetchWindow: async (_input, start, end) => {
+            state.fetchCalls.push({ start, end });
+            if (start === '2025-03-01') {
+              return [
+                providerTx({
+                  date: '2025-03-10',
+                  amount: -50,
+                  description: 'March Store',
+                  identifier: 'id-mar',
+                }),
+              ];
+            }
+            return [];
+          },
+          getYnabTransactions: async (_input, sinceDate) => {
+            seenSinceDate = sinceDate;
+            return [marchYnab];
+          },
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    expect(seenSinceDate).toBe('2025-02-19');
+    expect(itemAt(state.written, 0).fetchDateRange).toEqual({
+      start: '2025-03-01',
+      end: '2025-11-30',
+    });
+    expect(res.stats?.matched).toBe(1);
+    expect(res.stats?.neu).toBe(0);
   });
 
   // The module header claims failure isolation covers the WHOLE routine, but until this
@@ -1136,5 +2091,139 @@ describe('runAccountSync — provider-rules classification (classifyRows)', () =
     const row = state.written[0]!.newTransactions[0]!;
     expect(row.transferPayeeId).toBeUndefined();
     expect(state.written[0]!.skippedTransactions).toEqual([]);
+  });
+});
+
+describe('runAccountSync — partly synced accounts', () => {
+  const yearInput = (over: Partial<AccountSyncInput> = {}): AccountSyncInput =>
+    makeInput({ startDate: '2025-01-01', endDate: '2025-12-31', maxMonths: 4, ...over });
+  const row = (start: string): ProviderTransaction =>
+    providerTx({
+      date: start === '2025-01-01' ? '2025-02-10' : '2025-10-10',
+      amount: -50,
+      description: `Coffee ${start}`,
+      identifier: `id-${start}`,
+    });
+
+  it('records the partly synced failure with its code and class, a later block winning over a timeout', async () => {
+    const run = async (failures: Record<string, string | undefined>) => {
+      const logged: Array<{ event: string; fields: unknown }> = [];
+      const deps = makeDeps(
+        {
+          log: (event, fields) => {
+            logged.push({ event, fields });
+          },
+          fetchWindow: async (_input, start) => {
+            const failure = failures[start];
+            if (failure === 'blocked') {
+              const err = new Error('HTTP 429');
+              (err as Error & { syncErrorType?: string }).syncErrorType = 'blocked';
+              throw err;
+            }
+            if (failure) throw new Error(failure);
+            return [row(start)];
+          },
+        },
+        freshState()
+      );
+      await runAccountSync(yearInput(), deps, collect().onEvent);
+      return logged.filter((l) => l.event === 'worker.account_failed');
+    };
+
+    const timeout = await run({ '2025-05-01': 'Request timed out' });
+    expect(timeout).toHaveLength(1);
+    expect((itemAt(timeout, 0).fields as { msg: string }).msg).toContain('partly synced');
+    expect(itemAt(timeout, 0).fields).toMatchObject({
+      provider: 'max',
+      accountId: 'acct-1',
+      code: 'ACCOUNT_FAILED',
+      attrs: { errorType: 'network' },
+    });
+
+    const blocked = await run({ '2025-05-01': 'Request timed out', '2025-09-01': 'blocked' });
+    expect(blocked).toHaveLength(1);
+    expect(itemAt(blocked, 0).fields).toMatchObject({ attrs: { errorType: 'blocked' } });
+  });
+
+  it('refuses a retry that does not name its partial session, before any sign-in', async () => {
+    const state = freshState();
+    const deps = makeDeps(
+      {
+        loadPriorSession: async (_id, priorSessionId) => ({
+          status: 'superseded',
+          reason: priorSessionId ? 'named' : 'A retry must name the partial sync session',
+        }),
+      },
+      state
+    );
+    const res = await runAccountSync(
+      yearInput({ windows: [{ start: '2025-05-01', end: '2025-08-31' }] }),
+      deps,
+      collect().onEvent
+    );
+    expect(res.error?.message).toContain('must name');
+    expect(state.fetchCalls).toEqual([]);
+    expect(state.written).toEqual([]);
+  });
+
+  it('keeps the first pass claim of two lookalike charges when the retry brings nothing', async () => {
+    const state = freshState();
+    const lookalike = (memo: string) =>
+      makeIdLessTx({ date: '2025-09-10', amount: -75, description: 'Shop', memo });
+    const ynab: YnabTransaction = {
+      id: 'ynab-shop',
+      date: '2025-09-10',
+      amount: -75_000,
+      payee_name: 'Shop',
+      category_id: null,
+      category_name: null,
+      memo: null,
+      cleared: 'cleared',
+      import_id: null,
+    };
+    const septWindow = { start: '2025-09-01', end: '2025-09-30' };
+    const octWindow = { start: '2025-10-01', end: '2025-10-31' };
+
+    await runAccountSync(
+      makeInput({ startDate: '2025-09-01', endDate: '2025-10-31', maxMonths: 1 }),
+      makeDeps(
+        {
+          fetchWindow: async (_input, start) => {
+            if (start === octWindow.start) throw new Error('Request timed out');
+            return [lookalike('first'), lookalike('second')];
+          },
+          getYnabTransactions: async () => [ynab],
+        },
+        state
+      ),
+      collect().onEvent
+    );
+    const first = itemAt(state.written, 0);
+    expect(first.newTransactions.map((r) => r.provider.memo)).toEqual(['second']);
+
+    const retry = await runAccountSync(
+      makeInput({
+        startDate: octWindow.start,
+        endDate: octWindow.end,
+        maxMonths: 1,
+        windows: [octWindow],
+        priorSessionId: first.id,
+      }),
+      makeDeps(
+        {
+          loadPriorSession: async () => ({ status: 'ok', session: first }),
+          fetchWindow: async () => [],
+          getYnabTransactions: async () => [ynab],
+        },
+        state
+      ),
+      collect().onEvent
+    );
+
+    expect(retry.error).toBeUndefined();
+    expect(itemAt(state.written, 1).newTransactions.map((r) => r.provider.memo)).toEqual([
+      'second',
+    ]);
+    expect(first.partialSync?.fetchedRows.map((g) => g.window)).toEqual([septWindow]);
   });
 });

@@ -2,8 +2,9 @@
  * Tests for YNAB API Client
  */
 
+import { itemAt } from '../sync/test-support/index.js';
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { YnabClient, isYnabRefusal, ynabErrorStatus } from './ynab-client.js';
+import { YnabClient, isYnabRefusal, ynabErrorStatus, type YnabCall } from './ynab-client.js';
 import { jsonResponse, textResponse } from './test-support/fake-response.js';
 import type { Budget, Account, Transaction, CategoryGroup } from './types.js';
 
@@ -701,6 +702,128 @@ describe('YnabClient', () => {
     });
   });
 
+  describe('onCall (what the log is told of each request)', () => {
+    const calls: YnabCall[] = [];
+    const observed = (): YnabClient =>
+      new YnabClient({
+        accessToken: 't',
+        sleep: async () => {},
+        onCall: (call) => {
+          calls.push(call);
+        },
+      });
+    beforeEach(() => {
+      calls.length = 0;
+    });
+
+    it('names the method, the path without its ids or query, the status and the time', async () => {
+      mockFetch.mockResolvedValueOnce(jsonResponse({ data: { transactions: [] } }));
+      await observed().getTransactions('budget-1', {
+        accountId: 'acct-1',
+        sinceDate: '2026-01-01',
+      });
+      expect(calls).toEqual([
+        {
+          method: 'GET',
+          path: '/budgets/{budget}/accounts/{account}/transactions',
+          status: 200,
+          durationMs: expect.any(Number),
+          outcome: 'ok',
+        },
+      ]);
+      expect(JSON.stringify(calls)).not.toMatch(/budget-1|acct-1|2026-01-01/);
+    });
+
+    it("reports a refusal by its status, never by YNAB's text, which can name a row", async () => {
+      mockFetch.mockResolvedValueOnce(
+        textResponse('{"error":{"detail":"Corner Shop is not valid"}}', { status: 400 })
+      );
+      await expect(observed().getPayees('b')).rejects.toThrow('Corner Shop');
+      expect(calls).toMatchObject([{ status: 400, outcome: 'refused' }]);
+      expect(JSON.stringify(calls)).not.toContain('Corner Shop');
+    });
+
+    it.each([
+      [
+        '{"error":{"id":"404.2","name":"resource_not_found","detail":"x"}}',
+        '404.2 resource_not_found',
+      ],
+      ['{"error":{"id":"400","name":"Corner Shop","detail":"x"}}', '400'],
+      ['{"error":{"id":7101,"name":null}}', undefined],
+      ['<html>Corner Shop</html>', undefined],
+    ])(
+      "names YNAB's kind of refusal only in the shape YNAB documents: %s",
+      async (body, refusal) => {
+        mockFetch.mockResolvedValueOnce(textResponse(body, { status: 404 }));
+        await expect(observed().getBudgets()).rejects.toThrow('(404)');
+        expect(itemAt(calls, 0).refusal).toBe(refusal);
+      }
+    );
+
+    it('reports a rate limit with its wait, then the request that followed', async () => {
+      mockFetch
+        .mockResolvedValueOnce(textResponse('', { status: 429, headers: { 'Retry-After': '2' } }))
+        .mockResolvedValueOnce(jsonResponse({ data: { budgets: [] } }));
+      await observed().getBudgets();
+      expect(calls).toMatchObject([
+        { status: 429, outcome: 'rate_limited', waitMs: 2000 },
+        { status: 200, outcome: 'ok' },
+      ]);
+    });
+
+    it('reports a second rate limit as a refusal', async () => {
+      const limited = () => textResponse('', { status: 429 });
+      mockFetch.mockResolvedValueOnce(limited()).mockResolvedValueOnce(limited());
+      await expect(observed().getBudgets()).rejects.toThrow('(429)');
+      expect(calls.map((c) => c.outcome)).toEqual(['rate_limited', 'refused']);
+    });
+
+    it.each([
+      ['timeout', new DOMException('aborted', 'TimeoutError')],
+      ['network', new Error('fetch failed', { cause: new Error('ECONNRESET') })],
+    ])('reports a %s with no status and with its error', async (outcome, error) => {
+      mockFetch.mockRejectedValueOnce(error);
+      await expect(observed().getBudgets()).rejects.toThrow();
+      expect(calls).toEqual([
+        {
+          method: 'GET',
+          path: '/budgets',
+          durationMs: expect.any(Number),
+          outcome,
+          error,
+        },
+      ]);
+    });
+
+    it('an answer that is not JSON is reported and thrown without a piece of it', async () => {
+      mockFetch.mockResolvedValueOnce(textResponse('{"data": Corner Shop', { status: 200 }));
+      await expect(observed().getBudgets()).rejects.toThrow(
+        /^YNAB API sent an answer that could not be read$/
+      );
+      expect(calls).toMatchObject([{ status: 200, outcome: 'unreadable' }]);
+      expect(calls[0]).not.toHaveProperty('error');
+    });
+
+    it('a body that never finishes is a timeout', async () => {
+      const response = jsonResponse({ data: {} });
+      jest.spyOn(response, 'json').mockRejectedValue(new DOMException('aborted', 'TimeoutError'));
+      mockFetch.mockResolvedValueOnce(response);
+      await expect(observed().getBudgets()).rejects.toThrow('YNAB API request timed out after');
+      expect(calls).toMatchObject([{ status: 200, outcome: 'timeout' }]);
+    });
+
+    it('an observer that throws does not turn a request that worked into a failure', async () => {
+      const c = new YnabClient({
+        accessToken: 't',
+        onCall: () => {
+          throw new Error('log');
+        },
+      });
+      mockFetch.mockResolvedValueOnce(jsonResponse({ data: { budgets: [] } }));
+      await expect(c.getBudgets()).resolves.toEqual({ budgets: [] });
+    });
+  });
+
   describe('resilience (timeout + 429 retry)', () => {
     function okBudgets(): Response {
       return jsonResponse({ data: { budgets: [] } });
@@ -778,10 +901,13 @@ describe('YnabClient', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('rethrows a non-timeout fetch failure unchanged', async () => {
+    it('names a non-timeout fetch failure as YNAB, keeping the error as its cause', async () => {
       const networkError = new Error('getaddrinfo ENOTFOUND api.ynab.com');
       mockFetch.mockRejectedValueOnce(networkError);
-      await expect(client.getBudgets()).rejects.toBe(networkError);
+      await expect(client.getBudgets()).rejects.toMatchObject({
+        message: 'YNAB API could not be reached: getaddrinfo ENOTFOUND api.ynab.com',
+        cause: networkError,
+      });
     });
 
     it('retries once on 429 using the real default sleep when no sleep override is given', async () => {

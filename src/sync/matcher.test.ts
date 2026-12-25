@@ -3808,7 +3808,7 @@ describe('toYnabUpdateTransactions', () => {
     const matches = [
       {
         provider: createProviderTx({ description: 'Cable Co', date: '2025-04-01' }),
-        ynab: createYnabTx({ amount: -100000 }),
+        ynab: createYnabTx({ id: 'ynab-cable', amount: -100000 }),
         categoryId: null,
         splitLines: [
           { lineId: 'sl-1', amount: -40000, categoryId: 'cat-a', categoryName: 'A', memo: null },
@@ -3817,9 +3817,28 @@ describe('toYnabUpdateTransactions', () => {
       },
     ];
 
+    // The row by its YNAB id: this text can reach the log, which never names a payee.
     expect(() => toYnabUpdateTransactions(matches, { allowSplitConversion: false })).toThrow(
-      /Cable Co/
+      /unsupported\): YNAB row ynab-cable$/
     );
+  });
+
+  it('names no payee and no amount when a pending row cannot be written (DECISIONS #174)', () => {
+    const row = {
+      provider: createProviderTx({ description: 'Cable Co' }),
+      ynab: createYnabTx({ id: 'ynab-cable', amount: -100000 }),
+      categoryId: null,
+    };
+    const splitLines = [
+      { lineId: 'sl-1', amount: -40000, categoryId: 'cat-a', categoryName: 'A', memo: null },
+      { lineId: 'sl-2', amount: -40000, categoryId: 'cat-b', categoryName: 'B', memo: null },
+    ];
+    expect(() => toYnabUpdateTransactions([row])).toThrow(
+      /^Pending match missing category_id: YNAB row ynab-cable$/
+    );
+    expect(() =>
+      toYnabUpdateTransactions([{ ...row, splitLines }], { allowSplitConversion: true })
+    ).toThrow(/^Invalid split for YNAB row ynab-cable: unbalanced$/);
   });
 
   it('defaults allowSplitConversion to PENDING_SPLIT_CONVERSION_SUPPORTED when options is omitted', () => {

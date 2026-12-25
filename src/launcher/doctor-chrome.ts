@@ -10,10 +10,13 @@
  * Puppeteer the scraper library loads, resolved from its folder in this checkout.
  */
 import { realpathSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import Module from 'node:module';
 import { isAbsolute, join, relative } from 'node:path';
-import { CHROME_INSTALL_COMMAND, isChromeNotInstalled } from '../sync/sync-events.js';
-import { WORKER_BROWSER_ARGS } from '../sync/sync-cli-core.js';
+import {
+  CHROME_INSTALL_COMMAND,
+  isChromeNotInstalled,
+  WORKER_BROWSER_ARGS,
+} from '../sync/sync-events.js';
 import type { CheckResult } from './doctor.js';
 import { cleanTerminalText } from './probe.js';
 
@@ -35,6 +38,7 @@ interface LaunchOptions {
   headless: boolean;
   args: string[];
   timeout: number;
+  signal: AbortSignal;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -52,6 +56,7 @@ function realpathOr(path: string): string {
   try {
     return realpathSync(path);
   } catch {
+    // silent-ok: the path is only shown, and it is right without its links resolved.
     return path;
   }
 }
@@ -62,7 +67,9 @@ function realpathOr(path: string): string {
  * worktree without its own install would find) is not this checkout's, and counts as missing.
  */
 export function loadPuppeteer(rootDir: string): unknown {
-  const fromScrapers = createRequire(
+  // Use the runtime module object. Webpack rewrites a named createRequire call with a
+  // dynamic path to undefined, which would make Setup report Puppeteer missing on every install.
+  const fromScrapers = Module.createRequire(
     join(rootDir, 'node_modules', 'israeli-bank-scrapers', 'package.json')
   );
   let resolved: string;
@@ -85,25 +92,36 @@ function bounded<T>(promise: Promise<T>, ms: number, message: string): Promise<T
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Start the pinned Chrome the way the worker does, then close it. Rejects with why it did not. */
+/**
+ * Start the pinned Chrome the way the worker does, then close it. Rejects with why it did not.
+ * A Chrome that misses a limit is killed: the web server, unlike the doctor, runs on afterwards.
+ * Over a pipe Puppeteer applies no `timeout` of its own, so the limit on the start is held here.
+ */
 export async function launchPinnedChrome(
   rootDir: string,
   load: (rootDir: string) => unknown = loadPuppeteer,
-  closeTimeoutMs: number = CHROME_CLOSE_TIMEOUT_MS
+  { launchMs = CHROME_LAUNCH_TIMEOUT_MS, closeMs = CHROME_CLOSE_TIMEOUT_MS } = {}
 ): Promise<void> {
   const puppeteer = load(rootDir);
   if (!isLauncher(puppeteer)) throw new Error('the installed puppeteer has no launch function');
-  const browser = await puppeteer.launch({
-    headless: true,
-    args: [...WORKER_BROWSER_ARGS],
-    timeout: CHROME_LAUNCH_TIMEOUT_MS,
-  });
-  if (!isClosable(browser)) throw new Error('the launched browser has no close function');
-  await bounded(
-    browser.close(),
-    closeTimeoutMs,
-    `Chrome did not close within ${closeTimeoutMs / 1000} s`
-  );
+  const kill = new AbortController();
+  try {
+    const browser = await bounded(
+      puppeteer.launch({
+        headless: true,
+        args: [...WORKER_BROWSER_ARGS],
+        timeout: launchMs,
+        signal: kill.signal,
+      }),
+      launchMs,
+      `Chrome did not start within ${launchMs / 1000} s`
+    );
+    if (!isClosable(browser)) throw new Error('the launched browser has no close function');
+    await bounded(browser.close(), closeMs, `Chrome did not close within ${closeMs / 1000} s`);
+  } catch (error) {
+    kill.abort();
+    throw error;
+  }
 }
 
 /** The text of a rejection, by shape: Puppeteer's errors come from Node's own realm. */
@@ -116,6 +134,7 @@ export async function checkChrome(launch: () => Promise<void>): Promise<CheckRes
   try {
     await launch();
   } catch (error) {
+    // silent-ok: every path is a line of the report with the problem and its fix.
     if (error instanceof PuppeteerNotInstalledError) {
       return {
         status: 'problem',

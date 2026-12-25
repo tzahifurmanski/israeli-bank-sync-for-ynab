@@ -37,6 +37,9 @@ when the existing YNAB transactions carry no import_id (DECISIONS #4).
   `import-id.ts` (DECISIONS #133).
 - `matcher.ts` only re-exports them, so older imports through it still work. New code imports
   the owning module and never adds code to `matcher.ts`.
+- Each entry of `PASS_1` and `PASS_2` is a pair, the rule's name and its tier. The name goes with
+  each claim into `MatchResult.matchedBy`, the session file and, counted, the log, to explain a match
+  later; nothing decides anything by it (DECISIONS #173).
 - `match-transactions.test.ts` pins every adjacent pair of tiers. A new or changed tier needs a
   permutation test (DECISIONS #70).
 - `MatchOptions.provider` is required (DECISIONS #31). It is the same string `toYnabTransactions`
@@ -115,6 +118,24 @@ for example `ys:hapoalim:260805.40000404.-1187420` (DECISIONS #40).
   an uncategorised row (see the re-offer rule under [Split transactions](#split-transactions)).
 - YNAB cannot change the `import_id` of an existing transaction, so a row imported under one id
   keeps it; the date and amount tiers handle later runs.
+
+### Import ids from other tools
+
+Budgets populated by Caspion or moneyman carry import ids that do not start with `ys:` and cannot
+be rebuilt from a bank fetch here, so `importIdTier` skips them and `clearedDateAmountTier`
+matches them by date (±1 day) and exact amount instead:
+
+- **Caspion:** the first 10 characters of the date, then the charged amount as a plain number,
+  then the description, all cut to 36 characters with no prefix and no separator (for example
+  `2026-03-14-45.9SUPER MARKET TEL AVIV`). Rows it wrote before December 2024 have no
+  `import_id`. It sends `cleared: 'cleared'`, omits `approved`, sets `category_id` only on an
+  exact category-name match, and uses the memo as `payee_name` when the memo starts with the
+  Hebrew word for "in favour of" (`לטובת`).
+- **moneyman:** 32 lowercase hex characters (the start of a SHA-256) with no prefix (for example
+  `f6d1f768a6250bb4989ffc56a407d957`). Before the end of September 2026 the id was a decimal
+  integer as text. It sends `cleared: 'cleared'` for a completed row and omits `cleared`
+  otherwise, sends `approved: false`, and sets no category. Because its non-completed rows still
+  carry an `import_id`, `isPendingTransaction` is `false` and `clearedDateAmountTier` matches them.
 
 ### Restatement repair (pass 2)
 
@@ -637,6 +658,12 @@ live in `src/sync/store-file.ts`, which offers two doors and no plain "write" (D
   `/review` loading, the sessions list and the import route's 409 guard.
 - `POST /api/sessions/[id]/close` flips the status and records every row the user skipped as an
   ignore. A row left untriaged records nothing and is offered again by the next sync.
+- When a newer sync writes a session for an account, the server (`closeSupersededSessionsFor` in
+  `web/src/lib/session-store.ts`) automatically closes older open sessions of that account
+  (`status: 'closed'`, `finishedAt`, `superseded: true`) under `mutateSession`. Because a
+  superseded session was never reviewed, `superseded: true` skips `captureIgnores` on close
+  while still capturing any uncaptured reconciliation decisions from a `partially_imported`
+  session (DECISIONS #1084).
 - Its reconciliation capture is only a **retry**. The import route is the authoritative recorder,
   and its capture is best-effort, so a `partially_imported` session (not `isSessionDone`, so still
   closeable) whose import-time capture threw gets a second attempt here. A failure is non-fatal for
@@ -794,7 +821,7 @@ whose category was the unassignable Split id) can be triaged.
 A check (DECISIONS #155) compares a provider's fresh balance and a window of its rows with one
 account in YNAB. It runs as a worker job of `kind: 'check'` (`src/sync/run-account-check.ts`) and
 writes `data/reconcile/checks/<ynabAccountId>.json`; it never creates a session and never writes
-YNAB.
+YNAB. A sync leaves the bank's half of a check in the same file (DECISIONS #178, below).
 
 - **Balance.** `providerBalance` (`src/sync/provider-balance.ts`) gives milliunits through
   `toMilliunits`, with a basis per provider: `bankBalance` (Hapoalim, OneZero), `bill`
@@ -802,8 +829,20 @@ YNAB.
   (Max). A provider with none is `noBalance`. A bill-basis card's check keeps every row the bank
   returns (`keepAllRows`, which also turns off the scraper client's drop of rows dated after
   today), starts on the first of the previous month (`billCheckStart`) and carries each row's
-  `billingDate`, the bills and (Isracard, Amex) the off-cycle debits (`provider-bills.ts`); a
-  sync carries none of them, and the shared sign-in cache keys on the option.
+  `billingDate`, the bills and (Isracard, Amex) the off-cycle debits (`provider-bills.ts`). The
+  shared sign-in cache keys on the option.
+- **Saved by a sync** (DECISIONS #178, `sync-check-capture.ts`). Beside each session it writes, a
+  sync saves an uncompared check (`syncedCheck`, `savedBy: 'sync'`): the balance or the bills, the
+  rows and their directives in `source`, and empty lists and bill fields. A bank's or Max's rows
+  are those of all its windows. For a bill-basis card the sync asks for every row in its last
+  window only (the one that ends today), with the dates it would ask for anyway, gives the bills to
+  the check alone, and hands its own rows on cut to the window, without `billingDate`; the check
+  starts where that window does. The check names the sync's session (`sessionId`, optional, never
+  sent to a page): when the account's newest session is another one and newer than the check, the
+  view sends `laterSync`. An account that failed, was cancelled or had nothing in range
+  keeps its earlier check. So does one whose sign-in listed no account at all, and a bank or Max
+  account whose sign-in gave no balance (a card listed with no bill is saved). A check that cannot
+  be made or written is logged (`worker.check_not_saved`) and changes nothing in the sync.
 - **Bill check** (decision 0163). The stored check is schema 2: for a `bill` basis it holds the
   chosen `bill` (`billingDate`, `amountMilli`, `upToMilli`), every `billCandidates` entry,
   `reconcileIds` (the `cleared` rows up to the bill, with their amounts), `laterBillReconciledIds`,
@@ -814,34 +853,63 @@ YNAB.
   start for a bank or Max one. `readReconcileCheck` reads a version 1 file of `bankBalance` or
   `creditUsed` with empty bill fields and refuses any other (`cardList`, `nextCharge`, `bill`):
   it is no check, never upgraded. A `ReconcileRecord` may carry `billingDate`.
-- **State.** `reconcileState` compares the stored balance with YNAB's `cleared_balance` read now
-  (a `bill` check instead compares the stored `bill.upToMilli` plus its `pendingPaymentsMilli`
+- **State.** `reconcileState` is given the check as compared again (below), or as stored when it
+  was not. It compares that check's balance with YNAB's `cleared_balance` read now
+  (a `bill` check instead compares its `bill.upToMilli` plus its `pendingPaymentsMilli`
   with `bill.amountMilli`, never the live balance, and a record counts as `reconciled` only with
   a `billingDate`):
   `matches` only when equal to the milliunit, `mismatch` with the difference, `stale` after
-  `CHECK_FRESH_MS` (24 hours, DECISIONS #168), `notChecked` with no file, and `reconciled` while the app's
+  `CHECK_FRESH_MS` (24 hours, DECISIONS #168), `notChecked` with no file, `waitingReview` while the
+  account's last sync has rows a person has not imported or ignored, and `reconciled` while the app's
   reconcile record (`data/reconcile/reconciled/<ynabAccountId>.json`) is not older than the check
-  and still equals the live balance (DECISIONS #157).
+  and, for a bank or Max account, still equals the live balance (DECISIONS #157). A card whose
+  check was compared again (`comparedAgain`) is `reconciled` only while that check also agrees
+  with the recorded bill (`agreesWithBill`: the same `billingDate`, `upToMilli` plus
+  `amountMilli` equal to 0, no `paymentsToClear`); otherwise the check's own state is returned, so
+  the next bill or a deleted row shows. One not compared again (stale, YNAB not read, stored
+  without its bills) stays `reconciled` by its record (DECISIONS #177). A check a sync
+  saved is newer than the record after every sync, so it keeps `reconciled` while nothing moved: a
+  bank or Max account while the check's balance, the record's and YNAB's are all equal (a stale
+  check too), a card while the check, compared again, passes `agreesWithBill` and has no
+  `reconcileIds`. The order is `reconciled`, `notChecked`, `stale`, `waitingReview`, then what the
+  check says (DECISIONS #178).
 - **Rows.** `buildReconcileCheck` uses the exact tiers only (`MatchOptions.exactOnly`). A YNAB
   row within `RECONCILE_EDGE_MARGIN_DAYS` (3) of the window start is never "not at source".
-  Transfers are counted, not listed; an ignored row or one a rule skips is labelled. The check
-  keeps the rows it compared and their directives (`source`); `rematchCheck` matches them again
-  against YNAB's rows read now, which `GET /api/reconcile` does for a fresh check that lists rows
-  or whose cleared balance has moved, so a row imported after the check drops off (DECISIONS
-  #161). A bill check is never matched again: it keeps rows from before its window, which YNAB's
-  rows read from the window start would not hold, so its stored lists stand (decision 0163).
-- **Window.** From the last reconcile (the latest of `last_reconciled_at` and the newest
+  Transfers are counted, not listed; an ignored row or one a rule skips is labelled.
+- **Compared again** (DECISIONS #161, #177). The check keeps the rows it compared and their
+  directives (`source`), and a bill check also the card's bills and off-cycle debits
+  (`source.bills`, `source.offCycleDebits`; optional, still schema 2). `rematchCheck` matches the
+  rows again against YNAB's rows read now, under the ledger as it is now; the window and the
+  check time stay the check's own. A bill check with its bills also gets its bill fields and
+  balance again, from the account's whole history, picking the bills as of the check's own Israel
+  day. A bank or Max check ignores rows older than the lookback before its window. For a fresh
+  check, `GET /api/reconcile` does this for a card with its bills always (a card payment created
+  by a bank import arrives uncleared, and moves neither the lists nor the cleared balance), for a
+  check a sync saved always, and for a check job's of a bank or Max account only when it lists rows
+  or the cleared balance has moved, so a row imported after the check drops off. A stale card check,
+  or one stored without its bills, is shown as stored. While the account's rows wait for review
+  nothing is compared and no row is read. When YNAB cannot be read, a check job's check is shown as
+  stored; a sync's has nothing to show, so the account is `notChecked` with `notCompared`, unless
+  it is `reconciled` without its rows. Either way the view sends `readFailed` (DECISIONS #178).
+- **Window of a check job.** From the last reconcile (the latest of `last_reconciled_at` and the newest
   `reconciled` row, minus 7 days; at most today minus 30 days, at least the job's lookback
   start), clamped to one fetch window per login (`clampToOneWindow`: no earlier than
   `syncLookbackStart(maxMonths)` for the provider's cap, which wins over the today minus 30
-  ceiling), so a login signs in once. A login's accounts share the earliest start.
-- **Refused.** An account with a waiting review session that still has pending rows is refused as
-  `config` before any credential, token or spawn. Isracard and Amex are checked like any provider.
+  ceiling), so a login signs in once. A login's accounts share the earliest start. A sync's check
+  has the sync's own dates; a card's that starts after `billCheckStart` is sent with `shortWindow`,
+  because it may miss a row or a payment of the bill before and show a difference that is not there.
+- **Refused.** A check job refuses an account with a waiting review session that still has pending
+  rows, as `config`, before any credential, token or spawn. Isracard and Amex are checked like any provider.
 - **Reconcile commit** (DECISIONS #157, #164, `web/src/lib/reconcile-commit.ts`). One lock per
   account (`reconcile:<ynabAccountId>`); the refusals in a fixed order (`jobRunning`,
-  `waitingSession`, `noCheck`, `checkChanged`, `stale`, `noBalance`, `expectedMismatch`, then
-  `balanceMismatch` or `sumMismatch`), each a 409 before any write, `sumMismatch` with its own
-  text. The gate for a bank or Max account is the check's balance, the request's balance, YNAB's
+  `waitingSession`, `sessionUnreadable`, `noCheck`, `checkChanged`, `stale`, `noBalance`,
+  `expectedMismatch`, then
+  `balanceMismatch` or `sumMismatch` for a bank or Max account; a bill check's order is below),
+  each a 409 before any write, `sumMismatch` with its own
+  text. `sessionUnreadable`: a file in `data/sessions` that cannot be read as a session is left
+  out of every list, so it may hold this account's waiting review; the commit names it and refuses
+  (`accountHasWaitingRows`), while the lists and the balance check, which writes nothing, go on
+  without it. The gate for a bank or Max account is the check's balance, the request's balance, YNAB's
   `cleared_balance` and the sum of the non-deleted `cleared` and `reconciled` rows, all equal
   (`planReconcile`). Every account read here passes `YNAB_FULL_HISTORY_SINCE`: with no
   `since_date` YNAB lists only about the last year while `cleared_balance` counts every row, so
@@ -853,22 +921,29 @@ YNAB.
   later chunk is sent, and a 4xx (`isYnabRefusal`) gets the refusal text. Freshness is
   `isCheckFresh` in `src/sync/reconcile-check.ts` (24 hours plus the clock-skew bound), used by
   the status view and both routes; `readReconcileRecord` rejects a file naming another account.
-- **Bill commit** (DECISIONS #164). A bill check runs the same refusals up to `expectedMismatch`
-  and then reads the whole history and commits through the bill gate (`planBillReconcile`), with
-  no balance gate and no `cleared_balance`. A card payment created from the bank stays
-  `uncleared` on the card's side, so a bill matches when the rows up to it plus those payments
+- **Bill commit** (DECISIONS #164, #177). A bill check runs the same refusals up to `stale`,
+  reads the whole history once and compares the check again with that read (`rematchCheck`).
+  Everything after that uses the result. It refuses `noBalance`, then `expectedMismatch` (the
+  bill's date is not `expectedBillingDate`, because two bills in a row can be equal, then the
+  balance is not the request's; each has its own text), then `billRowsChanged` when there are more rows to lock (the bill's rows
+  and the payments to clear) than `expectedRows`. Fewer are accepted, so a second click, or a
+  retry after a partial run, answers 200. A request without a bill date is refused, and so is one
+  without a count when there are rows to lock. Then the bill gate (`planBillReconcile`), with no
+  balance gate and no `cleared_balance`. A card payment created from the bank stays `uncleared`
+  on the card's side, so a bill matches when the rows up to it plus those payments
   (`pendingPaymentsMilli`, listed as `paymentsToClear`) equal it; the payments are listed on the
   page even when the bill does not match. The gate refuses `billRowsChanged` (a stored row
-  missing, deleted, of another amount or, for a bill row, live `uncleared`), then
-  `paymentNotCleared` (a payment still `uncleared`), then `sumMismatch` (the `reconciled` rows
-  less those a later bill reconciled, plus the bill's rows and the payments, must equal the
-  bill). A stored row already `reconciled` at its stored amount is done: it counts through the
-  reconciled sum and is left out of the PATCH, so a second click, or a retry after a partial run,
-  answers 200 with `reconciled: 0`. The PATCH is the verified chunked one above, the bill's rows
-  then the payments, and the record carries `billingDate`.
-- **Cleared route** (`planClearedChange`). It refuses a running job but not a waiting session,
-  and accepts at most `MAX_CLEARED_IDS` (200) ids that the stored check lists, or that are one of
-  its payments to clear, and that are still in the expected state; a `reconciled`, deleted or
+  missing, deleted, of another amount or, for a bill row, live `uncleared`; possible only for a
+  check stored without its bills, whose stored ids it judges), then `paymentNotCleared` (a
+  payment still `uncleared`), then `sumMismatch` (the `reconciled` rows less those a later bill
+  reconciled, plus the bill's rows and the payments, must equal the bill). A row already
+  `reconciled` is left out of the PATCH and counts through the reconciled sum. The PATCH is the
+  verified chunked one above, the bill's rows then the payments, and the record carries
+  `billingDate`.
+- **Cleared route** (`planClearedChange`). It refuses a running job but not a waiting session.
+  It compares the stored check again with its own read, for every basis (DECISIONS #177), and
+  accepts at most `MAX_CLEARED_IDS` (200) ids that the check lists then, or that are one of its
+  payments to clear, and that are still in the expected state; a `reconciled`, deleted or
   unlisted row refuses all.
 - **Timings.** A check's report goes under `<timingsDir>/checks`; `loadLoginOutcomes` reads both
   folders.
@@ -960,8 +1035,8 @@ ends itself explicitly (DECISIONS #132).
   hunk 3), 20 s for Max, 10 s per Visa Cal wait. A wait that timed out keeps polling until its test
   passes or throws. Measured with the library's own function, a 20 s leftover kept a real worker
   alive 16.3 s after `all-done`; with the explicit exit it closes in milliseconds.
-- **Never `process.exit` with output still queued.** A pipe write is asynchronous on macOS: after
-  2 MB of stdout behind an unread pipe, a bare exit delivered 0 of 20,000 lines.
+- **Never `process.exit` with output still queued.** A pipe write is asynchronous on macOS
+  and Linux: after 2 MB of stdout behind an unread pipe, a bare exit delivered 0 of 20,000 lines.
 - The pauses do not hold it open. A card that shares its login's sign-in arms no pause and emits no
   `waiting` (DECISIONS #99, #103), and every pause the worker arms is awaited by its lane before the
   lane ends, so no pause outlives the job.

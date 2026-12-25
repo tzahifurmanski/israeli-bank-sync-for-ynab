@@ -28,8 +28,12 @@ export {
   scriptedScraper,
   scrapedTxn,
   runJob,
+  workerLogRecorder,
   type JobRun,
+  type WorkerLogged,
 } from './sync-job.js';
 export { oneZeroJwt } from './onezero-tokens.js';
+export { accountProgress, jobState } from './job-state.js';
 export { itemAt } from './item-at.js';
-export { logRecord, logRecordsOf, readableLog } from './log-text.js';
+export { logRecord, logRecordsOf, readableLog, workerRecordOf } from './log-text.js';
+export { recordsLoggedBy } from './log-records.js';

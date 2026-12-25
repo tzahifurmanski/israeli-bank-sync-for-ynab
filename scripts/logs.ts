@@ -12,6 +12,12 @@ import { describeError } from '../src/sync/redact.js';
 
 const root = process.env.YNAB_SYNC_PROJECT_ROOT ?? path.resolve(import.meta.dirname, '..');
 
+// `| head` closes the pipe once it has enough, which is no failure.
+process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'EPIPE') throw error;
+  process.exit(0);
+});
+
 // The exit code is set, not forced: a pipe (`| head`, an agent) must get everything printed.
 runLogsCommand(process.argv.slice(2), { root, print: (line) => console.log(line) }).then(
   (code) => {

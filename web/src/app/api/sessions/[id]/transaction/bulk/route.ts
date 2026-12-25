@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { mutateSession } from '@/lib/session-store';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse, parseJsonBody } from '@/lib/api-errors';
 import {
   isAgentRevision,
@@ -42,19 +43,19 @@ function getPredicateAndStatus(
 } {
   const rowIdSet = rowIds ? new Set(rowIds) : null;
   const opts = { categories };
-  const { predicate, reviewStatus } = rulesFor(action, rowIdSet, opts);
+  const { predicate, reviewStatus } = rulesFor(action, opts);
   // A row that already reached YNAB is never touched by a bulk action, whatever its predicate
   // says: flipping it to `skipped` would make the next capture IGNORE a row that is in YNAB, and
   // back to `approved` would send it again on the next import.
   return {
-    predicate: (row) => row.reviewStatus !== 'imported' && predicate(row),
+    predicate: (row) =>
+      row.reviewStatus !== 'imported' && (!rowIdSet || rowIdSet.has(row.rowId)) && predicate(row),
     reviewStatus,
   };
 }
 
 function rulesFor(
   action: BulkAction,
-  rowIdSet: Set<string> | null,
   opts: { categories: SyncSessionCategory[] }
 ): {
   predicate: (row: SyncSessionCandidate | SyncSessionPendingUpdate) => boolean;
@@ -85,13 +86,12 @@ function rulesFor(
       };
     case 'approve-selected':
       return {
-        predicate: (row) =>
-          rowIdSet !== null && rowIdSet.has(row.rowId) && rowIsApprovable(row, opts),
+        predicate: (row) => rowIsApprovable(row, opts),
         reviewStatus: 'approved',
       };
     case 'skip-selected':
       return {
-        predicate: (row) => rowIdSet?.has(row.rowId) ?? false,
+        predicate: () => true,
         reviewStatus: 'skipped',
       };
   }
@@ -122,81 +122,83 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const { id } = await params;
+  return observeRoute(request, 'PATCH /api/sessions/[id]/transaction/bulk', async () => {
+    try {
+      const { id } = await params;
 
-    const raw = await parseJsonBody(request);
-    if (!isPlainObject(raw)) {
-      throw new ApiError(400, 'Invalid request body');
-    }
-
-    const validActions: BulkAction[] = [
-      'approve-auto-categorized',
-      'approve-categorized',
-      'skip-uncategorized',
-      'approve-selected',
-      'skip-selected',
-    ];
-
-    // Never echo the received action back into the message — it's attacker input.
-    const action = raw.action;
-    if (typeof action !== 'string' || !validActions.includes(action as BulkAction)) {
-      throw new ApiError(400, `Invalid action. Must be one of: ${validActions.join(', ')}`);
-    }
-
-    // Validate rowIds for selected-row actions: strings, each short, and not unboundedly many.
-    const rowIdsRaw = raw.rowIds;
-    if (
-      (action === 'approve-selected' || action === 'skip-selected') &&
-      (!Array.isArray(rowIdsRaw) ||
-        rowIdsRaw.length > MAX_BULK_ROW_IDS ||
-        !rowIdsRaw.every((rowId) => typeof rowId === 'string' && rowId.length <= MAX_ID_LENGTH))
-    ) {
-      throw new ApiError(
-        400,
-        `rowIds must be an array of at most ${MAX_BULK_ROW_IDS} strings of at most ${MAX_ID_LENGTH} characters for selected actions`
-      );
-    }
-    const rowIds = rowIdsRaw as string[] | undefined;
-
-    // The agent revisions the screen rendered, by row (DECISIONS #131). Optional; a row the
-    // action would approve that carries a revision must be named here with that revision.
-    const agentRevisions = parseAgentRevisions(raw.agentRevisions);
-
-    const updated = await mutateSession(id, (session) => {
-      // A finished session is immutable. Checked under the lock, on the session just read.
-      assertSessionOpen(session);
-      // Built from `session.categories` — see `getPredicateAndStatus`'s doc
-      // comment for why this can't happen before the lock the way action/rowIds validation did.
-      const { predicate, reviewStatus } = getPredicateAndStatus(
-        action as BulkAction,
-        session.categories,
-        rowIds
-      );
-      const changing = [...session.newTransactions, ...session.pendingUpdates].filter(
-        (t) => t.reviewStatus !== reviewStatus && predicate(t)
-      );
-
-      // A stale tab: the action would approve a row an agent changed since the screen loaded it.
-      // Refuse the whole request, before any row changes; the screen reloads and shows it.
-      if (
-        reviewStatus === 'approved' &&
-        changing.some(
-          (t) => (t.agentRevision ?? 0) > 0 && agentRevisions.get(t.rowId) !== t.agentRevision
-        )
-      ) {
-        throw new ApiError(409, STALE_ROW_MESSAGE);
+      const raw = await parseJsonBody(request);
+      if (!isPlainObject(raw)) {
+        throw new ApiError(400, 'Invalid request body');
       }
 
-      // `updated` counts rows that actually CHANGED, not rows that matched.
-      for (const t of changing) t.reviewStatus = reviewStatus;
-      return changing.length;
-    });
+      const validActions: BulkAction[] = [
+        'approve-auto-categorized',
+        'approve-categorized',
+        'skip-uncategorized',
+        'approve-selected',
+        'skip-selected',
+      ];
 
-    return NextResponse.json({ updated });
-  } catch (error) {
-    return errorResponse(error, 'Failed to bulk update transactions', {
-      notFound: 'Session not found',
-    });
-  }
+      // Never echo the received action back into the message — it's attacker input.
+      const action = raw.action;
+      if (typeof action !== 'string' || !validActions.includes(action as BulkAction)) {
+        throw new ApiError(400, `Invalid action. Must be one of: ${validActions.join(', ')}`);
+      }
+
+      // Validate required or optional rowIds: strings, each short, and not unboundedly many.
+      const rowIdsRaw = raw.rowIds;
+      if (
+        (action === 'approve-selected' || action === 'skip-selected' || rowIdsRaw !== undefined) &&
+        (!Array.isArray(rowIdsRaw) ||
+          rowIdsRaw.length > MAX_BULK_ROW_IDS ||
+          !rowIdsRaw.every((rowId) => typeof rowId === 'string' && rowId.length <= MAX_ID_LENGTH))
+      ) {
+        throw new ApiError(
+          400,
+          `rowIds must be an array of at most ${MAX_BULK_ROW_IDS} strings of at most ${MAX_ID_LENGTH} characters for selected actions`
+        );
+      }
+      const rowIds = rowIdsRaw as string[] | undefined;
+
+      // The agent revisions the screen rendered, by row (DECISIONS #131). Optional; a row the
+      // action would approve that carries a revision must be named here with that revision.
+      const agentRevisions = parseAgentRevisions(raw.agentRevisions);
+
+      const updated = await mutateSession(id, (session) => {
+        // A finished session is immutable. Checked under the lock, on the session just read.
+        assertSessionOpen(session);
+        // Built from `session.categories` — see `getPredicateAndStatus`'s doc
+        // comment for why this can't happen before the lock the way action/rowIds validation did.
+        const { predicate, reviewStatus } = getPredicateAndStatus(
+          action as BulkAction,
+          session.categories,
+          rowIds
+        );
+        const changing = [...session.newTransactions, ...session.pendingUpdates].filter(
+          (t) => t.reviewStatus !== reviewStatus && predicate(t)
+        );
+
+        // A stale tab: the action would approve a row an agent changed since the screen loaded it.
+        // Refuse the whole request, before any row changes; the screen reloads and shows it.
+        if (
+          reviewStatus === 'approved' &&
+          changing.some(
+            (t) => (t.agentRevision ?? 0) > 0 && agentRevisions.get(t.rowId) !== t.agentRevision
+          )
+        ) {
+          throw new ApiError(409, STALE_ROW_MESSAGE);
+        }
+
+        // `updated` counts rows that actually CHANGED, not rows that matched.
+        for (const t of changing) t.reviewStatus = reviewStatus;
+        return changing.length;
+      });
+
+      return NextResponse.json({ updated });
+    } catch (error) {
+      return errorResponse(error, 'Failed to bulk update transactions', {
+        notFound: 'Session not found',
+      });
+    }
+  });
 }

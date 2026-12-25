@@ -1,3 +1,4 @@
+import { logCapture } from '@/lib/test-support/log-capture';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
@@ -200,6 +201,33 @@ describe('PATCH /api/sessions/[id]/transaction/[rowId] — income-only category 
     expect(session.newTransactions[0]?.categoryId).toBeNull();
   });
 
+  it('names the category to the person and never to the log', async () => {
+    const log = logCapture();
+    await log.start();
+    try {
+      mocks.session = makeSession({
+        categories: policyCategories(),
+        newTransactions: [
+          newRow({
+            rowId: 'new-1',
+            provider: { date: '2026-06-10', amount: -7101, description: 'Shop', type: 'normal' },
+          }),
+        ],
+      });
+      const res = await callPatch({ categoryId: RTA_ID, categoryName: RTA_NAME });
+      expect(((await res.json()) as { error: string }).error).toContain(RTA_NAME);
+      expect((await log.records())[0]).toMatchObject({
+        event: 'route.refused',
+        error: { message: 'An income-only category was set on an expense' },
+      });
+      for (const content of [RTA_NAME, 'Shop', '7101']) {
+        expect(await log.text()).not.toContain(content);
+      }
+    } finally {
+      await log.stop();
+    }
+  });
+
   it('200s the same categoryId patch on a POSITIVE-amount (income) row, and calls updateTransaction', async () => {
     mocks.session = makeSession({
       categories: policyCategories(),
@@ -288,7 +316,7 @@ describe('PATCH /api/sessions/[id]/transaction/[rowId] — body parsed, not cast
     const res = await callPatch({ memo: 'm', categoryLocked: true, splitSuggestion: {} });
 
     expect(res.status).toBe(200);
-    expect(updateTransaction).toHaveBeenCalledWith('s1', 'new-1', { memo: 'm' });
+    expect(updateTransaction).toHaveBeenCalledWith('s1', 'new-1', { memo: 'm' }, undefined);
   });
 });
 

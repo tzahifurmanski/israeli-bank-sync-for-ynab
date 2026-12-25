@@ -25,7 +25,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - The lookback is 1 to 12 months. A longer lookback is split into the requests above, each its
   own sign-in. Sync all asks first when the lookback is over one month.
 - The sync screen shows each account's progress, counts each pause down, and has a Cancel
-  button. Failures get readable messages; an expired OneZero token gets a "Refresh token" button.
+  button. A sync runs until it ends, is cancelled or the app stops; while it runs, a header on
+  the other pages links back to it. Failures get readable messages; an expired OneZero token gets a "Refresh token" button.
 - A configuration problem is reported in the app: the dashboard raises a notice for a config
   file it cannot use (with the line or the path) and lists every file's state in a collapsed
   "Configuration files" list, and a sync that a config file stops names the file, what is
@@ -52,6 +53,15 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   or a result older than a day. A result is
   reused for a day: the dashboard checks only the accounts without one, and "Check again" (there
   and on each account's page) reads the balance anew. A page per account lists the row differences.
+- A sync saves each account's balance or bill too, from its own sign-in, so after an import the
+  account can be compared and reconciled with no check. While the sync's rows wait for review, the
+  account is not compared, and it shows "Import its rows first" unless it is still reconciled. A
+  sync that gets no balance keeps the earlier one; when a sync had saved that one, the account's
+  page says beside the comparison that the later sync's rows are not in it.
+- A result under a day old is compared with YNAB again when shown, without a bank sign-in: a
+  card checked by its bill and a balance a sync saved every time, a bank or Max account's own
+  check when it lists rows or the cleared balance moved. If YNAB cannot be read, a balance a sync
+  saved shows "Not compared yet".
 - A check writes nothing to YNAB and creates no session. A bank account (Hapoalim, OneZero) is
   compared by its whole cleared balance. An Isracard, Amex or Visa Cal card is compared by its
   bill: the check takes the newest bill (the upcoming one, else the last charged) that equals
@@ -61,11 +71,13 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   person marks it cleared.
 - **Known limits.** Max gives only credit used, so it keeps that basis and usually shows "Off by".
   A rare case of equal sums (an off-cycle debit and another transfer) can show a false "Off by",
-  never a locked row.
+  never a locked row. A sync fetches a card from its own start date, which may not reach the bill
+  before this one, so the bill can show "Off by" until "Check again"; the account's page says so.
 - On a matching, fresh check a person clicks Reconcile (or "Reconcile all matching" on the
   dashboard). For a bank account the app marks the account's `cleared` YNAB rows `reconciled`; for
-  a card checked by its bill it marks the rows up to that bill and the bill's payments, once those
-  payments are cleared and no row the bill covers has changed. Neither adds an adjustment row. On
+  a card checked by its bill it compares the check with YNAB again and marks the rows up to that
+  bill and the bill's payments, once those payments are cleared; it refuses when the bill is not
+  the one the page showed or there are more rows than it said. Neither adds an adjustment row. On
   a mismatch a listed row can be marked uncleared, or a done row cleared. The app never changes a
   `reconciled` row and has no un-reconcile; that is done in YNAB.
 
@@ -95,16 +107,18 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 ### Credentials, security and the MCP servers
 
-- One 1Password secure note holds every credential. The app reads it once at start (one
-  1Password prompt) and keeps it in memory. No route returns a credential, and the app's
-  messages have secret values removed. A OneZero token refresh writes the new token back.
-  1Password is the only credential store.
+- Each login is read from its own 1Password item, in whatever vault `config/accounts.json` says.
+  The app reads them all once at start (one 1Password prompt) and keeps them in memory. No route
+  returns a credential, and the app's messages have secret values removed. A OneZero token refresh
+  saves the new token to an item of the app's own. 1Password is the only credential store.
 - `npm run doctor` says, before a first real sync, what one still needs on the machine (Node,
   the install and its patch, a Chrome that starts, the config files, the OneZero certificate,
-  port 3141, the web build, and the 1Password CLI with the note in its vault), one line each
-  with what to do. It never reads a credential or contacts a bank or YNAB.
+  port 3141, the web build, and the 1Password CLI with each login in its vault), one line each
+  with what to do. It never keeps, prints or logs a credential (it discards field values from
+  `op item get` immediately, keeping only field IDs and labels) and never contacts a bank or YNAB.
 - Diagnostics, from the server and from each sync, are kept in `data/logs/events.jsonl`, so a
-  failed sync can be explained after its terminal is closed. `npm run logs` reads them back, by
+  failed sync can be explained after its terminal is closed. An error the app catches is recorded
+  or has its reason to be quiet in the code. `npm run logs` reads them back, by
   failure, job, session or server run. Session files carry a schema
   version; a file from a newer version of the app is left untouched.
 - The server listens on `127.0.0.1` only. It refuses a request with a foreign `Host` header or
@@ -123,9 +137,9 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   to end, against simulated syncs and fake credentials. Guard tests in `src/ci/` keep the docs,
   the workflows and several code rules in step with the source.
 - CI runs on every pull request, and not again after a merge: a secret scan, lint, format check,
-  typecheck, every test with coverage thresholds that only go up, the tests again in UTC, on
-  Node 22 and on macOS, a build, a start-up check of the MCP servers and the end-to-end suite. A
-  pull request that changes only documents skips the UTC, Node 22, macOS and end-to-end jobs. No CI
+  typecheck, every test with coverage thresholds that only go up, the tests again in UTC and
+  on Node 22, a build, a start-up check of the MCP servers and the end-to-end suite. A
+  pull request that changes only documents skips the UTC, Node 22 and end-to-end jobs. No CI
   job reaches a bank or a real budget.
 
 ## Known issues and limits
@@ -181,19 +195,19 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   identifier (a charge still pending at the card company): sync the account again, and the new
   sync offers that row only if YNAB does not have it. Until a row is settled, only its approval
   can change.
-- If one request of a multi-request sync fails, the whole account fails, and the rows of the
-  requests that worked are not offered either.
-- Every sync writes a new review session, and older open sessions of the same account stay
-  open. The dashboard and the review use the newest, but the Sessions page lists them all, and
-  an older one can still be imported.
+- If one request of a multi-request sync fails while others succeed, the app still writes a
+  review session with the rows that were fetched and marks the account "Partly synced" with the
+  missing dates; Retry fetches only the missing dates (except on a block, configuration, or
+  expired-token failure), and no balance check is saved from that run.
+- Every sync writes a new review session and closes any older open sessions of the same
+  account without recording ignores for their unreviewed rows. The Sessions page still lists
+  those closed sessions as read-only history.
 - Session files keep full bank rows in plain text under `data/sessions/`. They are kept until
   you set a retention period (`YNAB_SYNC_SESSION_RETENTION_DAYS`, in days); then a finished
-  session is removed that long after it finished. An open review is never removed, so the
-  older open sessions above stay.
+  session (imported or closed) is removed that long after it finished. An open review is never
+  removed.
 - A running sync's state is held in the server's memory. Restarting the app mid-sync loses the
   progress screen. Sync again: matching makes that safe.
-- Leaving the sync screen inside the app cancels the sync, except in the moment before the
-  server has answered the start request.
 - YNAB ignores a category change on an existing split, so the app never edits one. Turning a
   pending scheduled transaction into a split is unproven, so the import reads the result back.
 
@@ -201,22 +215,24 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 
 - The app's diagnostics go to its terminal and to `data/logs/events.jsonl` (owner-only,
   rotated, credentials removed). Messages from Next.js itself reach the terminal only and are
-  not redacted. No route serves the log. It does not hold a request the app refused on purpose,
-  the tier that matched a row, the calls to YNAB's API or an error in the browser.
+  not redacted. No route serves the log. It does not hold which rows matched (the session file
+  does), what YNAB wrote when it refused a request, or the message of an error in the browser.
 - The israeli-banks MCP server reads each credential on every fetch.
 - Every 1Password call is bounded at 120 seconds, per call, and the server waits for it. Saving
-  the credentials note makes several calls, so a save that times out at several steps can hold
+  the OneZero token makes up to three calls, so a save that times out at several steps can hold
   the server for several minutes.
-- There is no lock between the app and the migration script. Running the migration while the
-  app saves a token can leave two credentials notes with the same title; the next save and the
-  next start say which one to keep.
+- The app reads 1Password only when it starts. A password changed there, or an account added to
+  `config/accounts.json`, needs a restart.
+- `npm run doctor` checks that each login's item exists and has every field
+  `planCredentialSources` will ask for (`op item get` returns item JSON to the process; the parser
+  drops every `value` and keeps only field IDs and labels, never printing or logging values).
 - The review MCP server needs the app running and as new as itself: rebuild and restart the app
   after pulling a change to it. It refuses an older app before writing anything.
 
 ### Platforms and dependencies
 
-- **macOS** is the supported platform for real syncs, and the only one where they have run. CI
-  runs the unit suites on it as well as on Linux.
+- **macOS** is the supported platform for real syncs, and the only one where they have run. No
+  CI job runs on it: the test suites are run on a Mac during development.
 - **Linux** runs the demo and the test suites: CI runs every test, the build and the end-to-end
   suite there. No real bank sync has been tried on Linux. The launcher opens the browser with
   `xdg-open`, and prints the address if it is missing.
@@ -241,9 +257,11 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   ([patches/UPSTREAM.md](patches/UPSTREAM.md)).
 - **A review on every push:** have the automated review read each new push of a pull request,
   not only the first.
-- **Packaging the MCP servers:** publish them as npm packages and list them in the MCP registry.
+- **MCP distribution:** publish `israeli-bank-sync-review` to npm and list its four tools and
+  annotations in the MCP registry. The bank server stays private until the maintainer decides
+  how to ship the patch to `israeli-bank-scrapers`.
 
 ## Changelog
 
 The dated development log lives in the project's private history. Public changes are recorded
-in `CHANGELOG.md` from the first release.
+in `CHANGELOG.md` from the first release, and those after the last one in `changelog.d/`.

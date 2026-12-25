@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   AGENT_CONFIDENCE_LEVELS,
   CATEGORY_CONFIDENCE_LEVELS,
@@ -13,6 +14,7 @@ import {
 } from '@sync/category-policy';
 import { validateSplitLines, PENDING_SPLIT_CONVERSION_SUPPORTED } from '@sync/splits';
 import { AGENT_SOURCE, hasUnsafeAgentText, STALE_ROW_MESSAGE } from '@sync/agent-proposal';
+import { normalizePayeeName } from '@sync/payee-names';
 import type {
   AgentProposalMeta,
   CategoryConfidence,
@@ -71,6 +73,9 @@ export function sanitizeCategorySuggestion(value: unknown): CategorySuggestion |
     categoryId: v.categoryId,
     categoryName: v.categoryName,
     source: v.source as CategorySuggestionSource,
+    ...(v.source === 'rule' && (v.ruleKind === 'provider' || v.ruleKind === 'category')
+      ? { ruleKind: v.ruleKind }
+      : {}),
     confidence: v.confidence as CategoryConfidence,
     reason,
   };
@@ -85,6 +90,7 @@ type ReviewRow = SyncSessionCandidate | SyncSessionPendingUpdate;
 type PatchableRow = Pick<
   ReviewRow,
   | 'payeeName'
+  | 'resolvedPayeeName'
   | 'categoryId'
   | 'categoryName'
   | 'categorySuggestion'
@@ -113,7 +119,15 @@ type PatchableRow = Pick<
  * `composeRowUpdate` by the time it reaches here.
  */
 export function applyRowUpdate<T extends PatchableRow>(target: T, updates: RowUpdate): void {
-  if (updates.payeeName !== undefined) target.payeeName = updates.payeeName;
+  if (updates.payeeName !== undefined) {
+    if (
+      target.resolvedPayeeName === undefined &&
+      normalizePayeeName(updates.payeeName) !== normalizePayeeName(target.payeeName)
+    ) {
+      target.resolvedPayeeName = target.payeeName;
+    }
+    target.payeeName = updates.payeeName;
+  }
   if (updates.categoryId !== undefined) target.categoryId = updates.categoryId;
   if (updates.categoryName !== undefined) target.categoryName = updates.categoryName;
   if (updates.categorySuggestion !== undefined)
@@ -129,6 +143,15 @@ export function applyRowUpdate<T extends PatchableRow>(target: T, updates: RowUp
 
 const unknownCategory = () =>
   new ApiError(400, 'Unknown category', { problems: [{ kind: 'unknown_category' }] });
+
+/** The person's text names the category, so the log gets one that does not. */
+const incomeOnly = (category: string): ApiError =>
+  new ApiError(
+    400,
+    incomeOnlyMessage(category),
+    { problems: [{ kind: 'disallowed_category' }] },
+    { logAs: 'An income-only category was set on an expense' }
+  );
 
 /**
  * Validate and apply ONE row patch to `session`, which MUST be the session handed to a
@@ -159,7 +182,12 @@ const unknownCategory = () =>
  * work. An empty snapshot means "unknown" (older sessions, a failed category fetch) and checks
  * nothing, the same doctrine as the rest of `category-policy.ts`.
  */
-export function applyRowPatch(session: SyncSession, rowId: string, updates: RowUpdate): ReviewRow {
+export function applyRowPatch(
+  session: SyncSession,
+  rowId: string,
+  updates: RowUpdate,
+  undoIfUnchanged?: unknown
+): ReviewRow {
   assertSessionOpen(session);
 
   const newTx = session.newTransactions.find((t) => t.rowId === rowId);
@@ -169,6 +197,11 @@ export function applyRowPatch(session: SyncSession, rowId: string, updates: RowU
 
   if (row.reviewStatus === 'imported')
     throw new ApiError(409, 'This transaction is already imported');
+
+  // Another tab can edit even a skipped row between the screen's check and this locked read.
+  if (undoIfUnchanged !== undefined && !isDeepStrictEqual(row, undoIfUnchanged)) {
+    throw new ApiError(409, STALE_ROW_MESSAGE);
+  }
 
   // A batch create that carried this row got no answer, so YNAB may already hold the row
   // as it was then sent. Any edit now would show in review (and be learned as an alias once the
@@ -212,9 +245,7 @@ export function applyRowPatch(session: SyncSession, rowId: string, updates: RowU
       session.categories
     );
     if (bad) {
-      throw new ApiError(400, incomeOnlyMessage(bad), {
-        problems: [{ kind: 'disallowed_category' }],
-      });
+      throw incomeOnly(bad);
     }
     if (!knownCategory(updates.categoryId, updates.categoryId === row.categoryId)) {
       throw unknownCategory();
@@ -345,9 +376,7 @@ function applyAgentProposal(
       session.categories
     );
     if (bad) {
-      throw new ApiError(400, incomeOnlyMessage(bad), {
-        problems: [{ kind: 'disallowed_category' }],
-      });
+      throw incomeOnly(bad);
     }
     if (categoryId !== row.categoryId) {
       patch.categoryId = categoryId;

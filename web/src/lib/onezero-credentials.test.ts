@@ -13,15 +13,18 @@ import { CredentialsNotLoadedError } from '@credentials/types';
 const mocks = vi.hoisted(() => ({
   loadSyncAccounts: vi.fn(),
   getBankCredentialsMap: vi.fn(),
+  unchangedLogin: vi.fn(),
 }));
 vi.mock('./accounts-config', () => ({ loadSyncAccounts: mocks.loadSyncAccounts }));
 vi.mock('./credentials', () => ({ getBankCredentialsMap: mocks.getBankCredentialsMap }));
+vi.mock('./login-source', () => ({ unchangedLogin: mocks.unchangedLogin }));
 
 import { resolveOneZeroCredentialItem } from './onezero-credentials';
 
 beforeEach(() => {
   mocks.loadSyncAccounts.mockReset();
   mocks.getBankCredentialsMap.mockReset();
+  mocks.unchangedLogin.mockReset().mockResolvedValue({ itemName: 'OneZero', provider: 'oneZero' });
 });
 
 describe('resolveOneZeroCredentialItem', () => {
@@ -74,6 +77,7 @@ describe('resolveOneZeroCredentialItem', () => {
     expect(await resolveOneZeroCredentialItem()).toEqual({
       ok: true,
       itemName: 'OneZero',
+      login: { itemName: 'OneZero', provider: 'oneZero' },
       fields: { email: 'E', password: 'P', otpLongTermToken: 'T' },
     });
   });

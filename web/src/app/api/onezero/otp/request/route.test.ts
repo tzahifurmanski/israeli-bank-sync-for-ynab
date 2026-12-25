@@ -1,3 +1,4 @@
+import { logCapture } from '@/lib/test-support/log-capture';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CredentialsNotLoadedError } from '@credentials/types';
@@ -23,6 +24,11 @@ vi.mock('@/lib/accounts-config', () => ({ loadSyncAccounts: mocks.loadSyncAccoun
 vi.mock('@/lib/credentials', () => ({
   getBankCredentialsMap: mocks.getBankCredentialsMap,
   updateBankField: mocks.updateBankField,
+}));
+// `onezero-login-source.test.ts` covers a login that changed.
+vi.mock('@/lib/login-source', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/login-source')>()),
+  unchangedLogin: (itemName: string) => Promise.resolve({ itemName, provider: 'oneZero' }),
 }));
 vi.mock('@sync/onezero-otp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sync/onezero-otp')>()),
@@ -418,4 +424,28 @@ describe('POST /api/onezero/otp/request', () => {
     expect(mocks.loadSyncAccounts).not.toHaveBeenCalled();
     expect(mocks.requestOneZeroOtp).not.toHaveBeenCalled();
   });
+});
+
+it('POST /api/onezero/otp/request logs what OneZero answered (DECISIONS #174)', async () => {
+  const log = logCapture();
+  await log.start();
+  try {
+    mocks.requestOneZeroOtp.mockRejectedValue(
+      new OneZeroOtpError('POST /otp/prepare failed: 403', {
+        path: '/otp/prepare',
+        kind: 'http',
+        status: 403,
+      })
+    );
+    await POST(req({}));
+    expect(await log.records()).toMatchObject([
+      {
+        event: 'route.failed',
+        attrs: { status: 502 },
+        error: { causes: [{ message: 'POST /otp/prepare failed: 403' }] },
+      },
+    ]);
+  } finally {
+    await log.stop();
+  }
 });

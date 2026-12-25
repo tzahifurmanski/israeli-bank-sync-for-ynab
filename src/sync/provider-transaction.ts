@@ -5,6 +5,8 @@
  * `web/next.config.ts`).
  */
 import { israelYmd } from './calendar.js';
+import { toMilliunits } from './milliunits.js';
+import { isShekelCurrency } from './money-format.js';
 import type { ProviderTransaction } from './types.js';
 
 /**
@@ -36,8 +38,12 @@ export function normalizeProviderTransaction(raw: {
   status?: string;
   /** The scraper's `processedDate` (ISO instant): the row's billing day, read when asked. */
   processedDate?: string;
-  /** Set `billingDate` from `processedDate`; only a bill-basis card's balance check asks. */
+  /** Set `billingDate` from `processedDate`; only a bill-basis card's `keepAllRows` fetch asks. */
   billingDateFrom?: boolean;
+  originalAmount?: number;
+  originalCurrency?: string;
+  chargedCurrency?: string;
+  installments?: { number: number; total: number };
 }): ProviderTransaction {
   // Fix corrupted Hebrew gershayim: bank scrapers often return בע?מ instead of בע"מ
   const description = raw.description.replace(/בע\?מ/g, 'בע"מ');
@@ -56,6 +62,32 @@ export function normalizeProviderTransaction(raw: {
   if (raw.category) {
     result.providerCategory = raw.category;
   }
+  if (raw.originalAmount !== undefined && Number.isFinite(raw.originalAmount)) {
+    const currency = raw.originalCurrency?.trim();
+    const chargedCurrency = raw.chargedCurrency?.trim();
+    const sameCurrency =
+      currency === undefined || currency === ''
+        ? true
+        : chargedCurrency !== undefined && chargedCurrency !== ''
+          ? currency.toUpperCase() === chargedCurrency.toUpperCase()
+          : isShekelCurrency(currency);
+    const sameAmount = toMilliunits(raw.originalAmount) === toMilliunits(raw.chargedAmount);
+    if (!sameCurrency || !sameAmount) {
+      result.originalAmount = raw.originalAmount;
+      if (currency) {
+        result.originalCurrency = currency;
+      }
+    }
+  }
+  if (
+    raw.installments !== undefined &&
+    Number.isInteger(raw.installments.number) &&
+    Number.isInteger(raw.installments.total) &&
+    raw.installments.number > 0 &&
+    raw.installments.total > 0
+  ) {
+    result.installments = { number: raw.installments.number, total: raw.installments.total };
+  }
   if (raw.status === 'pending') {
     result.pending = true;
   } else if (raw.billingDateFrom === true && raw.processedDate !== undefined) {
@@ -63,7 +95,7 @@ export function normalizeProviderTransaction(raw: {
     try {
       result.billingDate = parseProviderDate(raw.processedDate);
     } catch {
-      // no billingDate: the row is simply never up to any bill
+      // silent-ok: the caller counts the rows left without one (`bank.entries_dropped`).
     }
   }
   return result;

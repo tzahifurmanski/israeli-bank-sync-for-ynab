@@ -81,7 +81,7 @@ test('a credentials load error blocks the app and Unlock 1Password & Retry recov
   // div (also `role="alert"`).
   const headline = page
     .getByRole('alert')
-    .filter({ hasText: '1Password is locked or the credentials note is missing' });
+    .filter({ hasText: '1Password is locked, or a login could not be read' });
   await expect(headline).toBeVisible();
   await expect(page.getByText('op read failed: 1Password is locked')).toBeVisible();
   const retryButton = page.getByRole('button', { name: 'Unlock 1Password & Retry' });

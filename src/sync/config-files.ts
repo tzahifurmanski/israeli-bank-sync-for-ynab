@@ -17,8 +17,9 @@
  *   an entry-level problem there is a warning too, and only a broken file is unusable.
  * - A message never repeats a value from the file (a value can be an account or card number):
  *   it names the file, JSON-pointer paths (at most `MAX_REPORTED_PATHS`), what is wrong in the
- *   schema's own terms, and what to do. An alias key is a bank description, so it is shown as
- *   its entry number. A JSON syntax error gives a line and column, never the text around it.
+ *   schema's own terms, and what to do. An alias key is a bank description and a login's name
+ *   (or a name under its `fields`) is the user's, so each is shown as its entry number. A JSON
+ *   syntax error gives a line and column, never the text around it.
  *
  * The schemas are loaded with a dynamic `import()` of the committed JSON files and compiled
  * once, with the options `config-schemas.test.ts` compiles them with. A static JSON import is
@@ -268,6 +269,11 @@ export const PATTERN_WORDS: Readonly<Record<string, string>> = {
   '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$':
     'must be a YNAB account id: lowercase hex in UUID shape (00000000-0000-0000-0000-000000000000)',
   '^[0-9]{4}$': 'must be exactly 4 digits',
+  // A login's vault and item (accounts.json, DECISIONS #175): `OP_NAME_PATTERN`.
+  '^[\\p{L}\\p{N}][\\p{L}\\p{N} ._()-]{0,127}$':
+    'must be a 1Password name of letters, digits, spaces and . _ ( ) - only; for any other ' +
+    'name, use the ID',
+  '^[A-Za-z0-9_]{1,64}$': 'must be a 1Password field name or ID of letters, digits and _ only',
 };
 
 /** "a, b or c". */
@@ -285,20 +291,43 @@ export const ENUM_WORDS: Readonly<Record<string, (allowed: readonly string[]) =>
   'config/accounts.schema.json#/definitions/AccountMapping/properties/provider/enum': (allowed) =>
     `must be a provider the app syncs (${orList(allowed)}): the app cannot sync another bank ` +
     'or card, so remove the account or change its provider',
+  'config/category-rules.schema.json#/definitions/categoryConventionRule/properties/sign/enum': (
+    allowed
+  ) => `must be ${orList(allowed)}`,
+  'config/category-rules.schema.json#/definitions/categoryConventionRule/properties/source/enum': (
+    allowed
+  ) => `must be ${orList(allowed)}`,
 };
 
 const decodePointer = (segment: string): string => segment.replace(/~1/g, '/').replace(/~0/g, '~');
 const encodePointer = (segment: string): string => segment.replace(/~/g, '~0').replace(/\//g, '~1');
 
-/** An alias key is a bank description, so it is shown as "(entry N)", 1-based in file order. */
+/** `(entry N)`: where `key` is in `object`, 1-based in file order. */
+function entryOf(object: unknown, key: string): string {
+  const keys = object && typeof object === 'object' ? Object.keys(object) : [];
+  return `(entry ${keys.indexOf(key) + 1})`;
+}
+
+/**
+ * A key the file chose is shown as its entry number: an alias (a bank description), a login's
+ * name, and a name under its `fields`.
+ */
 function displayPath(kind: ConfigFileKind, doc: unknown, instancePath: string): string {
   if (instancePath === '') return '(top level)';
   const segments = instancePath.split('/').slice(1).map(decodePointer);
-  if (kind === 'payee-aliases' && segments[0] === 'aliases' && segments.length > 1) {
-    const aliases = (doc as { aliases?: unknown }).aliases;
-    const keys = aliases && typeof aliases === 'object' ? Object.keys(aliases) : [];
-    const entry = `(entry ${keys.indexOf(segments[1] as string) + 1})`;
-    return ['', 'aliases', entry, ...segments.slice(2).map(encodePointer)].join('/');
+  const [top, key, inner, field, ...rest] = segments;
+  if (kind === 'payee-aliases' && top === 'aliases' && key !== undefined) {
+    const entry = entryOf((doc as { aliases?: unknown }).aliases, key);
+    return ['', top, entry, ...segments.slice(2).map(encodePointer)].join('/');
+  }
+  if (kind === 'accounts' && top === 'logins' && key !== undefined) {
+    const { logins } = doc as { logins: Record<string, { fields?: unknown }> };
+    const shown = ['', top, entryOf(logins, key)];
+    if (inner !== undefined) shown.push(encodePointer(inner));
+    if (field !== undefined) {
+      shown.push(inner === 'fields' ? entryOf(logins[key]?.fields, field) : encodePointer(field));
+    }
+    return [...shown, ...rest.map(encodePointer)].join('/');
   }
   return instancePath;
 }
@@ -378,8 +407,11 @@ export async function checkConfigDocument(
 
 export type ConfigFileRead =
   | { status: 'missing' }
-  /** `warnings`: what the app passes over, in words, at most `MAX_REPORTED_PATHS` + a count. */
-  | { status: 'ok'; doc: unknown; warnings: string[] };
+  /**
+   * `text`: the file as written, whose names can be in an order `doc` cannot keep. `warnings`:
+   * what the app passes over, in words, at most `MAX_REPORTED_PATHS` + a count.
+   */
+  | { status: 'ok'; doc: unknown; text: string; warnings: string[] };
 
 /** The warnings as display lines, capped like the errors. */
 function warningLines(issues: readonly ConfigIssue[]): string[] {
@@ -432,7 +464,7 @@ export async function readConfigFile(
       `does not match config/${kind}.schema.json at ${summarizeIssues(errors)}`
     );
   }
-  return { status: 'ok', doc: parsed.value, warnings: warningLines(warnings) };
+  return { status: 'ok', doc: parsed.value, text: read.text, warnings: warningLines(warnings) };
 }
 
 // ---------------------------------------------------------------------------

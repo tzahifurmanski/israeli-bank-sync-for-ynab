@@ -19,7 +19,7 @@
  *  4. no caught value becomes response text: `x.message`/`x['message']`/`x.stack`/`x.toString()`,
  *     `String(x)`, `` `${x}` ``, `JSON.stringify(x)` or `'' + x`, for `error`/`err`/`e` and any
  *     `catch (x)` / `.catch((x) => …)` binding. The allowed idioms (what routes use today) are
- *     `errorResponse(error, …)`, `describeError(error)`, `logServer(…, { error: err })` (the log
+ *     `errorResponse(error, …)`, `describeError(error)`, `logEvent(…, { error: err, code })` (the log
  *     helper, which redacts; `console.error(…, err)` before DECISIONS #125), `instanceof`,
  *     and typed fields (`error.jobId`). A deliberate user-facing text comes from a fixed string
  *     chosen by the error's TYPE (`ApiError`, `otpFailureResponse`), never from the message.
@@ -279,7 +279,7 @@ describe('the caught-value detector (caughtMessageRead)', () => {
     ['errorResponse()', "return errorResponse(boom, 'Failed');"],
     ['describeError()', 'errors.push({ error: describeError(boom) });'],
     ['console.error()', "console.error('[x] failed:', boom);"],
-    ['logServer() with the error', "logServer('error', '[x] failed', { error: boom });"],
+    ['logEvent() with the error', "logEvent('server.uncaught', { msg: 'x', error: boom, code });"],
     ['instanceof', 'if (boom instanceof ApiError) return null;'],
     ['a typed field', 'return jobs.get(boom.jobId);'],
     ['a cause', "throw new Error('wrapped', { cause: boom });"],
@@ -427,7 +427,7 @@ describe("a route's stage modules keep the route's error rules (DECISIONS #135)"
       if (line !== null) {
         throw new Error(
           `${file} turns a caught value into text (${line.trim()}) — a per-row error uses ` +
-            `describeError(), a log line logServer(…, { error }), and the answer's text is fixed.`
+            `describeError(), a record logEvent(…, { error, code }), and the answer's text is fixed.`
         );
       }
     });

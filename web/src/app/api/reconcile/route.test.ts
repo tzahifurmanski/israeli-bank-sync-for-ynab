@@ -165,6 +165,31 @@ describe('GET /api/reconcile', () => {
     expect(mocks.getAccounts).not.toHaveBeenCalled();
   });
 
+  it('gives only the account the query names', async () => {
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [map('a-1'), map('a-2')] });
+    mocks.getAccounts.mockResolvedValue({
+      accounts: [ynabAccount('a-1', 0), ynabAccount('a-2', 0)],
+    });
+
+    const res = await GET(routeRequest('/api/reconcile?accountId=a-2'));
+
+    expect(res.status).toBe(200);
+    const { accounts } = (await res.json()) as { accounts: { ynabAccountId: string }[] };
+    expect(accounts.map((a) => a.ynabAccountId)).toEqual(['a-2']);
+  });
+
+  it.each(['accountId=', 'accountId=a-1&accountId=a-2'])(
+    'refuses ?%s before reading anything',
+    async (query) => {
+      const res = await GET(routeRequest(`/api/reconcile?${query}`));
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'accountId must be one non-empty value' });
+      expect(mocks.loadSyncAccounts).not.toHaveBeenCalled();
+      expect(mocks.getAccounts).not.toHaveBeenCalled();
+    }
+  );
+
   it('never writes', async () => {
     mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [map('a-1')] });
     mocks.getAccounts.mockResolvedValue({ accounts: [ynabAccount('a-1', 0)] });

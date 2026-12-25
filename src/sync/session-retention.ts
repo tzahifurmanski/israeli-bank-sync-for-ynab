@@ -83,11 +83,17 @@ export function isPastRetention(finishedMs: number, nowMs: number, days: number)
   return nowMs - finishedMs >= days * DAY_MS;
 }
 
+export type RetentionCandidateInput = WaitingSessionInput & {
+  id: string;
+  superseded?: boolean;
+  hasImportedRows?: boolean;
+};
+
 /**
  * The sessions rules 1–4 allow removing, from a listing. Rule 5 (the window) is the caller's,
  * under the lock. Each account is its `ynabAccountId`.
  */
-export function pruneCandidates<T extends WaitingSessionInput & { id: string }>(
+export function pruneCandidates<T extends RetentionCandidateInput>(
   sessions: readonly T[],
   keepLatestFinished: number = KEEP_LATEST_FINISHED_PER_ACCOUNT
 ): T[] {
@@ -105,7 +111,11 @@ export function pruneCandidates<T extends WaitingSessionInput & { id: string }>(
     const finished = group
       .filter((s) => isSessionDone(s.status)) // rule 1
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const kept = new Set(finished.slice(0, keepLatestFinished)); // rule 3
+    // Superseded sessions with no imported row were never reviewed; leave them out of the
+    // kept-three ranking so regular unreviewed syncs do not evict real imported history.
+    const kept = new Set(
+      finished.filter((s) => !(s.superseded && !s.hasImportedRows)).slice(0, keepLatestFinished)
+    ); // rule 3
     for (const s of finished) {
       if (s !== newest && !kept.has(s)) candidates.push(s);
     }
@@ -114,7 +124,7 @@ export function pruneCandidates<T extends WaitingSessionInput & { id: string }>(
 }
 
 /** A listed session file: its summary, and the id its FILE NAME gives. */
-export type RetentionEntry = WaitingSessionInput & { id: string; fileId: string };
+export type RetentionEntry = RetentionCandidateInput & { fileId: string };
 
 /**
  * The candidates rules 1–4 allow, from a listing of files, and how many files were passed over

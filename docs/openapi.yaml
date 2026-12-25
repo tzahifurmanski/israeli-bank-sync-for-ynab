@@ -49,6 +49,10 @@ info:
     and leaves the file as it is. YNAB amounts are milliunits (1000 is one
     currency unit, and a negative amount is money out); a bank row's `provider.amount` is in
     currency units. Dates are `YYYY-MM-DD` Israel calendar days.
+
+    **Traces.** A request may carry a W3C `traceparent` header, and every answer a route gives
+    past the request guard carries the trace's id in `x-trace-id` (a new one when the request had
+    none that is valid). The server's log records of that request have the same id.
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -58,7 +62,7 @@ servers:
 security: []
 tags:
   - name: Credentials
-    description: The one 1Password note the server reads at boot. Status only, never a value.
+    description: The logins the server reads from 1Password at boot. Status only, never a value.
   - name: Notice
     description: >-
       YNAB's third-party notice, which YNAB's terms ask a program using its API to show once and
@@ -82,6 +86,8 @@ tags:
     description: Refreshing the OneZero sign-in token with a code read out by phone.
   - name: YNAB
     description: Reads from the YNAB budget.
+  - name: Errors
+    description: Errors in the app's own pages, reported to the server's log.
 
 paths:
   /api/credentials/status:
@@ -90,10 +96,10 @@ paths:
       tags: [Credentials]
       summary: Credential status and item names, never a value
       description: >-
-        The state of the credentials note the server read at boot (`unloaded`, `loading`,
-        `ready` or `error`), whether a change made in the app is still unsaved, once ready the
-        names of the bank items in the note, and, while the server writes one, the log file's
-        path. Never the note or any field value. The credential gate polls it while the status
+        The state of the logins the server read from 1Password at boot (`unloaded`, `loading`,
+        `ready` or `error`), whether a OneZero token is still unsaved, once ready the names of
+        the logins, and, while the server writes one, the log file's path. Never a field value.
+        The credential gate polls it while the status
         is `unloaded` or `loading`. It also carries `build`, the build this server runs, which
         `npm run app` compares with its checkout to say that an app already running is out of
         date. Changes nothing.
@@ -111,9 +117,9 @@ paths:
     post:
       operationId: reloadCredentials
       tags: [Credentials]
-      summary: Read the credentials note again
+      summary: Read the logins from 1Password again
       description: >-
-        Runs the one `op read` of the credentials note again. 1Password may ask the person at
+        Reads `config/accounts.json` and the logins it names again. 1Password may ask the person at
         this machine to unlock it, and the request waits for that; a second call while a read
         is running waits for the same read. Takes no body. A failed read is not an HTTP error:
         it is `status: error` with `errorKind` and a redacted `errorMessage`. When a change
@@ -137,7 +143,7 @@ paths:
       description: >-
         Writes the in-memory OneZero token and phone to their own 1Password item
         (`<item>-tokens`) after an earlier write failed (`dirty: true` in the status). It never
-        writes the credentials note. With nothing pending it does nothing and answers
+        writes to a login. With nothing pending it does nothing and answers
         `persisted: true`. Takes no body. A failed write is not an HTTP error: it is
         `persisted: false` with a redacted `error`.
       responses:
@@ -150,6 +156,96 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api/category-rules:
+    post:
+      operationId: addCategoryRule
+      tags: [Sessions]
+      summary: Add or update an exact-payee category rule from review
+      description: >-
+        Writes an exact-payee rule with `source: "review"` to `config/category-rules.json`
+        under `sharedWriteLock('category-rules')`, validated against
+        `config/category-rules.schema.json`. Refuses income-only categories on outflows and
+        never overwrites a broken rules file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payee, sign, categoryName]
+              properties:
+                payee:
+                  type: string
+                sign:
+                  type: string
+                  enum: [outflow, inflow]
+                categoryName:
+                  type: string
+      responses:
+        '200':
+          description: The rule was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The existing `config/category-rules.json` is broken and must be fixed first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+
+  /api/preferences:
+    get:
+      operationId: getPreferences
+      tags: [Review]
+      summary: Read per-user review preferences
+      description: Returns the per-user review preferences (`detailsInMemo`, off by default).
+      responses:
+        '200':
+          description: The current preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPreferences'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read preferences`.'
+    patch:
+      operationId: updatePreferences
+      tags: [Review]
+      summary: Update per-user review preferences
+      description: Persists `detailsInMemo` for future syncs and review hints.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserPreferences'
+      responses:
+        '200':
+          description: The updated preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPreferences'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to update preferences`.'
   /api/acknowledgement:
     get:
       operationId: getYnabAcknowledgement
@@ -220,6 +316,85 @@ paths:
           $ref: '#/components/responses/ServerError'
           description: '`Failed to record the acknowledgement`.'
 
+  /api/accounts:
+    post:
+      operationId: updateAccountsConfig
+      tags: [Dashboard]
+      summary: Add, edit or remove an account mapping or login entry
+      description: >-
+        Updates `config/accounts.json` under the process-wide write lock: adds, edits or removes
+        an account mapping, or sets or removes a `logins` entry. Refuses while a sync or balance
+        check job is running, validates the resulting document against
+        `config/accounts.schema.json`, and writes atomically (mode 0600). Creates a missing
+        `config/accounts.json` on the first `add`, and never overwrites a broken file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [add, edit, remove, setLogin, removeLogin]
+                ynabAccountId:
+                  type: string
+                mapping:
+                  type: object
+                itemName:
+                  type: string
+                login:
+                  type: object
+      responses:
+        '200':
+          description: The configuration was updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, reloadNeeded]
+                properties:
+                  ok:
+                    type: boolean
+                    enum: [true]
+                  reloadNeeded:
+                    type: boolean
+                    description: >-
+                      True when the in-memory credential bundle is not loaded, or holds a
+                      configured login for another provider, from other 1Password references or not
+                      at all, so `POST /api/credentials/reload` or a restart is needed before
+                      syncing it.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: >-
+            Malformed JSON, invalid action or fields, provider outside `SYNC_PROVIDERS`, or
+            `config/accounts.schema.json` validation failure.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Target mapping or login entry not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: >-
+            A sync or balance check job is running, `config/accounts.json` is broken (its credential
+            plan included) or has names or numbers a save would change, a mapping
+            with that `ynabAccountId` already exists or is duplicated, `config/accounts.json`
+            is missing for a login change, or a mapping or login change would give a OneZero login
+            a new source while a token is saved under its name or the saved tokens have not been
+            read. In the last case the next `POST /api/credentials/reload` reads them, and the
+            same request can then be sent again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to update accounts configuration`.'
+
   /api/dashboard:
     get:
       operationId: getDashboard
@@ -243,6 +418,53 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
           description: '`Failed to build dashboard`, for example when the project root cannot be found.'
+
+  /api/setup:
+    get:
+      operationId: getSetup
+      tags: [Dashboard]
+      summary: Check what a real sync needs on this machine
+      description: >-
+        Runs the checks from `npm run doctor -- --no-op`, including a headless Chrome launch.
+        Requests that overlap share one launch, and one that worked counts for a minute.
+        Only the Check 1Password button sends the opt-in header. That request runs just the
+        1Password check, which can prompt for approval to list item titles and read each login
+        item in full. The doctor discards field values during parsing and checks field IDs and
+        labels. The 1Password result omits vault, login, item and field names and values. A problem in
+        a configuration file is named by its place in the file, as `/api/dashboard` names it, which
+        can include a login's key. Neither request signs in to a bank or YNAB. The response is never
+        cached.
+      parameters:
+        - in: header
+          name: X-Check-1Password
+          description: Send 1 to request only the 1Password check.
+          schema:
+            type: string
+            enum: ['1']
+      responses:
+        '200':
+          description: One result per check in doctor order, including skipped checks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, status, detail]
+                      properties:
+                        name: { type: string }
+                        status: { type: string, enum: [ok, warning, problem] }
+                        detail: { type: string }
+                        fix: { type: string }
+                        skipped: { type: string }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
   /api/sessions:
     get:
@@ -406,8 +628,9 @@ paths:
             import may already be in YNAB, so it cannot be edited. Import again, or sync this
             account again.` (an edit other than `reviewStatus` to a row with
             `createOutcomeUnknown`, an agent proposal included), `This row changed since you
-            loaded it; reload` (an approval without the row's current `agentRevision`), `An agent
-            may propose only on a row that is still pending review`, `This row is a transfer: an
+            loaded it; reload` (an approval without the row's current `agentRevision` or a mismatch
+            with `undoIfUnchanged`), `An agent may propose only on a row that is still pending
+            review`, `This row is a transfer: an
             agent may not change its payee or its category`, `This row is a split: an agent may
             not give it a single category`, or a session file this version will not open (the
             texts are under `SessionSchemaRefused`).
@@ -550,7 +773,8 @@ paths:
           description: >-
             `Session has already been imported`: the session is finished (imported or closed).
             Or a session file this version will not open (the texts are under
-            `SessionSchemaRefused`); nothing was sent to YNAB.
+            `SessionSchemaRefused`). Or the session was synced against a different YNAB budget than
+            the current `YNAB_BUDGET_ID`. In every case, nothing was sent to YNAB.
         '500':
           description: >-
             `Failed to import transactions` when nothing reached YNAB. When YNAB accepted some
@@ -645,15 +869,34 @@ paths:
       description: |
         For every account in `config/accounts.json` that YNAB still lists, the state of its
         stored balance check against YNAB's cleared balance read now: `notChecked`, `stale` (the
-        check is more than a day old), `noBalance` (the provider gave no balance), `matches`,
+        check is more than a day old), `waitingReview` (the last sync's rows wait for review, so
+        nothing is compared), `noBalance` (the provider gave no balance), `matches`,
         `mismatch` or `reconciled` (the app reconciled the account after its latest check and
-        YNAB's cleared balance has not moved since), with the difference in milliunits, the time
+        YNAB's cleared balance has not moved since; a card's check, once compared again, must
+        agree with the recorded bill instead; a newer check saved by a sync keeps it while nothing
+        moved), with the difference in milliunits, the time
         of the app's own reconcile (`reconciledAt`) and the stored check for the account's page,
-        without the bank rows it keeps. A fresh check that lists rows, or whose account's cleared
-        balance has moved since, has its lists matched again against the account's YNAB rows read
-        now, so a row imported after the check is no longer listed; if YNAB cannot be read, the
-        stored lists are shown. Changes nothing: it starts no check and writes no file. One YNAB
-        read per call, plus one per account matched again.
+        without what it keeps for comparing again (`source`). A fresh check is compared again with
+        the account's YNAB rows read now, so a row imported after the check is no longer listed: a bank
+        or Max check when it lists rows, the cleared balance has moved since or a sync saved it
+        (its stored lists are empty, never compared); a card's check
+        that kept its bills every time, its bill and balance included, from the account's whole
+        history. A card's check stored without its bills is shown as stored, and so is a check
+        job's check when YNAB cannot be read; one a sync saved is then left out (`check: null`,
+        `notChecked`, `notCompared: true`) unless the account is `reconciled` without it. Changes
+        nothing: it starts no check and writes no file. One YNAB read per call, plus one per
+        account compared again, and none for an account that waits for review. With `accountId`, only that account is
+        answered and only it is compared again; no other account's check, record or rows are read.
+      parameters:
+        - name: accountId
+          in: query
+          required: false
+          description: >-
+            One YNAB account id, for that account alone. The list is empty when no configured
+            account has the id, or YNAB does not list it. Without it, every listed account.
+          schema:
+            type: string
+            minLength: 1
       responses:
         '200':
           description: One entry per listed account, in the order of `config/accounts.json`.
@@ -661,6 +904,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReconcileView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`accountId` is empty or repeated (`accountId must be one non-empty value`).'
         '403':
           $ref: '#/components/responses/Forbidden'
         '428':
@@ -689,8 +935,8 @@ paths:
         - An account whose latest review session still has rows is not checked: its entry in the
           job's state carries a `config` error that says to finish the review first. The other
           accounts are checked.
-        - An account of a provider that gives no balance yet (Isracard, Amex) is not checked either:
-          its entry carries a `config` error saying so, and it never signs in.
+        - An Isracard, Amex or Visa Cal card is checked against its bill, with a window from the
+          first of the previous month.
         - Every call signs in to real banks, with the same cautions as `POST /api/sync`.
       requestBody:
         required: true
@@ -734,8 +980,10 @@ paths:
       tags: [Reconcile]
       summary: Mark an account's cleared rows reconciled
       description: |
-        Marks every non-deleted `cleared` YNAB row of the account `reconciled`, when its stored
-        balance check is fresh and four numbers are equal now, with no tolerance: the check's
+        Marks rows `reconciled`, on a fresh stored balance check. For a card (`basis: bill`, last
+        paragraphs) it locks only the bill's rows and payments and compares no cleared balance. For
+        a bank or Max account it marks every non-deleted `cleared` YNAB row of the account, when
+        four numbers are equal now, with no tolerance: the check's
         provider balance, `expectedClearedBalance` (the balance the page showed), YNAB's cleared
         balance for the account and the sum of its `cleared` and `reconciled` rows (a split
         parent counts its own amount once). The request sends YNAB only `{ id, cleared:
@@ -747,21 +995,27 @@ paths:
 
         A refusal is a 409 `{ error, reason }`, checked in this order, and nothing is sent to YNAB
         for any of them: `jobRunning` (a sync or check is running), `waitingSession` (the
-        account's waiting review session still has rows), `noCheck`, `checkChanged` (`checkedAt`
-        is not the stored check's), `stale` (the check is over a day old),
+        account's waiting review session still has rows), `sessionUnreadable` (a file in
+        `data/sessions` cannot be read and may hold that review; the message names it),
+        `noCheck`, `checkChanged` (`checkedAt` is not the stored check's), `stale` (the check is over a day old),
         `noBalance`, `expectedMismatch`, then `balanceMismatch` (YNAB's
         cleared balance changed since the check) or `sumMismatch` (the account's rows, read over
         its whole history, do not add up to its cleared balance). A second click, or a second tab, waits for the first (one lock per account), finds
         no `cleared` rows and answers 200 with `reconciled: 0`; the record is written again.
 
-        A bill check (`basis: bill`) commits through the bill gate instead: after the same refusals
-        up to `expectedMismatch`, it reads the account's whole history and refuses `billRowsChanged`
-        (a row the bill covers changed), `paymentNotCleared` (the bill's payment is still
-        uncleared) or `sumMismatch`, and compares no cleared balance. It marks the bill's rows and
-        payments `reconciled` and writes the record with the bill's date. A row the check lists that
-        is already `reconciled` at its stored amount counts as done, so a second click, or a retry
-        after a run that stopped part-way, answers 200 here too (`reconciled: 0` when nothing is
-        left) and locks only the rows still `cleared`.
+        A bill check (`basis: bill`) commits through the bill gate instead. After the same refusals
+        up to `stale`, it reads the account's whole history once, compares the check again with
+        those rows and uses the result for everything after. It refuses, in order: `noBalance`;
+        `expectedMismatch` (the bill's date is not `expectedBillingDate`, then the balance is not
+        `expectedClearedBalance`); `billRowsChanged` (more rows to lock, the bill's and its payments,
+        than `expectedRows`); then the bill gate's `billRowsChanged` (a stored row changed, which
+        only a check stored without its bills can meet), `paymentNotCleared` (the bill's payment is
+        still uncleared) and `sumMismatch`. It compares no cleared balance. It marks the bill's
+        rows and payments `reconciled` and writes the record with the bill's date. A request without
+        `expectedBillingDate` is refused, and so is one without `expectedRows` when there are rows
+        to lock. Fewer rows than `expectedRows` are accepted, so a second click, or a retry after a
+        run that stopped part-way, answers 200 here too (`reconciled: 0` when nothing is left) and
+        locks only the rows still `cleared`.
 
         Nothing here is reached by the review MCP server.
       requestBody:
@@ -773,8 +1027,8 @@ paths:
       responses:
         '200':
           description: >-
-            Every `cleared` row is `reconciled` now (`reconciled` may be 0). The account's record
-            was written.
+            The rows are `reconciled` now (every `cleared` row, or for a bill check those up to the
+            bill and its payments; `reconciled` may be 0). The account's record was written.
           content:
             application/json:
               schema:
@@ -783,7 +1037,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
           description: >-
             Malformed JSON, a body that is not an object, an `expectedClearedBalance` that is not
-            an integer, or a `checkedAt` that is not text.
+            an integer, a `checkedAt` that is not text, an `expectedRows` that is not a
+            non-negative integer, or an `expectedBillingDate` that is not text.
         '403':
           $ref: '#/components/responses/Forbidden'
         '428':
@@ -823,19 +1078,22 @@ paths:
       tags: [Reconcile]
       summary: Mark listed rows uncleared or cleared
       description: |
-        So an account's balance can match: marks rows of the stored check `uncleared` (rows the
+        So an account's balance can match: marks rows the check lists `uncleared` (rows the
         check found cleared in YNAB but not at the source, or pending at the source) or `cleared`
         (rows done at the source but uncleared in YNAB; for a bill check also the `paymentsToClear`
         ids, each while it is still live `uncleared`). At most 200 ids. The request sends YNAB
-        one PATCH of `{ id, cleared }` and checks the answer as the reconcile does. Every id must
-        be in the stored check's list for that change (a payment to clear counts as listed) and
+        one PATCH of `{ id, cleared }` and checks the answer as the reconcile does. The stored
+        check is first compared again with the account's whole history, read for this request,
+        whatever its basis. Every id must be in the list that gives for that change (a payment to
+        clear counts as listed) and
         still be in the expected state in YNAB now; a row or payment that is `reconciled`,
         deleted or not listed refuses the whole request, and
         nothing is sent. A `reconciled` row is never changed.
 
         The 409 refusals are the reconcile's first ones, in the same order and with the same
-        reasons: `jobRunning`, `noCheck`, `checkChanged`, `stale` (a waiting session and a missing
-        provider balance do not refuse this route), then one of `notInCheck`, `notInExpectedState`,
+        reasons: `jobRunning`, `noCheck`, `checkChanged`, `stale` (a waiting session, an unreadable
+        session file and a missing provider balance do not refuse this route), then one of
+        `notInCheck`, `notInExpectedState`,
         `empty` or `tooMany`.
       requestBody:
         required: true
@@ -892,8 +1150,9 @@ paths:
       description: |
         Starts a real sync over the given YNAB account ids: the server spawns the sync worker,
         which signs in to each bank, matches the rows against YNAB and writes one session per
-        account. It answers at once with the job id; follow the job with
-        `GET /api/sync/status`.
+        account. Beside each session it saves the account's balance or bill, which
+        `GET /api/reconcile` compares with YNAB. It answers at once with the job id; follow the
+        job with `GET /api/sync/status`.
 
         - One job runs at a time. While one is running, a start is 409 with that job's id, and
           the caller follows that job instead.
@@ -968,6 +1227,34 @@ paths:
           $ref: '#/components/responses/NotFound'
           description: '`job not found`.'
 
+  /api/sync/current:
+    get:
+      operationId: getRunningJob
+      tags: [Sync]
+      summary: The job running now
+      description: >-
+        The running job (a sync or a balance check) with its state as `GET /api/sync/status`
+        gives it, or `job: null` when none runs. A page that did not start the job uses it to say
+        that one runs and to re-attach. Changes nothing.
+      responses:
+        '200':
+          description: The running job, if any.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job:
+                    oneOf:
+                      - $ref: '#/components/schemas/JobState'
+                      - type: 'null'
+                  months:
+                    type: integer
+                    description: A running sync's lookback. Absent for a check and with no job.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/sync/cancel:
     post:
       operationId: cancelSync
@@ -1003,8 +1290,8 @@ paths:
         channel is fixed, not chosen by the client). Answers with a `flowId` for the verify
         step; the code context stays on the server.
 
-        - The phone number comes from the credentials note. `phone` in the body is read only
-          when the note has none, must be E.164, and is saved only after a successful verify.
+        - The phone number is the one an earlier sign-in saved. `phone` in the body is read only
+          when there is none, must be E.164, and is saved only after a successful verify.
         - At most one attempt every 30 seconds (429 otherwise): every attempt places a real
           phone call. A new request replaces any code still pending.
         - Completing a refresh signs the OneZero phone app out: OneZero keeps one phone sign-in
@@ -1024,8 +1311,8 @@ paths:
                 $ref: '#/components/schemas/OtpRequestResult'
         '400':
           description: >-
-            No usable `config/accounts.json`, no OneZero account in it, or no item for that
-            account in the credentials note; no stored phone and none in the body
+            No usable `config/accounts.json`, no OneZero account in it, or a login for that
+            account that was not read at start; no stored phone and none in the body
             (`errorKind: missingPhone`); a phone that is not E.164; or, when the body is read,
             malformed JSON or a body that is not an object.
           content:
@@ -1062,9 +1349,9 @@ paths:
       description: |
         Checks the code against the pending request, then saves a new OneZero token (and a
         phone typed into the dialog) to their own 1Password item, `<item>-tokens`, never to the
-        credentials note. The token is never in the response.
+        OneZero login. The token is never in the response.
 
-        - When the note holds the OneZero email and password, the single-use token the code
+        - When the server holds the OneZero email and password, the single-use token the code
           buys is exchanged for OneZero's long-lived `idToken`, and `reusable` is `true`: later
           syncs need no phone call. Otherwise the single-use token is saved, good for one sync,
           and `reusable` is `false`.
@@ -1089,8 +1376,8 @@ paths:
         '400':
           description: >-
             Malformed JSON, a body that is not an object, or a missing `flowId` or a code that
-            is not 4 to 8 digits; an expired or unknown request (`errorKind: flowExpired`); a
-            code OneZero did not accept (`errorKind: badCode`); or, as for the request, no usable
+            is not 4 to 8 digits; an expired or unknown request, or one whose
+            OneZero login has changed since (`errorKind: flowExpired`); a code OneZero did not accept (`errorKind: badCode`); or, as for the request, no usable
             OneZero account or credentials item.
           content:
             application/json:
@@ -1114,6 +1401,118 @@ paths:
             Credentials are not loaded, or the credential store changed while the token was
             being saved (the code is spent: request a new one).
 
+  /api/client-errors:
+    post:
+      operationId: reportClientError
+      tags: [Errors]
+      summary: Record an error in a page
+      description: >-
+        For the app's own pages: records an error nothing caught, in the server's log. The body is
+        a closed shape with no free text. An error's message is never part of it, and any other
+        field is dropped. The request must have a `Content-Length` of at most 8 KB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientErrorReport'
+      responses:
+        '204':
+          description: Recorded.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: 'Malformed JSON, or `Not an error report`.'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          description: '`The report is too large, or does not say its size` (no `Content-Length`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '429':
+          description: '`Too many error reports`: the server takes 30 valid ones a minute.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to record the error`.'
+
+  /api/notifications/settings:
+    get:
+      operationId: getNotificationSettings
+      tags: [Notifications]
+      summary: Read notification settings
+      description: >-
+        Returns whether macOS notifications (when no app tab is open) are enabled. Off by default.
+      responses:
+        '200':
+          description: Current notification settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [macOsNotifications]
+                properties:
+                  macOsNotifications:
+                    type: boolean
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to read notification settings`.'
+    post:
+      operationId: updateNotificationSettings
+      tags: [Notifications]
+      summary: Update notification settings
+      description: >-
+        Persists whether macOS notifications (when no app tab is open) are enabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [macOsNotifications]
+              properties:
+                macOsNotifications:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated notification settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [macOsNotifications]
+                properties:
+                  macOsNotifications:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: '`macOsNotifications (boolean) is required`.'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+          description: '`Failed to save notification settings`.'
+
+  /api/notifications/stream:
+    get:
+      operationId: streamNotifications
+      tags: [Notifications]
+      summary: Subscribe to sync notifications (SSE)
+      description: >-
+        Server-Sent Events stream while an app tab is open. Tracks tab presence so the server
+        posts macOS notifications only when no tab is connected.
+      responses:
+        '200':
+          description: Event stream (`text/event-stream`).
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/ynab/accounts:
     get:
       operationId: listYnabAccounts
@@ -1121,7 +1520,7 @@ paths:
       summary: The budget's open accounts, for the transfer picker
       description: >-
         The budget's accounts that are neither closed nor deleted, read from the YNAB API with
-        the token from the credentials note. A row becomes a transfer to one of them when its
+        the token read from 1Password at boot. A row becomes a transfer to one of them when its
         `transferPayeeId` is set to that account's `transferPayeeId`. Changes nothing.
       responses:
         '200':
@@ -1390,8 +1789,8 @@ components:
       type: object
       description: >-
         The public projection of the credential state, and the only thing the credential
-        routes return (the status route adds `build`). It has no other fields: no note, no
-        field value.
+        routes return (the status route adds `build`). It has no other fields, and never a
+        login's value.
       required: [status]
       properties:
         status:
@@ -1402,16 +1801,16 @@ components:
           description: Why the last read failed, redacted.
         errorKind:
           type: string
-          enum: [read, parse, unknown]
+          enum: [read, parse, config, unknown]
         dirty:
           type: boolean
-          description: A change made in the app is in memory but not yet in the 1Password note.
+          description: A OneZero token or phone is in memory but not yet saved in 1Password.
         pendingPersistError:
           type: string
           description: Why the last retried write failed, redacted, while `dirty`.
         bankItemNames:
           type: array
-          description: Once `ready`, the names of the bank items in the note. Names only.
+          description: Once `ready`, the names of the logins (each account's `itemName`). Names only.
           items:
             type: string
         logFile:
@@ -1739,6 +2138,79 @@ components:
           description: The budget's visible categories at sync time, by group.
           items:
             $ref: '#/components/schemas/CategoryGroup'
+        traceId:
+          type: string
+          description: The trace of the sync that wrote the file, in the app's log. Absent on older files.
+        jobId:
+          type: string
+          description: The job of that sync. Absent on older files.
+        matchedBy:
+          type: array
+          description: >-
+            Which matching rule tied a bank row to each YNAB transaction, for explaining a match.
+            Absent when nothing matched and on older files.
+          items:
+            type: object
+            required: [ynabId, rule]
+            properties:
+              ynabId:
+                type: string
+              rule:
+                type: string
+                enum:
+                  - importId
+                  - ledger
+                  - clearedDateAmount
+                  - pendingDateAmount
+                  - restatementRepair
+                  - legacyIdDateOnly
+                  - transferPlaceholder
+                  - pendingPayee
+                  - pendingFuzzyPayee
+                  - scheduleMerged
+        importAttempts:
+          type: array
+          description: >-
+            What each import of this session wrote to YNAB and which rows it could not, oldest first.
+            Absent when it was never imported and on older files.
+          items:
+            type: object
+            required: [at, created, updated, errors]
+            properties:
+              at:
+                type: string
+                format: date-time
+              traceId:
+                type: string
+                description: The trace of that import, in the app's log.
+              created:
+                type: array
+                description: The ids YNAB gave the rows it created.
+                items:
+                  type: string
+              updated:
+                type: array
+                description: The ids of the pending YNAB rows it updated.
+                items:
+                  type: string
+              errors:
+                type: array
+                items:
+                  type: object
+                  required: [rowId, code, error]
+                  properties:
+                    rowId:
+                      type: string
+                    rowIds:
+                      type: array
+                      description: The rows of a batch, when rowId is batch-create.
+                      items:
+                        type: string
+                    code:
+                      type: string
+                      description: An error code of the log's catalogue.
+                    error:
+                      type: string
         payeeCategoryMap:
           type: array
           description: The payee history the suggestions came from.
@@ -2131,6 +2603,11 @@ components:
           type: string
           description: Never `imported`. `approved` approves the row for import.
           enum: [pending, approved, skipped]
+        undoIfUnchanged:
+          description: >-
+            For review Undo, the row as it was after the action. The server compares the entire
+            row under the session lock before applying the status change. A mismatch returns 409.
+          $ref: '#/components/schemas/ReviewRow'
         categorySuggestion:
           description: >-
             Where a category came from. An object that is not a valid suggestion is stored as
@@ -2187,7 +2664,7 @@ components:
             - skip-selected
         rowIds:
           type: array
-          description: Required for `approve-selected` and `skip-selected`; ignored otherwise.
+          description: Required for `approve-selected` and `skip-selected`; optional for other actions to restrict them to the listed rows.
           maxItems: 5000
           items:
             type: string
@@ -2359,6 +2836,41 @@ components:
           description: How many months back to fetch. When absent, the server's `SYNC_DEFAULT_MONTHS`, or 1.
           minimum: 1
           maximum: 12
+        windows:
+          type: object
+          description: >-
+            Optional per-account date windows to fetch (used when retrying only the missing
+            dates of a partly synced account). Keys are YNAB account ids. Each value is a
+            non-empty array of at most 12 non-overlapping `{ start, end }` (`YYYY-MM-DD`,
+            `start <= end`) ranges. Every account named here must also have a `priorSessionIds`
+            entry (400 otherwise); the worker refuses, before any sign-in, dates that are not
+            exactly the missing dates recorded in that session, so no date limit is applied here.
+          additionalProperties:
+            type: array
+            minItems: 1
+            maxItems: 12
+            items:
+              $ref: '#/components/schemas/DateWindow'
+        priorSessionIds:
+          type: object
+          description: >-
+            Per-account partly synced session id that a `windows` retry completes (required for
+            every account in `windows`). The worker verifies the session is a partly synced one,
+            still waiting for that account, the account's newest session of any status, and that
+            its missing dates are exactly the `windows`.
+          additionalProperties:
+            type: string
+
+    DateWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          format: date
 
     JobKind:
       type: string
@@ -2378,12 +2890,23 @@ components:
     ReconcileState:
       type: string
       description: >-
-        `notChecked`: no stored check. `stale`: the check is more than a day old. `noBalance`:
+        `notChecked`: no stored check, or one a sync saved that could not be compared
+        (`notCompared`). `stale`: the check is more than a day old. `waitingReview`: the account's
+        last sync has rows not imported or ignored yet, so its balance is not compared. `noBalance`:
         the provider gave no balance. `matches` or `mismatch`: YNAB's cleared balance now against
-        the provider's. `reconciled`: the app's own reconcile record is newer than the latest check
-        and YNAB's cleared balance still equals the one it reconciled (it wins over `stale` and a
-        missing check).
-      enum: [notChecked, stale, noBalance, matches, mismatch, reconciled]
+        the provider's, or for a card its bill against YNAB's rows up to it. `reconciled`: the
+        app's own reconcile record is newer than the latest check and YNAB's cleared balance still
+        equals the one it reconciled (it wins over `stale` and a missing check). A card never
+        compares the cleared balance: when its check was compared again, it is `reconciled` only
+        while that check is of the recorded bill, adds up to it exactly and has no payment to
+        clear, and otherwise it has the check's own state; when it was not (stale, YNAB not read,
+        stored without its bills), the record alone makes it `reconciled`, and the check's figures
+        can be from before the reconcile. A check a sync saved, newer than the record, keeps
+        `reconciled`: a bank or Max account while the provider's balance, the record's and YNAB's
+        are all equal, also when the check is stale; a card when the check was compared again,
+        agrees with the recorded bill as above and has no row left to lock. The order is
+        `reconciled`, `notChecked`, `stale`, `waitingReview`, then the check's own state.
+      enum: [notChecked, stale, waitingReview, noBalance, matches, mismatch, reconciled]
 
     ReconcileCheckRow:
       type: object
@@ -2406,9 +2929,11 @@ components:
     ReconcileCheck:
       type: object
       description: >-
-        One account's stored balance check as the view sends it. The bank rows it compared
-        (`source`) and the row ids a reconcile would lock (`reconcileIds`,
-        `laterBillReconciledIds`) stay on the server and are never sent.
+        One account's stored balance check as the view sends it. What it keeps for comparing again
+        (`source`: the bank rows it compared and, for a card, its bills and off-cycle debits),
+        the row ids of a bill (`reconcileIds`, `laterBillReconciledIds`) and the id of the session
+        its sync wrote (`sessionId`) stay on the server and are never sent. A fresh check may have
+        been compared with YNAB again since `checkedAt` (`GET /api/reconcile`).
       required:
         - schemaVersion
         - ynabAccountId
@@ -2440,6 +2965,11 @@ components:
         checkedAt:
           type: string
           format: date-time
+        savedBy:
+          type: string
+          const: sync
+          description: >-
+            Set when a sync saved the balance, with its own sign-in; absent for a check job's check.
         window:
           type: object
           required: [start, end]
@@ -2455,8 +2985,8 @@ components:
           enum: [bankBalance, bill, creditUsed]
           description: >-
             How the provider's balance was turned into a cleared balance. `bill`: a card compared
-            by the bill it will be charged (Isracard, Amex, Visa Cal); `bill` checks have no
-            `providerBalanceMilli`.
+            by the bill it will be charged (Isracard, Amex, Visa Cal); a `bill` check's
+            `providerBalanceMilli` is its bill, negated.
         providerBalanceMilli:
           type: [integer, 'null']
           description: Null when the provider gave no balance.
@@ -2636,6 +3166,38 @@ components:
         paymentsNotCleared:
           type: integer
           description: Uncleared transfers that would be a payment of a bill.
+        notCompared:
+          type: boolean
+          description: >-
+            Set when a sync saved the balance and YNAB could not be read to compare it: `check` is
+            null and the state `notChecked`. Reading again is enough; no sign-in is due.
+        listsNotCompared:
+          type: boolean
+          description: >-
+            Set when `check` is a sync's and was not compared for this answer (stale, review rows
+            waiting, or `reconciled` with YNAB not read): its lists and bill are empty and say
+            nothing.
+        readFailed:
+          type: boolean
+          description: >-
+            Set when comparing the check with YNAB again was tried for this answer and failed,
+            whether a check job or a sync saved it. Reading again is enough. Never set for a check
+            that was not tried (stale, or review rows waiting).
+        laterSync:
+          type: boolean
+          description: >-
+            Set when `check` is a sync's and a later sync wrote the account's newest session but
+            saved no check, so that sync's rows are not in this balance.
+        shortWindow:
+          type: boolean
+          description: >-
+            Set when a card's check, saved by a sync, starts later than a check job's would (the
+            first of the previous month), so it may miss a row or a payment of the bill before.
+        waitingRows:
+          type: boolean
+          description: >-
+            Set, whatever the state, while the account's last sync has rows not imported or ignored
+            yet. A check of the account is refused until then.
         check:
           oneOf:
             - $ref: '#/components/schemas/ReconcileCheck'
@@ -2657,11 +3219,23 @@ components:
         expectedClearedBalance:
           type: integer
           description: >-
-            The provider's balance as the page showed it, in milliunits. It must equal the stored
-            check's `providerBalanceMilli` (`expectedMismatch` otherwise).
+            The provider's balance as the page showed it, in milliunits. It must equal the check's
+            `providerBalanceMilli` (`expectedMismatch` otherwise), for a bill check after it is
+            compared again.
         checkedAt:
           type: string
           description: The `checkedAt` of the check the page showed (`checkChanged` otherwise).
+        expectedRows:
+          type: integer
+          minimum: 0
+          description: >-
+            Bill checks only: how many rows the page said would lock, `reconcileCount` plus the
+            `paymentsToClear`. More rows than this is `billRowsChanged`.
+        expectedBillingDate:
+          type: string
+          description: >-
+            Bill checks only: the `billingDate` of the bill the page named (`expectedMismatch`
+            otherwise).
 
     ReconcileCommitResult:
       type: object
@@ -2688,8 +3262,8 @@ components:
           items:
             type: string
           description: >-
-            YNAB transaction ids from the stored check's lists. More than 200 ids, or none, is a
-            409 (`tooMany`, `empty`).
+            YNAB transaction ids from the check's lists or payments to clear. More than 200 ids, or
+            none, is a 409 (`tooMany`, `empty`).
         cleared:
           type: string
           enum: [uncleared, cleared]
@@ -2715,12 +3289,13 @@ components:
       properties:
         error:
           type: string
-          description: Fixed text for the reason.
+          description: Fixed text for the reason; `sessionUnreadable` also names the files.
         reason:
           type: string
           enum:
             - jobRunning
             - waitingSession
+            - sessionUnreadable
             - noCheck
             - checkChanged
             - stale
@@ -2765,9 +3340,10 @@ components:
       description: >-
         `config` comes only from the app's own checks (a config file, a mapping, the OneZero
         certificate file), never from a bank's text. `tokenExpired` means OneZero needs a new
-        code. `blocked` means the bank refused automated access; wait. `requires2FA` is kept for
+        code. `blocked` means the bank refused automated access; wait. `stale` is a retry of missing
+        dates whose partly synced session was finished or superseded. `requires2FA` is kept for
         compatibility and is no longer produced.
-      enum: [requires2FA, auth, blocked, network, tokenExpired, config, unknown]
+      enum: [requires2FA, auth, blocked, network, tokenExpired, config, stale, unknown]
 
     SyncError:
       type: object
@@ -2799,15 +3375,36 @@ components:
           type: integer
         matched:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         neu:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         pending:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         sessionId:
           type: string
-          description: The session this account wrote; open it with `GET /api/sessions/{id}`.
+          description: >-
+            The session this account wrote (also present on a partly synced `error` account);
+            open it with `GET /api/sessions/{id}`.
         error:
           $ref: '#/components/schemas/SyncError'
+        missingWindows:
+          type: array
+          description: Date windows that failed when other windows of this account succeeded (partly synced).
+          items:
+            $ref: '#/components/schemas/DateWindow'
+        retry:
+          type: object
+          description: What a retry of missing dates asked for. Absent on any other sync.
+          required: [windows]
+          properties:
+            windows:
+              type: array
+              items:
+                $ref: '#/components/schemas/DateWindow'
+            priorSessionId:
+              type: string
         durationMs:
           type: integer
         waitMs:
@@ -2827,6 +3424,9 @@ components:
         kind:
           $ref: '#/components/schemas/JobKind'
           description: Absent on a sync job; `check` on a balance check.
+        months:
+          type: integer
+          description: Lookback window in months for a sync job; absent on a balance check.
         status:
           type: string
           description: >-
@@ -2850,6 +3450,37 @@ components:
         logFile:
           $ref: '#/components/schemas/LogFile'
 
+    ClientErrorReport:
+      type: object
+      required: [kind, name, page, frames]
+      properties:
+        kind:
+          type: string
+          enum: [uncaught, rejection, render]
+          description: >-
+            An uncaught error, a promise rejection nothing handled, or a page that could not
+            render.
+        name:
+          type: string
+          description: The error's class name, or `NonError` for a thrown value that is no error.
+        page:
+          type: string
+          enum:
+            - /
+            - /sync
+            - /review
+            - /sessions
+            - /session/[id]
+            - /reconcile/[accountId]
+            - other
+          description: The page's pattern, without the id in its address.
+        frames:
+          type: array
+          maxItems: 10
+          description: Places in the app's own code (`file:line:column`), the innermost first.
+          items:
+            type: string
+
     CancelResult:
       type: object
       required: [cancelled]
@@ -2859,7 +3490,7 @@ components:
 
     OtpRequest:
       type: object
-      description: Read only when the credentials note holds no OneZero phone number.
+      description: Read only when no OneZero phone number is saved.
       properties:
         phone:
           type: string
@@ -2899,7 +3530,7 @@ components:
           const: true
         persisted:
           type: boolean
-          description: Whether the write to the 1Password note succeeded too.
+          description: Whether the save to 1Password succeeded too.
         reusable:
           type: boolean
           description: '`true` for the long-lived `idToken`, `false` for a token good for one sync.'
@@ -2915,3 +3546,11 @@ components:
         transferPayeeId:
           type: string
           description: Set a row's `transferPayeeId` to this to make it a transfer to this account.
+
+    UserPreferences:
+      type: object
+      required: [detailsInMemo]
+      properties:
+        detailsInMemo:
+          type: boolean
+          description: Put original currency/amount and instalment position into new review row memos (off by default).

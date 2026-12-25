@@ -136,6 +136,7 @@ beforeEach(async () => {
     isConfiguredAccount: (id) => Promise.resolve(id === ACCOUNT),
     runningJobKind: () => null,
     hasWaitingRows: () => Promise.resolve(false),
+    loadDecisions: () => Promise.resolve(EMPTY_DECISION_LOOKUP),
     now: () => clock,
   };
 });
@@ -376,15 +377,22 @@ describe("scenario: the demo's two cards reconciled by their bill", () => {
       isConfiguredAccount: () => Promise.resolve(true),
       runningJobKind: () => null,
       hasWaitingRows: () => Promise.resolve(false),
+      loadDecisions: () => loadDecisionLookup(path.join(demoRoot, 'data')),
       now: () => Date.now(),
     };
+    /** What the account's page POSTs: the balance, the rows and the bill its view shows now. */
     const commit = async (accountId: string) => {
-      const check = await storedCheck(accountId);
+      const { check, reconcileCount } = itemAt(
+        (await billViews()).filter((v) => v.ynabAccountId === accountId),
+        0
+      );
       return commitReconcile(
         accountId,
         {
           expectedClearedBalance: check?.providerBalanceMilli ?? 0,
           checkedAt: check?.checkedAt ?? '',
+          expectedRows: reconcileCount + (check?.paymentsToClear.length ?? 0),
+          expectedBillingDate: check?.bill?.billingDate ?? '',
         },
         deps
       );

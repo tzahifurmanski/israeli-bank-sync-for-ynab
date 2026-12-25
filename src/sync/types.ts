@@ -1,3 +1,5 @@
+import type { ErrorCode } from './error-codes.js';
+
 /**
  * Transaction from Israeli bank provider (normalized)
  */
@@ -24,6 +26,12 @@ export interface ProviderTransaction {
    * sync's; it has no part in the `import_id`.
    */
   billingDate?: string;
+  /** Original transaction amount in `originalCurrency` (currency units, negative for outflow). */
+  originalAmount?: number;
+  /** Original transaction currency (e.g. `'USD'`, `'EUR'`, `'ILS'`). */
+  originalCurrency?: string;
+  /** Instalment position (`{ number, total }`) when the transaction is an instalment. */
+  installments?: { number: number; total: number };
 }
 
 /**
@@ -85,6 +93,25 @@ export interface YnabTransaction {
   matched_transaction_id?: string | null;
 }
 
+/** The matching rules, by the tier of `match-transactions.ts` that applies each. */
+export type MatchRule =
+  | 'importId'
+  | 'ledger'
+  | 'clearedDateAmount'
+  | 'pendingDateAmount'
+  | 'restatementRepair'
+  | 'legacyIdDateOnly'
+  | 'transferPlaceholder'
+  | 'pendingPayee'
+  | 'pendingFuzzyPayee'
+  | 'scheduleMerged';
+
+/** Which rule decided that a bank row is this YNAB row. */
+export interface MatchedBy {
+  ynabId: string;
+  rule: MatchRule;
+}
+
 /**
  * Result of matching provider transactions against YNAB
  */
@@ -101,6 +128,11 @@ export interface MatchResult {
     provider: ProviderTransaction;
     ynab: YnabTransaction;
   }>;
+  /**
+   * The rule behind each entry of `matchedTransactions` and `pendingMatches`, in the order the
+   * rows were placed. For diagnosis only: nothing decides anything by it.
+   */
+  matchedBy?: MatchedBy[];
   /** Summary statistics */
   stats: {
     total: number;
@@ -253,6 +285,8 @@ export interface CategorySuggestion {
   categoryName: string;
   /** How the suggestion was derived */
   source: CategorySuggestionSource;
+  /** Distinguishes a provider-rule category directive from a category-convention rule. */
+  ruleKind?: 'provider' | 'category';
   /** Confidence level */
   confidence: CategoryConfidence;
   /** Explanation of why this category was suggested */
@@ -368,6 +402,24 @@ export interface SplitSuggestion {
  */
 export const SESSION_SCHEMA_VERSION = 1;
 
+export interface PartialSyncState {
+  succeededWindows: Array<{ start: string; end: string }>;
+  missingWindows: Array<{ start: string; end: string }>;
+  /** The login and card its rows came from, as the account was mapped then: a retry refuses to
+   *  merge the rows of another one. A field the mapping left out is absent here. */
+  source?: { itemName?: string; providerAccountNumber?: string };
+  /**
+   * Every bank row each succeeded window returned, as fetched and in fetch order, so a retry
+   * re-matches the whole lookback in the order the first pass saw it.
+   */
+  fetchedRows: FetchedWindowRows[];
+}
+
+export interface FetchedWindowRows {
+  window: { start: string; end: string };
+  rows: ProviderTransaction[];
+}
+
 export interface SyncSession {
   /**
    * The session file's schema ({@link SESSION_SCHEMA_VERSION}, DECISIONS #125).
@@ -381,6 +433,8 @@ export interface SyncSession {
   createdAt: string;
   /** Bank/card provider name */
   provider: string;
+  /** YNAB budget ID this session was synced against (UUID or 'last-used'). Absent on legacy sessions. */
+  budgetId?: string;
   /** YNAB account UUID */
   ynabAccountId: string;
   /** Human-readable YNAB account name */
@@ -431,10 +485,51 @@ export interface SyncSession {
    * Absent on files written before it existed; a repeat close then retries, as it always did.
    */
   ledgerCaptured?: boolean;
+  /**
+   * True when this session was closed automatically because a newer sync for the same account
+   * superseded it (DECISIONS #1084). Tells the close route not to record its skipped rows as
+   * ignores while still allowing reconciliation capture retries.
+   */
+  superseded?: boolean;
   /** Learned "how this payee is usually split" templates, mined from YNAB history at
    *  session-creation time. Optional so OLD session JSON (written before splits existed)
    *  round-trips unchanged instead of failing to parse. */
   splitShapes?: SplitShape[];
+  /** The sync run that wrote this file, as the app's log names it (DECISIONS #173). Absent on
+   *  files written before it was recorded, and on demo or test sessions no run wrote. */
+  traceId?: string;
+  jobId?: string;
+  /** Which rule matched each bank row to its YNAB row, to explain a wrong match later. Absent on
+   *  older files. Nothing in the app reads it. */
+  matchedBy?: MatchedBy[];
+  /** Every import of this session that reached its end, oldest first (DECISIONS #174), to explain
+   *  a missing or a double row later. Absent before the first one and on older files. Nothing in
+   *  the app reads it. */
+  importAttempts?: ImportAttempt[];
+  /** Present on a partly synced session so a retry can re-match all fetched bank rows together
+   *  with the union of succeeded windows and verify the missing dates. */
+  partialSync?: PartialSyncState;
+  /** The partly synced session this retry completes, until the server has carried the edits saved
+   *  to it meanwhile into this one and closed it: before any change here (DECISIONS #1088). */
+  retryOf?: string;
+}
+
+/** What one press of Import did. */
+export interface ImportAttempt {
+  /** ISO 8601. */
+  at: string;
+  /** Its trace, as the app's log names it. */
+  traceId?: string;
+  /** YNAB's ids of the transactions it created in this account, or found an earlier, unanswered
+   *  attempt had created. */
+  created: string[];
+  /** YNAB's ids of the transactions whose update YNAB accepted, one whose split did not land
+   *  included. */
+  updated: string[];
+  /** The rows that were not imported: the text the person was shown, and its code
+   *  (`error-codes.ts`). The row id `batch-create` stands for every new row sent, and `rowIds`
+   *  names them. */
+  errors: Array<{ rowId: string; rowIds?: string[]; code: ErrorCode; error: string }>;
 }
 
 /**
@@ -506,6 +601,8 @@ export interface SyncSessionCandidate {
   provider: ProviderTransaction;
   /** Cleaned-up suggested payee name */
   payeeName: string;
+  /** Sync-resolved payee before any in-review edit (set on first payee edit). */
+  resolvedPayeeName?: string;
   /** Whether payee was auto-resolved from known mappings */
   payeeAutoResolved: boolean;
   /** Provenance of payeeName. 'rule' = a provider rule rewrote a GENERIC bank
@@ -580,6 +677,10 @@ export interface SyncSessionPendingUpdate {
   transferAccountName?: string | null;
   /** Cleaned-up suggested payee name */
   payeeName: string;
+  /** Sync-resolved payee before any in-review edit (set on first payee edit). */
+  resolvedPayeeName?: string;
+  /** Whether payee was auto-resolved from known mappings (present on rows from session-writer). */
+  payeeAutoResolved?: boolean;
   /** Provenance of payeeName. 'rule' = provider-rule rewrite of a generic bank
    *  description — excluded from alias capture (see SyncSessionCandidate). */
   payeeSource?: 'rule';

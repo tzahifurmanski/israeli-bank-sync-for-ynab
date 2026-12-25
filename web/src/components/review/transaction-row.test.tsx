@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { screen, cleanup, fireEvent } from '@testing-library/react';
+import { screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderInTable as renderRow } from '@/test-support/render-in-table';
 import {
@@ -16,6 +16,7 @@ import {
   UNCONFIRMED_NOTE,
   DUPLICATE_IMPORT_ID_NOTE,
 } from '@sync/review-table-view';
+import { normalizeProviderTransaction } from '@sync/matcher';
 import type {
   SyncSessionCandidate,
   SyncSessionCategory,
@@ -27,6 +28,10 @@ import type {
 // Mock the Zustand store so the row renders in isolation. `mocks` is hoisted so
 // the vi.mock factory can reference it.
 const mocks = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    error: vi.fn(),
+  }),
   store: {
     // Tests assign partial sessions (only the fields the row reads).
     activeSession: null as Record<string, unknown> | null,
@@ -37,6 +42,8 @@ const mocks = vi.hoisted(() => ({
     fetchTransferAccounts: vi.fn(),
   },
 }));
+
+vi.mock('sonner', () => ({ toast: mocks.toast }));
 
 vi.mock('@/stores/session-store', () => ({
   useSessionStore: (selector: (s: typeof mocks.store) => unknown) => selector(mocks.store),
@@ -93,6 +100,9 @@ beforeEach(() => {
   mocks.store.selectedRows = new Set<string>();
   mocks.store.toggleRowSelection.mockClear();
   mocks.store.updateTransaction.mockClear();
+  mocks.toast.mockClear();
+  mocks.toast.success.mockClear();
+  mocks.toast.error.mockClear();
 });
 
 afterEach(() => cleanup());
@@ -150,6 +160,63 @@ describe('TransactionRow', () => {
       await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
       await Promise.resolve();
       expect(onCategoryPicked).not.toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+    });
+
+    it('offers "Always categorise" after a saved category pick on an uncategorized row', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            payeeName: 'SUPER-PHARM TLV',
+            categoryId: null,
+            categoryName: null,
+            categorySuggestion: null,
+          })}
+          {...PROPS}
+          gid="s1::r1"
+        />
+      );
+
+      fireEvent.click(screen.getByText('Select category...'));
+      fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
+      const [message, opts] = mocks.toast.mock.calls[0] as [
+        string,
+        { action?: { label?: string } },
+      ];
+      expect(message).toBe('Always categorise SUPER-PHARM TLV as Bills: Groceries');
+      expect(opts.action?.label).toBe('Always');
+    });
+
+    it('does not offer when changing a category suggested by YNAB history', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            payeeName: 'סופרפארם',
+            categoryId: 'c-other',
+            categoryName: 'Other',
+            categorySuggestion: {
+              categoryId: 'c-other',
+              categoryName: 'Other',
+              source: 'payee_history',
+              confidence: 'high',
+              reason: 'Previously used',
+            },
+          })}
+          {...PROPS}
+          gid="s1::r1"
+        />
+      );
+
+      fireEvent.click(screen.getByText('Other'));
+      fireEvent.click(await screen.findByRole('option', { name: /Groceries/ }));
+
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(mocks.toast).not.toHaveBeenCalled();
     });
   });
 
@@ -339,6 +406,22 @@ describe('TransactionRow', () => {
     });
   });
 
+  it.each(['category', 'payee'] as const)(
+    'keeps focus in a memo clicked outside the %s picker',
+    async (kind) => {
+      renderRow(<TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind }} {...PROPS} />);
+      await screen.findByRole('dialog');
+      const memo = screen.getByPlaceholderText('Add memo...');
+      fireEvent.pointerDown(memo);
+      memo.focus();
+      fireEvent.click(memo);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // Radix dispatches close autofocus on the next tick after unmount.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(memo).toHaveFocus();
+    }
+  );
+
   // The split editor integration. `row.provider.amount` is -42.5 (makeRow's default),
   // i.e. -42500 milliunits — every split below sums to exactly that.
   describe('splits', () => {
@@ -465,34 +548,39 @@ describe('TransactionRow', () => {
       expect(rows[1]?.querySelector('td')).toHaveAttribute('colspan', '9');
     });
 
-    it('openEditorKey opens the editor for the matching row without a click', () => {
+    it('Enter opens the editor for an existing split', () => {
       const { container } = renderRow(
         <TransactionRow
           row={makeRow({ splitLines: balancedLines, categoryId: null, categoryName: null })}
           {...PROPS}
-          openEditorKey="r1"
+          editorRequest={{ key: 'r1', kind: 'category' }}
         />
       );
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(2);
     });
 
-    it('calls onEditorConsumed once the matching openEditorKey has opened the editor', () => {
-      const onEditorConsumed = vi.fn();
+    it('consumes the matching editor request once', () => {
+      const onEditorRequestConsumed = vi.fn();
       renderRow(
         <TransactionRow
           row={makeRow({ splitLines: balancedLines, categoryId: null, categoryName: null })}
           {...PROPS}
-          openEditorKey="r1"
-          onEditorConsumed={onEditorConsumed}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          onEditorRequestConsumed={onEditorRequestConsumed}
         />
       );
-      expect(onEditorConsumed).toHaveBeenCalledTimes(1);
+      expect(onEditorRequestConsumed).toHaveBeenCalledTimes(1);
     });
 
-    it('leaves a plain row untouched by openEditorKey (Enter stays a no-op for non-split rows)', () => {
+    it('opens the category picker without a split editor on a plain row', async () => {
       const { container } = renderRow(
-        <TransactionRow row={makeRow()} {...PROPS} openEditorKey="r1" />
+        <TransactionRow
+          row={makeRow()}
+          {...PROPS}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+        />
       );
+      expect(await screen.findByPlaceholderText('Search categories...')).toHaveFocus();
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
     });
 
@@ -817,15 +905,161 @@ describe('TransactionRow', () => {
         });
       // The same seam opens the editor on an open row (a second <tr>)…
       const open = renderRow(
-        <TransactionRow row={splitRow('pending')} openEditorKey="r1" {...PROPS} />
+        <TransactionRow
+          row={splitRow('pending')}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          {...PROPS}
+        />
       );
       expect(open.container.querySelectorAll('tbody > tr')).toHaveLength(2);
       open.unmount();
       // …and not on an imported one.
       const { container } = renderRow(
-        <TransactionRow row={splitRow('imported')} openEditorKey="r1" {...PROPS} />
+        <TransactionRow
+          row={splitRow('imported')}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          {...PROPS}
+        />
       );
       expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
+    });
+
+    it('opens category, payee, transfer, memo, and split editors on editorRequest, and ignores them when read-only', async () => {
+      const cat = renderRow(
+        <TransactionRow
+          row={makeRow()}
+          editorRequest={{ key: 'r1', kind: 'category' }}
+          {...PROPS}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search categories...')).toHaveFocus();
+      cat.unmount();
+
+      const payee = renderRow(
+        <TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind: 'payee' }} {...PROPS} />
+      );
+      expect(await screen.findByPlaceholderText('Search payees...')).toHaveFocus();
+      payee.unmount();
+
+      const xfer = renderRow(
+        <TransactionRow
+          row={makeRow()}
+          editorRequest={{ key: 'r1', kind: 'transfer' }}
+          {...PROPS}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search accounts...')).toHaveFocus();
+      xfer.unmount();
+
+      const memo = renderRow(
+        <TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind: 'memo' }} {...PROPS} />
+      );
+      expect(screen.getByPlaceholderText('Add memo...')).toHaveFocus();
+      memo.unmount();
+
+      const split = renderRow(
+        <TransactionRow row={makeRow()} editorRequest={{ key: 'r1', kind: 'split' }} {...PROPS} />
+      );
+      const editor = screen.getByRole('group', { name: /^Split / });
+      expect(editor).toHaveFocus();
+      fireEvent.keyDown(editor, { key: 'Escape' });
+      expect(editor).not.toBeInTheDocument();
+      expect(screen.getByRole('row')).toHaveFocus();
+      split.unmount();
+
+      for (const kind of ['category', 'payee', 'transfer', 'memo', 'split'] as const) {
+        const ro = renderRow(
+          <TransactionRow
+            row={makeRow({ reviewStatus: 'imported' })}
+            editorRequest={{ key: 'r1', kind }}
+            {...PROPS}
+          />
+        );
+        expect(ro.container.querySelectorAll('tbody > tr')).toHaveLength(1);
+        expect(screen.queryByPlaceholderText('Search categories...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search payees...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search accounts...')).not.toBeInTheDocument();
+        ro.unmount();
+      }
+    });
+  });
+
+  describe('original currency/amount and instalments', () => {
+    it('shows both amounts inside dir="ltr" for a real foreign-currency scraper row shape', () => {
+      // Real max/isracard foreign-currency row shape with invented values:
+      const provider = normalizeProviderTransaction({
+        type: 'normal',
+        date: '2026-06-10T21:00:00.000Z',
+        processedDate: '2026-07-02T21:00:00.000Z',
+        originalAmount: -40,
+        originalCurrency: 'USD',
+        chargedAmount: -146.8,
+        chargedCurrency: 'ILS',
+        description: 'CLOUDFLARE',
+        status: 'completed',
+        identifier: '998877',
+      });
+      renderRow(<TransactionRow row={makeRow({ provider })} {...PROPS} />);
+      const charged = screen.getByText('−₪146.80');
+      const original = screen.getByText('USD 40.00');
+      expect(charged).toBeInTheDocument();
+      expect(original).toBeInTheDocument();
+      expect(original.closest('[dir="ltr"]')).not.toBeNull();
+    });
+
+    it('shows instalment position "4 of 12"', () => {
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            provider: {
+              ...makeRow().provider,
+              type: 'installments',
+              installments: { number: 4, total: 12 },
+            },
+          })}
+          {...PROPS}
+        />
+      );
+      expect(screen.getByText('4 of 12')).toBeInTheDocument();
+    });
+
+    it('does not show original amount when it matches the charged ILS amount', () => {
+      renderRow(
+        <TransactionRow
+          row={makeRow({
+            provider: {
+              ...makeRow().provider,
+              amount: -42.5,
+              originalAmount: -42.5,
+              originalCurrency: 'ILS',
+            },
+          })}
+          {...PROPS}
+        />
+      );
+      expect(screen.queryByText(/ILS/)).not.toBeInTheDocument();
+    });
+
+    it('offers a Details memo hint only when detailsInMemo is enabled', () => {
+      const row = makeRow({
+        provider: {
+          ...makeRow().provider,
+          amount: -146.8,
+          originalAmount: -40,
+          originalCurrency: 'USD',
+        },
+        memo: null,
+      });
+      const off = renderRow(<TransactionRow row={row} {...PROPS} />);
+      expect(screen.queryByLabelText('Use Details memo')).not.toBeInTheDocument();
+      off.unmount();
+
+      renderRow(<TransactionRow row={row} detailsInMemo {...PROPS} />);
+      expect(screen.getByLabelText('Use Details memo')).toBeInTheDocument();
+      fireEvent.click(screen.getByLabelText('Use Details memo'));
+      expect(mocks.store.updateTransaction).toHaveBeenCalledWith('s1', 'r1', {
+        memo: 'USD 40.00',
+      });
     });
   });
 });

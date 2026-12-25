@@ -77,3 +77,54 @@ describe('normalizeProviderTransaction — billing date', () => {
     expect(idOf(true)).toBe(idOf(false));
   });
 });
+
+describe('normalizeProviderTransaction — original currency, amount and instalments', () => {
+  it('carries originalAmount, originalCurrency and installments when present', () => {
+    const tx = normalizeProviderTransaction({
+      ...base,
+      chargedAmount: -146.8,
+      originalAmount: -40,
+      originalCurrency: 'USD',
+      type: 'installments',
+      installments: { number: 4, total: 12 },
+    });
+    expect(tx.originalAmount).toBe(-40);
+    expect(tx.originalCurrency).toBe('USD');
+    expect(tx.installments).toEqual({ number: 4, total: 12 });
+  });
+
+  it('omits invalid or missing originalAmount, originalCurrency and installments', () => {
+    const tx = normalizeProviderTransaction({
+      ...base,
+      originalAmount: Number.NaN,
+      originalCurrency: '   ',
+      installments: { number: 0, total: 12 },
+    });
+    expect('originalAmount' in tx).toBe(false);
+    expect('originalCurrency' in tx).toBe(false);
+    expect('installments' in tx).toBe(false);
+  });
+
+  it('never changes the import_id when originalAmount, originalCurrency or installments are set', () => {
+    const plain = normalizeProviderTransaction(base);
+    const enriched = normalizeProviderTransaction({
+      ...base,
+      originalAmount: -10,
+      originalCurrency: 'USD',
+      type: 'installments',
+      installments: { number: 4, total: 12 },
+    });
+    const [plainOut] = toYnabTransactions(
+      [{ transaction: plain, categoryId: 'cat-1' }],
+      'acct-1',
+      'max'
+    );
+    const [enrichedOut] = toYnabTransactions(
+      [{ transaction: enriched, categoryId: 'cat-1' }],
+      'acct-1',
+      'max'
+    );
+    expect(plainOut?.import_id).toBeDefined();
+    expect(enrichedOut?.import_id).toBe(plainOut?.import_id);
+  });
+});

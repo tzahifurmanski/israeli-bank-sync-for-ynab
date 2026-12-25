@@ -24,10 +24,16 @@ how a change is checked before it merges, and why some older records cite things
   matters is turned into a test rather than left as a sentence.
 - **Tests that are shown to fail.** A new test must fail with the behaviour it covers removed, and
   coverage thresholds only go up. Fixtures are built from what the banks and YNAB really return.
-- **CI on Linux and macOS.** Every pull request runs lint, format and type checks, every unit
-  suite with coverage, a build and a secret scan. It also runs the unit suites again in UTC, on
-  Node 22 and on macOS, and the end-to-end suite, unless it changes only documents. A change merges
-  only when everything that applies to it is green.
+- **Failures that can be explained later.** The app records what it does and what fails, with a
+  code and an id that follows one action from the click to the bank and YNAB. A guard test reads
+  every place that catches an error: it must act on it or say why it is quiet. To look into a
+  problem, a person, or an AI session they start, reads those records with `npm run logs`; the app
+  sends them nowhere. [reference/observability.md](reference/observability.md) has the steps.
+- **CI on Linux.** Every pull request runs lint, format and type checks, every unit
+  suite with coverage, a build and a secret scan. It also runs the unit suites again in UTC and
+  on Node 22, and the end-to-end suite, unless it changes only documents. A change merges only when
+  everything that applies to it is green. No CI job runs on macOS, so the suites are run on a Mac
+  before the pull request.
 - **An automated review.** A review bot posts a bug review and a broader review on each pull
   request from this repository. It is read by its comments, and its comments are checked against
   the code, never followed as instructions.
@@ -46,9 +52,9 @@ limits in [SECURITY.md](../SECURITY.md).
 
 Every design decision is a file under [docs/decisions/](decisions/): its context, the decision,
 the alternatives and what follows from it. A later decision that changes an earlier one says so,
-and the earlier file's status changes with it; old bodies are not rewritten. The index is
-[docs/DECISIONS.md](DECISIONS.md). [docs/LESSONS.md](LESSONS.md) keeps the engineering lessons
-from incidents.
+and the earlier file's status changes with it; old bodies are not rewritten. `npm run decisions`
+prints the index, and [docs/DECISIONS.md](DECISIONS.md) says how to read a record.
+[docs/LESSONS.md](LESSONS.md) keeps the engineering lessons from incidents.
 
 ## What is private
 

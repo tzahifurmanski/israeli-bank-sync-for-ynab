@@ -13,9 +13,10 @@ import { loadCategoryRules } from '@sync/category-rules-io';
 import { loadAliasStore } from '@sync/payee-aliases';
 import { loadDecisionLookup } from '@sync/sync-decisions-io';
 import { loadLoginOutcomes } from '@sync/sync-timings-io';
-import { writeSyncSession } from '@sync/session-writer';
+import { loadPriorSyncSession, writeSyncSession } from '@sync/session-writer';
 import { writeReconcileCheck } from '@sync/reconcile-check-io';
 import type { JobSpec, SyncEvent } from '@sync/sync-events';
+import { closeSupersededSessionsFor } from '@/lib/session-store';
 
 /** The card account every scenario without an explicit `spec({accounts})` syncs. */
 export const MAX_ACCOUNT: AccountSyncInput = {
@@ -73,7 +74,9 @@ export async function runSync(
     loadAliasStore: () => loadAliasStore(root.configDir),
     loadDecisionLookup: () => loadDecisionLookup(root.dataDir),
     writeSession: (session, sessionsDir) => writeSyncSession(session, sessionsDir),
-    // Only a `kind: 'check'` job calls it, as in the real worker.
+    loadPriorSession: (accountId, priorSessionId, expectedMissingWindows, sessionsDir) =>
+      loadPriorSyncSession(accountId, priorSessionId, expectedMissingWindows, sessionsDir),
+    // As in the real worker: a check job calls it, and a sync whose spec names `checksDir`.
     writeCheck: writeReconcileCheck,
     // As in the real worker: the retry guard reads the job's timing reports (none here unless
     // the spec names a folder, so no history and no retry).
@@ -90,6 +93,10 @@ export async function runSync(
     .filter((e) => e.type === 'session')
     .map((e) => e.sessionId)
     .filter((id): id is string => id !== undefined);
+
+  for (const id of sessionIds) {
+    await closeSupersededSessionsFor(id);
+  }
 
   return { events, diag, sessionIds };
 }

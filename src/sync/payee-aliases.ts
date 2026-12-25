@@ -138,11 +138,9 @@ function validateStore(parsed: unknown): Usable<PayeeAliasStore> {
   const lost: string[] = [];
   const lostAliases = all.length - Object.keys(aliases).length;
   if (lostAliases > 0) lost.push(`${lostAliases} alias(es) whose value is not text`);
-  const unknown = Object.keys(parsed as object).filter((key) => !KNOWN_KEYS.has(key));
-  // Quoted: the names come from the file and go to a terminal.
-  if (unknown.length > 0) {
-    lost.push(`unknown key(s) ${unknown.map((key) => JSON.stringify(key)).join(', ')}`);
-  }
+  // Counted, never named: an alias put at the wrong level is a payee, and this goes to the log.
+  const unknown = Object.keys(parsed as object).filter((key) => !KNOWN_KEYS.has(key)).length;
+  if (unknown > 0) lost.push(`${unknown} unknown key(s) beside \`aliases\``);
 
   return { ok: true, value: { aliases }, ...(lost.length > 0 ? { dropped: lost.join(', ') } : {}) };
 }

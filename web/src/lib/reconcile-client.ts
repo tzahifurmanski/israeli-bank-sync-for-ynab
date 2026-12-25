@@ -7,6 +7,7 @@
  */
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
 import type { ReconcileCheck } from '@sync/reconcile-check';
+import { apiFetch, failureText, withReference } from './api-fetch';
 
 export type ReconcileLoad =
   | { ok: true; accounts: ReconcileAccountView[] }
@@ -19,6 +20,7 @@ const STATES: ReadonlySet<string> = new Set([
   'noBalance',
   'stale',
   'notChecked',
+  'waitingReview',
   'reconciled',
 ]);
 const BASES: ReadonlySet<string> = new Set(['bankBalance', 'bill', 'creditUsed']);
@@ -41,6 +43,8 @@ const isRows = (v: unknown): boolean =>
   );
 
 const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v);
+/** A flag the server sends only when it is set. */
+const isFlag = (v: unknown): boolean => v === undefined || typeof v === 'boolean';
 const isNumberOrNull = (v: unknown): boolean => v === null || isCount(v);
 
 /** A card payment the bill waits for: its YNAB id, date, amount and payee. */
@@ -90,7 +94,8 @@ function isCheck(v: unknown): boolean {
     isRecord(window) &&
     typeof window.start === 'string' &&
     typeof window.end === 'string' &&
-    LISTS.every((list) => isRows(v[list]))
+    LISTS.every((list) => isRows(v[list])) &&
+    (v.savedBy === undefined || v.savedBy === 'sync')
   );
 }
 
@@ -112,6 +117,12 @@ function isView(v: unknown): v is ReconcileAccountView {
     isCount(v.laterBillReconciled) &&
     isCount(v.reconcileCount) &&
     isCount(v.paymentsNotCleared) &&
+    isFlag(v.notCompared) &&
+    isFlag(v.listsNotCompared) &&
+    isFlag(v.readFailed) &&
+    isFlag(v.laterSync) &&
+    isFlag(v.shortWindow) &&
+    isFlag(v.waitingRows) &&
     (v.check === null || isCheck(v.check))
   );
 }
@@ -122,10 +133,18 @@ export function parseReconcileViews(body: unknown): ReconcileAccountView[] {
   return (body.accounts as unknown[]).filter(isView);
 }
 
-/** Read `GET /api/reconcile`. Never throws: a network failure is `{ ok: false, status: 0 }`. */
-export async function loadReconcile(): Promise<ReconcileLoad> {
+/**
+ * Read `GET /api/reconcile`, for every account or for `accountId` alone. Never throws: a network
+ * failure is `{ ok: false, status: 0 }`.
+ */
+export async function loadReconcile(accountId?: string): Promise<ReconcileLoad> {
   try {
-    const res = await fetch('/api/reconcile');
+    const res = await apiFetch(
+      accountId === undefined
+        ? '/api/reconcile'
+        : `/api/reconcile?accountId=${encodeURIComponent(accountId)}`
+    );
+    // silent-ok: an answer that is not JSON has no text; the screen words it from the status.
     const body: unknown = await res.json().catch(() => null);
     if (res.ok) return { ok: true, accounts: parseReconcileViews(body) };
     const message =
@@ -143,39 +162,56 @@ const UNREACHABLE = 'Could not reach the app.';
 async function post(
   url: string,
   body: unknown
-): Promise<{ ok: boolean; status: number; body: unknown }> {
-  const res = await fetch(url, {
+): Promise<{ ok: boolean; status: number; body: unknown; error: string }> {
+  const res = await apiFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
+  // silent-ok: an answer that is not JSON has no text; failureText words it from the status.
+  const answer: unknown = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, body: answer, error: errorText(res, answer) };
 }
 
 /** The route's own `error` text, or the fixed one when it sent none. */
-function errorText(body: unknown): string {
+function errorText(res: Response, body: unknown): string {
   return isRecord(body) && typeof body.error === 'string' && body.error !== ''
-    ? body.error
-    : UNREACHABLE;
+    ? failureText(res, body.error, UNREACHABLE)
+    : withReference(UNREACHABLE, res);
 }
 
 const fixedCount = (v: unknown, key: string): number =>
   isRecord(v) && typeof v[key] === 'number' ? v[key] : 0;
 
-/** `POST /api/reconcile/<id>`: mark the account's cleared rows reconciled. Never throws. */
+/** What a person confirmed on a card: always both, so neither is ever sent alone. */
+export interface BillConfirmation {
+  /** How many rows the page said would lock: the bill's rows and its payments to clear. */
+  expectedRows: number;
+  /** The bill the page named, by its Israel date (YYYY-MM-DD). */
+  expectedBillingDate: string;
+}
+
+/**
+ * `POST /api/reconcile/<id>`: mark the account's cleared rows reconciled. A card also sends what
+ * the page said would happen (`bill`): the server refuses another bill, or more rows. Never throws.
+ */
 export async function postReconcile(
   accountId: string,
   expectedClearedBalance: number,
-  checkedAt: string
+  checkedAt: string,
+  bill?: BillConfirmation
 ): Promise<{ ok: true; reconciled: number } | { ok: false; error: string; status: number }> {
   try {
     const r = await post(`/api/reconcile/${encodeURIComponent(accountId)}`, {
       expectedClearedBalance,
       checkedAt,
+      ...(bill === undefined
+        ? {}
+        : { expectedRows: bill.expectedRows, expectedBillingDate: bill.expectedBillingDate }),
     });
     return r.ok
       ? { ok: true, reconciled: fixedCount(r.body, 'reconciled') }
-      : { ok: false, error: errorText(r.body), status: r.status };
+      : { ok: false, error: r.error, status: r.status };
   } catch {
     return { ok: false, error: UNREACHABLE, status: 0 };
   }
@@ -196,7 +232,7 @@ export async function postClearedChange(
     });
     return r.ok
       ? { ok: true, changed: fixedCount(r.body, 'changed') }
-      : { ok: false, error: errorText(r.body), status: r.status };
+      : { ok: false, error: r.error, status: r.status };
   } catch {
     return { ok: false, error: UNREACHABLE, status: 0 };
   }

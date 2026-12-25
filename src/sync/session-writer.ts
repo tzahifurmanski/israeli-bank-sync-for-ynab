@@ -1,6 +1,7 @@
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { writeJsonAtomic } from './write-json-atomic.js';
-import { logServer } from './log-file.js';
+import { appendMemoDetails, formatTransactionDetails } from './money-format.js';
+import { logEvent } from './log-file.js';
 import { PRODUCT_NAME } from './product.js';
 import path from 'node:path';
 import {
@@ -21,6 +22,7 @@ import { isIgnoredBankRow } from './match-criteria.js';
 import { isUnassignableCategory, isLockedSplit, buildSplitSuggestion } from './splits.js';
 import { lookupAlias } from './payee-aliases.js';
 import { countWaitingRows, waitingCountsOf, type WaitingCounts } from './waiting-session.js';
+import { withIgnoredRowRestored } from './review-merge.js';
 import { categoryAllowedForAmount, type CategoryDirection } from './category-policy.js';
 import {
   compileCategoryRules,
@@ -29,8 +31,10 @@ import {
   type CategoryRules,
   type CompiledCategoryRules,
 } from './category-rules.js';
-import { SESSION_SCHEMA_VERSION } from './types.js';
+import { isSessionDone, SESSION_SCHEMA_VERSION } from './types.js';
+import type { DateWindow } from './sync-windows.js';
 import type {
+  FetchedWindowRows,
   IgnoredRow,
   IgnoreReason,
   ProviderTransaction,
@@ -73,6 +77,12 @@ export function requireDirective(
     throw new Error(`directive lookup missed for ${providerKey(tx)} (${context})`);
   }
   return found;
+}
+
+/** The run a session comes from: its job, and its trace in the app's log (DECISIONS #173). */
+export interface SessionOrigin {
+  traceId?: string;
+  jobId?: string;
 }
 
 export interface CreateSyncSessionParams {
@@ -126,6 +136,12 @@ export interface CreateSyncSessionParams {
    *  pinned clock gets a deterministic, controllable session id instead of an uncontrolled
    *  second `new Date()` call inside session creation. */
   now?: Date;
+  /** Put original currency/amount and instalment position into new row memos (off by default). */
+  includeDetailsInMemo?: boolean;
+  /** The run this session comes from. Absent → the file names none. */
+  origin?: SessionOrigin;
+  /** YNAB budget ID this session was synced against. Absent → omitted on the session. */
+  budgetId?: string;
 }
 
 /**
@@ -353,8 +369,15 @@ function resolvePayeeAndCategory(
   // naming an income-only category must not pre-fill an expense (see category-policy.ts).
   let withRule = resolved;
   if (resolved.categoryId === null && categoryRules && categoryRules.length > 0) {
-    const hit = resolveCategoryRule(tx.description, resolved.payeeName, categoryRules, categories);
+    const hit = resolveCategoryRule(
+      tx.description,
+      resolved.payeeName,
+      categoryRules,
+      categories,
+      tx.amount
+    );
     if (hit && categoryAllowedForAmount(hit.categoryName, tx.amount)) {
+      const matchLabel = hit.rule.pattern ?? hit.rule.payee;
       withRule = {
         ...resolved,
         categorySuggestion: {
@@ -362,7 +385,7 @@ function resolvePayeeAndCategory(
           categoryName: hit.categoryName,
           source: 'rule',
           confidence: 'medium',
-          reason: `Category rule: "${hit.rule.pattern}" → "${hit.rule.categoryName}"`,
+          reason: `Category rule: "${matchLabel}" → "${hit.rule.categoryName}"`,
         },
         categoryId: hit.categoryId,
         categoryName: hit.categoryName,
@@ -502,6 +525,7 @@ function applyDirective(
         categoryId: match.id,
         categoryName: match.name,
         source: 'rule',
+        ruleKind: 'provider',
         confidence: 'medium',
         reason: `Provider rule: category "${directive.categoryName}"`,
       },
@@ -559,6 +583,8 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     skippedTransactions,
     ignores,
     now,
+    origin,
+    budgetId,
   } = params;
 
   /**
@@ -608,6 +634,9 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
       rowId: `new-${index + 1}`,
       provider: tx,
       ...fields,
+      ...(params.includeDetailsInMemo
+        ? { memo: appendMemoDetails(fields.memo, formatTransactionDetails(tx).detailText) }
+        : {}),
       reviewStatus: 'pending' as const,
     };
   });
@@ -721,6 +750,7 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     id,
     createdAt,
     provider,
+    ...(budgetId !== undefined ? { budgetId } : {}),
     ynabAccountId,
     ynabAccountName,
     fetchDateRange,
@@ -742,6 +772,9 @@ export function createSyncSession(params: CreateSyncSessionParams): SyncSession 
     existingPayees,
     status: 'pending_review',
     splitShapes: splitShapesArray,
+    ...(origin?.traceId !== undefined ? { traceId: origin.traceId } : {}),
+    ...(origin?.jobId !== undefined ? { jobId: origin.jobId } : {}),
+    ...(matchResult.matchedBy?.length ? { matchedBy: matchResult.matchedBy } : {}),
   };
 }
 
@@ -845,6 +878,179 @@ export async function removeSyncSessionFiles(id: string, sessionsDir?: string): 
 }
 
 /**
+ * Bank-row identity for carrying review edits across re-matching: every field the bank sent, so
+ * two charges that differ in anything (an original currency, a memo) never share an edit. Both
+ * sides hold the row as `partialSync.fetchedRows` stored it, so the text is stable.
+ */
+function bankRowIdentityKey(tx: ProviderTransaction): string {
+  return JSON.stringify(tx);
+}
+
+/**
+ * The fetched bank rows of a partly synced session, in the order they were fetched, with the
+ * rows of `fetched` (the windows a retry just fetched) put in their place by window start.
+ * Re-matching them in this order gives every bank row the same YNAB claim it had the first time.
+ */
+export function mergeFetchedRows(
+  prior: SyncSession | null,
+  fetched: readonly FetchedWindowRows[]
+): FetchedWindowRows[] {
+  return [...(prior?.partialSync?.fetchedRows ?? []), ...fetched].sort((a, b) =>
+    a.window.start.localeCompare(b.window.start)
+  );
+}
+
+/** `fresh` with every ignored row that `prior` offers for review moved back into review. Pure. */
+function withUnignoredSince(prior: SyncSession, fresh: SyncSession): SyncSession {
+  const rowsOf = (
+    s: SyncSession,
+    side: IgnoredRow['side']
+  ): Pick<IgnoredRow['row'], 'provider' | 'reviewStatus'>[] =>
+    side === 'new' ? s.newTransactions : s.pendingUpdates;
+  let next = fresh;
+  for (const { side, row } of fresh.ignoredRows ?? []) {
+    const key = bankRowIdentityKey(row.provider);
+    const same = (s: SyncSession): Pick<IgnoredRow['row'], 'provider' | 'reviewStatus'>[] =>
+      rowsOf(s, side).filter((r) => bankRowIdentityKey(r.provider) === key);
+    // A row skipped in `prior` is one to ignore, not one that was un-ignored.
+    if (same(next).length >= same(prior).filter((r) => r.reviewStatus !== 'skipped').length) {
+      continue;
+    }
+    next = withIgnoredRowRestored(next, row.rowId)?.session ?? next;
+  }
+  return next;
+}
+
+/**
+ * Carry user review edits from `prior` onto `next` by bank-row identity (and YNAB transaction id
+ * for pending updates), while keeping `next`'s fresh unique `rowId`s. Pure.
+ *
+ * A carried edit must belong to the same row: a new row is carried only while there are exactly as
+ * many identical rows as there were (otherwise it is unclear which of them was reviewed), and a
+ * pending update only while its YNAB row is unchanged. Anything else comes back fresh, to be
+ * reviewed again. A row `prior` offers and `next` still ignores was un-ignored since `next` read
+ * the ledger: it goes back into review first.
+ */
+export function preserveReviewEdits(prior: SyncSession, fresh: SyncSession): SyncSession {
+  const next = withUnignoredSince(prior, fresh);
+  const priorNewByKey = new Map<string, SyncSessionCandidate[]>();
+  for (const row of prior.newTransactions) {
+    const k = bankRowIdentityKey(row.provider);
+    const list = priorNewByKey.get(k);
+    if (list) list.push(row);
+    else priorNewByKey.set(k, [row]);
+  }
+  const nextNewCount = new Map<string, number>();
+  for (const row of next.newTransactions) {
+    const k = bankRowIdentityKey(row.provider);
+    nextNewCount.set(k, (nextNewCount.get(k) ?? 0) + 1);
+  }
+  const newTransactions = next.newTransactions.map((row) => {
+    const k = bankRowIdentityKey(row.provider);
+    const priorRows = priorNewByKey.get(k);
+    // An identical row came or went (a YNAB match moved): which was reviewed is unknown.
+    const prev = priorRows?.[0];
+    if (!priorRows || !prev || priorRows.length !== nextNewCount.get(k)) return row;
+    priorRows.shift();
+    nextNewCount.set(k, priorRows.length);
+    return {
+      ...prev,
+      rowId: row.rowId,
+      provider: row.provider,
+    };
+  });
+
+  const priorPendingByYnabId = new Map(
+    prior.pendingUpdates.map((p) => [p.ynabTransaction.id, p] as const)
+  );
+  const pendingUpdates = next.pendingUpdates.map((row) => {
+    const prev = priorPendingByYnabId.get(row.ynabTransaction.id);
+    if (!prev || bankRowIdentityKey(prev.provider) !== bankRowIdentityKey(row.provider)) {
+      return row;
+    }
+    // The YNAB row changed since it was reviewed (a memo, a split): review it again, fresh.
+    if (JSON.stringify(prev.ynabTransaction) !== JSON.stringify(row.ynabTransaction)) return row;
+    return {
+      ...prev,
+      rowId: row.rowId,
+      provider: row.provider,
+      ynabTransaction: row.ynabTransaction,
+      ...(row.categoryLocked !== undefined ? { categoryLocked: row.categoryLocked } : {}),
+    };
+  });
+
+  return { ...next, newTransactions, pendingUpdates };
+}
+
+export type PriorSessionResult =
+  | { status: 'ok'; session: SyncSession }
+  | { status: 'superseded'; reason: string }
+  | { status: 'none' };
+
+function sameSortedWindows(a: readonly DateWindow[], b: readonly DateWindow[]): boolean {
+  if (a.length !== b.length) return false;
+  const sa = [...a].sort((x, y) => x.start.localeCompare(y.start));
+  const sb = [...b].sort((x, y) => x.start.localeCompare(y.start));
+  return sa.every((w, i) => w.start === sb[i]?.start && w.end === sb[i]?.end);
+}
+
+/**
+ * Load and verify the partial session a retry completes. The retry must name it, and it must
+ * exist, belong to `accountId`, be a partly synced session still waiting, be the account's newest
+ * session of any status, and have exactly `expectedMissingWindows` missing. Anything else is
+ * `superseded` and the retry stops before any sign-in.
+ */
+export async function loadPriorSyncSession(
+  accountId: string,
+  priorSessionId: string | undefined,
+  expectedMissingWindows: readonly DateWindow[] | undefined,
+  sessionsDir?: string
+): Promise<PriorSessionResult> {
+  if (!priorSessionId || !expectedMissingWindows?.length) {
+    return {
+      status: 'superseded',
+      reason: 'A retry must name the partial sync session and the missing dates it completes.',
+    };
+  }
+  const summaries = await listSyncSessions(sessionsDir);
+  const latest = summaries
+    .filter((s) => s.ynabAccountId === accountId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  let prior: SyncSession;
+  try {
+    prior = await loadSyncSession(priorSessionId, sessionsDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { status: 'superseded', reason: 'The partial sync session no longer exists.' };
+    }
+    throw err;
+  }
+  if (prior.ynabAccountId !== accountId) {
+    return { status: 'superseded', reason: 'The partial sync session belongs to another account.' };
+  }
+  // Before the finished check: a newer sync closes the sessions it supersedes (DECISIONS #1084).
+  if (prior.superseded || (latest && latest.id !== prior.id)) {
+    return {
+      status: 'superseded',
+      reason: 'A newer sync session superseded the partial sync.',
+    };
+  }
+  if (isSessionDone(prior.status)) {
+    return { status: 'superseded', reason: 'The partial sync session was already finished.' };
+  }
+  if (!prior.partialSync) {
+    return { status: 'superseded', reason: 'The session is not a partly synced one.' };
+  }
+  if (!sameSortedWindows(prior.partialSync.missingWindows, expectedMissingWindows)) {
+    return {
+      status: 'superseded',
+      reason: 'The partial sync session has different missing dates.',
+    };
+  }
+  return { status: 'ok', session: prior };
+}
+
+/**
  * Summary info for a session listing (avoids loading full transaction data).
  */
 export interface SyncSessionSummary {
@@ -901,7 +1107,7 @@ function isSummaryShaped(value: unknown): value is SyncSession {
 /**
  * List all available sync sessions, sorted by createdAt descending.
  * Returns summary info only (not full transaction data).
- * Returns an empty array if the sessions directory doesn't exist.
+ * Returns an empty array if the sessions directory doesn't exist, and throws if it cannot be read.
  * An unreadable or malformed file (a hand-edited or pre-atomic-write legacy file, or a stray
  * non-session .json), or one from a newer version of the app, is skipped with a logged line
  * rather than throwing — a listing is used by the dashboard, /sessions and /review, so one bad
@@ -921,6 +1127,10 @@ export interface SessionFileEntry {
   summary: SyncSessionSummary;
   /** The session's own record of when it finished, when it has one. */
   finishedAt?: string;
+  /** True when closed because a newer sync for the same account wrote a session. */
+  superseded?: boolean;
+  /** True when at least one row was imported before the session finished. */
+  hasImportedRows?: boolean;
   /** The file's modification time, read before its content. */
   mtimeMs: number;
 }
@@ -935,6 +1145,11 @@ export type SessionDirectorySignature = Map<string, string>;
 export interface SessionDirectory {
   entries: SessionFileEntry[];
   signature: SessionDirectorySignature;
+  /**
+   * The files that are there but could not be used as a session (each one logged). A listing
+   * leaves them out; a caller that must know that NO session waits has to refuse on them.
+   */
+  skipped: string[];
 }
 
 async function statStamp(filePath: string): Promise<{ stamp: string; mtimeMs: number } | null> {
@@ -947,19 +1162,26 @@ async function statStamp(filePath: string): Promise<{ stamp: string; mtimeMs: nu
   }
 }
 
+/**
+ * The directory's file names; none when it does not exist. Any other failure is thrown: taken for
+ * an empty folder, it would say that no session waits, which the reconcile gate would believe.
+ */
+async function sessionFileNames(dir: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).filter((file) => file.endsWith('.json'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
 /** The directory's signature alone: a `readdir` and a `stat` per file, no reads. */
 export async function sessionDirectorySignature(
   sessionsDir?: string
 ): Promise<SessionDirectorySignature> {
   const dir = getSessionsDir(sessionsDir);
   const signature: SessionDirectorySignature = new Map();
-  let files: string[];
-  try {
-    files = await readdir(dir);
-  } catch {
-    return signature;
-  }
-  for (const file of files.filter((f) => f.endsWith('.json'))) {
+  for (const file of await sessionFileNames(dir)) {
     const st = await statStamp(path.join(dir, file));
     if (st) signature.set(file, st.stamp);
   }
@@ -977,15 +1199,11 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
   const dir = getSessionsDir(sessionsDir);
   const signature: SessionDirectorySignature = new Map();
   const entries: SessionFileEntry[] = [];
-  let files: string[];
-  try {
-    files = await readdir(dir);
-  } catch {
-    return { entries, signature };
-  }
+  const skipped: string[] = [];
 
-  for (const file of files.filter((f) => f.endsWith('.json'))) {
+  for (const file of await sessionFileNames(dir)) {
     const filePath = path.join(dir, file);
+    const sessionId = file.slice(0, -'.json'.length);
     let parsed: unknown;
     let st: { stamp: string; mtimeMs: number } | null;
     try {
@@ -996,24 +1214,45 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
     } catch (error) {
       // Removed between the listing and the read (the retention rule): not a problem.
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      logServer('error', `[sessions] skipping unreadable session file ${file}`, { error });
+      skipped.push(file);
+      logEvent('session.file_skipped', {
+        msg: `[sessions] skipping unreadable session file ${file}`,
+        error,
+        code: 'SESSION_FILE_SKIPPED',
+        sessionId,
+        attrs: { problem: 'unreadable' },
+      });
       continue;
     }
     const problem = sessionSchemaProblem(parsed);
     if (problem) {
-      logServer(
-        'error',
-        `[sessions] skipping session file ${file}: ${problem.reason}. The file was left as it is.`
-      );
+      skipped.push(file);
+      logEvent('session.file_skipped', {
+        msg: `[sessions] skipping session file ${file}: ${problem.reason}. The file was left as it is.`,
+        code: 'SESSION_FILE_SKIPPED',
+        sessionId,
+        attrs: { problem: 'schemaVersion' },
+      });
       continue;
     }
     if (!isSummaryShaped(parsed)) {
-      logServer('error', `[sessions] skipping malformed session file ${file}`);
+      skipped.push(file);
+      logEvent('session.file_skipped', {
+        msg: `[sessions] skipping malformed session file ${file}`,
+        code: 'SESSION_FILE_SKIPPED',
+        sessionId,
+        attrs: { problem: 'malformed' },
+      });
       continue;
     }
     const session = parsed;
+    const hasImportedRows =
+      (Array.isArray(session.newTransactions) &&
+        session.newTransactions.some((r) => r.reviewStatus === 'imported')) ||
+      (Array.isArray(session.pendingUpdates) &&
+        session.pendingUpdates.some((r) => r.reviewStatus === 'imported'));
     entries.push({
-      fileId: file.slice(0, -'.json'.length),
+      fileId: sessionId,
       summary: {
         id: session.id,
         createdAt: session.createdAt,
@@ -1025,8 +1264,10 @@ export async function readSessionDirectory(sessionsDir?: string): Promise<Sessio
         waiting: summarizeWaiting(session),
       },
       ...(typeof session.finishedAt === 'string' ? { finishedAt: session.finishedAt } : {}),
+      ...(session.superseded === true ? { superseded: true } : {}),
+      ...(hasImportedRows ? { hasImportedRows: true } : {}),
       mtimeMs: st.mtimeMs,
     });
   }
-  return { entries, signature };
+  return { entries, signature, skipped };
 }

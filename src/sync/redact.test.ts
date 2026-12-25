@@ -174,3 +174,17 @@ describe('describeError', () => {
     expect(describeError(new Error('login SENTINEL_VALUE failed'))).toBe('login [redacted] failed');
   });
 });
+
+describe('a quoted piece of a file that is not valid JSON', () => {
+  it('is left out before the text is split into lines', () => {
+    let message = '';
+    try {
+      JSON.parse('{"rows": [1, 2, 3], "x": "y", "p": Planted\\n"Market" }'.replace('\\n', '\n'));
+    } catch (error) {
+      message = describeError(error);
+    }
+    expect(message).toMatch(/is not valid JSON$/);
+    expect(message.split('\n')).toHaveLength(1);
+    expect(message).not.toMatch(/Plan|Mark/);
+  });
+});

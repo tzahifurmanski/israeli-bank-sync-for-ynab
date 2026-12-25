@@ -1,9 +1,9 @@
 import path from 'path';
-import { configureLogFile, logEvent, logServer } from '@sync/log-file';
+import { configureLogFile, logEvent } from '@sync/log-file';
 import { LOG_DIR_RELATIVE } from '@sync/log-path';
 import { newTrace, runWithTrace } from '@sync/trace-context';
 import { getProjectRoot } from './project-root';
-import { getCredentialStatus, loadCredentials } from './credentials';
+import { loadCredentials } from './credentials';
 import { scheduleSessionPrune } from './session-store';
 import { bootDemoMode } from './demo-boot';
 import {
@@ -35,7 +35,7 @@ export interface BootDeps {
  *      to its terminal only; it never stops the boot. Then the run's own records
  *      (`./server-run.ts`, DECISIONS #170): what started and with which configuration, whether
  *      the run before it ended cleanly, and listeners for how this one ends.
- *   2. The ONE `op read` of the credentials note (`loadCredentials`, which never throws).
+ *   2. The ONE read of every login from 1Password (`loadCredentials`, which never throws).
  *   3. Start the session retention prune in the background: the boot does not wait for it and
  *      a failure is only logged.
  *
@@ -50,10 +50,10 @@ export async function bootServer({
     try {
       demoLine = await bootDemoMode();
     } catch (error) {
-      logServer(
-        'error',
-        `[demo] refusing to start: ${error instanceof Error ? error.message : String(error)}`
-      );
+      logEvent('server.start_refused', {
+        msg: `[demo] refusing to start: ${error instanceof Error ? error.message : String(error)}`,
+        code: 'DEMO_START_REFUSED',
+      });
       exit(1);
       return;
     }
@@ -63,21 +63,10 @@ export async function bootServer({
     watchServerProcess(events);
     await reportServerStart();
     reportPreviousRun(previous);
-    if (demoLine) logServer('info', demoLine);
+    if (demoLine) logEvent('demo.started', { msg: demoLine });
 
-    const result = await loadCredentials(); // never throws; failure leaves status 'error' and the server boots
-    if (result.status === 'ready') {
-      const count = getCredentialStatus().bankItemNames?.length ?? 0;
-      logEvent('credentials.loaded', {
-        msg: `[credentials] loaded OK (${count} bank item(s))`,
-        attrs: { bankItems: count },
-      });
-    } else {
-      logEvent('credentials.load_failed', {
-        msg: `[credentials] failed to load: ${result.errorMessage ?? 'unknown error'}`,
-        code: 'CREDENTIALS_LOAD_FAILED',
-      });
-    }
+    // Never throws, and logs its own outcome; a failure leaves status 'error' and the server boots.
+    await loadCredentials();
 
     scheduleSessionPrune('boot');
   });
@@ -133,13 +122,11 @@ export function configureServerLogFile(): string | null {
     configureLogFile({ dir });
     return dir;
   } catch (error) {
-    logServer(
-      'error',
-      '[log] no log file: the project root was not found, so this terminal is the only log',
-      {
-        error,
-      }
-    );
+    logEvent('log.no_file', {
+      msg: '[log] no log file: the project root was not found, so this terminal is the only log',
+      error,
+      code: 'LOG_NO_FILE',
+    });
     return null;
   }
 }

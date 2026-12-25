@@ -18,10 +18,12 @@ import {
   type TransferPendingMatch,
 } from '@sync/ynab-payloads';
 import type {
+  SyncSession,
   SyncSessionCategory,
   SyncSessionPendingUpdate,
   YnabUpdateTransaction,
 } from '@sync/types';
+import { logAccepted } from './attempt';
 import type { ImportProgress } from './progress';
 import type { PendingPartition, RowError } from './select-rows';
 
@@ -94,23 +96,25 @@ export function buildUpdates(
 /** Update every approved pending row in YNAB; one error per row that did not fully land. */
 export async function updatePendingRows(
   client: UpdateClient,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'categories' | 'budgetId'>,
   approved: SyncSessionPendingUpdate[],
   pending: PendingPartition,
-  categories: SyncSessionCategory[],
   progress: ImportProgress
 ): Promise<RowError[]> {
   if (approved.length === 0) return [];
-  const { updates, rowIdOf } = buildUpdates(approved, pending, categories);
-  return sendUpdates(client, updates, rowIdOf, progress);
+  const { updates, rowIdOf } = buildUpdates(approved, pending, session.categories);
+  return sendUpdates(client, session, updates, rowIdOf, progress);
 }
 
 async function sendUpdates(
   client: UpdateClient,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'budgetId'>,
   updates: YnabUpdateTransaction[],
   rowIdOf: Map<string, string>,
   progress: ImportProgress
 ): Promise<RowError[]> {
   const errors: RowError[] = [];
+  const budgetId = session.budgetId ?? getBudgetId();
   for (const updateTx of updates) {
     const rowId = rowIdOf.get(updateTx.id) ?? updateTx.id;
     try {
@@ -120,11 +124,14 @@ async function sendUpdates(
       // a matching whitelist edit to ever reach the API. This is type-safe by construction:
       // whatever `YnabUpdateTransaction` carries besides `id` is exactly what gets sent.
       const { id, ...body } = updateTx;
-      await client.updateTransaction(getBudgetId(), id, body);
+      await client.updateTransaction(budgetId, id, body);
       // YNAB has now durably accepted this update — same "do not retry" reasoning as the
       // batch create, and it applies here even if the split read-back below then finds the split
       // didn't land: the PUT itself still succeeded and changed the row.
       progress.ynabWritten = true;
+      progress.updatedIds.push(id);
+      // One by one: a server stopped half-way must leave the ids it got to.
+      logAccepted(session, 'update', [id]);
 
       // A pending row being turned into a split (see `PENDING_SPLIT_CONVERSION_SUPPORTED` in
       // splits.ts) needs PROOF the split actually landed, not just a 200: the app's real pending
@@ -134,7 +141,7 @@ async function sendUpdates(
       // transaction and require non-empty `subtransactions` before trusting the update. Only for
       // rows that actually carry `subtransactions` — a plain update stays a single call.
       if (body.subtransactions && body.subtransactions.length > 0) {
-        const readBack = await client.getTransactionById(getBudgetId(), id);
+        const readBack = await client.getTransactionById(budgetId, id);
         if (
           !readBack.transaction.subtransactions ||
           readBack.transaction.subtransactions.length === 0
@@ -143,6 +150,7 @@ async function sendUpdates(
             rowId,
             error:
               'YNAB accepted the update but did not apply the split (this transaction may be a scheduled occurrence). Split it in YNAB directly.',
+            code: 'IMPORT_SPLIT_NOT_APPLIED',
           });
           continue;
         }
@@ -153,6 +161,8 @@ async function sendUpdates(
       errors.push({
         rowId,
         error: describeError(error),
+        code: 'IMPORT_UPDATE_FAILED',
+        cause: error,
       });
     }
   }

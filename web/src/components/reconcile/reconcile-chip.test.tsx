@@ -37,6 +37,24 @@ describe('the reconciled chip', () => {
   });
 });
 
+describe('the waiting chip', () => {
+  it('asks for the sync’s rows first, in the neutral colour, a card’s bill or not', () => {
+    const waiting = { text: 'Import its rows first', tone: 'neutral' };
+    expect(reconcileChipFor('waitingReview', null)).toEqual(waiting);
+    expect(reconcileChipFor('waitingReview', null, null, '2026-12-12', 1)).toEqual(waiting);
+  });
+});
+
+describe('the not compared chip', () => {
+  it('says a sync’s balance was not compared yet, never that it was not checked', () => {
+    expect(reconcileChipFor('notChecked', null, null, null, 0, true)).toEqual({
+      text: 'Not compared yet',
+      tone: 'neutral',
+    });
+    expect(reconcileChipFor('notChecked', null).text).toBe('Not checked');
+  });
+});
+
 describe('the bill chip (decision 0163)', () => {
   it('names the bill a matching account was compared with', () => {
     expect(reconcileChipFor('matches', 0, null, '2026-12-12')).toEqual({

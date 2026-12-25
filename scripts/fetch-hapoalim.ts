@@ -7,8 +7,10 @@
  * as the FALLBACK for that flow. Run it in a VISIBLE browser to complete
  * the 2FA / fetch manually; the device registration persists for later runs.
  *
- *   ISRAELI_BANKS_SHOW_BROWSER=true ISRAELI_BANKS_VAULT=YNAB-Automation \
- *     npx tsx scripts/fetch-hapoalim.ts [startDate=YYYY-MM-DD] [itemName=BankHapoalim]
+ *   ISRAELI_BANKS_SHOW_BROWSER=true npx tsx scripts/fetch-hapoalim.ts [startDate=YYYY-MM-DD] [itemName]
+ *
+ * It reads the logins as the app does at start (`config/accounts.json` says where each is in
+ * 1Password, DECISIONS #175). `itemName` picks one; the default is the first Hapoalim account.
  *
  * Writes the fetched transactions to data/hapoalim-fetched.json for manual
  * inspection. (The retired create-*-session scripts used to consume this file;
@@ -19,37 +21,38 @@ import { resolve } from 'path';
 import { writeJsonAtomic } from '../src/sync/write-json-atomic.js';
 import { israelYmd } from '../src/sync/calendar.js';
 import { fallbackFetchStart } from '../src/sync/sync-windows.js';
+import { loadConfiguredCredentials, pickLogin } from '../src/credentials/credential-load.js';
+import { collectSecretValues } from '../src/credentials/credential-store.js';
+import { describeError, registerSecretValues } from '../src/sync/redact.js';
 import { ScraperClient } from '../mcp-servers/israeli-banks/src/scraper-client.js';
 
 async function main(): Promise<void> {
   const startArg = process.argv[2];
-  const itemName = process.argv[3] ?? 'BankHapoalim';
   // Israel midnight of the given day, else of the app's one-month lookback start: every scraper
   // stamps a row at the host's local midnight, so a UTC-midnight start dropped the first day.
   const start = fallbackFetchStart(startArg);
-  const vault = process.env.ISRAELI_BANKS_VAULT ?? 'YNAB-Automation';
   const showBrowser = process.env.ISRAELI_BANKS_SHOW_BROWSER === 'true';
 
   if (!showBrowser) {
     console.warn(
       '⚠  ISRAELI_BANKS_SHOW_BROWSER is not "true" — Hapoalim 2FA on a new device needs a VISIBLE browser.'
     );
-    console.warn(
-      `   Re-run:  ISRAELI_BANKS_SHOW_BROWSER=true ISRAELI_BANKS_VAULT=${vault} npx tsx scripts/fetch-hapoalim.ts`
-    );
+    console.warn('   Re-run:  ISRAELI_BANKS_SHOW_BROWSER=true npx tsx scripts/fetch-hapoalim.ts');
   }
 
+  const { bundle } = await loadConfiguredCredentials(resolve(import.meta.dirname, '..', 'config'));
+  registerSecretValues(collectSecretValues(bundle));
+  const { itemName, fields } = pickLogin(bundle, 'hapoalim', process.argv[3]);
+
   console.log(
-    `Fetching Hapoalim ("${itemName}") since ${israelYmd(start.getTime())} — vault "${vault}", showBrowser=${showBrowser}`
+    `Fetching Hapoalim ("${itemName}") since ${israelYmd(start.getTime())}, showBrowser=${showBrowser}`
   );
 
-  const scraper = new ScraperClient({ vault, showBrowser });
+  const scraper = new ScraperClient({ credentials: { [itemName]: fields }, showBrowser });
   const result = await scraper.fetchTransactions('hapoalim', start, undefined, itemName);
 
   if (!result.success) {
-    // Note: scraper error messages can embed an op:// credential ref — safe to show
-    // in this interactive CLI, but the web pipeline redacts it.
-    console.error(`✗ Fetch failed (${result.errorType}): ${result.errorMessage}`);
+    console.error(`✗ Fetch failed (${result.errorType}): ${describeError(result.errorMessage)}`);
     process.exit(1);
   }
 
@@ -64,6 +67,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error('Error:', describeError(err));
   process.exit(1);
 });

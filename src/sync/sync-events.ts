@@ -26,7 +26,7 @@
 
 import type { AccountSyncInput } from './run-account-sync.js';
 import type { SpanOutcome } from './sync-timings.js';
-import { ISRACARD_FAMILY } from './sync-windows.js';
+import { ISRACARD_FAMILY, type DateWindow } from './sync-windows.js';
 
 /** The visible per-account pipeline steps, in order (mirrors web SYNC_STEPS keys). */
 export type SyncStepKey = 'connect' | 'fetch' | 'match' | 'categorize';
@@ -41,15 +41,23 @@ export type SyncErrorType =
   // A live config file, or a mapping in it, needs a fix before a sync can work. Set only by the
   // app's own producers, never by `classifyScraperError` from a bank's text (DECISIONS #122).
   | 'config'
+  // A retry whose partly synced session is no longer the one to complete: the same request is
+  // refused every time.
+  | 'stale'
   | 'unknown';
 
 /**
  * The failures with no Retry button on the sync screen (DECISIONS #154): a block, whose only fix
  * is waiting and whose every new sign-in feeds the bank's bot score; a configuration error, which
- * fails the same way until the file is fixed; and an expired OneZero token, which has its own
- * Refresh token → Sync again flow.
+ * fails the same way until the file is fixed; an expired OneZero token, which has its own
+ * Refresh token → Sync again flow; and a retry that is out of date (DECISIONS #1088).
  */
-const NO_MANUAL_RETRY: ReadonlySet<SyncErrorType> = new Set(['blocked', 'config', 'tokenExpired']);
+const NO_MANUAL_RETRY: ReadonlySet<SyncErrorType> = new Set([
+  'blocked',
+  'config',
+  'tokenExpired',
+  'stale',
+]);
 
 /**
  * Whether the sync screen offers a person a Retry for an account that failed this way. A person
@@ -73,6 +81,7 @@ export interface SyncEvent {
     | 'all-done'
     | 'cancelled'
     | 'waiting'
+    | 'sign-in-waiting'
     // The whole job failed before any account ran (e.g. a rules file it cannot use): carries
     // `errorType` + `message`, and nothing follows it (DECISIONS #122).
     | 'job-error';
@@ -96,6 +105,10 @@ export interface SyncEvent {
    * two sign-ins, while the other banks keep syncing (DECISIONS #102, #103).
    */
   waitMs?: number;
+  /** Date windows that failed when other windows of this account succeeded (partly synced). */
+  missingWindows?: DateWindow[];
+  /** On `sign-in-waiting`: `true` (or omitted) when waiting, `false` once the sign-in settles. */
+  signInWaiting?: boolean;
 }
 
 /**
@@ -146,6 +159,12 @@ export interface AccountProgress {
   waitMs?: number;
   /** While `waiting`: the server clock (ms) when the pause ends, stamped on receipt (DECISIONS #105). */
   waitUntil?: number;
+  /** Date windows that failed when other windows of this account succeeded (partly synced). */
+  missingWindows?: DateWindow[];
+  /** What a retry of missing dates asked for, so a screen that re-attaches can ask it again. */
+  retry?: { windows: DateWindow[]; priorSessionId?: string };
+  /** True while an interactive sign-in has been waiting past the threshold without LOGIN_SUCCESS. */
+  signInWaiting?: boolean;
 }
 
 /** The full job snapshot returned by `GET /api/sync/status`. */
@@ -153,6 +172,8 @@ export interface JobState {
   jobId: string;
   /** What the job does; absent means a sync. */
   kind?: 'sync' | 'check';
+  /** Lookback window in months for a sync job (omitted for a check). */
+  months?: number;
   status: 'running' | 'done' | 'cancelled' | 'error';
   accounts: AccountProgress[];
   /**
@@ -416,6 +437,14 @@ export function isChromeNotInstalled(message: string): boolean {
 }
 
 /**
+ * Chromium flags for every browser the worker launches, headless and visible. Puppeteer starts
+ * Chromium in a process group of its own, so no kill of the worker's group reaches it. Over a
+ * pipe (fds 3/4) instead of a WebSocket port, Chromium exits by itself when the worker dies, even
+ * by SIGKILL: the kernel closes the worker's end (DECISIONS #85; #84's reap is the backstop).
+ */
+export const WORKER_BROWSER_ARGS: readonly string[] = ['--remote-debugging-pipe'];
+
+/**
  * The one command that installs the Chrome build Puppeteer pins. Naming the browser installs it
  * even though `.puppeteerrc.cjs` skips the download (DECISIONS #145).
  */
@@ -513,6 +542,10 @@ function ipBlockMessage(what: string, provider: string): string {
   );
 }
 
+/** How an unanswered Cloudflare check's message starts; `failure-code.ts` reads it. */
+export const BOT_CHECK_UNANSWERED_MESSAGE_START =
+  "The bank's bot check (Cloudflare) was not completed";
+
 /**
  * The readable replacement for a {@link PAGE_REFUSED} failure, or `null` for any other
  * message. Says what happened, rules out the password, and gives the one fix (wait),
@@ -524,7 +557,7 @@ function pageRefusedMessage(provider: string, message: string): string | null {
   if (!match) return null;
   if (CHALLENGE_UNFINISHED.test(message)) {
     return (
-      "The bank's bot check (Cloudflare) was not completed in time in the browser window. " +
+      `${BOT_CHECK_UNANSWERED_MESSAGE_START} in time in the browser window. ` +
       `Sync again and, when the window shows a "verify you are human" box, tick it. ${NOT_A_PASSWORD_PROBLEM}`
     );
   }
@@ -715,7 +748,7 @@ export function describeScraperError(
   // Already the readable setup message (see ONEZERO_CLIENT_CERT_NOT_SET_UP): shown as it is.
   if (ONEZERO_CLIENT_CERT_NOT_SET_UP.test(message)) return { type, message };
   if (isChromeNotInstalled(message)) return { type, message: CHROME_NOT_INSTALLED_MESSAGE };
-  const entry = `the "${itemName}" entry in the 1Password credentials note`;
+  const entry = `the "${itemName}" login in 1Password`;
   if (type === 'auth' && LOGIN_STALLED.test(message)) {
     const causes = INTERACTIVE_PROVIDERS.has(provider)
       ? `the usual causes are a wrong or expired password in ${entry}, ` +
@@ -732,7 +765,7 @@ export function describeScraperError(
   if (type === 'auth' && errorType === 'invalidPassword') {
     return {
       type,
-      message: `Sign-in failed — wrong username or password. Fix ${entry} and sync again.`,
+      message: `Sign-in failed — wrong username or password. Fix ${entry}, restart the app, then sync again.`,
     };
   }
   if (type === 'auth' && errorType === 'changePassword') {
@@ -740,7 +773,7 @@ export function describeScraperError(
       type,
       message:
         "Sign-in failed — the bank requires a password change. Change it on the bank's " +
-        `website, update ${entry}, then sync again.`,
+        `website, update ${entry}, restart the app, then sync again.`,
     };
   }
   if (type === 'tokenExpired' && errorType === 'twoFactorRetrieverMissing') {
@@ -776,6 +809,11 @@ export interface JobSpec {
   credentials: JobCredentials; // YNAB token + bank credentials — see doc comment above
   /** The web job id, so the run's timing report can be matched to it. */
   jobId?: string;
+  /**
+   * The job's place in the trace of the request that started it (a W3C `traceparent`), so what
+   * the worker logs is found by the same id (DECISIONS #173). Absent: the worker starts its own.
+   */
+  traceparent?: string;
   /** Server clock (ms) when the sync was requested — the report's start latency. */
   requestedAt?: number;
   /** Where the worker writes its timing report (`<root>/data/sync-timings`); absent → none. */
@@ -786,6 +824,6 @@ export interface JobSpec {
    * and no session.
    */
   kind?: 'sync' | 'check';
-  /** Where a check job writes each account's result (`<root>/data/reconcile/checks`). */
+  /** Where each account's balance check goes, from a check job or a sync (`<root>/data/reconcile/checks`). */
   checksDir?: string;
 }

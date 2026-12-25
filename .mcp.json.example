@@ -8,8 +8,8 @@
       }
     },
     "review": {
-      "command": "node",
-      "args": ["mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": {
         "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141"
       }

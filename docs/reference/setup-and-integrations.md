@@ -53,7 +53,7 @@ patch in depth.
 | `mcp-servers/israeli-banks/` | MCP server that fetches from the banks |
 | `mcp-servers/review/` | MCP server that proposes on the running app's review rows (DECISIONS #131) |
 | `src/sync/` | The sync and matching logic: mostly pure modules, most with a sibling `.test.ts`; shared test builders in `src/sync/test-support/` (import them as `@sync/test-support` from web) |
-| `src/credentials/` | The 1Password note I/O and the one-time migration |
+| `src/credentials/` | Reading the logins from 1Password and saving the OneZero token |
 | `src/ynab/` | The YNAB API client and its types, used by the app (`@ynab-client`), the worker, the demo and the scripts |
 | `src/launcher/` | The pure decisions behind `scripts/app.ts` (DECISIONS #140) and `scripts/doctor.ts` (DECISIONS #149) |
 | `src/demo/` | Demo mode's invented data and stand-ins (DECISIONS #129) |
@@ -69,14 +69,13 @@ the layout alone does not say:
 
 - `src/credentials/op-exec.ts` is the ONE `op` process runner: argv only, and `opFailure` rethrows
   with the message only, never `cause`, because an exec error may carry `op`'s output.
-  `op-read.ts` (`readOpField`) does validated field reads for the CLIs, and `op-item-field.ts`
-  (`setOpItemField`) writes one field, with the value on stdin only.
+  `op-inject.ts` reads every field in one call, and `op-item-field.ts` (`setOpItemField`) writes
+  one field, with the value on stdin only.
 - `scripts/sync-cli.ts` is the spawned sync worker, a thin shell over
   `src/sync/sync-cli-core.ts` (ports, `parseJobSpec`, `runSyncJob`). It is the only session
-  creator and the only place `ScraperClient` and Puppeteer run.
+  creator, the only place `ScraperClient` runs, and the only place a sync runs Puppeteer.
 - `scripts/app.ts` (`npm run app`) and `scripts/doctor.ts` (`npm run doctor`) are thin shells over
-  `src/launcher/`. `scripts/migrate-credentials-to-note.ts` (`npm run setup:credentials`) is a thin
-  shell over `src/credentials/migrate-cli.ts`.
+  `src/launcher/`.
 - `scripts/fetch-hapoalim.ts` (Hapoalim with browser 2FA) and `scripts/onezero-get-token.ts`
   (OneZero OTP bootstrap) are fallbacks; the app does both itself.
 - `scripts/probe-payee-map.ts` is a strictly read-only live probe of the payee-to-category map
@@ -182,7 +181,7 @@ iframe to `connect.cal-online.co.il/error;…;error=<message>`, and the page nev
 Unpatched, `postAction` then rethrows Puppeteer's `Navigation timeout of 30000 ms exceeded`, so
 the account would show a raw timeout. The hunk reads the invalid-password message off that frame
 URL and lets `possibleResults` report `INVALID_PASSWORD`. It reaches `/sync` as "Sign-in failed —
-wrong username or password", naming the credentials-note entry. Upstream has the same code, so
+wrong username or password", naming the login. Upstream has the same code, so
 keep this hunk on upgrade unless it is fixed there.
 
 **Hunk 6: Cloudflare challenge.** `navigateTo` waits out a Cloudflare bot challenge
@@ -248,7 +247,7 @@ OneZero uses an API-based OTP and a long-term token.
   valid 3650 days. The check must be the `tokenType`, never "is it a JWT".
 - If the exchange fails, or the item has no email or password, the route saves the OTP token
   instead (`reusable: false`; the dialog says it is good for one sync).
-  `scripts/onezero-get-token.ts` does the same for the per-item entry.
+  `scripts/onezero-get-token.ts` does the same.
 
 **One phone sign-in per account** (DECISIONS #100). ⚠️ A full sign-in on the OneZero phone app
 revokes the saved `idToken` (`/sessions/token` answers 401 `ErrorIdTokenRevoke`), and the app's
@@ -259,17 +258,17 @@ each refresh is a phone call.
 
 **Refreshing in the app.** A sync failing with `tokenExpired` shows a "Refresh token" button on
 `/sync`. It places a `CALL_OTP` phone call, takes the code in the dialog and saves the new token
-to the token item, `<item>-tokens`, never to the credentials note (DECISIONS #162; the
+to the token item, `<item>-tokens`, never to your OneZero login (DECISIONS #162; the
 identity-API flow is `src/sync/onezero-otp.ts`). Once the job has
 finished, the dialog's **Sync again** re-runs ONLY the token-expired account(s) and folds the new
 job's snapshots into their rows (`SyncProgress`'s `rerun` state), so the other accounts keep
 their results and are not signed in to again.
 
 **The CLI fallback.** `scripts/onezero-get-token.ts` is a thin wrapper over the same module. It
-saves the token into the `OneZero` item's `otpLongTermToken` field itself, through
-`op item get --format json` → patch → `op item edit --template /dev/stdin`
-(`src/credentials/op-item-field.ts`): the value is only ever on stdin, never printed and never on
-argv.
+reads the logins as the app does and saves the token to the app's token item
+([The token item](#the-token-item)), never to the OneZero login: the value is only ever on stdin,
+never printed and never on argv. The running app reads 1Password only at start, so restart it
+afterwards.
 
 **A stale or invalid token.** OneZero answers `{"errorResponse":{"type":"ErrorInvalidToken"}}`
 with no `resultData`, which the library surfaces on current Node as
@@ -383,6 +382,14 @@ of `classifyScraperError`, as `config`, because its message carries the user's p
 
 - Fetches transactions from Israeli banks and credit cards with `israeli-bank-scrapers`.
   Credentials are in 1Password and read with the `op` CLI, one per-field `op read` per fetch.
+- **Where a login is** comes from `logins` in `config/accounts.json`, as for the app (DECISIONS
+  #175; `src/accounts-logins.ts`, read again on every fetch). A login with no entry is the item
+  named after it, in `ISRAELI_BANKS_VAULT`. A `logins` the server cannot use fails the fetch before
+  1Password or the bank is reached: reading the default item instead could use an old password.
+- **OneZero's token** is the one the app saved in its token item, first because a new sign-in is
+  saved only there and ends the older token. With none saved, a login with no `logins` entry may
+  hold one in its own `otpLongTermToken` field. With neither, the error says to sign in to OneZero
+  in the app.
 - Several accounts per provider are chosen with the `itemName` parameter. It is validated at the
   tool boundary and again in `ScraperClient` against the safe-name charset `OP_NAME_PATTERN`
   (`mcp-servers/israeli-banks/src/op-name.ts`): letters and digits in any script, space and
@@ -410,7 +417,7 @@ of `classifyScraperError`, as `config`, because its message carries the user's p
 ### YNAB: the client, and YNAB's own MCP server
 
 - The app, the worker, the demo and the scripts talk to the YNAB API through `YnabClient`
-  (`src/ynab/ynab-client.ts`). The app passes the token from the credentials note; called with
+  (`src/ynab/ynab-client.ts`). The app passes the token it read at start; called with
   none, as the scripts do, the client reads it with one bounded `op read` of
   `op://YNAB-Automation/ynab_api_token/password`.
 - This project has no YNAB MCP server (DECISIONS #156, which supersedes #148). Its own was
@@ -486,7 +493,7 @@ imports, closes or syncs, and has no tool that could.
   the browser extension and web-reaching connectors off in the review chat) to the review
   server, and in Claude Desktop a read-only connection to YNAB's server.
 - It is registered like the others (`.mcp.json.example`, or the README's per-client snippets).
-  After pulling a change, rebuild the server AND the app (`npm run app -- --build`).
+  After pulling a change, repack and reinstall the server and rebuild the app (`npm run app -- --build`).
 
 ### Developing a server
 
@@ -497,10 +504,12 @@ imports, closes or syncs, and has no tool that could.
   server's `src/tools.ts`, testable without a stdio transport. `index.ts` is a thin bootstrap: it
   builds the client, wires `ListTools`→`TOOLS` and `CallTool`→`handleToolCall`, and connects the
   stdio transport. To add a tool, add its schema and a branch to `handleToolCall`, then rebuild.
-- **After changing server code, run `npm run build` and restart the MCP connection** before the
-  client picks up the change.
-- **Registering.** A client runs each server as `command: node`, `args: [".../dist/index.js"]`,
-  with `ISRAELI_BANKS_VAULT` or `YNAB_SYNC_APP_URL` in its environment.
+- After changing the bank server, run `npm run build --workspace=mcp-servers/israeli-banks`.
+  For review, repack and reinstall. Restart the MCP connection after either change.
+- **Registering.** The review command is `israeli-bank-sync-review`, installed from
+  [the npm tarball](../agents.md#install-the-review-server), with `YNAB_SYNC_APP_URL` in its
+  environment. The bank server uses `node mcp-servers/israeli-banks/dist/index.js` and
+  `ISRAELI_BANKS_VAULT`.
 - Claude Code reads a project's `.mcp.json` (copy `.mcp.json.example`) or what `claude mcp add`
   writes; it does not read `mcpServers` from a `settings.json` or `settings.local.json`
   (DECISIONS #143). The README's "For AI agents" section has the same servers for Claude Code,
@@ -544,12 +553,12 @@ loader reads. A missing `accounts.json` is an EMPTY configuration, never the exa
 
 | Variable | Read by | Default | Notes |
 |---|---|---|---|
-| `ISRAELI_BANKS_VAULT` | The israeli-banks MCP server; `scripts/fetch-hapoalim.ts` and `scripts/onezero-get-token.ts` | `Finance` in the MCP server (`mcp-servers/israeli-banks/src/index.ts`, `scraper-client.ts`); `YNAB-Automation` in the two scripts | The vault holding the per-provider items. Set it to yours (the README example uses `YNAB-Automation`, the web app's default vault). Not read by the web app |
+| `ISRAELI_BANKS_VAULT` | The israeli-banks MCP server | `Finance` (`mcp-servers/israeli-banks/src/index.ts`, `scraper-client.ts`) | The vault of a login with no `vault` of its own under `logins`. Set it to yours (the README example uses `YNAB-Automation`, the web app's default vault). Not read by the web app or the scripts |
 | `ISRAELI_BANKS_SHOW_BROWSER` | The israeli-banks MCP server and the fallback scripts | unset | `true` shows the browser for EVERY provider. The app's worker already shows it for `INTERACTIVE_PROVIDERS` (hapoalim, isracard, amex) |
 | `YNAB_SYNC_APP_URL` | The review MCP server | `http://127.0.0.1:3141` | Only `http://127.0.0.1:<port>` or `http://localhost:<port>` (`mcp-servers/review/src/app-url.ts`) |
-| `YNAB_TOKEN_REF` | `scripts/migrate-credentials-to-note.ts` | Unset, the migration reads item `ynab_api_token`, field `password`, from the note's vault | Validated as `op://<vault>/<item>/<field>` with the safe-name charset. The web app's YNAB token comes from the credentials bundle, not from this |
-| `YNAB_SYNC_OP_VAULT` | The web app's note reader and writer and the migration (`src/credentials/op-location.ts`) | `YNAB-Automation` | The vault of the app's single credentials note |
-| `YNAB_SYNC_OP_ITEM` | The same | `YNAB-Sync-Credentials` | The title of that note |
+| `YNAB_TOKEN_REF` | The app's credential load (`src/credentials/credential-load.ts`), so the fallback scripts and `npm run doctor` too | Unset: item `ynab_api_token`, field `password`, in the app's vault | Where the YNAB token is, as `op://<vault>/<item>/<field>`, with the safe-name charset |
+| `YNAB_SYNC_OP_VAULT` | The same (`src/credentials/op-location.ts`), and the israeli-banks MCP server for the saved OneZero token | `YNAB-Automation` | The app's vault: the YNAB token, the token item, and each login with no `vault` of its own |
+| `YNAB_SYNC_OP_ITEM` | The same | `YNAB-Sync-Credentials` | Names the token item, `<item>-tokens`, and nothing else |
 | `YNAB_SYNC_ONEZERO_CLIENT_PEM` | The patched library, in every process that calls OneZero | `<project root>/config/onezero-client.pem` | An absolute path; a relative one is refused. See [OneZero client certificate](#onezero-client-certificate) |
 | `YNAB_SYNC_FAKE_CREDENTIALS` | `loadCredentials()` | unset | `1` installs an obviously fake `ready` bundle and never calls `op`. `web/playwright.config.ts`'s `webServer.env` sets it so the e2e suite boots hermetically. Never set it for a real run |
 | `YNAB_SYNC_SESSION_RETENTION_DAYS` | The server's session prune | unset (nothing is removed) | See [Session retention](#session-retention) |
@@ -564,10 +573,9 @@ loader reads. A missing `accounts.json` is an EMPTY configuration, never the exa
 | `E2E_PORT`, `E2E_REALSYNC_PORT`, `E2E_DEMO_PORT` | Playwright | `3141`, `3142`, `3153` | Move the e2e servers, for example beside a running app |
 | `DEMO_SCREENSHOTS_CHROMIUM` | `scripts/demo-screenshots.ts`, `scripts/demo-recording.ts` | Playwright's pinned Chromium | Another Chromium or headless-shell executable for the run |
 
-The two vault variables are independent: `ISRAELI_BANKS_VAULT` applies ONLY to the MCP servers
-and the fallback scripts, which do their own per-fetch `op read` (argv `execFileSync`, vault and
-item names validated by `op-name.ts`). The `Finance` default is the MCP server's alone. The web
-app's runtime credential load uses `YNAB_SYNC_OP_VAULT`; the two may point at different vaults.
+The two vault variables are independent, and each is only a default: `ISRAELI_BANKS_VAULT` for the
+israeli-banks MCP server, `YNAB_SYNC_OP_VAULT` for the app and the fallback scripts. A `vault`
+under `logins` in `config/accounts.json` wins over both.
 
 ### `NEXT_PUBLIC_REAL_SYNC`
 
@@ -584,8 +592,7 @@ when the server starts does nothing.
 A real sync does not need `op` unlocked at the time: `POST /api/sync` reads the credentials from
 the bundle loaded at boot and hands them to `scripts/sync-cli.ts` in the stdin `JobSpec`, so the
 worker never touches `op`. What it needs is the credentials gate to have loaded at boot
-([Credentials](#credentials)). If it is not `ready`, or a needed 1Password item is missing from
-the bundle, `startSyncJob` fails fast with no spawn, with a job-level `auth` error naming the
+([Credentials](#credentials)). If it is not `ready`, or a needed login is not in the bundle, `startSyncJob` fails fast with no spawn, with a job-level `auth` error naming the
 problem (`JobState.error`, DECISIONS #122).
 
 ### Integer knobs
@@ -677,12 +684,11 @@ the example and never reads a file in part. It goes through `src/sync/config-fil
 checks the live file against `config/accounts.schema.json` (Ajv, compiled once, a runtime
 dependency of the root and of `web/`).
 
-- An absent `accounts.json` is an EMPTY configuration with status `missing`. The dashboard's
-  `<h1>` is "No accounts configured yet", naming the example to copy, and the "Sync sessions"
-  link stays (the credentials-gate and sessions-empty e2e specs assume both).
+- An absent `accounts.json` is an EMPTY configuration with status `missing`. With no mapped
+  accounts the dashboard shows Setup, including the doctor's checks and a "Sync sessions" link.
 - A file that cannot be read (EACCES and EIO included), is not JSON or breaks the schema is an
   EMPTY configuration with status `invalid` and a reason (`GET /api/dashboard`'s `configStatus`
-  and `configReason`); the page's `<h1>` is "config/accounts.json cannot be used".
+  and `configReason`). Setup shows the reason and the fix in an alert.
 - A key the schema does not know is a warning, never a failure.
 - Every message names the file, at most five JSON-pointer paths (or a line and column for a
   syntax error) and the fix, never a value from the file.
@@ -811,12 +817,20 @@ per-provider groups.
   file means no conventions), checked against `config/category-rules.schema.json`. The committed
   `config/category-rules.example.json` is a template no loader reads (DECISIONS #92).
 - **Validation.** The same fail-loud rules: the schema through `config-files.ts`, then an empty
-  pattern, an invalid regex or an unknown key → a `ConfigFileError` naming the rule by position,
-  never its pattern. `scripts/sync-cli.ts` loads it fail-fast beside the provider rules, before
-  any account syncs.
-- **Engine.** The pure `src/sync/category-rules.ts` compiles the patterns `iu` once per session and
-  also hosts the emoji- and whitespace-tolerant `findCategoryByName`. The fs loader is
-  `src/sync/category-rules-io.ts` (server and CLI only).
+  pattern or payee, an invalid regex, a missing/invalid `sign` or `source`, or an unknown key
+  → a `ConfigFileError` naming the rule by position, never its pattern. `scripts/sync-cli.ts`
+  loads it fail-fast beside the provider rules, before any account syncs.
+- **Rule kinds.** Hand-written rules use a regex `pattern` (`iu` flags, tested against the raw
+  bank description or resolved payee). App-written rules from review (`source: 'review'`) use an
+  exact `payee` (matched after `normalizePayeeName`) and `sign` (`'outflow'` or `'inflow'`),
+  mutually exclusive with `pattern`.
+- **Engine & writer.** The pure `src/sync/category-rules.ts` compiles the patterns `iu` once per
+  session, matches exact-payee rules by normalized payee and sign, and hosts the emoji- and
+  whitespace-tolerant `findCategoryByName`. The fs loader and writer is
+  `src/sync/category-rules-io.ts` (server and CLI only); `POST /api/category-rules` writes
+  through `updateCategoryRulesStore` under `sharedWriteLock('category-rules')` (DECISIONS #1086),
+  taking daily snapshots via `updateStoreFile` and never overwriting a broken file. New review
+  rules are prepended before hand-written rules while keeping existing rules and their order.
 - **Where it applies.** In `resolvePayeeAndCategory`, AFTER alias → exact history → substring,
   and ONLY when the category is still null: a rule never overrides learned data.
 - **First match is TERMINAL.** Rules are ordered (restaurants and cafés before bakeries, so
@@ -830,50 +844,84 @@ The provider-rules and category-rules files are the only classifiers, and the sy
 
 ## Credentials
 
-The app reads ONE 1Password secure note, **once**, at boot, instead of calling `op` on every
-fetch. The per-item entries (one per bank or card, plus the YNAB token) remain for the MCP
-servers, the fallback scripts and the migration.
+(DECISIONS #175.) The app reads each login from its own 1Password item, all of them in ONE `op`
+call at boot, and keeps them in memory. Nothing is copied: a password is changed in one place, and
+the app has it after a restart.
 
-### The note
+### Where a login is: `logins`
 
-- Item `YNAB-Sync-Credentials` (code default in `src/credentials/op-location.ts`; override with
-  `YNAB_SYNC_OP_ITEM`) in vault `YNAB-Automation` (code default in the same file; override with
-  `YNAB_SYNC_OP_VAULT`).
-- A `SECURE_NOTE` whose concealed `credentials` field holds a JSON `CredentialBundle`
-  (`src/credentials/types.ts`):
-  `{ schemaVersion: 1, updatedAt, ynab: { accessToken }, banks: { [1PasswordItemName]: { provider, fields: {...} } } }`.
-- `banks` is keyed by the exact 1Password item name used in `config/accounts.json`'s `itemName`,
-  or each provider's default item name (`resolveCredentialItemName`). So the migration refuses an
-  item name claimed by two providers (the `bundle-conflict` outcome; its report prints a CONFLICT
-  row).
-- `schemaVersion` exists so a future incompatible bundle shape is detected and migrated rather
-  than misread. `updatedAt` is validated on read: missing or unparseable is a parse error.
-- The app only reads the note. The migration script alone writes it.
+`config/accounts.json` may have a top-level `logins` map. Its key is a mapping's `itemName`, or
+the provider's default name when the mapping has none. Every part of an entry is optional and
+independent, so logins can be in any mix of vaults:
+
+| Key | Meaning | Without it |
+|---|---|---|
+| `vault` | The vault's name or ID | The app's vault, `YNAB_SYNC_OP_VAULT` |
+| `item` | The item's title or ID | The key |
+| `fields` | This project's field name → the item's field name or ID, for those that differ | The names in `CREDENTIAL_FIELDS` (`mcp-servers/israeli-banks/src/types.ts`) |
+
+```json
+"logins": {
+  "Isracard-Sam": {
+    "vault": "Sam",
+    "item": "Isracard website",
+    "fields": { "id": "username", "card6Digits": "cardnum" }
+  },
+  "CAL": { "vault": "Family" }
+}
+```
+
+- `itemName` stays the login's key everywhere else: in the bundle, the token item, the OneZero
+  freshness rule and the sign-in lanes. `logins` changes only where its values are read from.
+- Names go through the safe-name charset (`OP_NAME_PATTERN`). A name `op` does not take in a
+  reference (one with `&`, for example), or one that two items share, needs the ID. An item's ID
+  changes when it moves to another vault.
+- **A mistake is an error, never a fallback** (`src/credentials/credential-plan.ts`): a key that no
+  account uses, an unknown key inside an entry, a field the provider does not have, or
+  `otpLongTermToken` (the app keeps that one). The default item it would fall back to could be an
+  old copy, and reading it would look like success. The message names the login.
+- One name used by accounts of two providers is refused too.
+- With no `config/accounts.json` there are no logins, and only the YNAB token is read.
+
+### The bundle
+
+What was read becomes a `CredentialBundle` (`src/credentials/types.ts`) in memory:
+`{ schemaVersion: 1, updatedAt, ynab: { accessToken }, banks: { [itemName]: { provider, fields } } }`.
+It holds only the fields a configured account needs. It is never written anywhere.
 
 ### The token item
 
 (DECISIONS #162.) What the app obtains itself, a OneZero sign-in's long-lived `idToken`
-(`otpLongTermToken`) and the phone it captured, lives in a second secure note in the same vault,
-titled `<item>-tokens` (`YNAB-Sync-Credentials-tokens` by default; `YNAB_SYNC_OP_ITEM` moves
-both). Its one concealed field, `tokens`, holds
+(`otpLongTermToken`) and the phone it captured, lives in a secure note of the app's own, in the
+app's vault, titled `<item>-tokens` (`YNAB-Sync-Credentials-tokens` by default). Its one concealed
+field, `tokens`, holds
 `{ schemaVersion: 1, updatedAt, oneZero: { [itemName]: { otpLongTermToken?, phone? } } }`, keyed
-by the OneZero login's item name in the note (`src/credentials/op-token-item.ts`).
+by the OneZero login's `itemName` (`src/credentials/op-token-item.ts`).
 
-- At boot, after the note, the server reads it with one more `op read`, only when the note has a
-  OneZero login, and lays its values over that login's fields. Values for a login the note does
-  not have, or one that is not OneZero, are ignored.
-- A missing item, or a missing field, is "nothing saved yet": the note's own token and phone are
-  used (an install from before the item existed). The note is never rewritten to remove them.
+- It is one more reference in the boot call, planned only when an account is OneZero, or once
+  `POST /api/accounts` has refused a OneZero change for want of it (DECISIONS #1082), and its
+  values are laid over that login's fields. Values for a login that is not configured, or not
+  OneZero, are ignored.
+- A missing item, or no entry for the login, is "nothing saved yet": the first OneZero sync asks
+  for a sign-in ("Refresh token"), which saves it. `op` answers nothing at all when one reference is missing,
+  so the load runs once more without this one.
 - A malformed item fails the load as a `parse` error naming the item; deleting the item in
-  1Password is the fix (the note's token is used again, and the next sign-in saves the item).
+  1Password is the fix, and the next sign-in saves a new one.
 
-### Boot: one prompt
+### Boot: one call, one prompt
 
 - `web/src/instrumentation.ts`'s `register()` runs once, before any request is served, and calls
-  `loadCredentials()` (`web/src/lib/credentials.ts`). That does the app's ONE
-  `op read "op://<vault>/<item>/credentials"` (through `src/credentials/credential-store.ts`'s
-  `loadCredentialBundle`) and parses and validates the JSON into an in-memory store on
+  `loadCredentials()` (`web/src/lib/credentials.ts`). That calls `loadConfiguredCredentials`
+  (`src/credentials/credential-load.ts`): read `config/accounts.json`, plan one `op://` reference
+  per field, resolve them all with one `op inject`, and put the result in an in-memory store on
   `globalThis` (Next dev splits route bundles, as for `sync-jobs.ts`'s job registry).
+- **`op inject`** (`src/credentials/op-inject.ts`) gets a template on standard input that holds
+  references only. Each value comes back between two marker lines with a random ID made for that
+  call, so a value with quotes, braces or a line break arrives as it is. `--in-file /dev/stdin` is
+  needed: plain `op inject` refuses the socket Node gives it as standard input.
+- It is all or nothing. When a reference cannot be read, `op` names it, and the loader says which
+  login and field that is and what to correct.
+- Measured with 14 fields in 7 items: about 1 s, and 2 to 3 s without `op`'s cache.
 - Every 1Password biometric prompt the run needs happens here, in the terminal running the server.
 - **`loadCredentials()` is single-flight.** Concurrent callers share ONE in-flight promise on
   `globalThis`: two "Unlock & Retry" clicks, or two tabs, are one prompt. The promise is dropped
@@ -881,7 +929,11 @@ by the OneZero login's item name in the note (`src/credentials/op-token-item.ts`
 - A successful real load **registers the bundle's values with `redact()`**
   (`collectSecretValues`), so the web process scrubs them from boot. Fake-credentials mode
   registers nothing.
-- `getYnabToken()` and `getBankCredentialsMap()` read from that store afterwards.
+- `getYnabToken()` and `getBankCredentialsMap()` read from that store afterwards. An account added
+  to `config/accounts.json` while the app runs has no login in it until a restart.
+
+One approval opens the whole 1Password account to that terminal session, not only the vaults the
+app names, so moving a login to a separate vault organises it and does not protect it.
 
 ### Saving the token item
 
@@ -889,39 +941,11 @@ by the OneZero login's item name in the note (`src/credentials/op-token-item.ts`
 anything else (DECISIONS #162). It edits the entry in memory, then writes the whole token item:
 `op item list` of the vault; with no item of that title, `op item create --template /dev/stdin`;
 with one, `op item get <id>` → patch its `tokens` field → `op item edit <id> --template
-/dev/stdin` (`setOpItemField`); with two, it refuses and names them. Values travel only on stdin.
-It never calls `writeNote`, so a save never sends a bank password. A failed write sets the
-`dirty` flag; `persistPendingChanges` (the gate's "Retry save", and the reload guard) writes the
-token item again.
-
-### The migration script's write
-
-The migration script (`scripts/migrate-credentials-to-note.ts`) writes the note with
-`src/credentials/op-note.ts`'s `writeNote`, always through stdin, never with a secret on argv
-(DECISIONS #130). The app never calls it.
-
-1. It lists the vault once (`op item list`). Only `id`, `title` and `updated_at` are kept; the
-   rest of each entry, `additional_information` included, is parsed and dropped. Empty output is
-   an error (a real empty vault prints `[]`).
-2. It renames the live note `<item>-previous` (`op item edit <id> title=…`, the form the app has
-   always used; `--title` would do the same and is not used).
-3. It creates the new note under the real name.
-4. Only then does it delete the old one by id (`op item delete` moves it to Recently Deleted for
-   30 days).
-
-After ANY failed step it lists the vault again and acts on what is there, timeout or not, because
-`op` can fail after its change landed. A step that landed carries on; a create that did not land
-is undone by renaming the old note back. No message says "nothing was changed" unless that
-listing showed it.
-
-So no single failure leaves the note missing. Two failures in a row, or the process dying between
-the set-aside and the create, can leave it only under `<item>-previous`, which the next write
-completes and the next boot names.
-
-These are refused at the start of every write, each message saying which copy to keep: two notes
-with the real title (two saves at once; there is no lock between the app and the migration
-script), and any `<item>-new` (an older save order wrote one, and it may be the NEWER copy).
-Every message names titles, ids and dates, never a value.
+/dev/stdin` (`setOpItemField`); with two, it refuses and names them. Values travel only on stdin,
+and a login item is never written. The sign-in saves only while `config/accounts.json`, the loaded
+login and the login the code was asked for are the same one (`web/src/lib/login-source.ts`,
+DECISIONS #1082). A failed write sets the `dirty` flag; `persistPendingChanges`
+(the gate's "Retry save", and the reload guard) writes the token item again.
 
 ### Every `op` call is bounded
 
@@ -934,14 +958,9 @@ a child that ignores it, and `execFileSync` waits for the child to exit.
   process.
 - A timeout is an `OpTimeoutError`: "1Password did not answer within 120 seconds, so the app
   stopped waiting. …". The boot read turns it into a `CredentialReadError` (the gate's `read`
-  kind, "Unlock 1Password & Retry") naming the note; a failed write-back is the `dirty` state with
-  "Retry save".
-- The bound is per call, and a save makes several calls, so a save that times out at several
-  steps can hold the server for several minutes.
-- When the boot read answers that the note is missing or that more than one item matches, the
-  reader lists the vault once (1Password is unlocked then, so there is no second prompt) and names
-  what it finds: the copy an interrupted save left and how to rename it back, or the two notes and
-  which to keep. It never reads the credentials from a copy.
+  kind, "Unlock 1Password & Retry"); a failed save is the `dirty` state with "Retry save".
+- The bound is per call, and saving the token item makes up to three, so a save that times out at
+  several steps can hold the server for several minutes.
 - The bank MCP server's own `op read` (`scraper-client.ts`) and the YNAB client's
   (`src/ynab/ynab-client.ts`) have the same 120 s bound, `OP_READ_TIMEOUT_MS`.
 
@@ -952,7 +971,8 @@ blocks rendering `children` until the store's status is `ready`.
 
 - While `unloaded` or `loading` it polls `GET /api/credentials/status`.
 - On `error` it shows the redacted error message and an "Unlock 1Password & Retry" button that
-  calls `POST /api/credentials/reload` (it re-runs the one `op read`, so it can prompt again).
+  calls `POST /api/credentials/reload` (it reads `config/accounts.json` and the logins again, so it
+  can prompt again). The headline follows `errorKind`: `read`, `parse` or `config`.
 - `POST /api/credentials/persist` retries a pending `dirty` write-back.
 - Once `ready` it keeps the `dirty` banner fresh with a 45 s poll and a refetch on window
   `focus`.
@@ -969,60 +989,24 @@ blocks rendering `children` until the store's status is `ready`.
   `pendingPersistError` is `redact()`ed before it is stored, because a `CredentialReadError`
   embeds the literal `op://` reference and `execFileSync`'s captured `op` stderr.
 
-### First-time setup
-
-`npm run setup:credentials [-- --force]` is an alias of
-`npx tsx scripts/migrate-credentials-to-note.ts [--force]`. The script's name comes from moving
-existing per-item credentials, and it is still how a first note is made.
-
-- It reads the per-item 1Password credentials (driven by `config/accounts.json`'s mappings) and
-  the YNAB token, and assembles a `CredentialBundle` (pure logic in
-  `src/credentials/migrate-core.ts`: `planCredentialReads` → `assembleBundle` →
-  `formatMigrationReport`).
-- It writes the note; `--force` replaces an existing one through `op-note.ts`'s set-aside →
-  create → delete order. With no note but an interrupted save's `<item>-previous` or `<item>-new`
-  in the vault it refuses, even with `--force`, and says to rename that copy back first, so the
-  fields only it holds are kept.
-- It reads the note back and diffs it key by key (`verifyRoundTrip`). It never prints a secret
-  value: the report and mismatch types cannot hold one.
-- Re-run it whenever `config/accounts.json` gains or loses an account, a provider's password
-  rotates outside the app, or you want to rebuild the note from the per-item entries (`--force`).
-- **`--force` keeps what only the old note holds** (DECISIONS #89). The per-item entries carry
-  only each provider's `CREDENTIAL_FIELDS`, so anything else in the note was written by the app
-  (today the OneZero `phone`, saved by the token-refresh dialog after a verified code). `--force`
-  reads the note it replaces leniently (`previousBankEntries`: a missing required field does not
-  reject it) and keeps every field the fresh readings lack (`carryOverPreviousFields`; same item
-  and provider only, and a fresh reading wins). An unreadable old note is warned about and still
-  replaced. It logs `Kept "phone" on OneZero from the existing note`, never the value. To drop
-  such a field, edit the note in 1Password.
-- **`--force` keeps the OneZero token Refresh token saved** (DECISIONS #151). Refresh token saves
-  its long-lived `idToken` to the note only, so the per-item `OneZero` entry usually holds an
-  older, spent token. The note's `otpLongTermToken` wins over the per-item one when it is an
-  `idToken` and the per-item token is not an `idToken` issued later (by its `iat`; a later one
-  comes from `scripts/onezero-get-token.ts`). Otherwise the per-item token wins. A rebuild never
-  costs a phone call while the saved token is good. Since DECISIONS #162 Refresh token saves to
-  the token item, which the app lays over the note at boot, so a rebuild no longer touches the
-  token the app uses; these two rules still matter for an install that has no token item yet.
-
 ### Test mode
 
 `YNAB_SYNC_FAKE_CREDENTIALS=1` makes `loadCredentials()` install an obviously fake bundle and
-skip `op` entirely (no note read, no write-back on `updateBankField`). `web/playwright.config.ts`
+skip `op` entirely (no read, no write-back on `updateBankField`). `web/playwright.config.ts`
 sets it for its `webServer`, so the e2e suite never touches 1Password.
 
 A test that runs a stub `op` runs it by absolute path, never by the bare name: under Jest a PATH
 set in a test does not reach the child, and the machine's real 1Password CLI would run.
 
-### The per-item entries are still used — do not delete them
+### The scripts and the bank MCP server
 
-The MCP servers (`mcp-servers/israeli-banks`) and the fallback scripts `scripts/fetch-hapoalim.ts`
-and `scripts/onezero-get-token.ts` read credentials per fetch (`op read` with argv
-`execFileSync`, vault and item names validated by `op-name.ts`, gated by `ISRAELI_BANKS_VAULT`)
-and know nothing about the note. The migration also reads them whenever the note is rebuilt.
-
-`ScraperClient` supports both: pass `credentials` in its config (the app's sync worker does) to
-use the injected bundle and skip `op`, or omit it (the MCP server) to keep the per-field
-`op read`.
+- `scripts/fetch-hapoalim.ts`, `scripts/onezero-get-token.ts` and
+  `scripts/probe-onezero-login.ts` load the logins exactly as the app does
+  (`loadConfiguredCredentials`), then take one of them (`pickLogin`).
+- The bank MCP server follows the same `logins`, with one `op read` per field and its own default
+  vault ([Israeli banks server](#israeli-banks-server)).
+- `ScraperClient` supports both: pass `credentials` in its config (the app's sync worker and
+  `fetch-hapoalim.ts` do) to skip `op`, or omit it (the MCP server) to read each field.
 
 ## Launcher and doctor
 
@@ -1060,14 +1044,18 @@ problem, with the fix) and exits 1 on a problem. In order:
    pinning the path from the project root, and its mode from `stat` only (skipped on win32).
 6. Port 3141 (the launcher's probe: free, or this app, is ok).
 7. The web build: the running app's stamp against the checkout, or `shouldRebuild` without one.
-8. Last, 1Password: ONE `op item list --vault <vault> --format json` through `defaultExec`
-   (bounded, SIGKILL), filtered by `listNoteCopies` to the note's own titles. It proves `op` is on
-   PATH, signed in and can reach the vault, and whether the note (or an interrupted save's copy,
-   or a duplicate) is there, without reading any item's fields. It prints yes/no and counts only,
-   never `op`'s output or error text, and says before it runs that 1Password may ask. `--no-op`
+8. Last, 1Password: one `op item list --vault <vault> --format json` for each vault the
+   configuration names, plus one `op item get <item> --vault <vault> --format json` for each
+   existing login item, through `defaultExec` (bounded, SIGKILL) (DECISIONS #181, amending #149).
+   It proves `op` is on PATH, signed in and can reach the vaults, that the YNAB token and every
+   login are there exactly once, and that every login has every field `planCredentialSources` will
+   ask for (matching by field `id` or `label`). Because `op item get` returns the full item JSON on
+   stdout, `parseItemFieldNames` parses it through a reviver that drops every `value` before
+   retaining only `id` and `label`; no field value is kept, printed or logged. A missing token item
+   is not a problem. It prints names from your own configuration and counts, never `op`'s output or
+   error text, and says before it runs what commands it will run so 1Password may ask. `--no-op`
    skips it, and under `YNAB_SYNC_DEMO=1` it is refused before any runner is called. `op whoami`
-   is not used: it proves only that a session exists, not that the vault and the note are
-   reachable.
+   is not used: it proves only that a session exists, not that the items are reachable.
 
 ## OneZero client certificate
 
@@ -1147,9 +1135,10 @@ the app's new certificate. The patch does not change.
 
 ## 1Password item names
 
-Per-provider items, read by the migration script, the MCP servers and the fallback scripts. A
-mapping in `config/accounts.json` names its item with `itemName`; when it does not, the code uses
-the default in this table (`resolveCredentialItemName`, `mcp-servers/israeli-banks/src/types.ts`).
+The name of a login, and so of its item unless [`logins`](#where-a-login-is-logins) says
+otherwise. A mapping in `config/accounts.json` sets it with `itemName`; when it does not, the code
+uses the default in this table (`resolveCredentialItemName`,
+`mcp-servers/israeli-banks/src/types.ts`).
 
 | Bank | `provider` key | Code default item name |
 |------|----------------|------------------------|

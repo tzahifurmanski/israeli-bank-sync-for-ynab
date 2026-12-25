@@ -21,6 +21,10 @@ import type {
 } from '@sync/types';
 
 const mocks = vi.hoisted(() => ({
+  toast: Object.assign(vi.fn(), {
+    success: vi.fn(),
+    error: vi.fn(),
+  }),
   store: {
     // Tests assign partial sessions (only the fields the row reads).
     activeSession: null as Record<string, unknown> | null,
@@ -31,6 +35,8 @@ const mocks = vi.hoisted(() => ({
     fetchTransferAccounts: vi.fn(),
   },
 }));
+
+vi.mock('sonner', () => ({ toast: mocks.toast }));
 
 vi.mock('@/stores/session-store', () => ({
   useSessionStore: (selector: (s: typeof mocks.store) => unknown) => selector(mocks.store),
@@ -365,6 +371,55 @@ describe('PendingUpdateRow', () => {
       await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
       await Promise.resolve();
       expect(onCategoryPicked).not.toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+    });
+
+    it('offers "Always categorise" after a saved category pick on an uncategorized row', async () => {
+      mocks.toast.mockClear();
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: null, categoryName: null, categorySuggestion: null })}
+          {...PROPS_DATA}
+          gid="s1::p1"
+        />
+      );
+      fireEvent.click(screen.getByText('Select category...'));
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+      await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1));
+      const [message, opts] = mocks.toast.mock.calls[0] as [
+        string,
+        { action?: { label?: string } },
+      ];
+      expect(message).toMatch(/^Always categorise פוקס as /);
+      expect(opts.action?.label).toBe('Always');
+    });
+
+    it('does not offer when changing a category suggested by YNAB history', async () => {
+      mocks.toast.mockClear();
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <PendingUpdateRow
+          row={makePending({
+            categorySuggestion: {
+              categoryId: 'c-old',
+              categoryName: 'Clothing',
+              source: 'payee_history',
+              confidence: 'high',
+              reason: 'Previously used',
+            },
+          })}
+          {...PROPS_DATA}
+          gid="s1::p1"
+        />
+      );
+      fireEvent.click(screen.getByText('Clothing'));
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(mocks.toast).not.toHaveBeenCalled();
     });
 
     it('renders an inline PayeeAutocomplete — clicking the payee opens the payee search', async () => {
@@ -536,7 +591,7 @@ describe('PendingUpdateRow', () => {
         expect(rows[1]?.querySelector('td')).toHaveAttribute('colspan', '9');
       });
 
-      it('openEditorKey does not open anything for a split-suggestion row when unsupported', () => {
+      it('s cannot open the editor for a split suggestion when conversion is unsupported', () => {
         const { container } = renderRow(
           <PendingUpdateRow
             row={makePending({
@@ -553,7 +608,7 @@ describe('PendingUpdateRow', () => {
             })}
             {...PROPS_DATA}
             allowSplitConversion={false}
-            openEditorKey="p1"
+            editorRequest={{ key: 'p1', kind: 'split' }}
           />
         );
         expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
@@ -632,6 +687,114 @@ describe('PendingUpdateRow', () => {
       renderRow(<PendingUpdateRow row={makePending({ categoryId: 'c1' })} {...PROPS_DATA} />);
       expect(screen.getByPlaceholderText('Add memo...')).toBeInTheDocument();
       expect(screen.getByLabelText('Approve')).toBeInTheDocument();
+    });
+
+    it('shows original currency/amount and instalment position on a pending update row', () => {
+      const base = makePending({ categoryId: 'c1', memo: 'YNAB note' });
+      renderRow(
+        <PendingUpdateRow
+          row={{
+            ...base,
+            provider: {
+              ...base.provider,
+              amount: -146.8,
+              originalAmount: -40,
+              originalCurrency: 'USD',
+              type: 'installments',
+              installments: { number: 4, total: 12 },
+            },
+          }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(screen.getByText('USD 40.00')).toBeInTheDocument();
+      expect(screen.getByText('4 of 12')).toBeInTheDocument();
+      expect(screen.getByDisplayValue('YNAB note')).toBeInTheDocument();
+    });
+
+    it('opens category, payee, transfer, and memo editors on editorRequest, and ignores them when read-only', async () => {
+      const cat = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'category' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search categories...')).toHaveFocus();
+      cat.unmount();
+
+      const payee = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'payee' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search payees...')).toHaveFocus();
+      payee.unmount();
+
+      const xfer = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'transfer' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search accounts...')).toHaveFocus();
+      xfer.unmount();
+
+      const memo = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'memo' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(screen.getByPlaceholderText('Add memo...')).toHaveFocus();
+      memo.unmount();
+
+      for (const kind of ['category', 'payee', 'transfer', 'memo', 'split'] as const) {
+        const ro = renderRow(
+          <PendingUpdateRow
+            row={makePending({ categoryId: 'c1', reviewStatus: 'imported' })}
+            editorRequest={{ key: 'p1', kind }}
+            {...PROPS_DATA}
+          />
+        );
+        expect(ro.container.querySelectorAll('tbody > tr')).toHaveLength(1);
+        expect(screen.queryByPlaceholderText('Search categories...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search payees...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search accounts...')).not.toBeInTheDocument();
+        ro.unmount();
+      }
+    });
+
+    it('suppresses the category-rule offer when payeeAutoResolved is false and payee differs from description', async () => {
+      mocks.store.updateTransaction.mockResolvedValueOnce(true);
+      renderRow(
+        <PendingUpdateRow
+          row={makePending({
+            payeeName: 'Edited Payee',
+            payeeAutoResolved: false,
+            categoryId: null,
+            categoryName: null,
+            provider: {
+              ...makePending().provider,
+              description: 'RAW BANK DESC',
+              amount: -50,
+            },
+          })}
+          editorRequest={{ key: 'p1', kind: 'category' }}
+          {...PROPS_DATA}
+        />
+      );
+
+      await screen.findByPlaceholderText('Search categories...');
+      const options = await screen.findAllByRole('option');
+      fireEvent.click(itemAt(options, 0));
+
+      await vi.waitFor(() => expect(mocks.store.updateTransaction).toHaveBeenCalledTimes(1));
+      expect(mocks.toast).not.toHaveBeenCalled();
     });
   });
 });

@@ -12,9 +12,10 @@
  * break every join on it. It is recognised by its exact shape (`isMachineId`), so nothing else gets
  * the exception.
  */
+import { homedir } from 'node:os';
 import type { ErrorCode } from './error-codes.js';
 import { eventInfo, type AttrKind, type LogEventName, type LogLevel } from './log-events.js';
-import { redact } from './redact.js';
+import { redact, redactCutEnd } from './redact.js';
 
 /** The record format. A reader skips a record of a version it does not know. */
 export const LOG_RECORD_VERSION = 1;
@@ -37,7 +38,11 @@ export interface LoggedError extends LoggedCause {
   causes?: LoggedCause[];
 }
 
+/** As written. A list of ids is one text by then (`AttrKind`, `./log-events.ts`). */
 export type LogAttrs = Record<string, string | number | boolean>;
+
+/** As logged, before `sealRecord`. */
+export type UnsealedAttrs = Record<string, string | number | boolean | readonly string[]>;
 
 export interface LogRecord {
   v: typeof LOG_RECORD_VERSION;
@@ -111,15 +116,20 @@ export function escapeControls(text: string): string {
 const MAX_CAUSES = 3;
 const ERRNO = /^[A-Z][A-Z0-9_]{1,63}$/;
 
-/** The stack's frames only: its first lines repeat the name and the message. */
-function framesOf(stack: string | undefined): string | undefined {
-  const at = stack?.search(/^\s+at /m) ?? -1;
-  return at === -1 ? undefined : stack?.slice(at);
+/**
+ * The stack's frames only: its first lines repeat the name and the message. The message is stepped
+ * over first, because one that quotes another error's stack has frames of its own, with text after.
+ */
+function framesOf({ stack = '', message }: Error): string | undefined {
+  const from = stack.indexOf(message);
+  const rest = from === -1 ? stack : stack.slice(from + message.length);
+  const at = rest.search(/^\s+at /m);
+  return at === -1 ? undefined : rest.slice(at);
 }
 
 function describeOne(thrown: unknown): LoggedCause {
   if (thrown instanceof Error) {
-    const stack = framesOf(thrown.stack);
+    const stack = framesOf(thrown);
     const errno = (thrown as { code?: unknown }).code;
     return {
       name: thrown.name,
@@ -148,6 +158,56 @@ export function describeThrown(thrown: unknown, code: ErrorCode): LoggedError {
   return { code, ...describeOne(thrown), ...(causes.length > 0 ? { causes } : {}) };
 }
 
+/**
+ * What YNAB itself wrote after its status (`apiErrorMessage`, `src/ynab/ynab-client.ts`), up to an
+ * error's frames. It can name a payee or quote a row, so the log and the sync screen keep the
+ * status, and `ynab.call_failed` keeps YNAB's name for the refusal.
+ */
+const YNAB_DETAIL = /(YNAB API error \(\d{3}\)): [\s\S]*?(?=\n\s+at |$)/g;
+
+/** An address's query. Hapoalim's holds the account number, and the library quotes the address. */
+const URL_QUERY = /(https?:\/\/[^\s?#"']+[?#])[^\s"']+/g;
+
+/**
+ * What the scraper library sent and what the bank answered, which it quotes whole in the error of
+ * an answer it could not parse (`lib/helpers/fetch.js`): the rows themselves, perhaps.
+ */
+const SCRAPER_BODY =
+  /(fetch(?:Get|Post)WithinPage parse error: [\s\S]*?), (?:data|extraHeaders|result): [\s\S]*?(?=\n\s+at |$)/g;
+
+/** This user's home folder, or '' where the system knows none (`homedir` throws then). */
+function homeFolder(): string {
+  try {
+    return homedir();
+  } catch {
+    // silent-ok: without a home folder there is no path to shorten.
+    return '';
+  }
+}
+
+/**
+ * `text` with the home folder's path as `~`. A login value can be a part of the user name in that
+ * path: masked there, the path would show what is missing, and so the value (DECISIONS #173).
+ */
+export function shortenHome(text: string, home = homeFolder()): string {
+  if (home.length < 2) return text; // none, or the root of the disk
+  let out = text;
+  for (const path of new Set([home, encodeURI(home)])) {
+    out = out.split(path).reduce((done, rest) => done + (/^[\w.-]/.test(rest) ? path : '~') + rest);
+  }
+  return out;
+}
+
+/** A text as the log may hold it: redacted, and without what a bank or YNAB wrote about a row. */
+export function redactForLog(text: string): string {
+  return redact(
+    shortenHome(text)
+      .replace(YNAB_DETAIL, "$1: [YNAB's text left out]")
+      .replace(SCRAPER_BODY, '$1 [request and answer left out]')
+      .replace(URL_QUERY, '$1[left out]')
+  );
+}
+
 /** An id as it is written: a machine id whole, unless all of it is a secret; else as text. */
 function sealId(value: string, text: (value: string) => string): string {
   if (!isMachineId(value)) return text(value);
@@ -159,7 +219,7 @@ function sealId(value: string, text: (value: string) => string): string {
 function textSealer(limit: number): (text: string) => string {
   let left = limit;
   return (text) => {
-    const safe = escapeControls(redact(text)); // redact before any cut
+    const safe = escapeControls(redactForLog(text)); // redact before any cut
     if (safe.length <= left) {
       left -= safe.length;
       return safe;
@@ -183,6 +243,15 @@ function sealAttr(
       return typeof value === 'boolean' ? value : undefined;
     case 'id':
       return typeof value === 'string' ? sealId(value, text) : undefined;
+    case 'ids': {
+      // A list as it is logged, the text made of it when the record is sealed again.
+      const ids: unknown[] | undefined = Array.isArray(value)
+        ? value
+        : typeof value === 'string'
+          ? value.split(' ')
+          : undefined;
+      return ids?.map((id) => sealId(String(id), text)).join(' ');
+    }
     case 'text':
       return typeof value === 'string' ? text(value) : undefined;
     case undefined:
@@ -200,20 +269,32 @@ function sealCause(cause: LoggedCause, text: (value: string) => string): LoggedC
 }
 
 /** `record` made safe to write (see the module comment). */
-export function sealRecord(record: LogRecord): LogRecord {
+export function sealRecord(
+  record: Omit<LogRecord, 'attrs'> & { attrs?: UnsealedAttrs }
+): LogRecord {
   return seal(record, textSealer(LOG_ENTRY_MAX_CHARS));
 }
 
+/** What `textSealer` leaves at the end of a text it cut. */
+const CUT_NOTE = / … \[cut \d+ characters\]$/;
+
 /**
- * A sealed record sealed again, for a secret that became known since. It is not cut again: a cut
- * text is longer than the limit by its own note, and a second cut would replace that note with one
- * that counts only the note.
+ * A sealed record sealed again, for a secret that became known since, the start of one the cut
+ * went through included. It is not cut again: a cut text is longer than the limit by its own note,
+ * and a second cut would replace that note with one that counts only the note.
  */
 export function resealRecord(record: LogRecord): LogRecord {
-  return seal(record, textSealer(Infinity));
+  return seal(record, (text) => {
+    const safe = escapeControls(redactForLog(text));
+    const note = CUT_NOTE.exec(safe);
+    return note ? redactCutEnd(safe.slice(0, note.index)) + note[0] : safe;
+  });
 }
 
-function seal(record: LogRecord, text: (value: string) => string): LogRecord {
+function seal(
+  record: Omit<LogRecord, 'attrs'> & { attrs?: UnsealedAttrs },
+  text: (value: string) => string
+): LogRecord {
   const out: LogRecord = {
     v: LOG_RECORD_VERSION,
     ts: record.ts,
@@ -252,7 +333,15 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isCause = (value: unknown): value is Record<string, unknown> =>
-  isObject(value) && typeof value.message === 'string';
+  isObject(value) &&
+  typeof value.message === 'string' &&
+  ['name', 'errno', 'stack'].every((k) => value[k] === undefined || typeof value[k] === 'string');
+
+/** The one form a record's time has. `Date.parse` alone lets a text in parentheses through. */
+function isIsoTime(ts: string): boolean {
+  const ms = Date.parse(ts);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === ts;
+}
 
 /**
  * A line read back as a record, or null for anything else: a line cut short by a crash, a line
@@ -264,13 +353,14 @@ export function parseLogRecord(line: string): LogRecord | null {
   try {
     value = JSON.parse(line);
   } catch {
+    // silent-ok: the reader counts the lines that are no record.
     return null;
   }
   if (!isObject(value) || value.v !== LOG_RECORD_VERSION) return null;
   const { ts, level, event, msg, service, bootId, error } = value;
   const strings = [ts, level, event, msg, service, bootId];
   if (!strings.every((s) => typeof s === 'string')) return null;
-  if (!Number.isFinite(Date.parse(ts as string))) return null;
+  if (!isIsoTime(ts as string)) return null;
   if (error !== undefined && !(isCause(error) && typeof error.code === 'string')) return null;
   const causes = error?.causes;
   if (causes !== undefined && !(Array.isArray(causes) && causes.every(isCause))) return null;
@@ -294,8 +384,7 @@ export function errorText(error: LoggedError): string {
 
 /**
  * A record as text: `<time> <service>[ job=<id>] <level>[ <event>][ [<code>]]: <message>[: <error>]`,
- * any further line indented so it cannot pass for a record of its own. The old helper's records
- * carry no event name and no code, and a worker line says `stderr` where the level would be.
+ * any further line indented so it cannot pass for a record of its own. A worker line says `stderr` where the level would be.
  * `ids` adds the other ids a reader can look up next: the trace (its first 8 characters are
  * enough), the session and the account.
  */
@@ -309,15 +398,15 @@ export function formatRecord(record: LogRecord, { ids = false } = {}): string {
         id('session', record.sessionId) +
         id('account', record.accountId)
       : '');
-  const kind =
-    record.event === 'worker.stderr'
-      ? 'stderr'
-      : record.event === 'log.message'
-        ? record.level
-        : `${record.level} ${record.event}`;
-  const attrs = Object.entries(record.attrs ?? {}).map(([name, value]) => `${name}=${value}`);
+  const kind = record.event === 'worker.stderr' ? 'stderr' : `${record.level} ${record.event}`;
+  // Another build may have written a list or an object, which text cannot always be made of.
+  const attrs = Object.entries(record.attrs ?? {}).map(
+    ([name, value]: [string, unknown]) =>
+      `${name}=${typeof value === 'string' ? value : JSON.stringify(value)}`
+  );
+  if (ids && record.durationMs !== undefined) attrs.push(`took=${record.durationMs}ms`);
   const { error } = record;
-  const code = error && error.code !== 'UNCODED' ? ` [${error.code}]` : '';
+  const code = error ? ` [${error.code}]` : '';
   // A record with a code and no caught value repeats its message as the error's.
   const detail = error && error.message !== record.msg ? `: ${errorText(error)}` : '';
   const text = record.msg + (attrs.length > 0 ? ` (${attrs.join(', ')})` : '') + detail;

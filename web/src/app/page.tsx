@@ -1,17 +1,20 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { Setup } from '@/components/dashboard/setup';
 import { Dashboard } from '@/components/dashboard/dashboard';
 import { ConfigFilesDisclosure, ConfigNotice } from '@/components/dashboard/config-notice';
+import { NotificationSettings } from '@/components/dashboard/notification-settings';
 import { ReviewNotices } from '@/components/review/review-notices';
+import { apiFetch, failureText } from '@/lib/api-fetch';
 import type { DashAccount } from '@sync/dashboard-view';
 import type { ReconcileAllView } from '@/components/dashboard/reconcile-all';
 import { loadReconcile } from '@/lib/reconcile-client';
 import type { ConfigFileReport, ConfigFileStatus } from '@sync/config-files';
 import { planItemFor, type SyncPlanItem } from '@sync/sync-plan';
 import { useJourneyStore } from '@/stores/journey-store';
+import { useShowRunning } from '@/components/running-sync-bar';
 
 interface DashboardData {
   accounts: DashAccount[];
@@ -35,64 +38,35 @@ interface ReconcileData {
   error?: string;
 }
 
-/** The fallback when the server sent no accounts report (never, from this build's route). */
-const ACCOUNTS_MISSING_ADVICE =
-  'Copy config/accounts.example.json to config/accounts.json and fill in your YNAB account ids.';
-
-/**
- * The page with no accounts to show (no example-seed fallback). Still a page: its h1 is
- * the state, and the sessions link stays — earlier sessions remain reviewable. It tells a
- * missing `config/accounts.json` from one that cannot be used, and names the file either way.
- */
-function NoAccounts({ data }: { data: DashboardData | null }) {
-  const accountsReport = data?.configFiles?.find((f) => f.file === 'config/accounts.json');
-  const invalid = data?.configStatus === 'invalid';
-  return (
-    <div className="mx-auto max-w-[720px] px-7 py-24 text-center">
-      <h1 className="text-lg font-semibold">
-        {invalid ? 'config/accounts.json cannot be used' : 'No accounts configured yet'}
-      </h1>
-      {invalid ? (
-        <div role="alert" className="mt-2 flex flex-col gap-2 text-sm text-text-secondary">
-          <p className="break-words">
-            <code>config/accounts.json</code> {data?.configReason ?? 'could not be used'}.
-          </p>
-          <p>{accountsReport?.advice} Then reload this page.</p>
-        </div>
-      ) : (
-        <p className="mt-1 text-sm text-text-secondary">
-          <code>config/accounts.json</code> is missing.{' '}
-          {accountsReport?.advice ?? ACCOUNTS_MISSING_ADVICE} Then reload this page.
-        </p>
-      )}
-      <p className="mt-4 text-sm">
-        <Link href="/sessions" className="font-semibold text-primary hover:underline">
-          Sync sessions
-        </Link>
-      </p>
-    </div>
-  );
-}
-
 export default function Home() {
   const router = useRouter();
   const setSyncPlan = useJourneyStore((s) => s.setSyncPlan);
   const syncMonths = useJourneyStore((s) => s.syncMonths);
   const setSyncMonths = useJourneyStore((s) => s.setSyncMonths);
+  const [showSetup, setShowSetup] = useState(false);
   const [data, setData] = useState<DashboardData | null>(null);
   const [reconcile, setReconcile] = useState<ReconcileData>({ chips: [], loading: true });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Counts the jobs that ended while this page was open: each makes it read everything again.
+  const [ended, setEnded] = useState(0);
+  const runningId = useJourneyStore((s) => s.running?.job.jobId);
+  const lastRunningId = useRef(runningId);
+  useEffect(() => {
+    if (lastRunningId.current && !runningId) setEnded((n) => n + 1);
+    lastRunningId.current = runningId;
+  }, [runningId]);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch('/api/dashboard');
-        if (!res.ok) throw new Error(`Failed to load dashboard: ${res.status}`);
+        const res = await apiFetch('/api/dashboard');
+        if (!res.ok) throw new Error(failureText(res, null, 'Failed to load dashboard'));
         const json = (await res.json()) as DashboardData;
         if (!cancelled) setData(json);
       } catch (err) {
+        // silent-ok: nobody is on the page any more when it is cancelled.
         if (!cancelled) setError((err as Error).message);
       } finally {
         if (!cancelled) setLoading(false);
@@ -101,7 +75,7 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ended]);
 
   // The balance chips load on their own and never hold the dashboard: a 409 (a broken
   // accounts file) shows its message; any other failure just leaves the chips out.
@@ -120,27 +94,32 @@ export default function Home() {
     else setReconcile((prev) => ({ ...prev, loading: false }));
   }, []);
 
+  const hasAccounts = Boolean(data?.accounts.length);
   useEffect(() => {
+    if (!hasAccounts) return;
     let cancelled = false;
     void refreshReconcile(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [refreshReconcile]);
+  }, [hasAccounts, refreshReconcile, ended]);
 
   const reviewScope = useCallback(
     (ids: string[]) => router.push(`/review?accounts=${ids.map(encodeURIComponent).join(',')}`),
     [router]
   );
 
+  const showRunning = useShowRunning();
+
   // Stash the (scoped) sync plan in the journey store, then navigate to /sync,
   // which animates it and routes to /review for accounts with work.
   const startSync = useCallback(
     (plan: SyncPlanItem[], scope: string[]) => {
+      if (showRunning()) return;
       setSyncPlan(plan, scope);
       router.push('/sync');
     },
-    [router, setSyncPlan]
+    [router, setSyncPlan, showRunning]
   );
 
   // A balance check goes through the same /sync screen as a sync, as `?kind=check`: the plan
@@ -151,7 +130,7 @@ export default function Home() {
       const item = planItemFor(data.plan, data.accounts, id);
       return item ? [item] : [];
     });
-    if (items.length === 0) return;
+    if (items.length === 0 || showRunning()) return;
     setSyncPlan(
       items,
       items.map((i) => i.acct)
@@ -176,7 +155,21 @@ export default function Home() {
     );
   }
 
-  if (!data || data.accounts.length === 0) return <NoAccounts data={data} />;
+  if (!data || !hasAccounts || showSetup) {
+    const accountsReport = data?.configFiles?.find((f) => f.file === 'config/accounts.json');
+    return (
+      <Setup onBack={hasAccounts ? () => setShowSetup(false) : undefined}>
+        {data?.configStatus === 'invalid' && (
+          <div role="alert" className="mt-4 space-y-2 break-words text-sm text-text-secondary">
+            <p>
+              <code>config/accounts.json</code> {data.configReason ?? 'could not be used'}.
+            </p>
+            <p>{accountsReport?.advice} Then reload this page.</p>
+          </div>
+        )}
+      </Setup>
+    );
+  }
 
   return (
     <>
@@ -208,7 +201,19 @@ export default function Home() {
         {...(reconcile.error !== undefined ? { reconcileError: reconcile.error } : {})}
         onReview={(id) => reviewScope([id])}
         onReviewAll={(ids) => reviewScope(ids)}
-        footer={data.configFiles && <ConfigFilesDisclosure files={data.configFiles} />}
+        footer={
+          <>
+            <NotificationSettings />
+            <button
+              type="button"
+              onClick={() => setShowSetup(true)}
+              className="mt-8 text-sm font-semibold text-primary hover:underline"
+            >
+              Setup
+            </button>
+            {data.configFiles && <ConfigFilesDisclosure files={data.configFiles} />}
+          </>
+        }
       />
     </>
   );

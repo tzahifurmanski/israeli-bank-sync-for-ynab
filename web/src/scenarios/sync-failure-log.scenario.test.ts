@@ -134,8 +134,8 @@ describe('scenario: a failed sync is diagnosable from the log file alone', () =>
   async function failedSync(logged: () => Promise<string>): Promise<string> {
     const { jobId } = await startSyncJob([ACCOUNT_ID], { months: 1 });
     await until(() => getJob(jobId)?.status !== 'running', 45_000);
-    // The worker's timing summary is its last stderr line, after its last event.
-    await until(async () => (await logged()).includes(`worker job=${jobId} `), 15_000);
+    // The worker's exit is the last thing the server records of a job.
+    await until(async () => (await logged()).includes('worker.exited'), 15_000);
     return jobId;
   }
 
@@ -152,15 +152,21 @@ describe('scenario: a failed sync is diagnosable from the log file alone', () =>
 
     expect(ynab.sawToken()).toBe(true); // the token was really in play
     expect(getJob(jobId)?.accounts[0]?.phase).toBe('error');
-    expect(text).toContain(`server job=${jobId} info: [sync] job started: 1 account(s) (max)`);
+    // The screen keeps YNAB's words, without the token they quote; the log keeps none of them.
+    expect(getJob(jobId)?.accounts[0]?.error?.message).toContain(
+      'The token [redacted] is not valid'
+    );
+    expect(text).toContain(
+      `server job=${jobId} info job.started: [sync] job started: 1 account(s) (max)`
+    );
     expect(text).toMatch(
       new RegExp(
-        `server job=${jobId} warn: \\[sync\\] account ${ACCOUNT_ID} \\(max\\) failed \\[\\w+\\]: ` +
-          `YNAB API error \\(401\\): The token \\[redacted\\] is not valid`
+        `server job=${jobId} warn job\\.account_failed \\[YNAB_CALL_FAILED\\]: \\[sync\\] account ${ACCOUNT_ID} \\(max\\) failed \\[\\w+\\]: ` +
+          `YNAB API error \\(401\\): \\[YNAB's text left out\\]`
       )
     );
     expect(text).toContain(
-      `server job=${jobId} info: [sync] job done: 0 account(s) synced, 1 failed`
+      `server job=${jobId} info job.completed: [sync] job done: 0 account(s) synced, 1 failed`
     );
     expect(text).toContain(`worker job=${jobId} stderr: [sync] timings`);
     for (const value of FAKE_VALUES) expect(text).not.toContain(value);

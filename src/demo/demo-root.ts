@@ -7,7 +7,7 @@
  * owner's files (a missing file is an empty config, DECISIONS #92; nothing here is a side door):
  *
  *   package.json, config/accounts.example.json   the two markers `getProjectRoot()` requires
- *   config/accounts.json                         the six demo accounts
+ *   config/accounts.json                         the eight demo accounts
  *   config/provider-rules.json                   a transfer, a card payment, a card-fee skip
  *   config/category-rules.json                   three conventions
  *   config/payee-aliases.json                    two learned aliases (through the alias store)
@@ -154,7 +154,7 @@ export async function removeDemoRoot(root: string): Promise<void> {
   try {
     await realpath(root);
   } catch {
-    return; // already gone
+    return; // silent-ok: it is already gone
   }
   readDemoMarker(root); // throws when the marker is missing: not ours to delete
   await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
@@ -176,7 +176,7 @@ export async function removeRecreatedDemoRoot(root: string): Promise<boolean> {
   try {
     entry = await lstat(root);
   } catch {
-    return false; // nothing came back
+    return false; // silent-ok: nothing came back
   }
   if (!entry.isDirectory())
     throw new Error('refusing to remove a demo root that is not a directory');

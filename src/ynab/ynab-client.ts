@@ -35,9 +35,8 @@ const YNAB_API_BASE = 'https://api.ynab.com/v1';
 export const OP_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,127}$/u;
 // Exported (in addition to `OP_NAME_PATTERN` above) so a test can pin it to the identical
 // literal maintained independently in `src/credentials/op-location.ts`'s `OP_REF_PATTERN` —
-// see `ynab-client.op.test.ts`. Not a shared import: that module reaches `node:child_process`
-// (via `op-exec.ts`), and this module's tests mock `child_process` before import, so pulling
-// it in here would fight that mock setup instead of the two staying independently pinned.
+// see `ynab-client.op.test.ts`. Not a shared import, for the same reason as above: this module
+// stays self-contained.
 export const OP_REF = /^op:\/\/([^/]+)\/([^/]+)\/([^/]+)$/;
 
 /**
@@ -93,6 +92,49 @@ export interface YnabClientConfig {
   sleep?: (ms: number) => Promise<void>;
   /** API base URL (default `https://api.ynab.com/v1`). Callers validate it; the spawned-worker test points it at a loopback fake. */
   baseUrl?: string;
+  /** Told of every request once it is answered or has failed, for the app's log (DECISIONS #173). */
+  onCall?: (call: YnabCall) => void;
+}
+
+/**
+ * One request to YNAB, for a log: what was asked, never of whom. It holds no id, no query, no
+ * body and not YNAB's own error text, which can name a row.
+ */
+export interface YnabCall {
+  method: string;
+  /** The path with each id replaced by what it is: `/budgets/{budget}/payees`. */
+  path: string;
+  /** Absent when YNAB did not answer. */
+  status?: number;
+  durationMs: number;
+  /**
+   * `refused`: any answer but a success. `rate_limited`: a 429 the client waits out and repeats
+   * once. `unreadable`: YNAB answered, and what it sent is not JSON.
+   */
+  outcome: 'ok' | 'refused' | 'rate_limited' | 'timeout' | 'network' | 'unreadable';
+  /** YNAB's id and name for a refusal, such as `404.2 resource_not_found`. */
+  refusal?: string;
+  /** How long the client waits before it repeats a rate-limited request. */
+  waitMs?: number;
+  /** What `fetch` threw, when YNAB did not answer. */
+  error?: unknown;
+}
+
+/** What each part of a path names; the part after it is that thing's id. */
+const ID_NAMES: Record<string, string> = {
+  budgets: '{budget}',
+  accounts: '{account}',
+  transactions: '{transaction}',
+  payees: '{payee}',
+};
+
+/** A request path for the log: a collection's name, then `{…}` where an id was, and no query. */
+function pathTemplate(path: string): string {
+  const parts = path.replace(/\?.*$/s, '').split('/').slice(1);
+  // YNAB's paths alternate: a collection, one id in it, a collection inside that.
+  return parts
+    .map((part, i) => '/' + (i % 2 === 0 ? part : (ID_NAMES[parts[i - 1] ?? ''] ?? '{id}')))
+    .join('');
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -109,6 +151,15 @@ function retryAfterMs(response: Response): number {
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** Whether a request was ended by its own time limit (Node names the error either way). */
+function isTimeout(error: unknown): boolean {
+  // Structural, not instanceof: a DOMException from AbortSignal.timeout fails
+  // instanceof Error across realms (Jest's VM), and the branding must not depend
+  // on the realm — see src/launcher/probe.ts.
+  const name = errorName(error);
+  return name === 'TimeoutError' || name === 'AbortError';
+}
+
 function errorName(error: unknown): string | undefined {
   return typeof error === 'object' &&
     error !== null &&
@@ -124,6 +175,15 @@ function errorName(error: unknown): string | undefined {
  */
 function apiErrorMessage(status: number, detail: string): string {
   return `YNAB API error (${status}): ${detail}`;
+}
+
+/** YNAB's id and name for an error, each only in the shape YNAB documents, never other text. */
+function refusalName(error: { id?: unknown; name?: unknown } | undefined): string | undefined {
+  const parts = [
+    typeof error?.id === 'string' && /^\d{3}(\.\d{1,2})?$/.test(error.id) ? error.id : '',
+    typeof error?.name === 'string' && /^[a-z_]{1,40}$/.test(error.name) ? error.name : '',
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' ') : undefined;
 }
 
 const API_ERROR_MESSAGE = /^YNAB API error \((\d{3})\): /;
@@ -246,18 +306,31 @@ export class YnabClient {
     // also uses "AbortError" in older runtimes) whose raw message ("The operation was
     // aborted due to timeout") names no limit and isn't obviously YNAB's — rebrand it
     // so a hung connection reads as a YNAB API problem, not a generic abort.
+    const branded = (error: unknown): unknown =>
+      isTimeout(error)
+        ? new Error(`YNAB API request timed out after ${timeoutMs}ms`, { cause: error })
+        : error;
+
+    let startedAt = Date.now();
+    const report = (call: Omit<YnabCall, 'method' | 'path' | 'durationMs'>): void => {
+      const durationMs = Date.now() - startedAt;
+      try {
+        this.config.onCall?.({ method, path: pathTemplate(path), durationMs, ...call });
+      } catch {
+        // silent-ok: A log that fails must not make a request that YNAB applied look like one that failed.
+      }
+    };
+
     const fetchWithTimeoutError = async (init: RequestInit): Promise<Response> => {
+      startedAt = Date.now();
       try {
         return await fetch(url, init);
       } catch (error) {
-        // Structural, not instanceof: a DOMException from AbortSignal.timeout fails
-        // instanceof Error across realms (Jest's VM), and the branding must not depend
-        // on the realm — see src/launcher/probe.ts.
-        const name = errorName(error);
-        if (name === 'TimeoutError' || name === 'AbortError') {
-          throw new Error(`YNAB API request timed out after ${timeoutMs}ms`, { cause: error });
-        }
-        throw error;
+        report({ outcome: isTimeout(error) ? 'timeout' : 'network', error });
+        if (isTimeout(error)) throw branded(error);
+        // Named as YNAB's: Node's own "fetch failed" reads like the bank's (DECISIONS #180).
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(`YNAB API could not be reached: ${why}`, { cause: error });
       }
     };
 
@@ -265,7 +338,9 @@ export class YnabClient {
 
     if (response.status === 429) {
       // YNAB allows 200 requests/hour; honour Retry-After ONCE, then surface the error.
-      await (this.config.sleep ?? defaultSleep)(retryAfterMs(response));
+      const waitMs = retryAfterMs(response);
+      report({ outcome: 'rate_limited', status: response.status, waitMs });
+      await (this.config.sleep ?? defaultSleep)(waitMs);
       response = await fetchWithTimeoutError({
         ...requestInit,
         signal: AbortSignal.timeout(timeoutMs),
@@ -273,20 +348,49 @@ export class YnabClient {
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const refused = { outcome: 'refused', status: response.status } as const;
+      let errorText: string;
+      try {
+        errorText = await response.text();
+      } catch (error) {
+        report(refused);
+        throw error;
+      }
       let errorDetail: string;
+      let refusal: string | undefined;
 
       try {
-        const errorJson = JSON.parse(errorText) as { error?: { detail?: string } };
+        const errorJson = JSON.parse(errorText) as {
+          error?: { id?: unknown; name?: unknown; detail?: string };
+        };
         errorDetail = errorJson.error?.detail ?? errorText;
+        refusal = refusalName(errorJson.error);
       } catch {
+        // silent-ok: the refusal is thrown below, with the text as it came.
         errorDetail = errorText;
       }
+      report({ ...refused, ...(refusal !== undefined ? { refusal } : {}) });
 
       throw new Error(apiErrorMessage(response.status, errorDetail));
     }
 
-    const json = (await response.json()) as ApiResponse<T>;
+    let json: ApiResponse<T>;
+    try {
+      json = (await response.json()) as ApiResponse<T>;
+    } catch (error) {
+      if (errorName(error) === 'SyntaxError') {
+        report({ outcome: 'unreadable', status: response.status });
+        // eslint-disable-next-line preserve-caught-error -- the parser's message quotes the answer, which can name a row
+        throw new Error('YNAB API sent an answer that could not be read');
+      }
+      report({
+        outcome: isTimeout(error) ? 'timeout' : 'network',
+        status: response.status,
+        error,
+      });
+      throw branded(error);
+    }
+    report({ outcome: 'ok', status: response.status });
     return json.data;
   }
 

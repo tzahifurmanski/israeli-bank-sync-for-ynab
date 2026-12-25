@@ -2,7 +2,7 @@
  * Meta-test: server code prints its diagnostics only through the log helpers (
  * DECISIONS #125).
  *
- * `logServer` / `logWorkerLine` (`src/sync/log-file.ts`) print as before AND append the line,
+ * `logEvent` / `logWorkerLine` (`src/sync/log-file.ts`) print a line AND append its record,
  * redacted and with its control characters escaped, to `data/logs/events.jsonl`. Anything that
  * reaches the terminal another way reaches it only there, and unredacted: the two gaps that
  * decision closed.
@@ -14,8 +14,8 @@
  * flagged.
  *
  * Server code here: the API routes, the boot hook, the request proxy, `web/src/lib` (minus its
- * three browser-only modules), and the shared `src/sync` and `src/credentials` modules the server
- * runs. Allow-list, each with its reason:
+ * browser-only modules), and the shared `src/sync`, `src/credentials` and `src/ynab` modules the
+ * server runs. Allow-list, each with its reason:
  *   - `src/sync/log-file.ts`: the writer itself prints the line it appends.
  * The worker's protocol stdout (one JSON event per line) is written in `scripts/sync-cli.ts`,
  * which is a CLI entry point and outside this scan, as are the other `scripts/`.
@@ -29,7 +29,13 @@ import { APP_DIR, SRC_DIR, WEB_DIR } from './test-support/route-files';
 const REPO_DIR = resolve(WEB_DIR, '..');
 
 /** The browser-only modules of `web/src/lib` (module map: "Runs on: browser"). */
-const BROWSER_LIB = new Set(['import-readiness.ts', 'sync-runner.ts', 'utils.ts']);
+const BROWSER_LIB = new Set([
+  'api-fetch.ts',
+  'browser-errors.ts',
+  'import-readiness.ts',
+  'sync-runner.ts',
+  'utils.ts',
+]);
 
 /** Files allowed to print, with the reason in the header above. */
 const ALLOWED = new Set(['src/sync/log-file.ts']);
@@ -118,10 +124,10 @@ describe('the detector (directOutput)', () => {
   });
 
   it.each([
-    ['a comment', '// console.error is not used here\nlogServer("error", "x");'],
+    ['a comment', '// console.error is not used here\nlogEvent("server.stopped", { msg: "x" });'],
     ['a string', "const s = 'console.error(x)';"],
     ['another object’s property', 'const o = { console: 1 }; void o.console;'],
-    ['the log helper', "logServer('error', '[x] failed', { error });"],
+    ['the log helper', "logEvent('server.uncaught', { msg: 'x', error, code });"],
   ])('passes %s', (_name, source) => {
     expect(directOutput(source)).toEqual([]);
   });
@@ -137,6 +143,7 @@ describe('server diagnostics go through the log helpers', () => {
       ),
       ...sourceFiles(join(REPO_DIR, 'src', 'sync')),
       ...sourceFiles(join(REPO_DIR, 'src', 'credentials')),
+      ...sourceFiles(join(REPO_DIR, 'src', 'ynab')),
     ];
     expect(files.length).toBeGreaterThan(70); // the walk found the real tree
 

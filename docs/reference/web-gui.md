@@ -80,7 +80,7 @@ Dashboard**.
   mutates account state on the client.
 
 Before any page, two gates in the root layout. `CredentialsGate` holds the app until the
-credentials note is loaded. Inside it, `YnabAcknowledgementGate` shows YNAB's third-party
+logins are read from 1Password. Inside it, `YnabAcknowledgementGate` shows YNAB's third-party
 notice (the text YNAB's terms ask every program using its API to show once and have
 acknowledged) until the person clicks "I understand", once per notice: `GET`/`POST
 /api/acknowledgement`, recorded in `data/ynab-acknowledgement.json`. The server holds the same
@@ -105,14 +105,19 @@ non-affiliation, licence and source notice, fixed text from `src/sync/product.ts
 carries it. The in-layout error screens get it from the layout.
 
 **Fixed text only.** An error can quote bank text, a payee or a path, so no screen shows its
-message, its stack or any other field. The one value shown is Next's `digest`, as "Reference …",
-and only when `errorReference` sees a short token (`[A-Za-z0-9_-]{1,64}`). "Try again" calls
+message, its stack or any other field. The one value shown is a "Reference …": Next's `digest`,
+when `errorReference` sees a short token (`[A-Za-z0-9_-]{1,64}`), or else the start of the trace
+id of the page's own report. "Try again" calls
 Next's `retry` (stable since 16.3: it refreshes the route, then renders the segment again;
 `reset` only re-renders).
 
-**Logging.** The screens log nothing. A client component cannot reach `logEvent` and no route
-takes logs, so an error thrown in the browser is left to React's own console report. A request
-that fails on the server reaches the log through `instrumentation.ts`'s `onRequestError` →
+**Logging (DECISIONS #172).** An error in the page has no digest. `useErrorReference` reports it
+through `reportBrowserError` (`lib/browser-errors.ts`) and shows the reference once the server has
+the report. React hands an error a boundary caught to nobody else, so `BrowserErrorReporter`, in the
+root layout, takes only what no screen caught: `error` and `unhandledrejection` on the window. Each
+different error is sent once per page load, ten at most. What is sent is `ClientErrorReport`
+(`lib/client-error-report.ts`): never the message, and nothing for an aborted request or an error
+whose places are all in an extension. A request that fails on the server reaches the log through `instrumentation.ts`'s `onRequestError` →
 `logRequestError` (`server-boot.ts`): the route's pattern, never its address, plus the digest the
 screen shows.
 
@@ -130,13 +135,26 @@ error text in `document.body.innerText`.
 The routes live in `web/src/app/api/`. [ARCHITECTURE.md](../ARCHITECTURE.md) has the full table
 and `docs/openapi.yaml` the shapes.
 
+- `setup`: the local doctor checks, with the 1Password check on a separate click.
 - `dashboard`, `sessions[/id][/import][/close]`, `sessions/[id]/transaction/[rowId]` and `/bulk`,
   and `sessions/[id]/ignored/[rowId]/restore`.
 - `sync`, `sync/status` and `sync/cancel` (the real sync pipeline below).
 - `credentials/status`, `credentials/reload` and `credentials/persist`.
 - `ynab/accounts`: transfer targets, `{id,name,transferPayeeId}`.
+- `client-errors`: an error in a page, as a closed shape with no message (DECISIONS #172).
 - `onezero/otp/request` and `onezero/otp/verify`: the origin-guarded in-app OneZero token
   refresh. The token and the `otpContext` never appear in any response.
+
+**Every handler runs in `observeRoute(request, 'METHOD /api/…', handler)`** (DECISIONS #172), after
+the guard. It continues the page's trace, answers with it in `x-trace-id`, and writes one record for
+each write and each answer of 400 or more. A failure a route words itself is
+`refusal(status, message, body?)`, never a hand-made `NextResponse` with an error status.
+`route-observed-coverage.test.ts` reads both. An `ApiError` whose message names something private
+passes `{ logAs }`, the text the log gets instead.
+
+**A page calls the app only through `apiFetch`** (`web/src/lib/api-fetch.ts`; DECISIONS #172), held by
+`client-fetch-coverage.test.ts`. `failureText(response, serverText, fallback)` words a failure: a
+refusal the server worded (a 4xx) stays as it is, and anything else ends with its reference.
 
 **Bodies are parsed, never cast (DECISIONS #75).**
 
@@ -157,7 +175,7 @@ and `docs/openapi.yaml` the shapes.
   id pass `'Session not found'`; the list route, whose store never throws ENOENT, does not; the
   `dashboard`, `sync` and `ynab/*` routes never do. So a spawn or config ENOENT is a logged
   generic 500, never a "missing session".
-- Anything else is logged on the server and rendered as the generic fallback. An invalid session
+- Anything else is rendered as the generic fallback, with its cause in the request's record. An invalid session
   id is a 400 that does not echo it.
 - Text a route stores per row (the import route's `errors[]`) goes through `describeError`
   (redacted).
@@ -322,6 +340,11 @@ does not know which one it has:
 - `createRealSyncRunner`: the real pipeline below, used when `NEXT_PUBLIC_REAL_SYNC=1` (production
   builds default to it; the variable is inlined at build time).
 
+**A failed account** (DECISIONS #180) shows its message, a "What to do" line, the error code and
+the job's id with a copy button, and its Retry or Refresh token. The code is `accountFailureCode`'s
+(`src/sync/failure-code.ts`), the same one `job.account_failed` logs. A failure of the whole run
+says this once, in its banner.
+
 **The runner's failure contract.** `SyncRunnerHandlers.onError` is required and fires instead of
 `onDone`, after an `onProgress` that paints every account as `error`, when:
 
@@ -341,42 +364,68 @@ never ran. A 409 carrying a `jobId` is not a failure: the runner attaches to tha
 and with two or more, "Retry failed (N)" sits beside the main button. A retry runs through the same
 path as the OneZero "Sync again" (`rerunRows`): a new job for those accounts alone, whose snapshots
 fold back into their rows while the others keep their last result. `blocked`, `config` and
-`tokenExpired` get no Retry; nothing retries on its own.
+`tokenExpired` get no Retry; nothing retries on its own. Nor does `stale`, a retry whose partly
+synced session was finished or superseded: its row drops the old dates and counts and links to
+the review.
 
 **Balance checks** (DECISIONS #155). The dashboard shows each account's balance chip from
 `GET /api/reconcile` (`loadReconcile`) and a "Check balances" button that starts a job of
 `kind: 'check'` through `POST /api/reconcile/check`. `/sync?kind=check` follows it with the same
-runner and screen as a sync. A check is reused for a day (`isCheckFresh`, DECISIONS #168): `planBalanceCheck`
-(`web/src/lib/balance-check-plan.ts`) splits the accounts, so the button reads "Check balances (N)"
-and covers only those with no current check, beside "Check all again"; with all current it reads
-"Check again" and a line says when the oldest was read. It is disabled until `GET /api/reconcile`
-has answered. The job answers on `GET /api/sync/status`, a 409 carries the running
+runner and screen as a sync. A balance read by a check or by a sync (DECISIONS #178) is reused for
+a day (`isCheckFresh`, DECISIONS #168): `planBalanceCheck` (`web/src/lib/balance-check-plan.ts`)
+splits the accounts, so the button reads "Check balances (N)" and covers only those with no current
+balance, beside "Check all again"; with none due it reads "Check again", and a line says when the
+oldest was read. An account whose rows wait for review, or one YNAB could not be read for, is in
+neither group: "Check again (N)" then covers the others, and with no account left the button is
+disabled and the line under it says why. The button is also disabled until `GET /api/reconcile` has
+answered. The job answers on `GET /api/sync/status`, a 409 carries the running
 job's `kind` and the screen attaches as that kind, and it has no "Review N" step. A chip links to
-`/reconcile/[accountId]`: the state, the difference and both balances through
-`money-format.ts`, and the row differences (at the source and not in YNAB, cleared in YNAB and not
-at the source, pending at the source, completed at the source and uncleared in YNAB, and a count
-of transfers not checked, which a card checked by its bill leaves out: its bill rules count the
-card's payments). A card checked by its bill also shows the bills compared and how many rows stay
+`/reconcile/[accountId]`, which reads `GET /api/reconcile?accountId=…` for its own account alone, on
+load and after each change, and drops an answer that is not its latest read's: the state, the
+difference and both balances through `money-format.ts`, and the row differences (at the source and
+not in YNAB, cleared in YNAB and not at the source, pending at the source, completed at the source
+and uncleared in YNAB, and a count of transfers not checked, which a card checked by its bill leaves
+out: its bill rules count the card's payments). A card checked by its bill also shows the bills compared and how many rows stay
 cleared on a later bill, are reconciled on a later bill (`laterBillReconciled`; the view sends
 counts, never the row ids a reconcile would lock) and are card payments toward a later bill not
-cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). Its "Check again" starts a check of that account alone. A matching account has Reconcile (a confirm dialog, then
+cleared in YNAB (decision 0163; the payments this bill waits for are listed to clear instead). Its "Check again" starts a check of that account alone. While the account's last
+sync has rows waiting for review, no check is offered, a notice with a link to the review stands in
+place of the comparison, and a balance under a day old reads "Import its rows first" on the chip (a
+`reconciled` account keeps its own chip and its figures, with the notice above them). A balance a sync saved that YNAB could not be read for reads "Not
+compared yet" and asks for a reload. The page says "Read by the sync on …" for a sync's check, and,
+for a card whose sync started later than a check would (`shortWindow`), that a difference may come
+from the bill before (DECISIONS #178). When a later sync saved no balance (`laterSync`), it says
+beside a match or a difference that the later sync's rows are not in this balance, if a check may
+be offered. A matching account has Reconcile (a confirm dialog, then
 `POST /api/reconcile/[accountId]`; a card checked by its bill confirms "Reconcile {n} rows up to
-the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear, and
-the server's `paymentNotCleared` or `billRowsChanged` refusal shown as it comes), and a listed row
-with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
+the {d MMM} bill? They lock in YNAB.", n being `reconcileCount` plus the payments to clear; the
+request sends n and the bill's date, and a refusal from the server is shown as it comes,
+DECISIONS #177). The dialog shows and sends a snapshot taken at the click that opened it: a
+refetch neither changes, closes nor reopens it, and the server refuses what moved. After a 409 or
+a 502 the view is read again and the error stays on screen. A card is Reconciled to its recorded
+bill only while its check, once compared again, agrees with that bill; otherwise the page shows
+the check's own state. When the check was not compared again (over a day old, or YNAB could not be
+read) and disagrees with the recorded bill, one sentence stands in place of the figures, the bills
+compared and the row lists (`agreesWithBill`, DECISIONS #177). It asks for a new check, or for a
+reload when YNAB could not be read (`readFailed`, whoever saved the check). While rows wait for
+review it asks for neither: it says only that the figures are from before the reconcile, and the
+notice above it says to finish the review. On an
+account that is not reconciled, a listed row with a YNAB id has Mark uncleared or Mark cleared (`…/cleared`). A card also lists "Card
 payments to clear", its payments still `uncleared` in YNAB, each with Mark cleared; they are
 listed when the chosen bill does not match too, and the bill matches once they count (decision
-0164). The view matches a fresh check's lists again against YNAB now when they name rows
-or the cleared balance moved (DECISIONS #161), never a bill check's (decision 0163), so an imported or changed row drops off after the
-refetch; the rows changed during a visit are also kept in component state, and a note shows only
-while a changed row is still listed (the lists could not be matched again; for a bill check, the
-lists are as of the check). The dashboard's "Reconcile all matching" posts each matching account with no
-differing row and no payment to clear, a bill card listed as "{account}: the {d MMM} bill", in turn (DECISIONS #157). A broken accounts file is a 409 whose message the dashboard shows.
+0164). The view compares a fresh check with YNAB as it is now: a card's always, its bill
+included, one a sync saved always, and a check job's of a bank or Max account when its lists name
+rows or the cleared balance moved (DECISIONS #161, #177, #178), so an imported or changed row drops off after the refetch; the rows
+changed during a visit are also kept in component state, and a note shows only while a changed
+row or payment is still listed (the check could not be compared again). The dashboard's "Reconcile all
+matching" posts each matching account with no differing row and no payment to clear in turn, a
+bill card listed as "{account}: the {d MMM} bill, {n} rows" and sent with that row count and bill
+date, all from a snapshot of the plan taken when its dialog opened (DECISIONS #157, #177). A broken accounts file is a 409 whose message the dashboard shows.
 
 **Per-account Sync** derives its plan item through the pure `planItemFor(plan, accounts, id)`
 (`src/sync/sync-plan.ts`), so `/sync` is never launched with an empty plan, which would bounce
-home silently. `Dashboard` has no `busy` prop: wiring one needs a `GET /api/sync/current`, which
-does not exist.
+home silently. While a job runs, a launch from the dashboard shows that job instead of starting
+one, and the dashboard reads everything again when it ends.
 
 ## The real sync pipeline
 
@@ -389,7 +438,7 @@ The Sync button runs a real per-account fetch behind the `SyncRunner` seam when
 `node --import <tsx loader>` process (`workerCommand`, `src/sync/worker-command.ts`). It is never
 the `tsx` CLI: that CLI's signal relay re-sends a cancel's SIGTERM after 30 ms, SIGKILLs a late
 worker after 60 ms (exit 143), and hides the server from the worker's ppid poll (DECISIONS #81).
-The worker is the only place `ScraperClient` and Puppeteer run.
+The worker is the only place `ScraperClient` runs, and the only place a sync runs Puppeteer.
 
 `tsx` is a root dependency, never a devDependency: `npm run app`, `npm run demo` and the spawned
 worker run under its loader, and `src/ci/runtime-dependencies.test.ts` fails when a package the
@@ -412,9 +461,8 @@ The worker emits NDJSON `SyncEvent`s. The route folds them into a `JobState` hel
 ### Cancel
 
 The client cancels through `POST /api/sync/cancel`: a SIGTERM to the worker's process group, then
-a SIGKILL after 5 s (`KILL_GRACE_MS`). It does so on the **"Cancel sync"** button or an in-app
-navigation away from `/sync` (the `SyncProgress` effect cleanup calls the runner's `cancel`: a
-link, `router.push`, or the Back button), and only while the job is not terminal.
+a SIGKILL after 5 s (`KILL_GRACE_MS`). It does so only on the **"Cancel sync"** button, and only
+while the job is not terminal. Stopping the app ends the job too.
 
 - Puppeteer runs Chromium in a process group of its own and closes it from the worker's SIGTERM
   and exit handlers.
@@ -427,20 +475,29 @@ link, `router.push`, or the Back button), and only while the job is not terminal
 **The "Cancel sync" button (DECISIONS #52).** While the job runs, `/sync` shows "Cancel sync". It
 opens an `AlertDialog` ("Stop this sync?" · Keep syncing / Stop sync), which closes by itself if
 the job ends meanwhile. Stop sync calls the runner's cancel with `{ evenBeforeStart: true }`; the
-page clears the journey store, `router.replace('/')`s and toasts "Sync cancelled". Accounts that
+page clears the journey store and `router.replace('/')`s at once. The runner's cancel returns how it
+ended, and the toast waits for that: "Sync cancelled", "The sync was already over", or "The sync may
+still be running" when the server did not confirm it (DECISIONS #172). Accounts that
 finished before the cancel keep their `pending_review` sessions on the dashboard.
 
-- `evenBeforeStart` matters only when the click beats the start POST: the runner remembers it and
-  POSTs the cancel once the job id (or a 409 attach id) arrives.
-- The effect cleanup's plain `cancel()` still sends nothing in that window, because a Strict-Mode
-  remount re-attaches to that job through the 409.
-- The cancel function is idempotent, so the unmount after Stop sync sends no second POST.
+- If the click beats the start POST, the runner remembers it and POSTs the cancel once the job
+  id (or a 409 attach id) arrives.
+- The effect cleanup's plain `cancel()` sends nothing, ever: it only stops polling.
+- The cancel function is idempotent, so the unmount after Stop sync sends no second POST; every
+  call gives the first one's outcome.
 
-**A hard refresh or a tab close does not cancel.** The page is torn down before React's cleanup
-runs, and nothing wires `beforeunload`/`pagehide`, so the detached worker (and its Chromium, for
-an interactive account) keeps running until it finishes or its own timeout elapses. This is
-deliberate: an accidental refresh must not kill an in-flight Hapoalim 2FA sign-in
-(`web/e2e/sync-cancel.realsync.spec.ts`).
+**Leaving does not cancel** (DECISIONS #1089): navigating away, closing the tab or reloading leaves
+the job running (`web/e2e/sync-cancel.realsync.spec.ts`).
+
+- The journey store keeps the job's id, so a return to `/sync` attaches to it
+  (`start(plan, handlers, { jobId })`: polls only, no start POST) and shows a finished job as
+  finished. If the server no longer knows the job, the screen goes home.
+- A page that did not launch the job (a reload, another tab) reads `GET /api/sync/current`:
+  `/sync` builds its rows from the job's accounts (`planFromJob`).
+- `RunningSyncBar`, in the root layout, asks that route every 3 s and shows "A sync is running"
+  (or a balance check) with "View progress" on every page but `/sync`.
+- A launch while a job runs (the dashboard, or a reconcile page's check) starts nothing and shows
+  that job instead (`useShowRunning`).
 
 ### One job at a time
 
@@ -482,10 +539,11 @@ a fake process.
   `phase`/`account-done`/`account-error` through the guards' wrapped `emit`) and exits 130 unless
   `finished()`. It is the only way to end an in-flight scrape: `ScraperClient` has no abort.
 - `unhandledRejection`, `uncaughtException` and a stdout `error` (EPIPE) → one
-  `describeError`-redacted stderr line and exit 1, never stdout. The exit waits for that line's
+  redacted stderr line and exit 1, never stdout. The line is a log record with the stack and the
+  causes (`worker.crashed`, DECISIONS #173). The exit waits for that line's
   flush callback, or `DIE_FLUSH_MS` (500 ms), whichever comes first: the worker's stderr is a
-  pipe, a pipe write is asynchronous on macOS, and `process.exit` drops pending stdio, so exiting
-  right after the write could lose the one line that says why.
+  pipe, a pipe write is asynchronous on macOS and Linux, and `process.exit` drops pending
+  stdio, so exiting right after the write could lose the one line that says why.
 - The parent pid is polled every `PPID_POLL_MS` (2 s), and a change cancels. This is what covers
   a signal-killed server; it works because the worker's parent is the server, not a `tsx`
   supervisor (DECISIONS #81), and `worker-spawn.test.ts`'s stand-in-server test pins it.
@@ -641,7 +699,7 @@ errors.
 
 **On `/sync`.** A configuration panel (role `alert`, warning colours) shows the job's error once,
 or each account's config error grouped by message with the account names. Rows show a short
-"Configuration error" chip with the full text in its title. There is no retry or refresh
+"Configuration error" chip and, under it, the full text. There is no retry or refresh
 affordance for it. A non-config job error (credentials) gets its own "Nothing was synced." banner.
 
 **On the dashboard.** `GET /api/dashboard` adds `configStatus` (`ok`/`missing`/`invalid`),
@@ -649,8 +707,15 @@ affordance for it. A non-config job error (credentials) gets its own "Nothing wa
 `loadAccountsConfig` and the rest from `web/src/lib/config-status.ts`, judged as the worker judges
 them.
 
-- The empty state's `<h1>` is "No accounts configured yet" for a missing file, and
-  "config/accounts.json cannot be used" for an invalid one, with the reason and the fix.
+- With no mapped accounts the dashboard shows Setup, also available below mapped accounts.
+  It keeps the sessions link and the reason and fix for an invalid accounts file. A failed
+  startup credential read also offers Setup while the rest of the app stays behind the gate.
+  `GET /api/setup` runs the doctor's `--no-op` checks, with one Chrome launch at a time that counts
+  for a minute when it worked (`setup-chrome.ts`, DECISIONS #1075). Only the Check 1Password button sends
+  `X-Check-1Password: 1`, which runs that check alone. Before the click, Setup explains that the
+  CLI reads each login item in full to check field names. The doctor discards field values during
+  parsing. The 1Password result keeps vault, login, item and field names off the page. A problem in
+  a configuration file is named by its place in the file, as in the invalid-file notice.
 - A populated dashboard shows `ConfigNotice` (`web/src/components/dashboard/config-notice.tsx`)
   only when a file is invalid or has warnings, naming only those files. It is dismissible per
   browser (`localStorage`, keyed by the set of problems, so a new problem shows again). A missing
@@ -666,6 +731,14 @@ No message ever repeats a value from a config file.
 `src/sync/review-merge.ts`: `mergeTransactions`, `getMergedView`, `accountSummaries`, and the
 `tabPredicate`, `searchMatcher` and `compareRows` it shares with the single-session
 `getFilteredTransactions`.
+
+Both review screens search the displayed bank amount (an unsigned number finds either sign),
+filter by inclusive bank dates and category id (including No category), and can group both row
+types by payee. Each tab keeps search, filters and sort in session storage per review (on
+`/review`, per set of requested accounts). Selection actions intersect checked rows with the
+current view at click time. Approve All and Approve high-confidence use the visible selection,
+judged over the whole table, when present and otherwise the visible rows. A narrowed sweep sends
+`rowIds` so the bulk route applies its own approval checks within that scope.
 
 **Rows are keyed by `gid`.** rowIds (`new-1`) are session-local, not globally unique, so the
 multi-account path keys everything by `gid = ${sessionId}::${rowId}` (an optional `gid?` prop on
@@ -690,6 +763,13 @@ session-scoped. Every bulk action goes through one `runBulk`:
   empty selection would hide a failure from `approveHighConfidenceReview` (which never touches
   the selection) or from a single-row edit made with other rows checked.
 - The six bulk actions are `async` and resolve once every PATCH settled.
+
+After the server saves an approval or Ignore, the toast and Cmd/Ctrl+Z undo the last confirmed
+action. Each changed row carries its previous status and the row as the action left it. Undo
+checks the live row before sending the status PATCH and the server checks the same snapshot
+under the session lock (`undoIfUnchanged`). A later edit, including a memo change, skips that row.
+A row the server refuses with a 409 (changed in another tab, say) is counted as skipped, and its
+session is reloaded once every write has settled.
 
 **Set category.** The bulk bar's "Set category" (`bulk-category-button.tsx`) opens the row
 `CategoryPicker` (through its `trigger` prop) with the first selected row's session categories and
@@ -757,13 +837,20 @@ same expense; see
 they address a row in the DOM (`rowId` or `gid`), which is the `keyOf` argument to
 `useCategoryPropagation`.
 
-### Keyboard Enter and the single-session view
+### Review shortcuts and the single-session view
 
-Both review rows open their split editor from the table's `openEditorKey` through one hook,
-`web/src/hooks/use-split-editor-request.ts`. It runs only when the request (or the row's key)
-changes and reads the row's state through `useEffectEvent`, so an editor the person closed is not
-reopened by a re-render while the table still holds the request, and no dependency list is cut by
-hand (no `eslint-disable`).
+On both review screens, `useKeyboardNav` moves focus with j/k or the arrow keys. The highlight belongs
+to a row, not to a place in the list: it goes along when an edit re-sorts the table, and it follows
+the focus that an editor gives back to its row. Pressing
+`?` or activating the toolbar’s `?` button opens the shortcut list. Escape returns focus
+to the control or row that opened it.
+
+The page passes an `editorRequest` through the table to `TransactionRow` and `PendingUpdateRow`.
+`web/src/hooks/use-row-editor-request.ts` consumes the request on the matching row and checks
+whether it allows the edit. Enter opens category search, or the split editor for an existing
+editable split. The other requests edit the payee (`e`), memo (`m`), transfer account (`t`) or
+split (`s`). Choosing a category or pressing Escape in the picker returns focus to the row.
+Clicking another field leaves focus there.
 
 The single-session screen and `TransactionTable` memoise
 `getSessionView(activeSession, { filter, sort, search })` (`src/sync/review-merge.ts`, the same
@@ -900,7 +987,7 @@ call.
 - `loadSession` is read-only. The sync worker writes brand-new session files directly through
   `writeSyncSession`.
 - `listSyncSessions` (`src/sync/session-writer.ts`) skips an unreadable, malformed or
-  newer-schema session file with one `logServer` error line instead of failing the dashboard,
+  newer-schema session file with one `session.file_skipped` record instead of failing the dashboard,
   `/sessions` and `/review`.
 
 **On-disk JSON goes through `writeJsonAtomic`** (`src/sync/write-json-atomic.ts`): it writes a
@@ -920,7 +1007,7 @@ gives counts, never ids.
 ## Logs
 
 Only the server configures the log file (`server-boot.ts`); the worker never opens it. Inside an
-`'exit'` listener the server logs through `logEventAtExit` or `logServerAtExit`, because a queued
+`'exit'` listener the server logs through `logEventAtExit`, because a queued
 write never lands there. Every text is redacted at the queue and at the write, before any cut, and
 its control characters are escaped (DECISIONS #125). The record, the events and the codes are in
 [observability.md](observability.md) (DECISIONS #170).

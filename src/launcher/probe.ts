@@ -92,16 +92,14 @@ const MAX_STATUS_BODY_FIELD_LENGTH = 200;
  * DEL (U+007F), and C1 controls (U+0080–U+009F); a code-point loop rather than a regex so
  * no control-character pattern ever lands in source (ESLint's `no-control-regex`).
  */
-export function cleanTerminalText(value: string): string {
+export function cleanTerminalText(value: string, maxLength = MAX_STATUS_BODY_FIELD_LENGTH): string {
   let cleaned = '';
   for (const ch of value) {
     const code = ch.codePointAt(0) ?? 0;
     const isControl = code <= 0x1f || code === 0x7f || (code >= 0x80 && code <= 0x9f);
     if (!isControl) cleaned += ch;
   }
-  return cleaned.length > MAX_STATUS_BODY_FIELD_LENGTH
-    ? `${cleaned.slice(0, MAX_STATUS_BODY_FIELD_LENGTH)}…`
-    : cleaned;
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength)}…` : cleaned;
 }
 
 /**

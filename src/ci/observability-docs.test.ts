@@ -39,7 +39,7 @@ describe('docs/reference/observability.md', () => {
       ...events.map(([name, { level, meaning, attrs }]) =>
         row(
           `\`${name}\``,
-          level === 'caller' ? 'any' : level,
+          level,
           meaning,
           Object.keys(attrs)
             .map((attr) => `\`${attr}\``)

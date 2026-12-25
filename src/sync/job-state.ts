@@ -30,7 +30,7 @@ function isTerminal(phase: AccountPhase): boolean {
  */
 export function initJobState(
   jobId: string,
-  accounts: Array<{ accountId: string; name?: string; provider?: string }>
+  accounts: Array<Pick<AccountProgress, 'accountId' | 'name' | 'provider' | 'retry'>>
 ): JobState {
   return {
     jobId,
@@ -39,6 +39,7 @@ export function initJobState(
       accountId: a.accountId,
       ...(a.name !== undefined ? { name: a.name } : {}),
       ...(a.provider !== undefined ? { provider: a.provider } : {}),
+      ...(a.retry !== undefined ? { retry: a.retry } : {}),
       phase: 'queued',
       fetched: 0,
     })),
@@ -65,14 +66,28 @@ function updateAccount(
   if (event.sessionId !== undefined) next.sessionId = event.sessionId;
   if (event.durationMs !== undefined) next.durationMs = event.durationMs;
   if (event.waitMs !== undefined) next.waitMs = event.waitMs;
+  if (event.missingWindows !== undefined) next.missingWindows = event.missingWindows;
 
   switch (event.type) {
     case 'phase':
-      if (event.phase) next.phase = event.phase;
+      if (event.phase) {
+        next.phase = event.phase;
+        if (event.phase === 'connect' || event.phase === 'match' || event.phase === 'categorize') {
+          delete next.signInWaiting;
+        }
+      }
+      break;
+    case 'sign-in-waiting':
+      if (event.signInWaiting === false) {
+        delete next.signInWaiting;
+      } else {
+        next.signInWaiting = true;
+      }
       break;
     case 'waiting':
       // Its bank's pause before its sign-in; its first `phase` event moves it on (DECISIONS #103).
       next.phase = 'waiting';
+      delete next.signInWaiting;
       // The worker writes the line right before it sleeps, so the pause ends `waitMs` after the
       // server read it: /sync counts down to this (DECISIONS #105). The line is parsed JSON, cast
       // unchecked, so only a real, non-negative length is stamped; anything else clears an
@@ -85,10 +100,12 @@ function updateAccount(
       break;
     case 'account-error':
       next.phase = 'error';
+      delete next.signInWaiting;
       next.error = { type: event.errorType ?? 'unknown', message: event.message ?? '' };
       break;
     case 'account-done':
       next.phase = 'done';
+      delete next.signInWaiting;
       break;
     default:
       break; // 'counts' / 'session' only merge the fields above

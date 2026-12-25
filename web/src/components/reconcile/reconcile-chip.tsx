@@ -13,6 +13,8 @@ export interface ReconcileChipData {
   billingDate?: string | null;
   /** How many card payments the bill waits for to be cleared (decision 0163). */
   paymentsToClear?: number;
+  /** A sync read the balance and YNAB could not be read to compare it: no check is due for it. */
+  notCompared?: boolean;
 }
 
 type Tone = 'pos' | 'warn' | 'neutral';
@@ -41,7 +43,8 @@ export function reconcileChipFor(
   differenceMilli: number | null,
   reconciledAt?: string | null,
   billingDate?: string | null,
-  paymentsToClear = 0
+  paymentsToClear = 0,
+  notCompared = false
 ): { text: string; tone: Tone } {
   const bill = billingDate ? billDayLabel(billingDate) : null;
   if (bill !== null) {
@@ -82,10 +85,12 @@ export function reconcileChipFor(
       };
     case 'noBalance':
       return { text: 'No balance from provider', tone: 'neutral' };
+    case 'waitingReview':
+      return { text: 'Import its rows first', tone: 'neutral' };
     case 'stale':
       return { text: 'Check is over a day old', tone: 'neutral' };
     case 'notChecked':
-      return { text: 'Not checked', tone: 'neutral' };
+      return { text: notCompared ? 'Not compared yet' : 'Not checked', tone: 'neutral' };
   }
 }
 
@@ -96,6 +101,7 @@ export function ReconcileChip({
   reconciledAt,
   billingDate,
   paymentsToClear = 0,
+  notCompared = false,
   href,
   accountName,
 }: {
@@ -105,6 +111,8 @@ export function ReconcileChip({
   billingDate?: string | null;
   /** How many card payments the bill waits for to be cleared. */
   paymentsToClear?: number;
+  /** A sync read the balance and YNAB could not be read to compare it. */
+  notCompared?: boolean;
   href?: string;
   /** Names the account in a link's accessible name, so a screen reader can tell the chips apart. */
   accountName?: string;
@@ -114,7 +122,8 @@ export function ReconcileChip({
     differenceMilli,
     reconciledAt,
     billingDate,
-    paymentsToClear
+    paymentsToClear,
+    notCompared
   );
   const className = cn(
     'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold',

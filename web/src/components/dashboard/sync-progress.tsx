@@ -32,12 +32,15 @@ import {
   createSimulatedRunner,
   type JobKind,
   type AccountStatus,
+  type CancelOutcome,
   type CancelSync,
   type SyncRunner,
   type SyncSnapshot,
 } from '@/lib/sync-runner';
 import type { SyncPlanItem } from '@sync/sync-plan';
 import { INTERACTIVE_PROVIDERS, offersManualRetry, type SyncErrorType } from '@sync/sync-events';
+import { ERROR_CODES, type ErrorCode, type ErrorCodeInfo } from '@sync/error-codes';
+import { accountFailureCode } from '@sync/failure-code';
 import { formatElapsed } from '@sync/sync-timings';
 import { useNow } from '@/hooks/use-now';
 import { useDemoMode } from '@/lib/demo-context';
@@ -70,13 +73,12 @@ function secondsLeft(s: AccountStatus, now: number): number | undefined {
 const waitLabel = (left: number | undefined): string =>
   left === undefined ? 'Waiting' : left === 0 ? 'Starting…' : `Waiting ${left} s`;
 
-/** Short chip text for error types whose raw message is too long or too technical to
- * show inline; the full message stays in the chip's `title`. */
+/** The row's chip text for the types worth naming at a glance; the full message is under it. */
 const ERROR_CHIP_LABEL: Partial<Record<SyncErrorType, string>> = {
   tokenExpired: 'OneZero needs a new code',
   blocked: 'Blocked or rate-limited',
-  // The full text (which file, what is wrong, the fix) is in the configuration panel.
   config: 'Configuration error',
+  stale: 'Retry out of date',
 };
 
 /** One configuration problem to show, with the accounts it stopped (none for a job-level one). */
@@ -188,20 +190,42 @@ const HERO: Record<
   },
 };
 
+/** A retry of missing dates that failed without naming any still lacks the ones it asked for. */
+function keepMissingDates(status: AccountStatus, item: SyncPlanItem | undefined): AccountStatus {
+  if (status.phase !== 'error' || status.missingWindows?.length || !item?.windows?.length) {
+    return status;
+  }
+  // Out of date: its session moved on, so neither its dates nor its counts stand.
+  if (status.errorType === 'stale') return { ...status, matched: 0, neu: 0, pending: 0 };
+  return { ...status, missingWindows: item.windows };
+}
+
 export function SyncProgress({
   plan,
   onComplete,
   onCancel,
   runner,
   kind = 'sync',
+  attachJobId,
+  onJob,
+  onGone,
 }: {
   plan: SyncPlanItem[];
   onComplete: (accountsWithWork: string[]) => void;
-  /** The user confirmed "Stop sync": the job's cancel has been sent; leave the screen. */
-  onCancel: () => void;
+  /**
+   * The user confirmed "Stop sync": the job's cancel has been sent; leave the screen, and say
+   * what `outcome` says once it is known. It never rejects.
+   */
+  onCancel: (outcome: Promise<CancelOutcome>) => void;
   runner?: SyncRunner | undefined;
   /** A balance check reads each balance and writes nothing; it reviews and imports nothing. */
   kind?: JobKind;
+  /** Re-attach the first run to this job instead of starting one. */
+  attachJobId?: string | undefined;
+  /** A run's job id, with the rows that job runs. */
+  onJob?: (jobId: string, rows: SyncPlanItem[]) => void;
+  /** The server no longer knows the job to re-attach to. */
+  onGone?: () => void;
 }) {
   const demo = useDemoMode();
   const isCheck = kind === 'check';
@@ -230,57 +254,138 @@ export function SyncProgress({
   // their rows, so the other accounts' results stay on screen and in the Review CTA.
   // Each entry keeps its plan item beside its index, so the re-run starts exactly the rows it
   // was built from.
-  const [rerun, setRerun] = useState<{ index: number; item: SyncPlanItem }[] | null>(null);
+  const [rerun, setRerun] = useState<
+    | {
+        index: number;
+        item: SyncPlanItem;
+        saved?: {
+          sessionId?: string;
+          matched?: number;
+          neu?: number;
+          pending?: number;
+          fetched?: number;
+        };
+      }[]
+    | null
+  >(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   // The in-flight run's cancel — the same fn the effect cleanup calls, so the "Stop sync"
   // button and the unmount that follows it cancel once (the fn is idempotent).
   const stopRef = useRef<CancelSync | null>(null);
 
+  // Kept in a ref: a new callback each render must not restart the run.
+  const callbacks = useRef({ onJob, onGone });
   useEffect(() => {
-    const stop = activeRunner.start(rerun ? rerun.map((r) => r.item) : plan, {
-      onProgress: rerun
-        ? (sub) =>
-            setSnapshot((prev) => {
-              const statuses = [...prev.statuses];
-              rerun.forEach(({ index }, k) => {
-                const next = sub.statuses[k];
-                if (next) statuses[index] = next;
-              });
-              // Every account outside the re-run already finished its first run.
-              const others = plan.length - rerun.length;
-              // The re-run's own snapshot (its start and elapsed time included), with the
-              // other accounts' first-run rows put back.
-              return {
-                ...sub,
-                statuses,
-                overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
-              };
-            })
-        : setSnapshot,
-      onDone: () => setAllDone(true),
-      onError: setFailure,
-    });
+    callbacks.current = { onJob, onGone };
+  });
+
+  useEffect(() => {
+    const rows = rerun ? rerun.map((r) => r.item) : plan;
+    const stop = activeRunner.start(
+      rows,
+      {
+        onJob: (id) => callbacks.current.onJob?.(id, rows),
+        onGone: () => callbacks.current.onGone?.(),
+        onProgress: rerun
+          ? (sub) =>
+              setSnapshot((prev) => {
+                const statuses = [...prev.statuses];
+                rerun.forEach(({ index, item, saved }, k) => {
+                  const next = sub.statuses[k];
+                  if (!next) return;
+                  const restoreSaved =
+                    next.phase === 'error' &&
+                    next.errorType !== 'stale' &&
+                    next.sessionId === undefined &&
+                    saved !== undefined;
+                  statuses[index] = {
+                    ...keepMissingDates(next, item),
+                    ...(restoreSaved
+                      ? {
+                          ...(saved.sessionId !== undefined ? { sessionId: saved.sessionId } : {}),
+                          ...(saved.matched !== undefined ? { matched: saved.matched } : {}),
+                          ...(saved.neu !== undefined ? { neu: saved.neu } : {}),
+                          ...(saved.pending !== undefined ? { pending: saved.pending } : {}),
+                          ...(saved.fetched !== undefined && next.fetched === 0
+                            ? { fetched: saved.fetched }
+                            : {}),
+                        }
+                      : {}),
+                  };
+                });
+                // Every account outside the re-run already finished its first run.
+                const others = plan.length - rerun.length;
+                // The re-run's own snapshot (its start and elapsed time included), with the
+                // other accounts' first-run rows put back.
+                return {
+                  ...sub,
+                  statuses,
+                  overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
+                };
+              })
+          : (next) =>
+              // A run attached to after leaving the screen can be a retry of missing dates.
+              setSnapshot({
+                ...next,
+                statuses: next.statuses.map((status, i) => keepMissingDates(status, plan[i])),
+              }),
+        onDone: () => setAllDone(true),
+        onError: setFailure,
+      },
+      { jobId: rerun ? undefined : attachJobId }
+    );
     stopRef.current = stop;
-    return () => stop(); // React's cleanup: a plain cancel, no options
-  }, [activeRunner, plan, rerun]);
+    return () => void stop(); // React's cleanup: a plain cancel, the job runs on
+  }, [activeRunner, plan, rerun, attachJobId]);
 
   const stopSync = () => {
     // evenBeforeStart: a click before the start POST returned must still cancel that job.
-    stopRef.current?.({ evenBeforeStart: true });
+    const outcome = stopRef.current?.({ evenBeforeStart: true }) ?? Promise.resolve('cancelled');
     setCancelDialogOpen(false);
-    onCancel();
+    onCancel(outcome);
   };
 
-  /** The failed rows a predicate picks, each with its plan item. */
+  const retryPlanItem = (item: SyncPlanItem, s: AccountStatus): SyncPlanItem => {
+    if (!s.missingWindows?.length) return item;
+    const sessionId = s.sessionId ?? item.priorSessionId;
+    return {
+      ...item,
+      windows: s.missingWindows,
+      ...(sessionId ? { priorSessionId: sessionId } : {}),
+    };
+  };
+
+  /** The failed rows a predicate picks, each with its plan item (and missing windows if partly synced). */
   const failedRows = (pick: (s: AccountStatus) => boolean) =>
     plan.flatMap((item, index) => {
       const s = snapshot.statuses[index];
-      return s?.phase === 'error' && pick(s) ? [{ index, item }] : [];
+      if (s?.phase !== 'error' || !pick(s)) return [];
+      return [{ index, item: retryPlanItem(item, s) }];
     });
 
   /** Start a job for these rows alone; the other rows keep what their last run showed. */
   const rerunRows = (rows: { index: number; item: SyncPlanItem }[]) => {
     if (rows.length === 0) return;
+    const withSaved = rows.map((r) => {
+      const s = snapshot.statuses[r.index];
+      const prevSaved = rerun?.find((prev) => prev.index === r.index)?.saved;
+      const hasCounts =
+        s !== undefined &&
+        (s.sessionId !== undefined ||
+          s.matched !== undefined ||
+          s.neu !== undefined ||
+          s.pending !== undefined);
+      const saved = hasCounts
+        ? {
+            ...(s.sessionId !== undefined ? { sessionId: s.sessionId } : {}),
+            ...(s.matched !== undefined ? { matched: s.matched } : {}),
+            ...(s.neu !== undefined ? { neu: s.neu } : {}),
+            ...(s.pending !== undefined ? { pending: s.pending } : {}),
+            fetched: s.fetched,
+          }
+        : prevSaved;
+      return saved ? { ...r, saved } : r;
+    });
     setAllDone(false);
     setFailure(null);
     // The last run's start and elapsed time go: the re-run reports its own.
@@ -288,13 +393,13 @@ export function SyncProgress({
       statuses: prev.statuses.map((s, i) => (rows.some((r) => r.index === i) ? QUEUED : s)),
       overall: prev.overall,
     }));
-    setRerun(rows);
+    setRerun(withSaved);
   };
 
   const syncExpiredAgain = () => rerunRows(failedRows((s) => s.errorType === 'tokenExpired'));
 
-  // Retry (DECISIONS #154): only once the job is over, since a new job's start cancels the one in
-  // flight and the server runs one at a time, and never after a job-level failure, which a
+  // Retry (DECISIONS #154): only once the job is over, since the server runs one at a time, and
+  // never after a job-level failure, which a
   // per-account retry cannot fix. A person starts each one; nothing retries on its own.
   const retryOpen = allDone && !failure && !snapshot.jobError;
   const retryable = retryOpen ? failedRows((s) => offersManualRetry(s.errorType)) : [];
@@ -307,7 +412,7 @@ export function SyncProgress({
   const agg = statuses.reduce(
     (o, s, i) => {
       o.fetched += s.fetched;
-      if (s.phase === 'done') {
+      if (s.phase === 'done' || (s.phase === 'error' && Boolean(s.missingWindows?.length))) {
         const seed = plan[i];
         o.matched += s.matched ?? seed?.matched ?? 0;
         o.neu += s.neu ?? seed?.neu ?? 0;
@@ -325,6 +430,11 @@ export function SyncProgress({
   const accountsWithWork = (isCheck ? [] : plan)
     .filter((p, i) => (statuses[i]?.neu ?? p.neu) + (statuses[i]?.pending ?? p.pending) > 0)
     .map((p) => p.acct);
+
+  // Rows known to be in a session: a failed row's plan counts are only what was expected of it.
+  const savedRows = statuses.some(
+    (s) => s.sessionId !== undefined && (s.neu ?? 0) + (s.pending ?? 0) > 0
+  );
 
   // Interactive providers open a visible Chromium the user may need to act in —
   // surface a calm heads-up naming them while one is connecting or fetching, and
@@ -349,8 +459,15 @@ export function SyncProgress({
   // The job finished but no account got through (e.g. Isracard refused its login page):
   // that is a failure to the user, not a green "Sync complete" with "Review 0 transactions".
   // Partial failures stay "done" — the per-row chips say which account failed.
+  // A job that failed before any account began has no row at all, only its own error.
   const everyAccountFailed =
-    allDone && statuses.length > 0 && statuses.every((s) => s.phase === 'error');
+    allDone &&
+    (statuses.length > 0
+      ? statuses.every(
+          (s) =>
+            s.phase === 'error' && (snapshot.jobError !== undefined || !s.missingWindows?.length)
+        )
+      : snapshot.jobError !== undefined);
   // Once the run is over, a failure the SERVER reported points at the log file it is writing
   // (DECISIONS #125). The server names the file in its job state only while it writes one, and a
   // failure the client saw on its own (no job, lost polls) carries no name, so the screen never
@@ -507,6 +624,7 @@ export function SyncProgress({
           />
           <p className="text-sm leading-relaxed text-[color:var(--neg-ink)]">
             <span className="font-semibold">{copy.jobFailed}</span> {jobFailure}
+            <NextStep code="JOB_FAILED" jobId={snapshot.jobId} subject="this job" />
           </p>
         </div>
       )}
@@ -537,6 +655,9 @@ export function SyncProgress({
                 </li>
               ))}
             </ul>
+            {snapshot.jobError?.type === 'config' && (
+              <NextStep code="JOB_FAILED" jobId={snapshot.jobId} subject="this job" />
+            )}
           </div>
         </div>
       )}
@@ -573,142 +694,181 @@ export function SyncProgress({
       <div className="rounded-2xl border border-border bg-surface p-2 shadow-[var(--sh-1)]">
         {plan.map((p, i) => {
           const s = statuses[i] ?? QUEUED;
+          // A failure of the whole run is said once, in its banner, not under every row.
+          const wholeRun = snapshot.jobError?.message ?? failure;
+          const failed = s.phase === 'error' && (wholeRun === null || s.error !== wholeRun);
           return (
-            <div
-              key={p.acct}
-              className={cn(
-                'flex items-center justify-between px-4 py-3.5',
-                i && 'border-t border-border'
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                <div
-                  className={cn(
-                    'mono-tile shrink-0 transition-opacity',
-                    PROVIDERS[p.provider].cls,
-                    (s.phase === 'queued' || s.phase === 'waiting') && 'opacity-45'
-                  )}
-                  style={{ width: 42, height: 42, fontSize: 15 }}
-                >
-                  {PROVIDERS[p.provider].mono}
-                </div>
-                <div className="min-w-0">
-                  <span className="text-[14.5px] font-bold">{p.name}</span>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-                    {steps.map((step, j) => {
-                      const done = s.stepIdx > j || s.phase === 'done';
-                      const active = s.stepIdx === j && s.phase !== 'done';
-                      return (
-                        <span
-                          key={step.key}
-                          className={cn(
-                            'flex items-center gap-1',
-                            active
-                              ? 'font-bold text-primary'
-                              : done
-                                ? 'text-text-muted'
-                                : 'text-text-muted/60'
-                          )}
-                        >
-                          {j > 0 && <span className="text-text-muted/50">›</span>}
-                          {step.label}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-              <div className="flex min-w-[150px] items-center justify-end gap-3">
-                {s.phase === 'queued' && <span className="text-sm text-text-muted">Queued</span>}
-                {s.phase === 'waiting' && (
-                  <span
-                    className="text-sm text-text-secondary"
-                    title="The app waits between two sign-ins to one bank, so the bank does not block it"
+            <div key={p.acct} className={cn('px-4 py-3.5', i && 'border-t border-border')}>
+              <div className="flex items-center justify-between">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div
+                    className={cn(
+                      'mono-tile shrink-0 transition-opacity',
+                      PROVIDERS[p.provider].cls,
+                      (s.phase === 'queued' || s.phase === 'waiting') && 'opacity-45'
+                    )}
+                    style={{ width: 42, height: 42, fontSize: 15 }}
                   >
-                    {waitLabel(secondsLeft(s, now))}
-                  </span>
-                )}
-                {isActive(s) && (
-                  <span className="flex items-center gap-1.5 text-sm text-text-secondary">
-                    {s.fetched > 0 && <span className="font-mono tabular-nums">{s.fetched}</span>}
-                    <RefreshCw className="size-4 animate-spin text-primary" />
-                  </span>
-                )}
-                {s.phase === 'error' && (
-                  <div className="flex items-center gap-2">
-                    {retryable.some((r) => r.index === i) && (
-                      <button
-                        onClick={() => rerunRows([{ index: i, item: p }])}
-                        aria-label={`Retry ${p.name}`}
-                        className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
-                      >
-                        <RotateCw className="size-3" strokeWidth={2.6} /> Retry
-                      </button>
-                    )}
-                    {s.errorType === 'tokenExpired' && (
-                      <button
-                        onClick={() => setTokenDialogOpen(true)}
-                        className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
-                      >
-                        Refresh token
-                      </button>
-                    )}
+                    {PROVIDERS[p.provider].mono}
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-[14.5px] font-bold">{p.name}</span>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs">
+                      {steps.map((step, j) => {
+                        const done = s.stepIdx > j || s.phase === 'done';
+                        const active = s.stepIdx === j && s.phase !== 'done';
+                        return (
+                          <span
+                            key={step.key}
+                            className={cn(
+                              'flex items-center gap-1',
+                              active
+                                ? 'font-bold text-primary'
+                                : done
+                                  ? 'text-text-muted'
+                                  : 'text-text-muted/60'
+                            )}
+                          >
+                            {j > 0 && <span className="text-text-muted/50">›</span>}
+                            {step.label}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex min-w-[150px] items-center justify-end gap-3">
+                  {s.phase === 'queued' && <span className="text-sm text-text-muted">Queued</span>}
+                  {s.phase === 'waiting' && (
                     <span
-                      className="max-w-[260px] truncate rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]"
-                      title={s.error ?? copy.rowFailed}
+                      className="text-sm text-text-secondary"
+                      title="The app waits between two sign-ins to one bank, so the bank does not block it"
                     >
-                      {(s.errorType && ERROR_CHIP_LABEL[s.errorType]) ?? s.error ?? copy.rowFailed}
+                      {waitLabel(secondsLeft(s, now))}
                     </span>
-                    <AccountDuration ms={s.durationMs} />
-                    <span className="grid size-5 place-items-center rounded-full bg-error text-white">
-                      <X className="size-3" strokeWidth={3.2} />
+                  )}
+                  {isActive(s) && (
+                    <span className="flex items-center gap-1.5 text-sm text-text-secondary">
+                      {s.fetched > 0 && <span className="font-mono tabular-nums">{s.fetched}</span>}
+                      <RefreshCw className="size-4 animate-spin text-primary" />
                     </span>
-                  </div>
-                )}
-                {s.phase === 'done' && isCheck && (
-                  <div className="flex items-center gap-2">
-                    <Link
-                      href={`/reconcile/${encodeURIComponent(p.acct)}`}
-                      className="inline-flex items-center gap-1 rounded-full bg-primary-soft-2 px-2.5 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)] transition hover:brightness-95"
-                    >
-                      Details <ArrowRight className="size-3" strokeWidth={2.6} />
-                    </Link>
-                    <AccountDuration ms={s.durationMs} />
-                    <span className="grid size-5 place-items-center rounded-full bg-success text-white">
-                      <Check className="size-3" strokeWidth={3.2} />
-                    </span>
-                  </div>
-                )}
-                {s.phase === 'done' &&
-                  !isCheck &&
-                  (() => {
-                    const neu = s.neu ?? p.neu;
-                    const pending = s.pending ?? p.pending;
-                    return (
-                      <div className="flex items-center gap-2">
-                        {neu > 0 && (
-                          <span className="rounded-full bg-primary-soft-2 px-2 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)]">
-                            {neu} new
-                          </span>
-                        )}
-                        {pending > 0 && (
-                          <span className="rounded-full bg-info/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--info-ink)]">
-                            {pending} upd
-                          </span>
-                        )}
-                        {neu === 0 && pending === 0 && (
-                          <span className="rounded-full bg-success/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--pos-ink)]">
-                            All matched
-                          </span>
-                        )}
-                        <AccountDuration ms={s.durationMs} />
-                        <span className="grid size-5 place-items-center rounded-full bg-success text-white">
-                          <Check className="size-3" strokeWidth={3.2} />
+                  )}
+                  {s.phase === 'error' && (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {s.missingWindows && s.missingWindows.length > 0 && !isCheck && (
+                        <>
+                          {(s.neu ?? 0) > 0 && (
+                            <span className="rounded-full bg-primary-soft-2 px-2 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)]">
+                              {s.neu} new
+                            </span>
+                          )}
+                          {(s.pending ?? 0) > 0 && (
+                            <span className="rounded-full bg-info/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--info-ink)]">
+                              {s.pending} upd
+                            </span>
+                          )}
+                        </>
+                      )}
+                      {s.errorType && ERROR_CHIP_LABEL[s.errorType] && (
+                        <span className="rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]">
+                          {ERROR_CHIP_LABEL[s.errorType]}
                         </span>
-                      </div>
-                    );
-                  })()}
+                      )}
+                      {s.missingWindows && s.missingWindows.length > 0 && (
+                        <span className="rounded-full bg-warning/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--warn-ink)]">
+                          Partly synced · missing{' '}
+                          {s.missingWindows.map((w) => `${w.start}..${w.end}`).join(', ')}
+                        </span>
+                      )}
+                      <AccountDuration ms={s.durationMs} />
+                      <span className="grid size-5 place-items-center rounded-full bg-error text-white">
+                        <X className="size-3" strokeWidth={3.2} />
+                      </span>
+                    </div>
+                  )}
+                  {s.phase === 'done' && isCheck && (
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/reconcile/${encodeURIComponent(p.acct)}`}
+                        className="inline-flex items-center gap-1 rounded-full bg-primary-soft-2 px-2.5 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)] transition hover:brightness-95"
+                      >
+                        Details <ArrowRight className="size-3" strokeWidth={2.6} />
+                      </Link>
+                      <AccountDuration ms={s.durationMs} />
+                      <span className="grid size-5 place-items-center rounded-full bg-success text-white">
+                        <Check className="size-3" strokeWidth={3.2} />
+                      </span>
+                    </div>
+                  )}
+                  {s.phase === 'done' &&
+                    !isCheck &&
+                    (() => {
+                      const neu = s.neu ?? p.neu;
+                      const pending = s.pending ?? p.pending;
+                      return (
+                        <div className="flex items-center gap-2">
+                          {neu > 0 && (
+                            <span className="rounded-full bg-primary-soft-2 px-2 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)]">
+                              {neu} new
+                            </span>
+                          )}
+                          {pending > 0 && (
+                            <span className="rounded-full bg-info/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--info-ink)]">
+                              {pending} upd
+                            </span>
+                          )}
+                          {neu === 0 && pending === 0 && (
+                            <span className="rounded-full bg-success/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--pos-ink)]">
+                              All matched
+                            </span>
+                          )}
+                          <AccountDuration ms={s.durationMs} />
+                          <span className="grid size-5 place-items-center rounded-full bg-success text-white">
+                            <Check className="size-3" strokeWidth={3.2} />
+                          </span>
+                        </div>
+                      );
+                    })()}
+                </div>
               </div>
+              {failed && (
+                <FailureDetails
+                  name={p.name}
+                  message={s.error ?? copy.rowFailed}
+                  code={accountFailureCode({
+                    type: s.errorType,
+                    message: s.error ?? '',
+                    provider: p.provider,
+                  })}
+                  jobId={s.jobId}
+                >
+                  {retryable.some((r) => r.index === i) && (
+                    <button
+                      onClick={() => rerunRows([{ index: i, item: retryPlanItem(p, s) }])}
+                      aria-label={`Retry ${p.name}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                    >
+                      <RotateCw className="size-3" strokeWidth={2.6} /> Retry
+                    </button>
+                  )}
+                  {s.errorType === 'stale' && (
+                    <Link
+                      href="/review"
+                      className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                    >
+                      Open review
+                    </Link>
+                  )}
+                  {s.errorType === 'tokenExpired' && (
+                    <button
+                      onClick={() => setTokenDialogOpen(true)}
+                      className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                    >
+                      Refresh token
+                    </button>
+                  )}
+                </FailureDetails>
+              )}
             </div>
           );
         })}
@@ -730,7 +890,8 @@ export function SyncProgress({
             <RotateCw className="size-[18px]" strokeWidth={2.4} /> Retry failed ({retryable.length})
           </button>
         )}
-        {mode === 'failed' ? (
+        {/* Rows an earlier run of this screen saved still lead to the review. */}
+        {mode === 'failed' && (failure || !savedRows) ? (
           <button
             onClick={() => onComplete([])}
             className="inline-flex h-12 items-center gap-2 rounded-xl border border-border bg-surface px-6 text-[15px] font-semibold text-text-secondary shadow-[var(--sh-1)] transition hover:bg-surface-raised"
@@ -744,7 +905,7 @@ export function SyncProgress({
           >
             Back to dashboard <ArrowRight className="size-[18px]" />
           </button>
-        ) : mode === 'done' ? (
+        ) : mode !== 'running' ? (
           <button
             onClick={() => onComplete(accountsWithWork)}
             className="inline-flex h-12 items-center gap-2 rounded-xl bg-primary px-6 text-[15px] font-semibold text-primary-foreground shadow-[var(--sh-brand)] transition hover:brightness-105"
@@ -789,11 +950,93 @@ export function SyncProgress({
       <TokenRefreshDialog
         open={tokenDialogOpen}
         onOpenChange={setTokenDialogOpen}
-        // Only once the job has finished: a re-run's cleanup cancels the previous job, which
-        // would kill the accounts still syncing in it (the server runs one job at a time).
+        // Only once the job has finished: the server runs one job at a time, so a re-run
+        // before then would attach to the job still running.
         onSyncAgain={allDone && !failure ? syncExpiredAgain : undefined}
       />
     </div>
+  );
+}
+
+/**
+ * A failed account's full message, its next step, and what to quote (DECISIONS #180). A focusable
+ * group, so it is reached by keyboard and read under the account's name.
+ */
+function FailureDetails({
+  name,
+  message,
+  code,
+  jobId,
+  children,
+}: {
+  name: string;
+  message: string;
+  code: ErrorCode;
+  jobId: string | undefined;
+  /** The row's actions, beside the message. */
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`What went wrong with ${name}`}
+      tabIndex={0}
+      className="mt-2 flex items-start justify-between gap-3 rounded-xl bg-error/12 px-3 py-2.5 text-sm leading-relaxed text-[color:var(--neg-ink)]"
+    >
+      <div className="min-w-0 break-words">
+        <p>{message}</p>
+        <NextStep code={code} jobId={jobId} subject={name} />
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+/** The code's "What to do" line, then the code and the job's reference with a copy control. */
+function NextStep({
+  code,
+  jobId,
+  subject,
+}: {
+  code: ErrorCode;
+  jobId: string | undefined;
+  subject: string;
+}) {
+  const [copied, setCopied] = useState<'yes' | 'failed' | null>(null);
+  const info: ErrorCodeInfo = ERROR_CODES[code];
+  const quote = jobId ? `${code}, reference ${jobId}` : code;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(quote);
+      setCopied('yes');
+    } catch {
+      // silent-ok: the screen says the copy failed, and the text is there to select.
+      setCopied('failed');
+    }
+  };
+  return (
+    <span className="mt-1 block">
+      {info.todo && (
+        <span className="block">
+          <span className="font-semibold">What to do:</span> {info.todo}
+        </span>
+      )}
+      <span className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+        <code className="break-all font-mono">{quote}</code>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          aria-label={`Copy code and reference for ${subject}`}
+          className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 font-semibold text-primary transition hover:bg-primary-soft-2"
+        >
+          Copy
+        </button>
+        <span role="status">
+          {copied === 'yes' && 'Copied'}
+          {copied === 'failed' && 'Copy failed: select the text instead'}
+        </span>
+      </span>
+    </span>
   );
 }
 

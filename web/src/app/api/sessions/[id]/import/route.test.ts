@@ -1,3 +1,4 @@
+import { logCapture } from '@/lib/test-support/log-capture';
 import { routeRequest } from '@/lib/test-support/route-request';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
@@ -2209,7 +2210,8 @@ describe('POST /api/sessions/[id]/import — whether the ledger capture went thr
   });
 
   it('still answers the import as done when the record itself cannot be saved', async () => {
-    const error = quiet();
+    quiet();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     imported();
     // The captures run between the two writes: make the second one fail.
     mocks.captureIgnores.mockReset().mockImplementation(async () => {
@@ -2221,8 +2223,461 @@ describe('POST /api/sessions/[id]/import — whether the ledger capture went thr
 
     expect(res.status).toBe(200);
     expect(((await res.json()) as ImportRouteResponse).created).toBe(2);
-    expect(error.mock.calls.map((call) => String(call[0])).join('\n')).toContain(
+    expect(warn.mock.calls.map((call) => String(call[0])).join('\n')).toContain(
       'could not record whether the ledger capture went through'
     );
+  });
+});
+
+describe('POST /api/sessions/[id]/import — what an import leaves behind (DECISIONS #174)', () => {
+  const log = logCapture();
+  beforeEach(() => log.start());
+  afterEach(() => log.stop());
+
+  const ACCOUNT = '11111111-aaaa-4aaa-8aaa-111111111111';
+  const CREATED = '22222222-bbbb-4bbb-8bbb-222222222222';
+  const MIRROR = '33333333-cccc-4ccc-8ccc-333333333333';
+  const LIVE = '44444444-dddd-4ddd-8ddd-444444444444';
+  // YNAB's id of a scheduled occurrence: a UUID and a date.
+  const UPDATED = '55555555-eeee-4eee-8eee-555555555555_2026-05-12';
+  // Every text of a row, each unlike anything the app writes itself.
+  const PRIVATE = ['Zebra Bakery', 'quagga memo', 'okapi description', '7391'];
+
+  const secretRow = (over: Partial<SyncSessionCandidate> = {}) =>
+    newRow({
+      rowId: 'new-1',
+      categoryId: 'cat-1',
+      payeeName: 'Zebra Bakery',
+      memo: 'quagga memo',
+      provider: {
+        date: '2026-05-10',
+        amount: -7391,
+        description: 'okapi description',
+        identifier: 'id-1',
+        type: 'normal',
+      },
+      ...over,
+    });
+  const update = (over: Partial<SyncSessionPendingUpdate> = {}) =>
+    pendingRow({
+      rowId: 'upd-1',
+      categoryId: 'cat-1',
+      ynabTransaction: { ...pendingRow().ynabTransaction, id: UPDATED },
+      ...over,
+    });
+  const answered = (over: Record<string, unknown> = {}) =>
+    mocks.createTransactions.mockResolvedValue({
+      transaction_ids: [CREATED, MIRROR],
+      transactions: [
+        { id: CREATED, account_id: ACCOUNT },
+        { id: MIRROR, account_id: 'another-account' },
+      ],
+      duplicate_import_ids: [],
+      ...over,
+    });
+  const inYnab = (over: Partial<SyncSession>) => {
+    mocks.session = makeSession({ ynabAccountId: ACCOUNT, ...over });
+  };
+  const events = async (prefix = 'import.') =>
+    (await log.records()).filter((r) => r.event.startsWith(prefix));
+
+  it('keeps the attempt on the session: when, under which trace, and the YNAB ids it wrote', async () => {
+    inYnab({ newTransactions: [secretRow()], pendingUpdates: [update()] });
+    answered();
+
+    const res = await callImport();
+
+    const attempt = itemAt(mocks.saved!.importAttempts ?? [], 0);
+    expect(attempt).toEqual({
+      at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*Z$/),
+      traceId: res.headers.get('x-trace-id'),
+      created: [CREATED],
+      updated: [UPDATED],
+      errors: [],
+    });
+  });
+
+  it('adds a second attempt after the first, and never changes the first', async () => {
+    const first = { at: '2026-06-01T00:00:00.000Z', created: [], updated: [], errors: [] };
+    inYnab({ newTransactions: [secretRow()], importAttempts: [first] });
+    answered();
+
+    await callImport();
+
+    expect(mocks.saved!.importAttempts).toHaveLength(2);
+    expect(itemAt(mocks.saved!.importAttempts ?? [], 0)).toEqual(first);
+  });
+
+  it('records the id of a row an earlier, unanswered attempt had created', async () => {
+    const row = secretRow({ createOutcomeUnknown: true });
+    const importId = generateImportId(row.provider, 'hapoalim')!;
+    inYnab({ newTransactions: [row] });
+    answered({ transaction_ids: [], transactions: [], duplicate_import_ids: [importId] });
+    mocks.getTransactions.mockResolvedValue({
+      transactions: [{ id: LIVE, account_id: ACCOUNT, import_id: importId, deleted: false }],
+      server_knowledge: 0,
+    });
+
+    await callImport();
+
+    expect(itemAt(mocks.saved!.importAttempts ?? [], 0).created).toEqual([LIVE]);
+  });
+
+  it('logs the start, the ids as YNAB accepts them, and the end', async () => {
+    inYnab({ newTransactions: [secretRow()], pendingUpdates: [update()] });
+    answered();
+
+    const res = await callImport();
+
+    const records = await events();
+    expect(records.map((r) => [r.event, r.attrs])).toEqual([
+      ['import.started', { creates: 1, updates: 1 }],
+      ['import.accepted', { change: 'create', ids: CREATED }],
+      ['import.accepted', { change: 'update', ids: UPDATED }],
+      [
+        'import.completed',
+        { status: 'imported', created: 1, updated: 1, duplicates: 0, failed: 0 },
+      ],
+    ]);
+    for (const record of records) {
+      expect(record).toMatchObject({
+        sessionId: 's1',
+        accountId: ACCOUNT,
+        traceId: res.headers.get('x-trace-id'),
+      });
+    }
+  });
+
+  const failsWith = (code: string, rowId: string, rowIds?: string[]) => ({ code, rowId, rowIds });
+  it.each([
+    [
+      'a row the app itself refuses',
+      () => inYnab({ newTransactions: [secretRow({ categoryId: null })] }),
+      failsWith('IMPORT_ROW_REFUSED', 'new-1'),
+    ],
+    [
+      'a create YNAB refused',
+      () => {
+        inYnab({ newTransactions: [secretRow()] });
+        mocks.createTransactions.mockRejectedValue(
+          new Error('YNAB API error (400): Zebra Bakery is not allowed')
+        );
+      },
+      failsWith('IMPORT_CREATE_REFUSED', 'batch-create', ['new-1']),
+    ],
+    [
+      'a create YNAB did not answer',
+      () => {
+        inYnab({ newTransactions: [secretRow()] });
+        mocks.createTransactions.mockRejectedValue(new TypeError('fetch failed'));
+      },
+      failsWith('IMPORT_CREATE_UNANSWERED', 'batch-create', ['new-1']),
+    ],
+    [
+      'an unconfirmed row with no import id',
+      () => {
+        const { identifier: _none, ...provider } = secretRow().provider;
+        inYnab({ newTransactions: [secretRow({ createOutcomeUnknown: true, provider })] });
+      },
+      failsWith('IMPORT_ROW_HELD', 'new-1'),
+    ],
+    [
+      'an unconfirmed row that could not be looked up',
+      () => {
+        const row = secretRow({ createOutcomeUnknown: true });
+        inYnab({ newTransactions: [row] });
+        answered({
+          transaction_ids: [],
+          transactions: [],
+          duplicate_import_ids: [generateImportId(row.provider, 'hapoalim')],
+        });
+        mocks.getTransactions.mockRejectedValue(new Error('YNAB API error (500): down'));
+      },
+      failsWith('IMPORT_ROW_UNCONFIRMED', 'new-1'),
+    ],
+    [
+      'an update that failed',
+      () => {
+        inYnab({ pendingUpdates: [update()] });
+        mocks.updateTransaction.mockRejectedValue(new Error('YNAB API error (404): gone'));
+      },
+      failsWith('IMPORT_UPDATE_FAILED', 'upd-1'),
+    ],
+    [
+      'a split YNAB did not apply',
+      () => {
+        inYnab({
+          pendingUpdates: [
+            update({
+              categoryId: null,
+              splitLines: [
+                {
+                  lineId: 'sl-1',
+                  categoryId: 'cat-1',
+                  categoryName: 'A',
+                  amount: -44000,
+                  memo: null,
+                },
+                {
+                  lineId: 'sl-2',
+                  categoryId: 'cat-2',
+                  categoryName: 'B',
+                  amount: -44000,
+                  memo: null,
+                },
+              ],
+            }),
+          ],
+        });
+        mocks.getTransactionById.mockResolvedValue({ transaction: { subtransactions: [] } });
+      },
+      failsWith('IMPORT_SPLIT_NOT_APPLIED', 'upd-1'),
+    ],
+  ])(
+    'gives %s its code, on the session and in the log',
+    async (_what, arrange, { code, rowId, rowIds }) => {
+      arrange();
+
+      const res = await callImport();
+
+      const body = (await res.json()) as ImportRouteResponse;
+      const attempt = itemAt(mocks.saved!.importAttempts ?? [], 0);
+      // The answer keeps its shape; the session keeps the text the person was shown, with its code.
+      expect(body.errors).toEqual([{ rowId, error: expect.any(String) }]);
+      expect(attempt.errors).toEqual([
+        { rowId, ...(rowIds ? { rowIds } : {}), code, error: itemAt(body.errors, 0).error },
+      ]);
+      const failed = (await events()).filter((r) => r.event === 'import.rows_failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0]).toMatchObject({
+        level: 'warn',
+        error: { code },
+        attrs: { rows: 1, rowIds: rowIds?.join(' ') ?? rowId },
+      });
+      expect((await events()).at(-1)).toMatchObject({
+        event: 'import.completed',
+        attrs: { status: 'partially_imported', failed: 1 },
+      });
+      const text = await log.text();
+      for (const secret of PRIVATE) expect(text).not.toContain(secret);
+    }
+  );
+
+  it('logs rows that failed alike as one record that names them all', async () => {
+    inYnab({
+      newTransactions: [
+        secretRow({ rowId: 'new-1', categoryId: null }),
+        secretRow({ rowId: 'new-2', categoryId: null }),
+      ],
+    });
+
+    await callImport();
+
+    const failed = (await events()).filter((r) => r.event === 'import.rows_failed');
+    expect(failed.map((r) => r.attrs)).toEqual([{ rows: 2, rowIds: 'new-1 new-2' }]);
+  });
+
+  it('gives rows that failed for different reasons a record each', async () => {
+    inYnab({
+      pendingUpdates: ['upd-1', 'upd-2', 'upd-3'].map((rowId) =>
+        update({ rowId, ynabTransaction: { ...pendingRow().ynabTransaction, id: `y-${rowId}` } })
+      ),
+    });
+    mocks.updateTransaction
+      .mockRejectedValueOnce(new Error('YNAB API error (404): gone'))
+      .mockRejectedValueOnce(new Error('YNAB API error (404): gone'))
+      .mockRejectedValueOnce(new TypeError('fetch failed'));
+
+    await callImport();
+
+    const failed = (await events()).filter((r) => r.event === 'import.rows_failed');
+    expect(failed.map((r) => [r.attrs, r.error?.message])).toEqual([
+      [{ rows: 2, rowIds: 'upd-1 upd-2' }, expect.stringContaining('404')],
+      [{ rows: 1, rowIds: 'upd-3' }, 'fetch failed'],
+    ]);
+  });
+
+  it('counts and names every row of a batch YNAB refused', async () => {
+    inYnab({ newTransactions: [secretRow(), secretRow({ rowId: 'new-2' })] });
+    mocks.createTransactions.mockRejectedValue(new Error('YNAB API error (400): no'));
+
+    const res = await callImport();
+
+    // The answer keeps its one error for the batch.
+    expect(((await res.json()) as ImportRouteResponse).errors).toEqual([
+      { rowId: 'batch-create', error: expect.any(String) },
+    ]);
+    expect(itemAt(mocks.saved!.importAttempts ?? [], 0).errors).toEqual([
+      {
+        rowId: 'batch-create',
+        rowIds: ['new-1', 'new-2'],
+        code: 'IMPORT_CREATE_REFUSED',
+        error: expect.any(String),
+      },
+    ]);
+    const records = await events();
+    expect(records.find((r) => r.event === 'import.rows_failed')?.attrs).toEqual({
+      rows: 2,
+      rowIds: 'new-1 new-2',
+    });
+    expect(records.at(-1)?.attrs).toMatchObject({ failed: 2 });
+  });
+
+  it('logs each update as YNAB accepts it, before the next one is sent', async () => {
+    inYnab({
+      pendingUpdates: ['upd-1', 'upd-2'].map((rowId) =>
+        update({ rowId, ynabTransaction: { ...pendingRow().ynabTransaction, id: `y-${rowId}` } })
+      ),
+    });
+    const loggedBefore: unknown[] = [];
+    mocks.updateTransaction.mockImplementation(async () => {
+      loggedBefore.push(
+        (await events()).filter((r) => r.event === 'import.accepted').map((r) => r.attrs?.ids)
+      );
+      return {};
+    });
+
+    await callImport();
+
+    expect(loggedBefore).toEqual([[], ['y-upd-1']]);
+  });
+
+  it('logs the failed rows and the confirmed ids even when the session cannot be saved', async () => {
+    const row = secretRow({ createOutcomeUnknown: true });
+    const importId = generateImportId(row.provider, 'hapoalim')!;
+    inYnab({ newTransactions: [row], pendingUpdates: [update()] });
+    answered({ transaction_ids: [], transactions: [], duplicate_import_ids: [importId] });
+    mocks.getTransactions.mockResolvedValue({
+      transactions: [{ id: LIVE, account_id: ACCOUNT, import_id: importId, deleted: false }],
+      server_knowledge: 0,
+    });
+    mocks.updateTransaction.mockRejectedValue(new Error('YNAB API error (404): gone'));
+    mocks.throwOnWrite = new Error('EIO: disk on fire');
+
+    expect((await callImport()).status).toBe(500);
+
+    const records = await events();
+    expect(records.map((r) => [r.event, r.error?.code, r.attrs?.ids ?? r.attrs?.rowIds])).toEqual([
+      ['import.started', undefined, undefined],
+      ['import.accepted', undefined, LIVE],
+      ['import.rows_failed', 'IMPORT_UPDATE_FAILED', 'upd-1'],
+      ['import.not_saved', 'IMPORT_NOT_SAVED', undefined],
+    ]);
+    expect(records[1]?.attrs).toEqual({ change: 'confirmed', ids: LIVE });
+  });
+
+  it('leaves the ids YNAB accepted in the log when the session cannot be saved', async () => {
+    inYnab({ newTransactions: [secretRow()], pendingUpdates: [update()] });
+    answered();
+    mocks.throwOnWrite = Object.assign(new Error('EIO: disk on fire'), { code: 'EIO' });
+
+    const res = await callImport();
+
+    expect(res.status).toBe(500);
+    const records = await events();
+    expect(records.filter((r) => r.event === 'import.accepted').map((r) => r.attrs?.ids)).toEqual([
+      CREATED,
+      UPDATED,
+    ]);
+    expect(records.at(-1)).toMatchObject({
+      event: 'import.not_saved',
+      level: 'error',
+      sessionId: 's1',
+      attrs: { created: 1, updated: 1, unanswered: false },
+      error: { code: 'IMPORT_NOT_SAVED', message: 'EIO: disk on fire', errno: 'EIO' },
+    });
+  });
+
+  it('says so when a store capture, or the note about it, could not be saved', async () => {
+    inYnab({ newTransactions: [secretRow({ reviewStatus: 'skipped' })] });
+    mocks.captureIgnores.mockReset().mockImplementation(async () => {
+      mocks.throwOnWrite = new Error('EIO');
+      throw new Error('EACCES');
+    });
+
+    expect((await callImport()).status).toBe(200);
+
+    expect(
+      (await events('store.')).map((r) => [r.event, r.sessionId, r.attrs, r.error?.code])
+    ).toEqual([['store.capture_failed', 's1', { store: 'ledger' }, 'STORE_CAPTURE_FAILED']]);
+    expect((await events()).at(-1)).toMatchObject({
+      event: 'import.capture_unrecorded',
+      level: 'warn',
+      error: { code: 'SESSION_NOT_SAVED' },
+    });
+  });
+
+  it('refuses import with 409 when session.budgetId differs from current getBudgetId()', async () => {
+    const prevBudget = process.env.YNAB_BUDGET_ID;
+    process.env.YNAB_BUDGET_ID = 'budget-new';
+    try {
+      mocks.session = makeSession({
+        budgetId: 'budget-old',
+        newTransactions: [newRow({ reviewStatus: 'approved' })],
+      });
+
+      const res = await callImport();
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as { error: string; reason?: string };
+      expect(body.reason).toBe('budgetMismatch');
+      expect(body.error).toMatch(/budget-old/);
+      expect(body.error).toMatch(/budget-new/);
+      expect(mocks.createTransactions).not.toHaveBeenCalled();
+      expect(mocks.updateTransaction).not.toHaveBeenCalled();
+      // The log must NOT hold the budget IDs (logAs redaction).
+      const rawLog = await log.text();
+      expect(rawLog).toContain('Session was synced against a different YNAB budget');
+      expect(rawLog).not.toContain('budget-old');
+      expect(rawLog).not.toContain('budget-new');
+    } finally {
+      if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
+      else process.env.YNAB_BUDGET_ID = prevBudget;
+    }
+  });
+
+  it('imports to session.budgetId when it matches getBudgetId(), and falls back to getBudgetId() for legacy sessions without budgetId', async () => {
+    const prevBudget = process.env.YNAB_BUDGET_ID;
+    process.env.YNAB_BUDGET_ID = 'budget-match';
+    try {
+      answered();
+      inYnab({
+        budgetId: 'budget-match',
+        newTransactions: [secretRow()],
+      });
+      const res1 = await callImport();
+      expect(res1.status).toBe(200);
+      expect(mocks.createTransactions).toHaveBeenCalledWith('budget-match', expect.any(Array));
+
+      mocks.createTransactions.mockClear();
+      answered();
+      inYnab({
+        newTransactions: [secretRow()],
+      });
+      expect(mocks.session).not.toHaveProperty('budgetId');
+      const res2 = await callImport();
+      expect(res2.status).toBe(200);
+      expect(mocks.createTransactions).toHaveBeenCalledWith('budget-match', expect.any(Array));
+    } finally {
+      if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
+      else process.env.YNAB_BUDGET_ID = prevBudget;
+    }
+  });
+
+  it('returns reason alreadyImported vs superseded on 409 for finished sessions', async () => {
+    mocks.session = makeSession({ status: 'imported' });
+    const resImported = await callImport();
+    expect(resImported.status).toBe(409);
+    expect(await resImported.json()).toEqual({
+      error: 'Session has already been imported',
+      reason: 'alreadyImported',
+    });
+
+    mocks.session = makeSession({ status: 'closed', superseded: true });
+    const resSuperseded = await callImport();
+    expect(resSuperseded.status).toBe(409);
+    expect(await resSuperseded.json()).toEqual({
+      error: 'Session was superseded by a newer sync',
+      reason: 'superseded',
+    });
   });
 });

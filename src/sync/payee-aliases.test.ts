@@ -309,7 +309,8 @@ describe('alias store file I/O', () => {
       expect(await readFile(path.join(tmpDir, BACKUP_DIR, COPY), 'utf-8')).toBe(original);
       expect(await liveOnDisk()).toEqual({ aliases: { good: 'Good', 'Cafe Aroma': 'Aroma' } });
       expect(logged()).toContain('1 alias(es) whose value is not text');
-      expect(logged()).toContain('unknown key(s) "note"');
+      expect(logged()).toContain('1 unknown key(s) beside `aliases`');
+      expect(logged()).not.toContain('note'); // a key put at the wrong level can be a payee
     });
 
     it('a `$schema` line in the live file is not a loss: no copy, nothing said', async () => {

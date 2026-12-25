@@ -142,7 +142,9 @@ describe.skipIf(process.platform === 'win32')(
         .trim()
         .split('\n');
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatch(/ server warn: \[onezero\] The OneZero client certificate file /);
+      expect(lines[0]).toMatch(
+        / server warn config\.file_open \[CONFIG_FILE_OPEN\]: \[onezero\] The OneZero client certificate file /
+      );
       // Never anything from the file.
       for (const line of (pair.cert + pair.keyPkcs1).split('\n').filter((l) => l.length > 8)) {
         expect(lines[0]).not.toContain(line);

@@ -15,7 +15,7 @@ export function newestMtimeMs(path: string): number {
   try {
     stat = statSync(path);
   } catch {
-    return 0; // doesn't exist — contributes nothing
+    return 0; // silent-ok: doesn't exist — contributes nothing
   }
   if (stat.isFile()) return stat.mtimeMs;
   if (!stat.isDirectory()) return 0;
@@ -40,7 +40,7 @@ export function newestMtimeInDir(dirPath: string): number {
       try {
         newest = Math.max(newest, statSync(entryPath).mtimeMs);
       } catch {
-        // vanished between readdir and stat — ignore
+        // silent-ok: vanished between readdir and stat — ignore
       }
     }
   }
@@ -53,6 +53,7 @@ export function buildIdMtimeMs(webDir: string): number | null {
   try {
     return statSync(buildIdPath).mtimeMs;
   } catch {
+    // silent-ok: no build time means a build is due, which the caller says.
     return null;
   }
 }
@@ -67,6 +68,7 @@ export function treeContains(dir: string, needle: string): boolean {
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {
+    // silent-ok: a folder that is not there holds nothing, and the caller then builds.
     return false;
   }
   for (const entry of entries) {
@@ -77,7 +79,7 @@ export function treeContains(dir: string, needle: string): boolean {
       try {
         if (readFileSync(entryPath, 'utf8').includes(needle)) return true;
       } catch {
-        // vanished between readdir and read — ignore
+        // silent-ok: vanished between readdir and read — ignore
       }
     }
   }

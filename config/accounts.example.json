@@ -43,5 +43,12 @@
       "owner": "Shared",
       "kind": "bank"
     }
-  ]
+  ],
+  "logins": {
+    "Isracard-Sam": {
+      "vault": "Sam",
+      "item": "Isracard website",
+      "fields": { "id": "username", "card6Digits": "cardnum" }
+    }
+  }
 }

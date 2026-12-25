@@ -9,8 +9,8 @@ What exists today, and what does not:
 - The app is a local web app. There is no AI in its money path: matching and categorisation are
   deterministic, and a person approves every row on the review screen before anything reaches
   YNAB.
-- The MCP servers are optional and run from a clone of this repository, after `npm install` and
-  `npm run build`. They are not published as npm packages and are not listed in an MCP registry.
+- Both MCP servers are optional. Install the review command once for your MCP clients.
+  The bank server runs from a clone after `npm install` and `npm run build`.
 - Real bank syncs run on macOS. Linux runs the demo and the tests. Windows is not supported.
 - The demo (`npm run demo`) needs no bank, no YNAB account and no 1Password, and its launcher,
   server and sync worker refuse any connection off this machine.
@@ -25,7 +25,7 @@ the project, and [AGENTS.md](../AGENTS.md) the rules for an agent changing the c
 
 | Server | Reports itself as | Tools | Needs |
 |---|---|---|---|
-| [`israeli-banks`](../mcp-servers/israeli-banks/README.md) | `israeli-bank-sync-banks` | `israeli_banks_list_providers`, `israeli_banks_fetch_transactions` | The 1Password CLI (`op`) signed in, one item per provider in `ISRAELI_BANKS_VAULT`, and the Chrome Puppeteer pins. Every fetch is a real bank sign-in |
+| [`israeli-banks`](../mcp-servers/israeli-banks/README.md) | `israeli-bank-sync-banks` | `israeli_banks_list_providers`, `israeli_banks_fetch_transactions` | The 1Password CLI (`op`) signed in, your logins where `config/accounts.json` says (else one item per login in `ISRAELI_BANKS_VAULT`), and the Chrome Puppeteer pins. Every fetch is a real bank sign-in |
 | [`review`](../mcp-servers/review/README.md) | `israeli-bank-sync-review` | `review_list_sessions`, `review_get_rows`, `review_propose`, `review_reconcile_status` | Only the running app, at `YNAB_SYNC_APP_URL`. No credentials, no files, no bank, no YNAB |
 
 The key you register a server under (`review` and `israeli-banks` in the examples) is your
@@ -43,16 +43,27 @@ writers skip the review screen. Its rows carry formatted amounts and names, not 
 `import_id` or the ids the app matches on, which is enough to look rows up, not to reproduce
 a sync.
 
+### Install the review server
+
+With Node 22 or newer, run these commands in the repository root after `npm install`.
+Use the filename printed by `npm pack` if you have several versions.
+
+```bash
+npm pack --workspace=mcp-servers/review
+npm install --global ./israeli-bank-sync-review-*.tgz
+```
+
+Once the package is published, you can install it anywhere with
+`npm install --global israeli-bank-sync-review`. The examples use the installed command.
+If your client cannot find it, use the full path printed by `which israeli-bank-sync-review`.
+The app must be at least as new as the server. After an upgrade, rebuild and restart the app
+(`npm run app -- --build`) and restart the client's MCP connection.
+
 ### Notes per client
 
-- **Paths.** Each server is `node` plus the path of its built entry,
-  `mcp-servers/<server>/dist/index.js`. A relative path works where the client starts the
-  server in the repository root: Claude Code's `.mcp.json` and VS Code (whose `cwd` the
-  example sets to `${workspaceFolder}`). Cursor's example uses `${workspaceFolder}`; Codex and
-  any user-level file need absolute paths.
-- **Rebuild, then restart.** After `git pull`, run `npm run build` and restart the client's MCP
-  connection. The review server refuses an app older than itself before anything is written:
-  rebuild the app too (`npm run app -- --build`).
+- **Bank server paths.** The bank server uses `node mcp-servers/israeli-banks/dist/index.js`.
+  Claude Code and VS Code start it from the repository root in these examples. Cursor uses
+  `${workspaceFolder}`. Use an absolute path for Codex and user-level files.
 - **Claude Code** (checked with Claude Code 2.1.332) reads servers from a project's `.mcp.json`
   and from what `claude mcp add` registers, not from a `settings.json` or `settings.local.json`.
   It asks you to approve a project's servers before it starts them; until then
@@ -69,17 +80,17 @@ Claude Code's `.mcp.json` is also in the README's [For AI agents](../README.md#f
 The same two servers as the `.mcp.json` in the README's
 [For AI agents](../README.md#for-ai-agents) section (the file [`.mcp.json.example`](../.mcp.json.example)),
 added with the CLI from the repository root. `--scope project` writes that `.mcp.json`; leave it out to keep them to yourself in this directory, or use `--scope user`
-with absolute paths to have them in every directory.
+with an absolute bank server path to have them in every directory.
 
 ```bash
 claude mcp add --scope project israeli-banks -e ISRAELI_BANKS_VAULT=YNAB-Automation -- node mcp-servers/israeli-banks/dist/index.js
-claude mcp add --scope project review -e YNAB_SYNC_APP_URL=http://127.0.0.1:3141 -- node mcp-servers/review/dist/index.js
+claude mcp add --scope project review -e YNAB_SYNC_APP_URL=http://127.0.0.1:3141 -- israeli-bank-sync-review
 claude mcp list    # each server's state: connected, failed, or pending your approval
 ```
 
 #### Cursor
 
-`.cursor/mcp.json` in the repository root (or `~/.cursor/mcp.json` with absolute paths).
+`.cursor/mcp.json` in the repository root (or `~/.cursor/mcp.json` with an absolute bank server path).
 `${workspaceFolder}` is the folder that holds `.cursor`.
 
 ```json
@@ -93,8 +104,8 @@ claude mcp list    # each server's state: connected, failed, or pending your app
     },
     "review": {
       "type": "stdio",
-      "command": "node",
-      "args": ["${workspaceFolder}/mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": { "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141" }
     }
   }
@@ -115,14 +126,14 @@ args = ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/israeli-banks/dist/inde
 ISRAELI_BANKS_VAULT = "YNAB-Automation"
 
 [mcp_servers.review]
-command = "node"
-args = ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/review/dist/index.js"]
+command = "israeli-bank-sync-review"
+args = []
 
 [mcp_servers.review.env]
 YNAB_SYNC_APP_URL = "http://127.0.0.1:3141"
 ```
 
-`codex mcp add <name> --env KEY=VALUE -- node <path>` writes the same entries.
+`codex mcp add <name> --env KEY=VALUE -- <command> <args…>` writes the same entries.
 
 #### VS Code
 
@@ -141,8 +152,8 @@ YNAB_SYNC_APP_URL = "http://127.0.0.1:3141"
     },
     "review": {
       "type": "stdio",
-      "command": "node",
-      "args": ["mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "cwd": "${workspaceFolder}",
       "env": { "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141" }
     }
@@ -156,11 +167,10 @@ This runs the real app on invented data, lets an agent propose a category and a 
 waiting for review, and leaves the approval to a person. Every value below came back from a
 run of these steps; only the port is shown as the default.
 
-### 1. Build and start the demo
+### 1. Start the demo
 
 ```bash
 npm install
-npm run build
 npm run demo -- --no-open
 ```
 
@@ -199,11 +209,11 @@ That account is `Visa Cal - 7101 (Alex)`: four new rows, one of them with no cat
 
 ### 3. Point the review server at the demo
 
-From the repository root, register the review server with the demo's address. With Claude Code:
+After installing the review command above, register it with the demo's address. With Claude Code:
 
 ```bash
-claude mcp add review -e YNAB_SYNC_APP_URL=http://127.0.0.1:3151 -- node mcp-servers/review/dist/index.js
-claude mcp list    # review: node mcp-servers/review/dist/index.js - ✔ Connected
+claude mcp add review -e YNAB_SYNC_APP_URL=http://127.0.0.1:3151 -- israeli-bank-sync-review
+claude mcp list
 ```
 
 Or as a project file (`.mcp.json` for Claude Code; the same entry under `mcpServers` in
@@ -213,8 +223,8 @@ Cursor's file):
 {
   "mcpServers": {
     "review": {
-      "command": "node",
-      "args": ["mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": { "YNAB_SYNC_APP_URL": "http://127.0.0.1:3151" }
     }
   }
@@ -361,15 +371,14 @@ given.
 
 Start a session that loads only the MCP servers you name, without the browser extension, and
 with none of Claude Code's built-in tools. Save the servers as a file of their own, for example
-`review-agent.mcp.json` (it holds no secret), with the path to your clone in place of
-`/PATH/TO`:
+`review-agent.mcp.json` (it holds no secret):
 
 ```json
 {
   "mcpServers": {
     "review": {
-      "command": "node",
-      "args": ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": { "YNAB_SYNC_APP_URL": "http://127.0.0.1:3151" }
     }
   }
@@ -412,7 +421,7 @@ version is older.
 Open Claude Desktop's settings from the Claude menu (**Settings…**, not the settings inside the
 chat window), go to **Developer** and choose **Edit Config**. That opens
 `claude_desktop_config.json` (on macOS in `~/Library/Application Support/Claude/`). Add the
-review server, with an absolute path, as Claude Desktop's setup guide asks. To let the agent read
+review server. In `command`, use the absolute path printed by `which israeli-bank-sync-review`. To let the agent read
 your budget too, connect YNAB's own server read-only with
 [YNAB's setup guide](https://support.ynab.com/en_us/mcp-S1wvNaXAMe); it is a connector, not an
 entry in this file.
@@ -421,8 +430,8 @@ entry in this file.
 {
   "mcpServers": {
     "review": {
-      "command": "node",
-      "args": ["/PATH/TO/israeli-bank-sync-for-ynab/mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": { "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141" }
     }
   }
@@ -431,8 +440,7 @@ entry in this file.
 
 Quit Claude Desktop completely and start it again; it reads the file only at start. The server
 then appears among the chat's connectors. If it does not connect, its log
-(`~/Library/Logs/Claude/mcp-server-review.log`) says why. If it says `node` was not found, put
-the full path that `which node` prints in `command`.
+(`~/Library/Logs/Claude/mcp-server-review.log`) says why. Check that Claude Desktop can find Node 22 or newer on its PATH.
 
 In the chat you use for review work, turn off computer use (in Claude Desktop's settings), the
 browser extension (Claude in Chrome) and every connector or extension that can reach the web or

@@ -23,17 +23,18 @@ import {
   configureLogFile,
   isControlCodePoint,
   flushLogFile,
+  logAsWorker,
   logEvent,
   logEventAtExit,
-  logServer,
-  logServerAtExit,
   logWorkerLine,
+  logWorkerOutput,
+  workerRecordLine,
 } from './log-file.js';
 import { LOG_FILE_NAME, LOG_FILE_RELATIVE_PATH } from './log-path.js';
 import type { LogRecord } from './log-record.js';
 import { clearRegisteredSecretValues, registerSecretValues } from './redact.js';
-import { itemAt, logRecordsOf, readableLog } from './test-support/index.js';
-import { newTrace, runWithTrace } from './trace-context.js';
+import { itemAt, logRecordsOf, readableLog, workerRecordOf } from './test-support/index.js';
+import { childOf, newTrace, runWithTrace } from './trace-context.js';
 
 /**
  * The one log writer (DECISIONS #125, #170). Real files in a temp directory, real timers:
@@ -88,16 +89,43 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+/** A printed event for each level: what the writer does is the same for every event. */
+const EVENT = {
+  error: 'server.uncaught',
+  warn: 'worker.leftover_kept',
+  info: 'server.stopped',
+} as const;
+
+function say(
+  level: keyof typeof EVENT,
+  msg: string,
+  { jobId, ...caught }: { error?: unknown; jobId?: string } = {}
+): void {
+  const { error } = caught;
+  logEvent(EVENT[level], {
+    msg,
+    jobId,
+    ...('error' in caught ? { error, code: 'UNCAUGHT_ERROR' as const } : {}),
+  });
+}
+
+const sayAtExit = (level: keyof typeof EVENT, msg: string): void =>
+  logEventAtExit(EVENT[level], { msg });
+
 describe('the line format', () => {
   it('stamps an ISO time, the source and the level, and appends one line per call', async () => {
-    logServer('error', '[import] capture failed');
-    logServer('warn', '[env] a bad value', { jobId: 'job-1' });
+    say('error', '[import] capture failed');
+    say('warn', '[env] a bad value', { jobId: 'job-1' });
     await flushLogFile();
 
     const lines = (await readLive()).split('\n').filter(Boolean);
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(new RegExp(`^${ISO} server error: \\[import\\] capture failed$`));
-    expect(lines[1]).toMatch(new RegExp(`^${ISO} server job=job-1 warn: \\[env\\] a bad value$`));
+    expect(lines[0]).toMatch(
+      new RegExp(`^${ISO} server error server.uncaught: \\[import\\] capture failed$`)
+    );
+    expect(lines[1]).toMatch(
+      new RegExp(`^${ISO} server job=job-1 warn worker.leftover_kept: \\[env\\] a bad value$`)
+    );
   });
 
   it('tags a worker stderr line with the source and its job id', async () => {
@@ -109,7 +137,7 @@ describe('the line format', () => {
   });
 
   it('indents the continuation lines of a multi-line entry, so text cannot forge an entry', async () => {
-    logServer('error', 'boom', { error: 'first\n2026-01-01T00:00:00.000Z server info: forged' });
+    say('error', 'boom', { error: 'first\n2026-01-01T00:00:00.000Z server info: forged' });
     await flushLogFile();
     const lines = (await readLive()).split('\n').filter(Boolean);
     expect(lines).toHaveLength(2);
@@ -118,7 +146,7 @@ describe('the line format', () => {
 
   it('writes an error as its stack (the message included), and a cause after it', async () => {
     const error = new Error('outer', { cause: new Error('inner reason') });
-    logServer('error', '[store] could not read', { error });
+    say('error', '[store] could not read', { error });
     await flushLogFile();
     const text = await readLive();
     expect(text).toContain('[store] could not read: Error: outer');
@@ -127,7 +155,7 @@ describe('the line format', () => {
   });
 
   it('never serializes an object it is handed: only its type reaches the file', async () => {
-    logServer('error', '[x] failed', { error: { payeeName: 'Supermarket 7101', amount: -42 } });
+    say('error', '[x] failed', { error: { payeeName: 'Supermarket 7101', amount: -42 } });
     await flushLogFile();
     const text = await readLive();
     expect(text).toContain('[x] failed: [object Object]');
@@ -137,7 +165,7 @@ describe('the line format', () => {
 
   it('prints what it writes: the terminal line is the redacted text too', async () => {
     registerSecretValues([SECRET]);
-    logServer('error', `[import] failed for ${SECRET}`, { error: new Error(`bad ${SECRET}`) });
+    say('error', `[import] failed for ${SECRET}`, { error: new Error(`bad ${SECRET}`) });
     await flushLogFile();
     const printed = JSON.stringify(errorSpy.mock.calls);
     expect(printed).toContain('[import] failed for [redacted]');
@@ -148,7 +176,7 @@ describe('the line format', () => {
 describe('redaction at the write', () => {
   it('a registered secret in the message or the error never reaches the file', async () => {
     registerSecretValues([SECRET]);
-    logServer('error', `login for ${SECRET} failed`, {
+    say('error', `login for ${SECRET} failed`, {
       error: new Error(`upstream said password=${SECRET} Bearer abc.def`),
     });
     await flushLogFile();
@@ -170,7 +198,7 @@ describe('redaction at the write', () => {
   });
 
   it('redacts again at the write: a value registered while the line waited is caught', async () => {
-    logServer('info', 'first'); // its write starts at once; the next line waits behind it
+    say('info', 'first'); // its write starts at once; the next line waits behind it
     logWorkerLine('job-1', 'echoed LATE-registered-7104 here');
     registerSecretValues(['LATE-registered-7104']); // after the queue took the line
     await flushLogFile();
@@ -206,7 +234,7 @@ describe('control characters cannot forge or hide a line (file and terminal)', (
     ['the Unicode paragraph separator', 'a\u2029forged', 'a\\u2029forged'],
   ])('%s is written as a visible escape, on one line', async (_name, text, shown) => {
     logWorkerLine('job-1', text);
-    logServer('warn', `[sync] account acct-1 (max) failed: ${text}`);
+    say('warn', `[sync] account acct-1 (max) failed: ${text}`);
     await flushLogFile();
 
     const lines = await physical();
@@ -235,7 +263,7 @@ describe('control characters cannot forge or hide a line (file and terminal)', (
 
 describe('file and directory modes', () => {
   it('creates the directory owner-only (0700) and the file owner-only (0600)', async () => {
-    logServer('info', 'hello');
+    say('info', 'hello');
     await flushLogFile();
     expect(await mode(dir)).toBe(0o700);
     expect(await mode(live())).toBe(0o600);
@@ -248,7 +276,7 @@ describe('file and directory modes', () => {
     await chmod(live(), 0o644);
     configureLogFile({ dir });
 
-    logServer('info', 'hello');
+    say('info', 'hello');
     await flushLogFile();
     expect(await mode(dir)).toBe(0o700);
     expect(await mode(live())).toBe(0o600);
@@ -257,7 +285,7 @@ describe('file and directory modes', () => {
 
   it('keeps rotated files at 0600', async () => {
     configureLogFile({ dir, maxBytes: 500, maxFiles: 3 });
-    for (let i = 0; i < 12; i++) logServer('info', `line ${i} ${'x'.repeat(60)}`);
+    for (let i = 0; i < 12; i++) say('info', `line ${i} ${'x'.repeat(60)}`);
     await flushLogFile();
     for (const name of await logFiles()) expect(await mode(path.join(dir, name))).toBe(0o600);
   });
@@ -266,7 +294,7 @@ describe('file and directory modes', () => {
 describe('rotation', () => {
   it('keeps exactly maxFiles files, each within maxBytes, the newest lines last', async () => {
     configureLogFile({ dir, maxBytes: 500, maxFiles: 4 });
-    for (let i = 0; i < 200; i++) logServer('info', `line ${i} ${'x'.repeat(40)}`);
+    for (let i = 0; i < 200; i++) say('info', `line ${i} ${'x'.repeat(40)}`);
     await flushLogFile();
 
     const files = await logFiles();
@@ -293,7 +321,7 @@ describe('rotation', () => {
         for (let j = 0; j < 15; j++) {
           const text = `w${w}-l${j} ${'y'.repeat(30)}`;
           expected.push(text);
-          logServer('info', text);
+          say('info', text);
           // Yield between lines so the writers interleave with the drain's own awaits.
           await new Promise<void>((r) => setImmediate(r));
           if (j % 5 === 0) await flushLogFile();
@@ -303,7 +331,7 @@ describe('rotation', () => {
     await flushLogFile();
 
     const lines = await allLines();
-    const pattern = new RegExp(`^${ISO} server info: (w\\d+-l\\d+ y{30})$`);
+    const pattern = new RegExp(`^${ISO} server info server.stopped: (w\\d+-l\\d+ y{30})$`);
     const written = lines.map((line) => {
       const m = pattern.exec(line);
       expect(m).not.toBeNull(); // a whole line, never two halves
@@ -321,9 +349,9 @@ describe('a symbolic link is never followed', () => {
     await mkdir(dir, { recursive: true });
     await symlink(target, live());
 
-    logServer('info', 'one');
+    say('info', 'one');
     await flushLogFile();
-    logServer('info', 'two');
+    say('info', 'two');
     await flushLogFile();
 
     expect(await readFile(target, 'utf-8')).toBe('not the log\n');
@@ -336,7 +364,7 @@ describe('a symbolic link is never followed', () => {
 
 describe('a flood, and a log switched off', () => {
   it('cuts an over-long entry when it is queued, so a stalled disk cannot hold megabytes per line', async () => {
-    logServer('info', 'first'); // its write is in progress; the next entry waits in the queue
+    say('info', 'first'); // its write is in progress; the next entry waits in the queue
     logWorkerLine('job-1', 'x'.repeat(1024 * 1024));
     const [queued] = __queuedLogEntryLengthsForTests();
     expect(queued).toBeLessThan(LOG_ENTRY_MAX_CHARS + 400);
@@ -346,22 +374,24 @@ describe('a flood, and a log switched off', () => {
   it('holds at most the queue limit while a write is in progress, and says how many it dropped', async () => {
     const flood = MAX_QUEUED_ENTRIES + 50;
     // One synchronous burst: the first entry starts the write, the rest queue behind it.
-    for (let i = 0; i < flood; i++) logServer('info', `flood ${i}`);
+    for (let i = 0; i < flood; i++) say('info', `flood ${i}`);
     await flushLogFile();
 
     const lines = (await readLive()).split('\n').filter(Boolean);
     // The first entry, then the note, then the entries the queue held: none of the dropped ones.
     expect(lines).toHaveLength(1 + 1 + MAX_QUEUED_ENTRIES);
-    expect(lines[0]).toContain('server info: flood 0');
+    expect(lines[0]).toContain('server info server.stopped: flood 0');
     expect(lines[1]).toContain(
       `[log] ${flood - 1 - MAX_QUEUED_ENTRIES} records were lost: the queue was full`
     );
-    expect(lines[lines.length - 1]).toContain(`server info: flood ${MAX_QUEUED_ENTRIES}`);
+    expect(lines[lines.length - 1]).toContain(
+      `server info server.stopped: flood ${MAX_QUEUED_ENTRIES}`
+    );
   });
 
   it('writes nothing that was still queued when the log is switched off', async () => {
-    logServer('info', 'first'); // its write has already started
-    logServer('info', 'queued behind it');
+    say('info', 'first'); // its write has already started
+    say('info', 'queued behind it');
     configureLogFile(null);
     await flushLogFile();
     const text = await readLive();
@@ -377,10 +407,10 @@ describe('a logging failure never reaches the caller', () => {
     await writeFile(dir, 'not a directory');
     configureLogFile({ dir });
 
-    expect(() => logServer('error', 'first')).not.toThrow();
+    expect(() => say('error', 'first')).not.toThrow();
     expect(() => logWorkerLine('job-1', 'second')).not.toThrow();
     await expect(flushLogFile()).resolves.toBeUndefined();
-    logServer('error', 'third');
+    say('error', 'third');
     await flushLogFile();
 
     const failures = errorSpy.mock.calls.filter((c) => String(c[0]).startsWith('[log]'));
@@ -389,36 +419,36 @@ describe('a logging failure never reaches the caller', () => {
 
     await rm(dir);
     configureLogFile({ dir });
-    logServer('error', 'fourth');
+    say('error', 'fourth');
     await flushLogFile();
-    expect(await readLive()).toContain('server error: fourth');
+    expect(await readLive()).toContain('server error server.uncaught: fourth');
   });
 
   it('resumes on its own when the directory is deleted while the server runs, losing no line', async () => {
-    logServer('info', 'before');
+    say('info', 'before');
     await flushLogFile();
     await rm(dir, { recursive: true, force: true });
 
-    logServer('info', 'after the directory went');
+    say('info', 'after the directory went');
     await flushLogFile();
 
-    expect(await readLive()).toContain('server info: after the directory went');
+    expect(await readLive()).toContain('server info server.stopped: after the directory went');
     expect(await mode(dir)).toBe(0o700);
   });
 
   it('after a failed write, the next one prepares the directory afresh', async () => {
-    logServer('info', 'first');
+    say('info', 'first');
     await flushLogFile();
     await rm(dir, { recursive: true, force: true });
     await writeFile(dir, 'a file where the directory was'); // ENOTDIR: this line is lost
-    logServer('info', 'lost');
+    say('info', 'lost');
     await flushLogFile();
     expect(activeLogFile()).toBeNull(); // the screens stop pointing at a log that is not written
 
     await rm(dir);
-    logServer('info', 'back');
+    say('info', 'back');
     await flushLogFile();
-    expect(await readLive()).toContain('server info: back');
+    expect(await readLive()).toContain('server info server.stopped: back');
     expect(activeLogFile()).toBe(LOG_FILE_RELATIVE_PATH);
   });
 
@@ -436,13 +466,13 @@ describe('a logging failure never reaches the caller', () => {
       const lines = text.split('\n').filter(Boolean);
       // The first line's write may still be in flight at exit; everything queued behind it lands.
       expect(lines.length).toBeGreaterThanOrEqual(199);
-      expect(lines[lines.length - 1]).toContain('server info: exit line 200');
+      expect(lines[lines.length - 1]).toContain('server info server.stopped: exit line 200');
     });
   });
 
   it.each([
-    ['logServer', false],
-    ['logServerAtExit', true],
+    ['logEvent', false],
+    ['logEventAtExit', true],
   ] as const)(
     'a line logged from an exit listener with %s reaches the file: %s',
     async (how, lands) => {
@@ -461,31 +491,31 @@ describe('a logging failure never reaches the caller', () => {
         timeout: 30_000,
       });
       expect(run.status).toBe(0);
-      // Printed either way; only the synchronous form also lands in the file (logServer's drain
+      // Printed either way; only the synchronous form also lands in the file (logEvent's drain
       // takes the entry off the queue, then the process ends before its write).
       expect(run.stderr).toContain('reported at exit');
       const text = await readLive().catch(() => '');
-      expect(text.includes('server info: reported at exit')).toBe(lands);
+      expect(text.includes('server info server.stopped: reported at exit')).toBe(lands);
     }
   );
 
-  it('logServerAtExit appends at once and redacted, printing the redacted line', async () => {
+  it('logEventAtExit appends at once and redacted, printing the redacted line', async () => {
     registerSecretValues([SECRET]);
-    logServerAtExit('error', `the report: ${SECRET}`);
+    sayAtExit('error', `the report: ${SECRET}`);
     const text = await readLive(); // no flush: the call itself wrote
-    expect(text).toContain('server error: the report: [redacted]');
+    expect(text).toContain('server error server.uncaught: the report: [redacted]');
     expect(text).not.toContain(SECRET);
   });
 
-  it('logServerAtExit in an unconfigured process only prints', async () => {
+  it('logEventAtExit in an unconfigured process only prints', async () => {
     configureLogFile(null);
-    expect(() => logServerAtExit('info', 'printed only')).not.toThrow();
+    expect(() => sayAtExit('info', 'printed only')).not.toThrow();
     await expect(stat(dir)).rejects.toThrow(/ENOENT/);
   });
 
   it('an unconfigured process (the worker, a CLI) only prints: no file is written anywhere', async () => {
     configureLogFile(null);
-    logServer('error', 'printed only');
+    say('error', 'printed only');
     logWorkerLine('job-1', 'printed only too');
     await flushLogFile();
     await expect(stat(dir)).rejects.toThrow(/ENOENT/);
@@ -496,17 +526,17 @@ describe('a logging failure never reaches the caller', () => {
 
 describe('the record on disk (DECISIONS #170)', () => {
   it('is one JSON object per line, whatever the text holds', async () => {
-    logServer('error', 'a "quoted" line\nand a second', { error: new Error('tab\there') });
+    say('error', 'a "quoted" line\nand a second', { error: new Error('tab\there') });
     await flushLogFile();
     const lines = (await readRaw()).split('\n').filter(Boolean);
     expect(lines).toHaveLength(1);
     expect(JSON.parse(itemAt(lines, 0))).toMatchObject({
       v: 1,
-      event: 'log.message',
+      event: 'server.uncaught',
       level: 'error',
       service: 'server',
       msg: 'a "quoted" line\nand a second',
-      error: { code: 'UNCODED', name: 'Error', message: 'tab\there' },
+      error: { code: 'UNCAUGHT_ERROR', name: 'Error', message: 'tab\there' },
     });
   });
 
@@ -530,8 +560,8 @@ describe('the record on disk (DECISIONS #170)', () => {
 
   it('stamps one boot id on every record, and the trace of the code that logged it', async () => {
     const trace = newTrace();
-    runWithTrace(trace, () => logServer('info', 'inside'));
-    logServer('info', 'outside');
+    runWithTrace(trace, () => say('info', 'inside'));
+    say('info', 'outside');
     await flushLogFile();
     const [inside, outside] = await readRecords();
     expect(inside).toMatchObject({ traceId: trace.traceId, spanId: trace.spanId });
@@ -543,7 +573,7 @@ describe('the record on disk (DECISIONS #170)', () => {
   it('redacts a secret that JSON would have escaped past recognition', async () => {
     const quoted = 'pa"ss\\word-7101';
     registerSecretValues([quoted]);
-    logServer('error', `login with ${quoted}`, { error: new Error(`refused ${quoted}`) });
+    say('error', `login with ${quoted}`, { error: new Error(`refused ${quoted}`) });
     await flushLogFile();
     const raw = await readRaw();
     expect(raw).not.toContain(JSON.stringify(quoted).slice(1, -1));
@@ -553,7 +583,7 @@ describe('the record on disk (DECISIONS #170)', () => {
   it('starts a record on its own line after one a crash cut short', async () => {
     await mkdir(dir, { recursive: true });
     await writeFile(live(), '{"v":1,"ts":"2026-');
-    logServer('info', 'after the crash');
+    say('info', 'after the crash');
     await flushLogFile();
     const lines = (await readRaw()).split('\n').filter(Boolean);
     expect(lines[0]).toBe('{"v":1,"ts":"2026-');
@@ -562,10 +592,26 @@ describe('the record on disk (DECISIONS #170)', () => {
 });
 
 describe('a record that repeats', () => {
+  it('is written with its own trace when a person was shown that trace', async () => {
+    configureLogFile({ dir, repeatWindowMs: 40 });
+    const traces = Array.from({ length: REPEAT_LIMIT + 15 }, () => newTrace());
+    for (const trace of traces) {
+      runWithTrace(trace, () => {
+        logEvent('route.refused', {
+          msg: 'refused',
+          code: 'REQUEST_CONFLICT',
+          attrs: { method: 'PATCH', route: '/api/x', status: 409 },
+        });
+      });
+    }
+    await flushLogFile();
+    expect((await readRecords()).map((r) => r.traceId)).toEqual(traces.map((t) => t.traceId));
+  });
+
   it('is written a few times, then counted in one record when the window ends', async () => {
     configureLogFile({ dir, repeatWindowMs: 40 });
-    for (let i = 0; i < REPEAT_LIMIT + 7; i++) logServer('warn', 'the bank did not answer');
-    logServer('warn', 'something else');
+    for (let i = 0; i < REPEAT_LIMIT + 7; i++) say('warn', 'the bank did not answer');
+    say('warn', 'something else');
     await flushLogFile();
     expect(await readRecords()).toHaveLength(REPEAT_LIMIT + 1);
 
@@ -574,30 +620,38 @@ describe('a record that repeats', () => {
     const last = (await readRecords()).at(-1);
     expect(last).toMatchObject({
       event: 'log.repeated',
-      attrs: { of: 'log.message', count: 7 },
+      attrs: { of: 'worker.leftover_kept', count: 7 },
     });
     expect(last?.msg).toContain('the bank did not answer');
     expect(warnSpy).toHaveBeenCalledTimes(REPEAT_LIMIT + 8); // the terminal still shows each one
   });
 
+  it('keeps the true count of a text that was cut before it was counted', async () => {
+    for (let i = 0; i < REPEAT_LIMIT + 1; i++) {
+      say('warn', 'x'.repeat(LOG_ENTRY_MAX_CHARS + 7616));
+    }
+    logEventAtExit('server.stopped', { msg: 'stopped' });
+    const note = (await readRecords()).find((r) => r.event === 'log.repeated');
+    expect(note?.msg).toMatch(/^repeated 1 more: x+ … \[cut 7616 characters\]$/);
+  });
+
   it('is told apart by what it is about: another job is another record', async () => {
-    for (let i = 0; i < REPEAT_LIMIT + 3; i++)
-      logServer('warn', 'same text', { jobId: `job-${i}` });
+    for (let i = 0; i < REPEAT_LIMIT + 3; i++) say('warn', 'same text', { jobId: `job-${i}` });
     await flushLogFile();
     expect(await readRecords()).toHaveLength(REPEAT_LIMIT + 3);
   });
 
   it('starts its count again in the next window', async () => {
     configureLogFile({ dir, repeatWindowMs: 20 });
-    for (let i = 0; i < REPEAT_LIMIT; i++) logServer('warn', 'again');
+    for (let i = 0; i < REPEAT_LIMIT; i++) say('warn', 'again');
     await new Promise((r) => setTimeout(r, 80));
-    logServer('warn', 'again');
+    say('warn', 'again');
     await flushLogFile();
     expect(await readRecords()).toHaveLength(REPEAT_LIMIT + 1); // nothing counted, nothing noted
   });
 
   it('is counted at exit too, when the window has not ended', async () => {
-    for (let i = 0; i < REPEAT_LIMIT + 4; i++) logServer('warn', 'again');
+    for (let i = 0; i < REPEAT_LIMIT + 4; i++) say('warn', 'again');
     await flushLogFile();
     logEventAtExit('server.stopped', { msg: 'stopped', attrs: { exitCode: 0 } });
     const records = await readRecords(); // no flush: written synchronously
@@ -611,11 +665,11 @@ describe('a gap in the log is said', () => {
     await mkdir(path.join(root, 'data'), { recursive: true });
     await writeFile(dir, 'a file where the directory should be');
     for (const text of ['one', 'two', 'three']) {
-      logServer('info', text);
+      say('info', text);
       await flushLogFile(); // each a failed write of its own
     }
     await rm(dir);
-    logServer('info', 'back');
+    say('info', 'back');
     await flushLogFile();
 
     const [gap, back] = await readRecords();
@@ -627,8 +681,171 @@ describe('a gap in the log is said', () => {
     });
     expect(back?.msg).toBe('back');
 
-    logServer('info', 'later');
+    say('info', 'later');
     await flushLogFile();
     expect(await readRecords()).toHaveLength(3); // said once
+  });
+});
+
+describe("the worker's own records (DECISIONS #173)", () => {
+  /** What the server does with a line of the worker's stderr. */
+  const receive = async (line: string, jobId = 'job-1'): Promise<LogRecord[]> => {
+    logWorkerOutput(jobId, line);
+    await flushLogFile();
+    return readRecords();
+  };
+  /** A worker's line with parts of its record replaced, as only a broken or forged one is. */
+  const altered = (over: Record<string, unknown>): string => {
+    const line = workerRecordLine('worker.started', { msg: 'started', attrs: { pid: 4242 } });
+    const at = line.indexOf('{');
+    return line.slice(0, at) + JSON.stringify({ ...JSON.parse(line.slice(at)), ...over });
+  };
+
+  it('cross as one line of text and are written as a record of the job, in its trace', async () => {
+    const job = newTrace();
+    const step = childOf(job);
+    const line = runWithTrace(step, () =>
+      workerRecordLine('worker.crashed', {
+        msg: '[sync-cli] uncaught exception',
+        error: new TypeError('two\nlines', { cause: new Error('the reason') }),
+        code: 'WORKER_CRASHED',
+        attrs: { origin: 'uncaughtException' },
+      })
+    );
+    expect(line).not.toContain('\n');
+
+    const record = itemAt(await runWithTrace(job, () => receive(line)), 0);
+
+    expect(record).toMatchObject({
+      service: 'worker',
+      event: 'worker.crashed',
+      level: 'error',
+      jobId: 'job-1',
+      traceId: job.traceId,
+      spanId: step.spanId,
+      parentSpanId: job.spanId,
+      attrs: { origin: 'uncaughtException' },
+      error: { code: 'WORKER_CRASHED', name: 'TypeError', message: 'two\nlines' },
+    });
+    expect(record.error?.stack).toContain('log-file.test');
+    expect(record.error?.causes).toMatchObject([{ message: 'the reason' }]);
+    expect(errorSpy.mock.calls.flat().join(' ')).toContain('uncaught exception');
+  });
+
+  it("take the server's run and job, never the ones the line names", async () => {
+    say('info', 'the server');
+    const forged = altered({ bootId: 'f'.repeat(16), jobId: 'other', service: 'server' });
+    const [server, record] = await receive(forged);
+    expect(record).toMatchObject({ jobId: 'job-1', service: 'worker', bootId: server?.bootId });
+  });
+
+  it("stay in the job's trace when the worker had none to give", async () => {
+    const job = newTrace();
+    const [record] = await runWithTrace(job, () => receive(altered({})));
+    expect(record).toMatchObject({ traceId: job.traceId, spanId: job.spanId });
+  });
+
+  it.each([
+    ['an event that is not in the catalogue', { event: 'no.such' }],
+    ['an event only the server may write', { event: 'server.stopped' }],
+    ["a level that is not the event's own", { level: 'error' }],
+    ['an unknown error code', { error: { code: 'NOPE', message: 'x' } }],
+    ['a duration that is not a number', { durationMs: 'long' }],
+    ['a provider that is not text', { provider: { name: 'x' } }],
+  ])('are kept as plain text when they carry %s', async (_what, over) => {
+    const [record] = await receive(altered(over));
+    expect(record).toMatchObject({ event: 'worker.stderr', jobId: 'job-1' });
+  });
+
+  it('are found behind a text that a library printed without ending its line', async () => {
+    const records = await receive(`progress 50%${altered({})}`);
+    expect(records.map((r) => [r.event, r.msg])).toEqual([
+      ['worker.stderr', 'progress 50%'],
+      ['worker.started', 'started'],
+    ]);
+  });
+
+  it('are kept as plain text when the worker died in the middle of one', async () => {
+    const line = altered({});
+    const [record] = await receive(line.slice(0, line.length / 2));
+    expect(record).toMatchObject({ event: 'worker.stderr' });
+  });
+
+  it("drop a span id of another shape, and keep the job's trace", async () => {
+    const job = newTrace();
+    const forged = altered({ traceId: 'x', spanId: 'not hex', parentSpanId: '1' });
+    const [record] = await runWithTrace(job, () => receive(forged));
+    expect(record).toMatchObject({ traceId: job.traceId, spanId: job.spanId });
+  });
+
+  it('never carry a secret, on either side', async () => {
+    registerSecretValues([SECRET]);
+    const line = workerRecordLine('worker.crashed', {
+      msg: `at ${SECRET}`,
+      error: new Error(SECRET),
+      code: 'WORKER_CRASHED',
+    });
+    expect(line).not.toContain(SECRET);
+    clearRegisteredSecretValues();
+    // Known to the server only: the worker could not have taken it out.
+    const open = altered({ msg: 'the late-secret-value was typed' });
+    registerSecretValues(['late-secret-value']);
+    await receive(open);
+    expect(await readRaw()).not.toContain('late-secret-value');
+  });
+
+  it('reach only the file when the event says so', async () => {
+    await receive(altered({}));
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(await readRecords()).toHaveLength(1);
+  });
+
+  it('leave an ordinary line as it was', async () => {
+    const [record] = await receive('[sync] max: signing in');
+    expect(record).toMatchObject({ event: 'worker.stderr', msg: '[sync] max: signing in' });
+  });
+});
+
+describe('in a worker process: `logAsWorker` hands the server its events', () => {
+  const lines: string[] = [];
+  beforeEach(() => {
+    lines.length = 0;
+    configureLogFile(null);
+    logAsWorker((line) => lines.push(line));
+  });
+  afterEach(() => logAsWorker(null));
+
+  it('writes an event the worker may write as a record line, code and stack included', () => {
+    logEvent('store.file_unusable', {
+      msg: '[store] could not read ledger.json',
+      code: 'STORE_FILE_UNUSABLE',
+      error: new Error('no access'),
+      attrs: { file: 'ledger.json', problem: 'unreadable' },
+    });
+    expect(lines).toHaveLength(1);
+    expect(workerRecordOf(itemAt(lines, 0))).toMatchObject({
+      event: 'store.file_unusable',
+      level: 'error',
+      service: 'worker',
+      error: { code: 'STORE_FILE_UNUSABLE', message: 'no access' },
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('writes the text of an event whose record cannot be built, and never loses it', () => {
+    const error = new Error('x');
+    Object.defineProperty(error, 'message', { value: Symbol('no text') });
+    logEvent('worker.account_failed', {
+      msg: '[sync] max:\nfailed',
+      code: 'ACCOUNT_FAILED',
+      error,
+    });
+    expect(lines).toEqual(['[sync] max: failed']);
+  });
+
+  it('prints any other event as text, because the server would refuse its record', () => {
+    logEvent('server.stopped', { msg: 'only a text' });
+    expect(lines).toEqual([]);
+    expect(errorSpy).toHaveBeenCalledWith('only a text');
   });
 });

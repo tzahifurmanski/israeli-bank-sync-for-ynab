@@ -1,5 +1,7 @@
 import { YnabClient } from '@ynab-client';
 import { demoYnabBaseUrl, isDemoMode, readDemoMarker } from '@sync/demo-mode';
+import { logEvent } from '@sync/log-file';
+import { ynabCallLogger } from '@sync/ynab-call-log';
 import { getYnabToken } from './credentials';
 import { getProjectRoot } from './project-root';
 
@@ -34,6 +36,8 @@ function baseUrlFor(token: string): string | undefined {
  * module scope (not globalThis) is fine: `YnabClient` is a stateless HTTP
  * wrapper, so per-route-segment duplication in Next dev costs nothing.
  *
+ * Each call it makes is logged (`ynab.call`), under the request that made it.
+ *
  * In demo mode the client targets the demo's stand-in YNAB (`baseUrlFor`), checked on every
  * call, never cached past a change of token or address.
  */
@@ -41,7 +45,11 @@ export function getYnabClient(): YnabClient {
   const token = getYnabToken();
   const baseUrl = baseUrlFor(token);
   if (!client || clientToken !== token || clientBaseUrl !== baseUrl) {
-    client = new YnabClient({ accessToken: token, ...(baseUrl !== undefined ? { baseUrl } : {}) });
+    client = new YnabClient({
+      accessToken: token,
+      ...(baseUrl !== undefined ? { baseUrl } : {}),
+      onCall: ynabCallLogger(logEvent),
+    });
     clientToken = token;
     clientBaseUrl = baseUrl;
   }

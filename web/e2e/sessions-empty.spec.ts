@@ -28,8 +28,12 @@ test('the "Sync sessions" dashboard link lands on an empty review queue and show
   // Exact copy from web/src/components/empty-states/no-sessions.tsx.
   await expect(page.getByRole('heading', { name: 'No sync sessions yet' })).toBeVisible();
   await expect(
-    page.getByText('Run a bank sync from the CLI to create a review session')
+    page.getByText('Run a bank sync from the dashboard to create a review session')
   ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'dashboard', exact: true })).toHaveAttribute(
+    'href',
+    '/'
+  );
 
   // Neither the loading spinner nor any session card renders alongside it.
   await expect(page.locator('.animate-spin')).toHaveCount(0);

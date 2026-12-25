@@ -30,6 +30,7 @@ import type { ProviderRules } from './provider-rules.js';
 import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
 import type { LaneContext, ScrapedWindow, SyncJobDeps, YnabAccountRaw } from './sync-cli-core.js';
 import type { TargetIndex } from './account-names.js';
+import type { WorkerLog } from './log-file.js';
 
 /** What the orchestrator lends a check job: the lane loop and the rules it shares with a sync. */
 export interface CheckHost {
@@ -42,6 +43,17 @@ export interface CheckHost {
     opts: { loginOutcomes: Map<string, SpanOutcome> }
   ): Promise<void>;
   loginKeyOf(provider: string, itemName: string | undefined): string | undefined;
+  loadLoginHistory(
+    setup: SpanHandle,
+    deps: Pick<SyncJobDeps, 'loadLoginOutcomes' | 'log'>
+  ): Promise<Map<string, SpanOutcome>>;
+  logSetupFailure(log: WorkerLog | undefined, stage: 'rules' | 'ynab', error: unknown): void;
+  logAccountFailure(
+    log: WorkerLog | undefined,
+    acct: AccountSyncInput,
+    error: unknown,
+    errorType: SyncErrorType
+  ): void;
   rowClassifier(
     deps: Pick<SyncJobDeps, 'logDiag'>,
     rules: ProviderRules,
@@ -84,14 +96,11 @@ export async function runCheckBody(
   } catch (err) {
     setup.end({ outcome: 'error' });
     if (!isConfigFileError(err)) throw err;
+    host.logSetupFailure(deps.log, 'rules', err);
     emit(jobErrorEvent('config', redact(err.message)));
     return;
   }
-  const loginOutcomes = new Map(
-    await timed(setup, 'setup.loginHistory', () =>
-      deps.loadLoginOutcomes().catch(() => new Map<string, SpanOutcome>())
-    )
-  );
+  const loginOutcomes = await host.loadLoginHistory(setup, deps);
 
   // The YNAB side is read BEFORE any sign-in, rows first and the accounts right after, so the
   // rows and the cleared balance they are compared with come from one moment. Each account's
@@ -126,6 +135,7 @@ export async function runCheckBody(
     ).accounts;
   } catch (err) {
     setup.end({ outcome: 'error' });
+    host.logSetupFailure(deps.log, 'ynab', err);
     const message = redact(err instanceof Error ? err.message : String(err));
     for (const event of buildSetupFailureEvents(
       spec.accounts.map((acct) => acct.ynabAccountId),
@@ -272,6 +282,7 @@ export async function runCheckBody(
         say({ type: 'account-done', fetched: await checkAccount(acct, ctx, say) });
       } catch (err) {
         const error = classifyError(err);
+        host.logAccountFailure(deps.log, acct, err, error.type);
         say({ type: 'account-error', errorType: error.type, message: error.message });
       }
     },

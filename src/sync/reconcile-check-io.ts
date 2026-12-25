@@ -4,14 +4,16 @@
  * Split out of `reconcile-check.ts` on purpose: that module reaches client bundles, so it must
  * stay free of `node:` builtins. The sync worker writes through here; the app's route reads.
  * A result is a disposable snapshot, so a missing or unreadable file is "not checked", never an
- * error.
+ * error; a file that is there and cannot be used is logged (DECISIONS #174).
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { addDaysYmd, israelYmd } from './calendar.js';
+import { logEvent } from './log-file.js';
 import {
-  upgradeReconcileCheck,
+  isOutdatedCheck,
   isReconcileRecord,
+  upgradeReconcileCheck,
   type ReconcileCheck,
   type ReconcileRecord,
 } from './reconcile-check.js';
@@ -45,6 +47,45 @@ function accountFile(dir: string, ynabAccountId: string, what: string): string {
 const checkFile = (dir: string, id: string): string => accountFile(dir, id, 'a check file');
 const recordFile = (dir: string, id: string): string => accountFile(dir, id, 'a reconcile record');
 
+/**
+ * What `understand` makes of an account's file, or null: silently for one that is not there, with a
+ * record for one that cannot be used. The record says what is wrong, never what the file holds.
+ */
+async function readAccountFile<T>(
+  file: 'check' | 'record',
+  filePath: string,
+  accountId: string,
+  understand: (parsed: unknown) => T | null
+): Promise<T | null> {
+  const unusable = (problem: 'unreadable' | 'notJson' | 'otherShape', error?: unknown): null => {
+    logEvent('reconcile.file_unusable', {
+      msg: `[reconcile] the stored ${file} cannot be used`,
+      code: 'RECONCILE_FILE_UNUSABLE',
+      ...(error === undefined ? {} : { error }),
+      attrs: { file, problem },
+      accountId,
+    });
+    return null;
+  };
+  let text: string;
+  try {
+    text = await readFile(filePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    return unusable('unreadable', error);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return unusable('notJson'); // the parser's error quotes the file
+  }
+  const understood = understand(parsed);
+  if (understood !== null) return understood;
+  if (file === 'check' && isOutdatedCheck(parsed)) return null; // DECISIONS #163
+  return unusable('otherShape');
+}
+
 /** Replaces the account's stored check (atomically). */
 export async function writeReconcileCheck(check: ReconcileCheck, checksDir: string): Promise<void> {
   await writeJsonAtomic(checkFile(checksDir, check.ynabAccountId), check);
@@ -59,18 +100,12 @@ export async function readReconcileCheck(
   ynabAccountId: string
 ): Promise<ReconcileCheck | null> {
   if (!SAFE_ID.test(ynabAccountId)) return null;
-  let text: string;
-  try {
-    text = await readFile(checkFile(checksDir, ynabAccountId), 'utf8');
-  } catch {
-    return null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return upgradeReconcileCheck(parsed);
-  } catch {
-    return null;
-  }
+  return readAccountFile(
+    'check',
+    checkFile(checksDir, ynabAccountId),
+    ynabAccountId,
+    upgradeReconcileCheck
+  );
 }
 
 /** Replaces the account's reconcile record (atomically). */
@@ -84,19 +119,10 @@ export async function readReconcileRecord(
   ynabAccountId: string
 ): Promise<ReconcileRecord | null> {
   if (!SAFE_ID.test(ynabAccountId)) return null;
-  let text: string;
-  try {
-    text = await readFile(recordFile(dir, ynabAccountId), 'utf8');
-  } catch {
-    return null;
-  }
-  try {
-    const parsed: unknown = JSON.parse(text);
+  return readAccountFile('record', recordFile(dir, ynabAccountId), ynabAccountId, (parsed) =>
     // A file that names another account (copied or renamed by hand) is not this account's record.
-    return isReconcileRecord(parsed) && parsed.ynabAccountId === ynabAccountId ? parsed : null;
-  } catch {
-    return null;
-  }
+    isReconcileRecord(parsed) && parsed.ynabAccountId === ynabAccountId ? parsed : null
+  );
 }
 
 /**

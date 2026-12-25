@@ -38,9 +38,7 @@ test('an accounts.json that is not JSON: the dashboard names the file and the pl
 
   await page.goto('/');
 
-  await expect(
-    page.getByRole('heading', { level: 1, name: 'config/accounts.json cannot be used' })
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Setup' })).toBeVisible();
   // Filtered by text: Next's own route announcer is an (empty) role="alert" too.
   const alert = page
     .getByRole('alert')
@@ -50,7 +48,7 @@ test('an accounts.json that is not JSON: the dashboard names the file and the pl
   );
   await expect(alert).toContainText('config/accounts.example.json shows the format');
   await expect(page.getByRole('link', { name: 'Sync sessions' })).toBeVisible();
-  await expect(page.getByText('No accounts configured yet')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Next steps' })).toBeVisible();
   expect(await page.content()).not.toContain(SECRET);
 });
 

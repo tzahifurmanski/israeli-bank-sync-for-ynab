@@ -81,20 +81,14 @@ describe('bootServer', () => {
     const text = await readLog();
     const lines = text.split('\n').filter(Boolean);
     expect(lines[0]).toContain('server info server.started: [server] starting');
-    expect(lines[1]).toContain(
-      'server info credentials.loaded: [credentials] loaded OK (2 bank item(s))'
-    );
+    expect(mocks.loadCredentials).toHaveBeenCalledTimes(1);
     expect((await stat(path.dirname(logFile()))).mode & 0o777).toBe(0o700);
     expect(mocks.scheduleSessionPrune).toHaveBeenCalledWith('boot');
   });
 
-  it('logs a failed credential load and still finishes the boot', async () => {
+  it('finishes the boot after a failed credential load, which that load logs itself', async () => {
     mocks.loadCredentials.mockResolvedValue({ status: 'error', errorMessage: 'op is locked' });
     await expect(bootServer()).resolves.toBeUndefined();
-    await flushLogFile();
-    expect(await readLog()).toContain(
-      'credentials.load_failed [CREDENTIALS_LOAD_FAILED]: [credentials] failed to load: op is locked'
-    );
     expect(mocks.scheduleSessionPrune).toHaveBeenCalledWith('boot');
   });
 
@@ -123,7 +117,7 @@ describe('bootServer', () => {
     expect(order).toEqual(['demo', 'credentials']);
     const lines = (await readLog()).split('\n').filter(Boolean);
     expect(lines[0]).toContain('server info server.started: [server] starting');
-    expect(lines[1]).toContain('server info: [demo] demo boot line');
+    expect(lines[1]).toContain('server info demo.started: [demo] demo boot line');
   });
 
   it('stops a demo that fails its checks before the log file, the credentials or the prune', async () => {

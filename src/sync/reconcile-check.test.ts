@@ -1,10 +1,12 @@
-import { describe, it, expect } from '@jest/globals';
+import { describe, it, expect, jest } from '@jest/globals';
 import {
+  agreesWithBill,
   CHECK_FRESH_MS,
   RECONCILE_CHECK_SCHEMA_VERSION,
   buildReconcileCheck,
   isReconcileCheck,
   rematchCheck,
+  syncedCheck,
   reconcileState,
   isReconcileRecord,
   type ReconcileRecord,
@@ -20,7 +22,8 @@ import {
   reconcileCheck,
 } from './test-support/index.js';
 import { buildDecisionLookup, EMPTY_DECISION_LOOKUP, isIgnored } from './sync-decisions.js';
-import { providerKey } from './match-criteria.js';
+import { providerKey, HISTORY_LOOKBACK_DAYS } from './match-criteria.js';
+import { addDaysYmd } from './calendar.js';
 import { toMilliunits } from './milliunits.js';
 import type { ProviderTransaction, ResolvedRowDirective, YnabTransaction } from './types.js';
 
@@ -257,6 +260,11 @@ describe('buildReconcileCheck', () => {
   });
 });
 
+/** `reconcileState` of a check shown as stored; a test of one compared again says so. */
+const storedState = (
+  input: Omit<Parameters<typeof reconcileState>[0], 'comparedAgain'> & { comparedAgain?: boolean }
+) => reconcileState({ comparedAgain: false, ...input });
+
 describe('reconcileState', () => {
   const check = (overrides: Partial<ReconcileCheck> = {}): ReconcileCheck => ({
     ...build(),
@@ -264,14 +272,14 @@ describe('reconcileState', () => {
   });
 
   it('is notChecked without a check', () => {
-    expect(reconcileState({ check: null, record: null, liveClearedMilli: 0, now: NOW })).toEqual({
+    expect(storedState({ check: null, record: null, liveClearedMilli: 0, now: NOW })).toEqual({
       state: 'notChecked',
       differenceMilli: null,
     });
   });
 
   it('is stale past the freshness window', () => {
-    const result = reconcileState({
+    const result = storedState({
       check: check(),
       record: null,
       liveClearedMilli: 5_000_000,
@@ -282,13 +290,13 @@ describe('reconcileState', () => {
   });
 
   it('is stale when the check is more than 5 minutes in the future, fresh within that', () => {
-    const farFuture = reconcileState({
+    const farFuture = storedState({
       check: check(),
       record: null,
       liveClearedMilli: 5_000_000,
       now: NOW - 5 * 60 * 1000 - 1,
     });
-    const nearFuture = reconcileState({
+    const nearFuture = storedState({
       check: check(),
       record: null,
       liveClearedMilli: 5_000_000,
@@ -300,7 +308,7 @@ describe('reconcileState', () => {
   });
 
   it('is fresh exactly at the freshness limit', () => {
-    const result = reconcileState({
+    const result = storedState({
       check: check(),
       record: null,
       liveClearedMilli: 5_000_000,
@@ -311,7 +319,7 @@ describe('reconcileState', () => {
   });
 
   it('is noBalance when the provider gave none, never matches', () => {
-    const result = reconcileState({
+    const result = storedState({
       check: check({ providerBalanceMilli: null }),
       record: null,
       liveClearedMilli: 0,
@@ -323,7 +331,7 @@ describe('reconcileState', () => {
 
   it('matches when the live cleared balance equals the provider balance', () => {
     expect(
-      reconcileState({ check: check(), record: null, liveClearedMilli: 5_000_000, now: NOW })
+      storedState({ check: check(), record: null, liveClearedMilli: 5_000_000, now: NOW })
     ).toEqual({
       state: 'matches',
       differenceMilli: 0,
@@ -332,25 +340,25 @@ describe('reconcileState', () => {
 
   it('is a mismatch otherwise', () => {
     expect(
-      reconcileState({ check: check(), record: null, liveClearedMilli: 4_900_000, now: NOW }).state
+      storedState({ check: check(), record: null, liveClearedMilli: 4_900_000, now: NOW }).state
     ).toBe('mismatch');
   });
 
   it('difference is live minus provider', () => {
     expect(
-      reconcileState({ check: check(), record: null, liveClearedMilli: 4_900_000, now: NOW })
+      storedState({ check: check(), record: null, liveClearedMilli: 4_900_000, now: NOW })
     ).toEqual({
       state: 'mismatch',
       differenceMilli: -100_000,
     });
     expect(
-      reconcileState({ check: check(), record: null, liveClearedMilli: 5_250_000, now: NOW })
+      storedState({ check: check(), record: null, liveClearedMilli: 5_250_000, now: NOW })
         .differenceMilli
     ).toBe(250_000);
   });
 
   it('treats an unparseable checkedAt as stale', () => {
-    const result = reconcileState({
+    const result = storedState({
       check: check({ checkedAt: 'not a date' }),
       record: null,
       liveClearedMilli: 5_000_000,
@@ -430,6 +438,25 @@ describe('rematchCheck', () => {
     expect(again.atSourceNotInYnab.map((r) => r.label)).toEqual(['ignored', 'skippedByRule']);
   });
 
+  it('ignores YNAB rows older than the lookback for a bank check', () => {
+    const edge = addDaysYmd(WINDOW.start, -HISTORY_LOOKBACK_DAYS);
+    const before = addDaysYmd(edge, -1);
+    const check = build({
+      providerRows: [
+        providerTx({ identifier: 'ref-edge', date: edge, amount: -10 }),
+        providerTx({ identifier: 'ref-before', date: before, amount: -20 }),
+      ],
+    });
+    const rows = [
+      ynabTx({ id: 'y-edge', date: edge, amount: -10_000, cleared: 'cleared' }),
+      ynabTx({ id: 'y-before', date: before, amount: -20_000, cleared: 'cleared' }),
+    ];
+
+    const again = rematchCheck(check, rows, EMPTY_DECISION_LOOKUP);
+
+    expect(again.atSourceNotInYnab.map((r) => r.date)).toEqual([before]);
+  });
+
   it('returns a check stored without its rows as it was', () => {
     const { source: _drop, ...older } = build({ providerRows: [bank] });
 
@@ -455,6 +482,23 @@ describe('isReconcileCheck', () => {
       isReconcileCheck({ ...check, source: { ...source, directives: [{ kind: 'guess' }] } })
     ).toBe(false);
     expect(isReconcileCheck({ ...check, source: null })).toBe(false);
+  });
+
+  it('accepts a check a sync saved or one with no savedBy, and refuses any other value of it', () => {
+    const check = build();
+    expect(check).not.toHaveProperty('savedBy');
+    expect(isReconcileCheck({ ...check, savedBy: 'sync' })).toBe(true);
+    for (const savedBy of ['check', '', null, true]) {
+      expect(isReconcileCheck({ ...check, savedBy })).toBe(false);
+    }
+  });
+
+  it('accepts the session id of a check a sync saved, or none, and refuses another type', () => {
+    const check = { ...build(), savedBy: 'sync' };
+    expect(isReconcileCheck({ ...check, sessionId: 's-1' })).toBe(true);
+    for (const sessionId of [5, null, true]) {
+      expect(isReconcileCheck({ ...check, sessionId })).toBe(false);
+    }
   });
 
   it('refuses another schemaVersion, a version 1 file among them', () => {
@@ -490,12 +534,12 @@ describe('reconcileState with a reconcile record', () => {
 
   it('is reconciled when the live balance equals the record and the record is not older than the check', () => {
     const now = NOW + 5 * 60_000;
-    expect(reconcileState({ check, record: record(), liveClearedMilli: 5_000_000, now })).toEqual({
+    expect(storedState({ check, record: record(), liveClearedMilli: 5_000_000, now })).toEqual({
       state: 'reconciled',
       differenceMilli: 0,
     });
     expect(
-      reconcileState({
+      storedState({
         check,
         record: record({ reconciledAt: check.checkedAt }),
         liveClearedMilli: 5_000_000,
@@ -506,10 +550,10 @@ describe('reconcileState with a reconcile record', () => {
 
   it('is reconciled with no check at all, and after the check went stale', () => {
     expect(
-      reconcileState({ check: null, record: record(), liveClearedMilli: 5_000_000, now: NOW }).state
+      storedState({ check: null, record: record(), liveClearedMilli: 5_000_000, now: NOW }).state
     ).toBe('reconciled');
     expect(
-      reconcileState({
+      storedState({
         check,
         record: record(),
         liveClearedMilli: 5_000_000,
@@ -520,12 +564,12 @@ describe('reconcileState with a reconcile record', () => {
 
   it('falls back to the check when the live balance moved off the record', () => {
     expect(
-      reconcileState({ check, record: record(), liveClearedMilli: 4_900_000, now: NOW }).state
+      storedState({ check, record: record(), liveClearedMilli: 4_900_000, now: NOW }).state
     ).toBe('mismatch');
   });
 
   it('falls back to the check when the check is newer than the record', () => {
-    const result = reconcileState({
+    const result = storedState({
       check,
       record: record({ reconciledAt: '2026-12-19T09:00:00.000Z' }),
       liveClearedMilli: 5_000_000,
@@ -536,7 +580,7 @@ describe('reconcileState with a reconcile record', () => {
 
   it('falls back when the record time is unreadable', () => {
     expect(
-      reconcileState({
+      storedState({
         check: null,
         record: record({ reconciledAt: 'soon' }),
         liveClearedMilli: 5_000_000,
@@ -732,7 +776,7 @@ describe('buildReconcileCheck with a bill basis', () => {
     ]);
     // The state counts the payment: it matches once the payment is cleared.
     expect(
-      reconcileState({ check, record: null, liveClearedMilli: 0, now: NOW }).differenceMilli
+      storedState({ check, record: null, liveClearedMilli: 0, now: NOW }).differenceMilli
     ).toBe(0);
   });
 
@@ -757,16 +801,208 @@ describe('buildReconcileCheck with a bill basis', () => {
     expect(check.paymentsToClear).toEqual([]);
   });
 
-  it('keeps the bill fields when its rows are matched again', () => {
-    const check = buildBill();
+  it('stores the bills and off-cycle debits it compared with', () => {
+    const bills = [providerBill({ billingDate: '2026-12-10', shekel: 100 })];
+    const offCycleDebits = [offCycleDebit()];
+
+    const check = buildBill({ bills, offCycleDebits });
+
+    expect(check.source?.bills).toEqual(bills);
+    expect(check.source?.offCycleDebits).toEqual(offCycleDebits);
+    expect(build().source).not.toHaveProperty('bills');
+    expect(build().source).not.toHaveProperty('offCycleDebits');
+  });
+});
+
+describe('rematchCheck of a bill check', () => {
+  const stateOf = (check: ReconcileCheck) =>
+    storedState({ check, record: null, liveClearedMilli: 0, now: NOW }).state;
+
+  it('recomputes the bill fields from YNAB as it is now', () => {
+    const check = buildBill({ ynabRows: [] });
+    expect(stateOf(check)).toBe('mismatch');
 
     const again = rematchCheck(check, [BILL_YNAB], EMPTY_DECISION_LOOKUP);
 
+    expect(again.reconcileIds).toEqual([{ id: 'y-a', amountMilli: -100_000 }]);
+    expect(again.bill?.upToMilli).toBe(-100_000);
+    expect(again.billCandidates.map((c) => c.upToMilli)).toEqual([-100_000]);
+    expect(again.providerBalanceMilli).toBe(-100_000);
+    expect(again.atSourceNotInYnab).toEqual([]);
+    expect(stateOf(again)).toBe('matches');
+  });
+
+  it('a payment cleared since moves from paymentsToClear to reconcileIds', () => {
+    const earlier = providerTx({
+      identifier: 'e-7103',
+      date: '2026-10-20',
+      amount: -90,
+      description: 'Card 7103 shop E',
+      billingDate: '2026-11-10',
+    });
+    const earlierYnab = ynabTx({
+      id: 'y-e',
+      date: '2026-10-20',
+      amount: -90_000,
+      cleared: 'cleared',
+    });
+    const pay = ynabTx({
+      id: 'y-pay',
+      date: '2026-11-11',
+      amount: 90_000,
+      cleared: 'uncleared',
+      transfer_account_id: 'acct-bank',
+    });
+    const check = buildBill({
+      providerRows: [earlier, BILL_TX],
+      ynabRows: [earlierYnab, BILL_YNAB, pay],
+    });
+    expect(check.paymentsToClear.map((p) => p.id)).toEqual(['y-pay']);
+
+    const again = rematchCheck(
+      check,
+      [earlierYnab, BILL_YNAB, { ...pay, cleared: 'cleared' }],
+      EMPTY_DECISION_LOOKUP
+    );
+
+    expect(again.paymentsToClear).toEqual([]);
+    expect(again.reconcileIds.map((r) => r.id)).toEqual(['y-e', 'y-a', 'y-pay']);
+    expect(stateOf(again)).toBe('matches');
+  });
+
+  it('picks the bills as of the check day', () => {
+    const check = buildBill({
+      bills: [
+        providerBill({ billingDate: '2026-12-10', shekel: 100 }),
+        providerBill({ billingDate: '2026-12-20', shekel: 40 }),
+      ],
+    });
+    jest.useFakeTimers({ now: Date.parse('2027-02-01T10:00:00.000Z') });
+    try {
+      const again = rematchCheck(check, [BILL_YNAB], EMPTY_DECISION_LOOKUP);
+      // 23:00 UTC is already 20 December in Israel, when the 20 December bill is charged.
+      const nextDay = rematchCheck(
+        { ...check, checkedAt: '2026-12-19T23:00:00.000Z' },
+        [BILL_YNAB],
+        EMPTY_DECISION_LOOKUP
+      );
+
+      expect(again.billCandidates.map((c) => c.billingDate)).toEqual(['2026-12-20', '2026-12-10']);
+      expect(nextDay.billCandidates.map((c) => c.billingDate)).toEqual(['2026-12-20']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps the whole history, rows from long before the window included', () => {
+    const old = ynabTx({ id: 'y-old', date: '2025-01-05', amount: -5_000, cleared: 'cleared' });
+
+    const again = rematchCheck(buildBill(), [old, BILL_YNAB], EMPTY_DECISION_LOOKUP);
+
+    expect(again.reconcileIds.map((r) => r.id)).toEqual(['y-old', 'y-a']);
+  });
+
+  it('keeps the stored bill fields of a check without its bills', () => {
+    const check = buildBill();
+    const source = check.source;
+    if (source === undefined) throw new Error('no source');
+    const { bills: _bills, offCycleDebits: _debits, ...rows } = source;
+
+    const again = rematchCheck({ ...check, source: rows }, [], EMPTY_DECISION_LOOKUP);
+
+    expect(again.atSourceNotInYnab).toHaveLength(1);
     expect(again.bill).toEqual(check.bill);
     expect(again.billCandidates).toEqual(check.billCandidates);
     expect(again.reconcileIds).toEqual(check.reconcileIds);
     expect(again.providerBalanceMilli).toBe(-100_000);
   });
+});
+
+describe('syncedCheck', () => {
+  const skip: ResolvedRowDirective = { kind: 'skip', reason: 'a rule' };
+  const regular: ResolvedRowDirective = { kind: 'regular' };
+  const bankRow = providerTx({ identifier: 'ref-1', date: '2026-12-10', amount: -42 });
+  const skipped = providerTx({ identifier: 'ref-2', date: '2026-12-11', amount: -7 });
+  const cases = [
+    {
+      kind: 'a bank',
+      input: {
+        ynabAccountId: 'acct-1',
+        provider: 'hapoalim',
+        now: NOW,
+        window: WINDOW,
+        balance: BALANCE,
+        ynabClearedMilli: 4_900_000,
+        providerRows: [bankRow, skipped],
+        directives: [regular, skip],
+      },
+      ynabRows: [ynabTx({ id: 'y-extra', date: '2026-12-12', amount: -1000, cleared: 'cleared' })],
+    },
+    {
+      kind: 'a card',
+      input: {
+        ynabAccountId: 'acct-1',
+        provider: 'isracard',
+        now: NOW,
+        window: { start: '2026-11-01', end: '2026-12-19' },
+        balance: { basis: 'bill', expectedClearedMilli: null, balanceDate: null } as const,
+        ynabClearedMilli: -100_000,
+        providerRows: [BILL_TX],
+        directives: [regular],
+        bills: [providerBill({ billingDate: '2026-12-10', shekel: 100 })],
+        offCycleDebits: [offCycleDebit()],
+      },
+      ynabRows: [BILL_YNAB],
+    },
+  ];
+
+  it.each(cases)('$kind: passes isReconcileCheck after a JSON round trip', ({ input }) => {
+    const check = syncedCheck(input);
+
+    expect(check.savedBy).toBe('sync');
+    const stored: unknown = JSON.parse(JSON.stringify(check));
+    expect(stored).toEqual(check);
+    expect(isReconcileCheck(stored)).toBe(true);
+  });
+
+  it.each(cases)('$kind: says nothing of YNAB before it is compared', ({ input }) => {
+    expect(syncedCheck(input)).toMatchObject({
+      bill: null,
+      billCandidates: [],
+      reconcileIds: [],
+      paymentsToClear: [],
+      atSourceNotInYnab: [],
+      clearedInYnabNotAtSource: [],
+      pendingAtSource: [],
+      completedAtSourceUnclearedInYnab: [],
+      transfersNotChecked: 0,
+    });
+  });
+
+  it.each(cases)(
+    '$kind: compared again, it is the check a check job would have stored',
+    ({ input, ynabRows }) => {
+      const built = buildReconcileCheck({
+        ...input,
+        ynabRows,
+        decisions: EMPTY_DECISION_LOOKUP,
+        directives: new Map(
+          input.providerRows.map((tx, i) => [tx, itemAt<ResolvedRowDirective>(input.directives, i)])
+        ),
+        today: '2026-12-19',
+      });
+      // Not empty, so the comparison below has something to compare.
+      expect(built.clearedInYnabNotAtSource.length + built.reconcileIds.length).toBeGreaterThan(0);
+
+      const { savedBy, ...again } = rematchCheck(
+        syncedCheck(input),
+        ynabRows,
+        EMPTY_DECISION_LOOKUP
+      );
+      expect(savedBy).toBe('sync');
+      expect(again).toStrictEqual(built);
+    }
+  );
 });
 
 describe('isReconcileCheck with the bill fields', () => {
@@ -793,6 +1029,21 @@ describe('isReconcileCheck with the bill fields', () => {
       false
     );
     expect(isReconcileCheck({ ...check, paymentsToClear: 'y-pay' })).toBe(false);
+  });
+
+  it('refuses wrongly shaped stored bills or debits and accepts a file without them', () => {
+    const check = buildBill({ offCycleDebits: [offCycleDebit()] });
+    const source = check.source;
+    if (source === undefined) throw new Error('no source');
+    const { bills: _bills, offCycleDebits: _debits, ...rows } = source;
+    const withSource = (extra: object): unknown => ({ ...check, source: { ...source, ...extra } });
+
+    expect(isReconcileCheck(check)).toBe(true);
+    expect(isReconcileCheck({ ...check, source: rows })).toBe(true);
+    expect(isReconcileCheck(withSource({ bills: [{ billingDate: 1 }] }))).toBe(false);
+    expect(isReconcileCheck(withSource({ bills: [{ ...providerBill(), euro: '0' }] }))).toBe(false);
+    expect(isReconcileCheck(withSource({ bills: 'none' }))).toBe(false);
+    expect(isReconcileCheck(withSource({ offCycleDebits: [{ date: '2026-12-15' }] }))).toBe(false);
   });
 
   it('accepts a skipped candidate and refuses an unknown skip reason', () => {
@@ -838,7 +1089,7 @@ describe('reconcileState for a bill check', () => {
 
   it('matches when the rows up to the bill sum to the bill, whatever the live balance', () => {
     expect(
-      reconcileState({ check: billCheck(), record: null, liveClearedMilli: LIVE, now: NOW })
+      storedState({ check: billCheck(), record: null, liveClearedMilli: LIVE, now: NOW })
     ).toEqual({ state: 'matches', differenceMilli: 0 });
   });
 
@@ -847,7 +1098,7 @@ describe('reconcileState for a bill check', () => {
       bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -90_000 },
     });
 
-    expect(reconcileState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
+    expect(storedState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
       state: 'mismatch',
       differenceMilli: 10_000,
     });
@@ -859,7 +1110,7 @@ describe('reconcileState for a bill check', () => {
       bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -110_000 },
       paymentsToClear: [pay],
     });
-    expect(reconcileState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
+    expect(storedState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
       state: 'matches',
       differenceMilli: 0,
     });
@@ -868,7 +1119,7 @@ describe('reconcileState for a bill check', () => {
       bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -115_000 },
       paymentsToClear: [pay],
     });
-    expect(reconcileState({ check: off, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
+    expect(storedState({ check: off, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
       state: 'mismatch',
       differenceMilli: -5_000,
     });
@@ -877,18 +1128,18 @@ describe('reconcileState for a bill check', () => {
   it('is noBalance when the check found no bill', () => {
     const check = billCheck({ bill: null, providerBalanceMilli: null });
 
-    expect(reconcileState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
+    expect(storedState({ check, record: null, liveClearedMilli: LIVE, now: NOW })).toEqual({
       state: 'noBalance',
       differenceMilli: null,
     });
   });
 
   it('is notChecked with no check and no bill record, and stale after the freshness window', () => {
+    expect(storedState({ check: null, record: null, liveClearedMilli: LIVE, now: NOW }).state).toBe(
+      'notChecked'
+    );
     expect(
-      reconcileState({ check: null, record: null, liveClearedMilli: LIVE, now: NOW }).state
-    ).toBe('notChecked');
-    expect(
-      reconcileState({
+      storedState({
         check: billCheck(),
         record: null,
         liveClearedMilli: LIVE,
@@ -899,7 +1150,7 @@ describe('reconcileState for a bill check', () => {
 
   it('is reconciled by a record with a billing date not older than the check, no live comparison', () => {
     expect(
-      reconcileState({
+      storedState({
         check: billCheck(),
         record: billRecord(),
         liveClearedMilli: LIVE,
@@ -910,10 +1161,10 @@ describe('reconcileState for a bill check', () => {
 
   it('is reconciled with no check, and after the check went stale, while the record has a bill', () => {
     expect(
-      reconcileState({ check: null, record: billRecord(), liveClearedMilli: LIVE, now: NOW }).state
+      storedState({ check: null, record: billRecord(), liveClearedMilli: LIVE, now: NOW }).state
     ).toBe('reconciled');
     expect(
-      reconcileState({
+      storedState({
         check: billCheck(),
         record: billRecord(),
         liveClearedMilli: LIVE,
@@ -924,7 +1175,7 @@ describe('reconcileState for a bill check', () => {
 
   it('falls back to the check when it is newer than the record', () => {
     expect(
-      reconcileState({
+      storedState({
         check: billCheck(),
         record: billRecord({ reconciledAt: '2026-12-19T09:00:00.000Z' }),
         liveClearedMilli: LIVE,
@@ -936,13 +1187,308 @@ describe('reconcileState for a bill check', () => {
   it('is not reconciled by a record with no billing date, even when its balance equals the live one', () => {
     const { billingDate: _none, ...balanceRecord } = billRecord({ clearedBalanceMilli: LIVE });
     expect(
-      reconcileState({
+      storedState({
         check: billCheck(),
         record: balanceRecord,
         liveClearedMilli: LIVE,
         now: NOW,
       }).state
     ).toBe('matches');
+  });
+
+  describe('compared with YNAB again, under a newer record', () => {
+    const again = (check: ReconcileCheck, record: ReconcileRecord = billRecord()) =>
+      storedState({ check, record, liveClearedMilli: LIVE, now: NOW, comparedAgain: true });
+    const nextBill = { billingDate: '2027-01-10', amountMilli: 100_000, upToMilli: -100_000 };
+
+    it('is reconciled while its bill is the recorded one and adds up', () => {
+      expect(again(billCheck())).toEqual({ state: 'reconciled', differenceMilli: 0 });
+    });
+
+    it('is the state of the check once another bill is the one compared, though it is equal', () => {
+      expect(again(billCheck({ bill: nextBill }))).toEqual({
+        state: 'matches',
+        differenceMilli: 0,
+      });
+    });
+
+    it('is a mismatch when the recorded bill no longer adds up', () => {
+      const bill = { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -60_000 };
+      expect(again(billCheck({ bill }))).toEqual({ state: 'mismatch', differenceMilli: 40_000 });
+    });
+
+    it('is the state of the check while the recorded bill waits for a payment', () => {
+      const pay = { id: 'y-pay', date: '2026-12-01', amountMilli: 10_000, payee: 'Transfer' };
+      const bill = { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -110_000 };
+      expect(again(billCheck({ bill, paymentsToClear: [pay] })).state).toBe('matches');
+    });
+
+    it('is noBalance when no bill can be compared now', () => {
+      expect(again(billCheck({ bill: null, providerBalanceMilli: null }))).toEqual({
+        state: 'noBalance',
+        differenceMilli: null,
+      });
+    });
+
+    it('stays reconciled by the record when the check was not compared again', () => {
+      expect(
+        storedState({
+          check: billCheck({ bill: nextBill }),
+          record: billRecord(),
+          liveClearedMilli: LIVE,
+          now: NOW,
+          comparedAgain: false,
+        })
+      ).toEqual({ state: 'reconciled', differenceMilli: 0 });
+    });
+
+    it('changes nothing for a bank account', () => {
+      const check = reconcileCheck({
+        basis: 'bankBalance',
+        checkedAt: '2026-12-19T10:00:00.000Z',
+        providerBalanceMilli: 1_000,
+      });
+      const { billingDate: _none, ...record } = billRecord({ clearedBalanceMilli: LIVE });
+      expect(again(check, record)).toEqual({ state: 'reconciled', differenceMilli: 0 });
+    });
+  });
+});
+
+describe('reconcileState while review rows wait', () => {
+  const bank = (over: Partial<ReconcileCheck> = {}) =>
+    reconcileCheck({
+      basis: 'bankBalance',
+      provider: 'hapoalim',
+      checkedAt: '2026-12-19T10:00:00.000Z',
+      providerBalanceMilli: 5_000_000,
+      ...over,
+    });
+  const card = (over: Partial<ReconcileCheck> = {}) =>
+    bank({
+      basis: 'bill',
+      provider: 'isracard',
+      providerBalanceMilli: -100_000,
+      bill: { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 },
+      ...over,
+    });
+  const waiting = (
+    check: ReconcileCheck | null,
+    over: Partial<Parameters<typeof storedState>[0]> = {}
+  ) =>
+    storedState({
+      check,
+      record: null,
+      liveClearedMilli: 5_000_000,
+      now: NOW,
+      waitingRows: true,
+      ...over,
+    });
+  const HIDDEN = { state: 'waitingReview', differenceMilli: null };
+
+  it.each([
+    ['a bank check that would match', bank()],
+    ['a bank check that would be off', bank({ providerBalanceMilli: 1 })],
+    ['a bank check with no balance', bank({ providerBalanceMilli: null })],
+    ['a sync-saved bank check', bank({ savedBy: 'sync' })],
+    ['a card check that would match', card()],
+    ['a card check with no bill', card({ bill: null })],
+    ['a sync-saved card check', card({ savedBy: 'sync', bill: null })],
+  ])('hides %s, with no difference', (_name, check) => {
+    expect(waiting(check)).toEqual(HIDDEN);
+  });
+
+  it('comes after notChecked and stale', () => {
+    expect(waiting(null).state).toBe('notChecked');
+    const now = NOW + CHECK_FRESH_MS + 1;
+    expect(waiting(bank(), { now }).state).toBe('stale');
+    expect(waiting(card(), { now }).state).toBe('stale');
+  });
+
+  it('comes after reconciled: a record newer than the check still wins', () => {
+    const record: ReconcileRecord = {
+      schemaVersion: 1,
+      ynabAccountId: 'acct-1',
+      reconciledAt: '2026-12-19T10:30:00.000Z',
+      clearedBalanceMilli: 5_000_000,
+    };
+    expect(waiting(bank(), { record }).state).toBe('reconciled');
+    expect(waiting(card(), { record: { ...record, billingDate: '2026-12-10' } }).state).toBe(
+      'reconciled'
+    );
+  });
+
+  it('changes nothing when no row waits', () => {
+    expect(waiting(bank(), { waitingRows: false }).state).toBe('matches');
+    expect(waiting(card(), { waitingRows: false }).state).toBe('matches');
+  });
+});
+
+describe('reconcileState for a sync-saved check newer than the reconcile record', () => {
+  const BILL = { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 };
+  const record = (over: Partial<ReconcileRecord> = {}): ReconcileRecord => ({
+    schemaVersion: 1,
+    ynabAccountId: 'acct-1',
+    reconciledAt: '2026-12-18T09:00:00.000Z',
+    clearedBalanceMilli: 5_000_000,
+    ...over,
+  });
+
+  describe.each(['bankBalance', 'creditUsed'] as const)('of basis %s', (basis) => {
+    const synced = (over: Partial<ReconcileCheck> = {}) =>
+      reconcileCheck({
+        basis,
+        checkedAt: '2026-12-19T10:00:00.000Z',
+        providerBalanceMilli: 5_000_000,
+        savedBy: 'sync',
+        ...over,
+      });
+    const state = (over: Partial<Parameters<typeof storedState>[0]> = {}) =>
+      storedState({
+        check: synced(),
+        record: record(),
+        liveClearedMilli: 5_000_000,
+        now: NOW,
+        ...over,
+      });
+
+    it('stays reconciled while its balance, the record and YNAB are all equal', () => {
+      expect(state()).toEqual({ state: 'reconciled', differenceMilli: 0 });
+    });
+
+    it('stays so after it goes stale, and while review rows wait', () => {
+      expect(state({ now: NOW + 2 * CHECK_FRESH_MS }).state).toBe('reconciled');
+      expect(state({ waitingRows: true }).state).toBe('reconciled');
+    });
+
+    it('matches, not reconciled, when the balance moved off the record with YNAB', () => {
+      expect(state({ record: record({ clearedBalanceMilli: 4_000_000 }) }).state).toBe('matches');
+    });
+
+    it('is a mismatch when the bank moved and YNAB did not', () => {
+      expect(state({ check: synced({ providerBalanceMilli: 4_000_000 }) })).toEqual({
+        state: 'mismatch',
+        differenceMilli: 1_000_000,
+      });
+    });
+
+    it('is a mismatch when YNAB moved and the bank did not', () => {
+      expect(state({ liveClearedMilli: 4_000_000 }).state).toBe('mismatch');
+    });
+
+    it('is noBalance when the bank gave none, whatever the record says', () => {
+      expect(state({ check: synced({ providerBalanceMilli: null }) }).state).toBe('noBalance');
+    });
+
+    it('is not reconciled by a record whose time is unreadable', () => {
+      expect(state({ record: record({ reconciledAt: 'soon' }) }).state).toBe('matches');
+    });
+
+    it('is stale once old when the balances differ', () => {
+      expect(
+        state({
+          check: synced({ providerBalanceMilli: 4_000_000 }),
+          now: NOW + 2 * CHECK_FRESH_MS,
+        }).state
+      ).toBe('stale');
+    });
+
+    it('leaves a check job’s own check as it was: a newer one matches, an old one is stale', () => {
+      const { savedBy: _sync, ...dedicated } = synced();
+      expect(state({ check: dedicated }).state).toBe('matches');
+      expect(state({ check: dedicated, now: NOW + 2 * CHECK_FRESH_MS }).state).toBe('stale');
+    });
+  });
+
+  describe('of a card', () => {
+    const synced = (over: Partial<ReconcileCheck> = {}) =>
+      reconcileCheck({
+        basis: 'bill',
+        provider: 'isracard',
+        checkedAt: '2026-12-19T10:00:00.000Z',
+        providerBalanceMilli: -100_000,
+        bill: BILL,
+        savedBy: 'sync',
+        ...over,
+      });
+    const billRecord = record({ clearedBalanceMilli: -100_000, billingDate: BILL.billingDate });
+    const state = (over: Partial<Parameters<typeof storedState>[0]> = {}) =>
+      storedState({
+        check: synced(),
+        record: billRecord,
+        liveClearedMilli: 7,
+        now: NOW,
+        comparedAgain: true,
+        ...over,
+      });
+
+    it('stays reconciled when compared again, of the recorded bill, with nothing left to lock', () => {
+      expect(state()).toEqual({ state: 'reconciled', differenceMilli: 0 });
+    });
+
+    it('matches while a row of that bill is still to lock', () => {
+      const check = synced({ reconcileIds: [{ id: 'y-a', amountMilli: -100_000 }] });
+      expect(state({ check }).state).toBe('matches');
+    });
+
+    it('matches while a payment is still to clear', () => {
+      const pay = { id: 'y-pay', date: '2026-12-01', amountMilli: 10_000, payee: 'Transfer' };
+      const check = synced({ bill: { ...BILL, upToMilli: -110_000 }, paymentsToClear: [pay] });
+      expect(state({ check }).state).toBe('matches');
+    });
+
+    it('matches when another bill is the one compared', () => {
+      const check = synced({ bill: { ...BILL, billingDate: '2027-01-10' } });
+      expect(state({ check }).state).toBe('matches');
+    });
+
+    it('is a mismatch when the recorded bill no longer adds up', () => {
+      const check = synced({ bill: { ...BILL, upToMilli: -90_000 } });
+      expect(state({ check }).state).toBe('mismatch');
+    });
+
+    it('is not reconciled by a record that names no bill, or whose time is unreadable', () => {
+      expect(state({ record: record({ clearedBalanceMilli: 7 }) }).state).toBe('matches');
+      expect(state({ record: { ...billRecord, reconciledAt: 'soon' } }).state).toBe('matches');
+    });
+
+    it('is stale once old, because its rows were not compared', () => {
+      const over = { comparedAgain: false, now: NOW + CHECK_FRESH_MS + 1 };
+      expect(state({ check: synced({ bill: null }), ...over }).state).toBe('stale');
+      expect(state(over).state).toBe('stale');
+    });
+
+    it('waits for review, never reconciled by the older record, while rows wait', () => {
+      const check = synced({ bill: null, providerBalanceMilli: null });
+      expect(state({ check, comparedAgain: false, waitingRows: true })).toEqual({
+        state: 'waitingReview',
+        differenceMilli: null,
+      });
+    });
+
+    it('leaves a check job’s own check as it was: a newer one matches', () => {
+      const { savedBy: _sync, ...dedicated } = synced();
+      expect(state({ check: dedicated }).state).toBe('matches');
+    });
+  });
+});
+
+describe('agreesWithBill', () => {
+  const bill = { billingDate: '2026-12-10', amountMilli: 100_000, upToMilli: -100_000 };
+  const pay = { id: 'y-pay', date: '2026-12-01', amountMilli: 0, payee: 'Transfer' };
+  const recorded = { billingDate: '2026-12-10' };
+
+  it('needs the recorded bill, an exact sum and no payment to clear', () => {
+    expect(agreesWithBill({ bill, paymentsToClear: [] }, recorded)).toBe(true);
+    expect(agreesWithBill({ bill: null, paymentsToClear: [] }, recorded)).toBe(false);
+    expect(agreesWithBill({ bill, paymentsToClear: [] }, { billingDate: '2027-01-10' })).toBe(
+      false
+    );
+    expect(agreesWithBill({ bill, paymentsToClear: [] }, { billingDate: null })).toBe(false);
+    expect(agreesWithBill({ bill, paymentsToClear: [] }, {})).toBe(false);
+    expect(
+      agreesWithBill({ bill: { ...bill, upToMilli: -99_999 }, paymentsToClear: [] }, recorded)
+    ).toBe(false);
+    expect(agreesWithBill({ bill, paymentsToClear: [pay] }, recorded)).toBe(false);
   });
 });
 

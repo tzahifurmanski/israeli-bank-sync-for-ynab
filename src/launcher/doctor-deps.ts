@@ -9,7 +9,9 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultExec, type OpExec } from '../credentials/op-exec.js';
-import { resolveNoteLocation } from '../credentials/op-location.js';
+import { planConfiguredCredentials } from '../credentials/credential-load.js';
+import type { CredentialPlan } from '../credentials/credential-plan.js';
+import { resolveAppLocation } from '../credentials/op-location.js';
 import {
   CONFIG_FILE_KINDS,
   configFileName,
@@ -62,7 +64,10 @@ export interface DoctorDeps {
   port: number;
   probe(): Promise<ProbeOutcome>;
   exec: OpExec;
-  noteLocation(): { vault: string; item: string };
+  /** Where the app reads each login from (`config/accounts.json`); runs no `op`. */
+  credentialPlan(): Promise<CredentialPlan>;
+  /** The app's own vault, `YNAB_SYNC_OP_VAULT`. */
+  appVault(): string;
   launchChrome(): Promise<void>;
   readConfig(kind: ConfigFileKind): Promise<ConfigFileRead>;
   oneZeroPemPath(): string;
@@ -77,8 +82,12 @@ export interface DoctorDeps {
   nodeRequirement(): { engines: string | null; nvmrc: string | null };
 }
 
-/** The real effects for the checkout at `rootDir`. `port` is for tests: the app's is 3141. */
-export function nodeDoctorDeps(rootDir: string, options: { port?: number } = {}): DoctorDeps {
+/** The real effects for the checkout at `rootDir`. The web app can have a separate data root. */
+export function nodeDoctorDeps(
+  rootDir: string,
+  options: { port?: number; dataRoot?: string } = {}
+): DoctorDeps {
+  const dataRoot = options.dataRoot ?? rootDir;
   const port = options.port ?? DOCTOR_PORT;
   return {
     rootDir,
@@ -88,13 +97,14 @@ export function nodeDoctorDeps(rootDir: string, options: { port?: number } = {})
     port,
     probe: () => probeStatus(port, ALREADY_RUNNING_PROBE_MS),
     exec: defaultExec,
-    noteLocation: () => resolveNoteLocation(),
+    credentialPlan: () => planConfiguredCredentials(join(dataRoot, 'config')),
+    appVault: () => resolveAppLocation().vault,
     launchChrome: () => launchPinnedChrome(rootDir),
-    readConfig: (kind) => readConfigFile(join(rootDir, 'config'), kind),
+    readConfig: (kind) => readConfigFile(join(dataRoot, 'config'), kind),
     // Pinned from this root, as every process that talks to OneZero pins it (DECISIONS #119).
-    oneZeroPemPath: () => pinOneZeroClientPemPath(rootDir),
+    oneZeroPemPath: () => pinOneZeroClientPemPath(dataRoot),
     loadOneZeroPem: (): void => {
-      pinOneZeroClientPemPath(rootDir);
+      pinOneZeroClientPemPath(dataRoot);
       loadOneZeroClientCertForApp();
     },
     pemOpenMode: (path) => oneZeroClientPemOpenMode(path),
@@ -154,7 +164,7 @@ export function doctorChecks(deps: DoctorDeps, options: { skipOp: boolean }): Do
           const loaded = await accounts();
           mapsOneZero = loaded.status === 'ok' && accountsSummary(loaded.doc).mapsOneZero;
         } catch {
-          mapsOneZero = null; // the accounts line names why
+          mapsOneZero = null; // silent-ok: the accounts line names why
         }
         return checkOneZeroCert({
           mapsOneZero,
@@ -190,11 +200,17 @@ export function doctorChecks(deps: DoctorDeps, options: { skipOp: boolean }): Do
         });
       },
     },
-    onePasswordCheck({
-      skip: options.skipOp,
-      demo: deps.demo,
-      exec: deps.exec,
-      location: deps.noteLocation(),
-    }),
+    doctorOnePasswordCheck(deps, options.skipOp),
   ];
+}
+
+/** A separate request can run just this check without launching Chrome again. */
+export function doctorOnePasswordCheck(deps: DoctorDeps, skipOp: boolean): DoctorCheck {
+  return onePasswordCheck({
+    skip: skipOp,
+    demo: deps.demo,
+    exec: deps.exec,
+    plan: () => deps.credentialPlan(),
+    appVault: deps.appVault(),
+  });
 }

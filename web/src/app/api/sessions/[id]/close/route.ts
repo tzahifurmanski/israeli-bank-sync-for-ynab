@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { mutateSession, scheduleSessionPrune } from '@/lib/session-store';
 import { captureDecisions, captureIgnores } from '@/lib/sync-decisions-store';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 import { errorResponse } from '@/lib/api-errors';
 import { captureWithNotices, storeNoticesField } from '@/lib/store-notices';
 import { decisionsForSession, ignoresForSession } from '@sync/sync-decisions';
@@ -48,76 +49,88 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  try {
-    const { id } = await params;
-    const result = await mutateSession(id, async (session, ctx) => {
-      // A finished session whose capture went through has nothing left to do (see the header).
-      if (isSessionDone(session.status) && session.ledgerCaptured === true) {
-        ctx.skipWrite();
-        const body: CloseRouteResponse = {
-          status: session.status,
-          recorded: 0,
-          captureFailed: false,
-          alreadyDone: true,
-        };
-        return body;
-      }
+  return observeRoute(request, 'POST /api/sessions/[id]/close', async () => {
+    try {
+      const { id } = await params;
+      const result = await mutateSession(id, async (session, ctx) => {
+        // A finished session whose capture went through has nothing left to do (see the header).
+        if (isSessionDone(session.status) && session.ledgerCaptured === true) {
+          ctx.skipWrite();
+          const body: CloseRouteResponse = {
+            status: session.status,
+            recorded: 0,
+            captureFailed: false,
+            alreadyDone: true,
+          };
+          return body;
+        }
 
-      // Capture BEFORE the already-done short-circuit, so a repeat POST is a real retry. If
-      // this ran after it, the first attempt would flip the status, every later attempt would
-      // return early, and one transient disk error would lose the reconciliation for good.
-      // Idempotent per slot, so re-running it on an already-closed session costs nothing.
-      // What the person must know (a failure, a ledger kept aside) is `storeNotices` in the
-      // answer (DECISIONS #134).
-      const notices: StoreNotice[] = [];
-      const now = Date.now();
-      const decisions = await captureWithNotices(
-        'ledger',
-        notices,
-        '[close] re-recording reconciliations failed (non-fatal)',
-        (onKept) =>
-          captureDecisions(decisionsForSession(session, providerKey, toMilliunits), now, onKept)
-      );
-      // Same best-effort contract: a lost ignore costs one row offered once more, whereas
-      // blocking "Finish review" over it would recreate the stuck review.
-      const ignores = await captureWithNotices(
-        'ledger',
-        notices,
-        '[close] recording ignored rows failed (non-fatal)',
-        (onKept) =>
-          captureIgnores(ignoresForSession(session, providerKey, toMilliunits), now, onKept)
-      );
-      const recorded = (decisions ?? 0) + (ignores ?? 0);
-      const captureFailed = decisions === undefined || ignores === undefined;
-      const said = storeNoticesField(notices);
+        // Capture BEFORE the already-done short-circuit, so a repeat POST is a real retry. If
+        // this ran after it, the first attempt would flip the status, every later attempt would
+        // return early, and one transient disk error would lose the reconciliation for good.
+        // Idempotent per slot, so re-running it on an already-closed session costs nothing.
+        // What the person must know (a failure, a ledger kept aside) is `storeNotices` in the
+        // answer (DECISIONS #134).
+        const notices: StoreNotice[] = [];
+        const now = Date.now();
+        const decisions = await captureWithNotices(
+          'ledger',
+          notices,
+          {
+            msg: '[close] re-recording reconciliations failed (non-fatal)',
+            sessionId: session.id,
+          },
+          (onKept) =>
+            captureDecisions(decisionsForSession(session, providerKey, toMilliunits), now, onKept)
+        );
+        // A superseded session was never reviewed, so its skipped rows must NOT become ignores
+        // (DECISIONS #1084). `captureDecisions` above still retries any uncaptured reconciliations.
+        const ignores = session.superseded
+          ? 0
+          : await captureWithNotices(
+              'ledger',
+              notices,
+              { msg: '[close] recording ignored rows failed (non-fatal)', sessionId: session.id },
+              (onKept) =>
+                captureIgnores(ignoresForSession(session, providerKey, toMilliunits), now, onKept)
+            );
+        const recorded = (decisions ?? 0) + (ignores ?? 0);
+        const captureFailed = decisions === undefined || ignores === undefined;
+        const said = storeNoticesField(notices);
 
-      if (isSessionDone(session.status)) {
-        // A retry that went through is recorded, so the next repeat close does not run it again.
-        // One that failed again changes nothing on the session.
-        if (captureFailed) ctx.skipWrite();
-        else session.ledgerCaptured = true;
+        if (isSessionDone(session.status)) {
+          // A retry that went through is recorded, so the next repeat close does not run it again.
+          // One that failed again changes nothing on the session.
+          if (captureFailed) ctx.skipWrite();
+          else session.ledgerCaptured = true;
+          const body: CloseRouteResponse = {
+            status: session.status,
+            recorded,
+            captureFailed,
+            ...said,
+            alreadyDone: true,
+          };
+          return body;
+        }
+
+        session.status = 'closed';
+        // When it finished: the retention rule's clock (DECISIONS #125).
+        session.finishedAt = new Date(now).toISOString();
+        session.ledgerCaptured = !captureFailed;
         const body: CloseRouteResponse = {
           status: session.status,
           recorded,
           captureFailed,
           ...said,
-          alreadyDone: true,
         };
         return body;
-      }
+      });
 
-      session.status = 'closed';
-      // When it finished: the retention rule's clock (DECISIONS #125).
-      session.finishedAt = new Date(now).toISOString();
-      session.ledgerCaptured = !captureFailed;
-      const body: CloseRouteResponse = { status: session.status, recorded, captureFailed, ...said };
-      return body;
-    });
-
-    // Housekeeping in the background: never delays or fails this response (DECISIONS #125).
-    scheduleSessionPrune('close');
-    return NextResponse.json(result);
-  } catch (error) {
-    return errorResponse(error, 'Failed to close session', { notFound: 'Session not found' });
-  }
+      // Housekeeping in the background: never delays or fails this response (DECISIONS #125).
+      scheduleSessionPrune('close');
+      return NextResponse.json(result);
+    } catch (error) {
+      return errorResponse(error, 'Failed to close session', { notFound: 'Session not found' });
+    }
+  });
 }

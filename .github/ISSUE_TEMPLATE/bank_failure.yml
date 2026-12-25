@@ -31,6 +31,15 @@ body:
       render: text
     validations:
       required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        The lines of `npm run logs -- failures` about this sync. The app removes credentials, rows and
+        amounts from its log, but a line can still name an account or hold the bank's own text: read
+        each one and remove anything personal.
+      render: text
   - type: input
     id: version
     attributes:

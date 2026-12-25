@@ -12,6 +12,8 @@ import {
   demoCredentialBundle,
 } from '../sync/demo-mode.js';
 import { isWorkerChildReport, type JobSpec, type SyncEvent } from '../sync/sync-events.js';
+import { workerRecordOf } from '../sync/test-support/index.js';
+import type { ProviderTransaction } from '../sync/types.js';
 import { workerCommand } from '../sync/worker-command.js';
 import { workerEnv } from '../sync/worker-env.js';
 import { createDemoRoot, demoAccountsConfig } from '../demo/demo-root.js';
@@ -77,6 +79,8 @@ afterEach(() => {
 afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+type BankRow = Pick<ProviderTransaction, 'description'>;
 
 interface Line {
   text: string;
@@ -174,6 +178,8 @@ describe('the real worker, when its job is done', () => {
   let root: string;
   let spec: JobSpec;
   let leftoverTimer: string;
+  const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
+  const JOB_ID = '3f2b0c1e-0000-4000-8000-000000007101';
 
   /** The demo accounts in this job, in order: three banks, and two cards on one login last. */
   const JOB = [
@@ -193,6 +199,8 @@ describe('the real worker, when its job is done', () => {
     const mappings = demoAccountsConfig().mappings;
     const bundle = demoCredentialBundle();
     spec = {
+      jobId: JOB_ID,
+      traceparent: `00-${TRACE_ID}-00f067aa0ba902b7-01`,
       budgetId: 'last-used',
       sessionsDir: path.join(root, 'data', 'sessions'),
       historySinceDate: addDaysYmd(today, -540),
@@ -285,6 +293,37 @@ describe('the real worker, when its job is done', () => {
       expect(allDone.at - startedAt).toBeLessThan(LEFTOVER_TIMER_MS - 5_000);
       // ...and the worker did not wait for it.
       expect(result.closedAt - allDone.at).toBeLessThan(PROMPT_EXIT_MS);
+
+      // What it logged (DECISIONS #173): records on stderr, each in the trace of the request.
+      const records = result.stderr.split('\n').flatMap((line) => workerRecordOf(line) ?? []);
+      expect(new Set(records.map((r) => r.traceId))).toEqual(new Set([TRACE_ID]));
+      const steps = (event: string): string[] =>
+        records.filter((r) => r.event === event).map((r) => String(r.attrs?.step));
+      expect(steps('worker.step_started')).toEqual(
+        expect.arrayContaining(['job', 'setup', 'account', 'fetch', 'match', 'write'])
+      );
+      // Every step that began has ended: the rule by which a killed worker's last step is found.
+      const ended = steps('worker.step_ended');
+      for (const step of steps('worker.step_started')) expect(ended).toContain(step);
+      expect(records.filter((r) => r.event === 'match.completed')).toHaveLength(JOB.length);
+      const calls = records.filter((r) => r.event === 'ynab.call');
+      expect(calls.map((r) => r.attrs?.path)).toContain('/budgets/{budget}/payees');
+      // Each call sits under a step, not beside it.
+      const spans = new Set(records.map((r) => r.spanId));
+      for (const call of calls) expect(spans).toContain(call.spanId);
+
+      // The session file leads back to the run.
+      const sessionId = events.find((t) => t.event.type === 'session')?.event.sessionId ?? '';
+      const session = JSON.parse(
+        fs.readFileSync(path.join(root, 'data', 'sessions', `${sessionId}.json`), 'utf8')
+      ) as { traceId?: string; jobId?: string };
+      expect(session).toMatchObject({ traceId: TRACE_ID, jobId: JOB_ID });
+
+      // And no row reached the log: no name a bank or the budget gave, no amount.
+      const { newTransactions } = session as { newTransactions?: { provider: BankRow }[] };
+      const described = (newTransactions ?? []).map((row) => row.provider.description);
+      expect(described.length).toBeGreaterThan(0);
+      for (const text of [...described, ...JOB]) expect(result.stderr).not.toContain(text);
     },
     TEST_TIMEOUT_MS
   );
@@ -342,10 +381,9 @@ describe('exitWhenFlushed in a real child', () => {
         signal: null,
       });
       // The test is only worth something if output was queued when the exit was asked for. A
-      // pipe write is asynchronous on macOS (measured: about 2 MB still queued here); on a
-      // platform whose stdout pipe blocks, nothing can be queued, and nothing can be lost.
+      // pipe write is asynchronous on macOS and Linux: about 2 MB is still queued here.
       const queued = Number(fs.readFileSync(queuedFile, 'utf8'));
-      if (process.platform === 'darwin') expect(queued).toBeGreaterThan(1_000_000);
+      expect(queued).toBeGreaterThan(1_000_000);
       const out = result.stdout.map((l) => l.text);
       const err = result.stderr.split('\n').filter((l) => l !== '');
       // Compared by count and ends first, so a failure prints three numbers, not 40,000 lines.

@@ -13,7 +13,13 @@
  * Pure and dependency-free (no fs / Date.now), so the web app imports it via `@sync/*`.
  */
 
-import { isSessionDone, type SyncSession, type SyncSessionStatus } from './types.js';
+import type { DateWindow } from './sync-windows.js';
+import {
+  isSessionDone,
+  type PartialSyncState,
+  type SyncSession,
+  type SyncSessionStatus,
+} from './types.js';
 
 /** The fields the rule reads from a session summary. */
 export interface WaitingSessionInput {
@@ -110,6 +116,38 @@ export function countWaitingRows(
   return {
     new: session.newTransactions.filter(waits).length,
     pendingUpdates: session.pendingUpdates.filter(waits).length,
+  };
+}
+
+/**
+ * What stays of an older open session once a partly synced one exists: everything but its waiting
+ * rows dated in the windows that one did fetch. Those are in the newer session, and a row without
+ * a bank identifier has no `import_id` to stop YNAB taking it twice. Null when it holds no waiting
+ * row of the missing dates, so there is nothing to keep it open for. Pure.
+ */
+export function withoutRowsFetchedAgain(
+  session: SyncSession,
+  { succeededWindows, missingWindows }: PartialSyncState
+): SyncSession | null {
+  const waitsIn =
+    (windows: readonly DateWindow[]) =>
+    (r: { reviewStatus: string; provider: { date: string } }): boolean =>
+      r.reviewStatus !== 'imported' &&
+      windows.some((w) => r.provider.date >= w.start && r.provider.date <= w.end);
+  const isMissing = waitsIn(missingWindows);
+  if (![...session.newTransactions, ...session.pendingUpdates].some(isMissing)) return null;
+  const fetchedAgain = waitsIn(succeededWindows);
+  const newTransactions = session.newTransactions.filter((r) => !fetchedAgain(r));
+  const pendingUpdates = session.pendingUpdates.filter((r) => !fetchedAgain(r));
+  return {
+    ...session,
+    newTransactions,
+    pendingUpdates,
+    stats: {
+      ...session.stats,
+      new: newTransactions.length,
+      pendingMatches: pendingUpdates.length,
+    },
   };
 }
 

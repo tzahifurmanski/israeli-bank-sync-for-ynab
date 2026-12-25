@@ -199,6 +199,7 @@ export class ReviewAppClient {
     try {
       json = text === '' ? undefined : (JSON.parse(text) as unknown);
     } catch {
+      // silent-ok: an answer that is not JSON has no text, and the status is reported.
       json = undefined;
     }
     if (!res.ok) {

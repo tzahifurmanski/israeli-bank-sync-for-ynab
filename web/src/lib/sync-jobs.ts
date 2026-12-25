@@ -14,7 +14,7 @@
  *
  * CREDENTIALS (standalone PR1): the child never touches `op` — this module reads
  * the already-loaded in-memory credential bundle (`./credentials.ts`, populated by
- * the one `op read` at server boot) and threads exactly what the job's accounts
+ * the one 1Password read at server boot) and threads exactly what the job's accounts
  * need to the child via the JobSpec's `credentials` field on stdin. If the bundle
  * isn't ready (or a needed item is missing from it), `startSyncJob` fails fast —
  * no spawn — via `buildJobCredentials`/the catch block below.
@@ -131,11 +131,13 @@ import {
   isWorkerChildReport,
   jobErrorEvent,
 } from '@sync/sync-events';
-import { maxMonthsForProvider, syncLookbackStart } from '@sync/sync-windows';
+import { accountFailureCode } from '@sync/failure-code';
+import { maxMonthsForProvider, syncLookbackStart, type DateWindow } from '@sync/sync-windows';
 import { TIMINGS_DIR } from '@sync/sync-timings';
 import { CHECKS_DIR } from '@sync/reconcile-check-io';
-import { listSessions } from './session-store';
+import { closeSupersededSessionsFor, listSessions } from './session-store';
 import { hasWaitingRows } from './waiting-rows';
+import { dispatchSyncNotifications } from './notifications';
 import type { JobKind } from './sync-runner';
 import type {
   JobState,
@@ -147,7 +149,22 @@ import type {
 import { describeError, redact, registerSecretValues } from '@sync/redact';
 import { workerCommand } from '@sync/worker-command';
 import { workerEnv } from '@sync/worker-env';
-import { activeLogFile, logServer, logWorkerLine } from '@sync/log-file';
+import {
+  activeLogFile,
+  logEvent,
+  logEventAtExit,
+  logWorkerOutput,
+  type EventFields,
+} from '@sync/log-file';
+import type { LogEventName } from '@sync/log-events';
+import {
+  childOf,
+  currentTrace,
+  formatTraceparent,
+  newTrace,
+  runWithTrace,
+  type TraceContext,
+} from '@sync/trace-context';
 import { LOG_FILE_RELATIVE_PATH } from '@sync/log-path';
 import {
   isOneZeroClientCertError,
@@ -156,9 +173,15 @@ import {
 } from '@sync/onezero-client-pem';
 import { prepareOneZeroClientCert } from './onezero-client-cert';
 import { requireYnabAcknowledged } from './ynab-acknowledgement';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 
 interface JobEntry {
   state: JobState;
+  /**
+   * The job as a step of the request that started it. Everything about the job is logged in it,
+   * whichever request or timer notices (`logJob`), and the worker continues it.
+   */
+  readonly trace: TraceContext;
   child: ChildProcess | null;
   /** The SIGKILL grace after a SIGTERM; `undefined` once it fired or was cleared. */
   killTimer?: NodeJS.Timeout | undefined;
@@ -191,6 +214,8 @@ interface JobEntry {
   browserTmpDir?: string | undefined;
   /** `Date.now()` when the start reserved the slot: the job's `startedAt`, and the JobSpec's `requestedAt`. */
   startedAt: number;
+  /** A sync's lookback in months, so a screen that re-attaches can retry with the same window. */
+  months?: number;
 }
 
 // Back the registry with globalThis: in Next.js dev, separate route segments
@@ -248,9 +273,6 @@ export const DIAGNOSTIC_LOG_LIMIT_PER_JOB = 5;
  */
 export const MAX_WORKER_CHILDREN = 16;
 
-/** How much of a malformed stdout line is ever logged (after redaction). */
-const MALFORMED_LINE_LOG_CHARS = 200;
-
 /** Upper bound for SYNC_STAGGER_MS: a same-provider pause longer than this is a typo, not a policy. */
 export const MAX_STAGGER_MS = 10 * 60_000;
 
@@ -272,6 +294,16 @@ export class SyncAlreadyRunningError extends Error {
   }
 }
 
+/** Log something about a job: in the job's own trace, with its id. */
+function logJob<E extends LogEventName>(
+  entry: JobEntry,
+  event: E,
+  fields: EventFields<E>,
+  log: typeof logEvent = logEvent
+): void {
+  runWithTrace(entry.trace, () => log(event, { ...fields, jobId: entry.state.jobId }));
+}
+
 /**
  * The ONE way an entry's state changes — stamps `terminalAt` the first time the job leaves
  * `running`. Being the one way, it is also where the log file learns what happened to the job
@@ -280,7 +312,8 @@ export class SyncAlreadyRunningError extends Error {
 function commit(entry: JobEntry, next: JobState): void {
   const previous = entry.state;
   entry.state = next;
-  logTransitions(previous, next, entry.terminalAt === undefined);
+  logTransitions(entry, previous, entry.terminalAt === undefined);
+  dispatchSyncNotifications(previous, next);
   if (next.status === 'running') return;
   entry.terminalAt ??= Date.now();
   armLinger(entry);
@@ -292,28 +325,45 @@ function commit(entry: JobEntry, next: JobState): void {
  * already-redacted message the screen shows), and the job's end once. Never an account name, a
  * row or an amount.
  */
-function logTransitions(previous: JobState, next: JobState, firstEnd: boolean): void {
-  const jobId = next.jobId;
-  // A job that failed as a whole (a config file it cannot use, no credentials; DECISIONS #122).
-  if (next.error && !previous.error) {
-    logServer('warn', `[sync] job failed [${next.error.type}]: ${next.error.message}`, { jobId });
-  }
+function logTransitions(entry: JobEntry, previous: JobState, firstEnd: boolean): void {
+  const next = entry.state;
   const before = new Map(previous.accounts.map((a) => [a.accountId, a.phase]));
   for (const account of next.accounts) {
     if (account.phase !== 'error' || before.get(account.accountId) === 'error') continue;
     const error = account.error;
-    logServer(
-      'warn',
-      `[sync] account ${account.accountId} (${account.provider}) failed` +
+    logJob(entry, 'job.account_failed', {
+      msg:
+        `[sync] account ${account.accountId} (${account.provider}) failed` +
         (error ? ` [${error.type}]: ${error.message}` : ''),
-      { jobId }
-    );
+      // The code the sync screen shows under this account (DECISIONS #180).
+      code: error
+        ? accountFailureCode({ ...error, provider: account.provider })
+        : 'JOB_ACCOUNT_FAILED',
+      accountId: account.accountId,
+      provider: account.provider,
+      attrs: { errorType: error?.type },
+    });
   }
-  if (next.status !== 'running' && firstEnd) {
-    const failed = next.accounts.filter((a) => a.phase === 'error').length;
-    const done = next.accounts.filter((a) => a.phase === 'done').length;
-    logServer('info', `[sync] job ${next.status}: ${done} account(s) synced, ${failed} failed`, {
-      jobId,
+  if (next.status === 'running' || !firstEnd) return;
+  const failed = next.accounts.filter((a) => a.phase === 'error').length;
+  const synced = next.accounts.filter((a) => a.phase === 'done').length;
+  const attrs = { kind: next.kind ?? 'sync', synced, failed };
+  const counts = `${synced} account(s) synced, ${failed} failed`;
+  if (next.status === 'error') {
+    // Failed as a whole (a config file it cannot use, no credentials; DECISIONS #122), or its
+    // worker never reported the end.
+    const { error } = next;
+    logJob(entry, 'job.failed', {
+      msg: error
+        ? `[sync] job failed [${error.type}]: ${error.message}`
+        : `[sync] job failed: ${counts}`,
+      code: 'JOB_FAILED',
+      attrs: { ...attrs, errorType: error?.type },
+    });
+  } else {
+    logJob(entry, next.status === 'cancelled' ? 'job.cancelled' : 'job.completed', {
+      msg: `[sync] job ${next.status}: ${counts}`,
+      attrs,
     });
   }
 }
@@ -359,8 +409,10 @@ function newJobEntry(state: JobState): JobEntry {
   const closedSignal = deferred();
   const preSpawnSignal = deferred();
   const cancelRequestedSignal = deferred();
+  const request = currentTrace();
   const entry: JobEntry = {
     state,
+    trace: request ? childOf(request) : newTrace(),
     startedAt: Date.now(),
     child: null,
     closed: true, // nothing spawned yet; flipped to false the moment a child exists
@@ -438,8 +490,8 @@ export function killRunningJobs(): void {
   for (const entry of jobs.values()) {
     const pid = entry.child?.pid;
     if (!hasLiveChild(entry) || !pid) continue;
-    signalGroup(pid, 'SIGTERM');
-    releaseWorkerLeftovers(entry); // rules 11-12: this server will not see the worker close
+    signalGroup(entry, 'worker', pid, 'SIGTERM', logEventAtExit);
+    releaseWorkerLeftovers(entry, logEventAtExit); // rules 11-12: this server will not see the worker close
   }
 }
 
@@ -503,6 +555,8 @@ interface JobAccountSpec {
   providerAccountNumber?: string;
   startDate: string;
   maxMonths: number;
+  windows?: DateWindow[];
+  priorSessionId?: string;
 }
 
 function ymd(d: Date): string {
@@ -524,7 +578,7 @@ export interface CredentialLookupSource {
 /**
  * Build the credential payload for one job: the YNAB token plus the bank
  * credential entries for exactly the items THIS job's accounts need — never
- * the whole 1Password-note bundle. Keyed by the resolved 1Password item name
+ * the whole bundle. Keyed by the resolved 1Password item name
  * (`resolveCredentialItemName`), so multiple accounts sharing one item (e.g.
  * two Isracard cards under one login) collapse to a single entry.
  *
@@ -533,8 +587,8 @@ export interface CredentialLookupSource {
  *    isn't a known `ProviderType`, so `resolveCredentialItemName` falls through
  *    to `undefined` despite its `string` return type) is a config bug on ONE
  *    account; it throws immediately, naming the provider + account, rather
- *    than folding into the collect-all pass below (a different fix — edit
- *    accounts.json — than a bundle gap, so keeping the message focused).
+ *    than folding into the collect-all pass below (a different fix than a
+ *    login that is not loaded, so keeping the message focused).
  *  - A resolved item missing from `bankMap` is collected across ALL mappings
  *    and thrown as ONE error naming every missing item — better to report the
  *    whole gap up front than fail the job start once per item across retries.
@@ -565,7 +619,7 @@ export function buildJobCredentials(
   if (missingItems.length > 0) {
     const names = missingItems.map((name) => `"${name}"`).join(', ');
     throw new Error(
-      `No credentials found in the loaded bundle for 1Password item(s): ${names} — re-run the migration script, or fix the itemName in config/accounts.json`
+      `The 1Password login(s) ${names} are not loaded: restart the app so it reads config/accounts.json again`
     );
   }
   return { ynabAccessToken: ynabToken, banks };
@@ -578,6 +632,10 @@ export function buildJobCredentials(
  */
 export const ONEZERO_NEEDS_CODE_MESSAGE =
   'The saved OneZero token was single-use and is spent — click "Refresh token" for one phone call, then "Sync again". The app then keeps a long-lived token, so later syncs need no call.';
+
+/** Shown on a OneZero account with no saved token: a new setup, or its token item was deleted. */
+export const ONEZERO_NO_TOKEN_MESSAGE =
+  'The app has no saved OneZero token yet. Click "Refresh token" for one phone call, then "Sync again". The app then keeps a long-lived token, so later syncs need no call.';
 
 /** A OneZero account's credential item and its stored token in the loaded bundle (absent when it has none). */
 function oneZeroItemToken(
@@ -790,7 +848,7 @@ function workerExitJobState(
   const cause = code !== null ? `code ${code}` : `signal ${signal ?? 'unknown'}`;
   return workerFailureJobState(
     state,
-    `sync worker exited unexpectedly (${cause}) before reporting results — the crash output is in ${LOG_FILE_RELATIVE_PATH}`
+    `sync worker exited unexpectedly (${cause}) before reporting results — what it logged is in ${LOG_FILE_RELATIVE_PATH}`
   );
 }
 
@@ -806,7 +864,12 @@ export async function startSyncJob(
    * account's balance and rows and writes nothing to YNAB or to a session; it always looks back
    * the full 12 months (the worker narrows the window per account) and ignores `months`.
    */
-  opts: { months?: number | undefined; kind?: 'sync' | 'check' } = {}
+  opts: {
+    months?: number | undefined;
+    kind?: 'sync' | 'check';
+    windows?: Record<string, DateWindow[]> | undefined;
+    priorSessionIds?: Record<string, string> | undefined;
+  } = {}
 ): Promise<{ jobId: string }> {
   // Before anything else (DECISIONS #158): a refusal here is a 428 the route shows as is; past
   // this point a missing acknowledgement would surface as an `auth` job error from getYnabToken.
@@ -841,6 +904,11 @@ export async function startSyncJob(
       ? SYNC_MONTHS_MAX
       : (opts.months ??
         envInt('SYNC_DEFAULT_MONTHS', 1, { min: SYNC_MONTHS_MIN, max: SYNC_MONTHS_MAX }));
+    // Before the first await, so a screen re-attaching during it gets the window too.
+    if (!isCheck) entry.months = months;
+    // An account write that passed its job check before the slot was reserved may still be on
+    // its way to disk: wait for it, so this job never reads the mappings it replaces.
+    await sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(async () => {});
     const loaded = await loadSyncAccounts();
     if (abandoned()) return { jobId };
     if (!loaded.ok) {
@@ -856,12 +924,16 @@ export async function startSyncJob(
         .map((id) => mappings.find((m) => m.ynabAccountId === id))
         .filter((m): m is NonNullable<typeof m> => Boolean(m))
         .map((m) => {
+          const acctWindows = isCheck ? undefined : opts.windows?.[m.ynabAccountId];
+          const priorSessionId = isCheck ? undefined : opts.priorSessionIds?.[m.ynabAccountId];
           const a: JobAccountSpec = {
             ynabAccountId: m.ynabAccountId,
             ynabAccountName: m.ynabAccountName,
             provider: m.provider,
-            startDate: start,
+            startDate: acctWindows?.[0]?.start ?? start,
             maxMonths: maxMonthsForProvider(m.provider),
+            ...(acctWindows?.length ? { windows: acctWindows } : {}),
+            ...(priorSessionId ? { priorSessionId } : {}),
           };
           if (m.itemName) a.itemName = m.itemName;
           if (m.providerAccountNumber) a.providerAccountNumber = m.providerAccountNumber;
@@ -885,6 +957,14 @@ export async function startSyncJob(
           accountId: a.ynabAccountId,
           name: a.ynabAccountName,
           provider: a.provider,
+          ...(a.windows
+            ? {
+                retry: {
+                  windows: a.windows,
+                  ...(a.priorSessionId ? { priorSessionId: a.priorSessionId } : {}),
+                },
+              }
+            : {}),
         })),
         ...notConfigured.map((accountId) => ({ accountId })),
       ])
@@ -998,11 +1078,17 @@ export async function startSyncJob(
     const { runnable, needsCode, takenItems } = takeOneZeroTokens(signable, bankMap);
     heldTokens = takenItems;
     if (needsCode.length > 0) {
-      const codeErrors = buildSetupFailureEvents(
-        needsCode.map((a) => a.ynabAccountId),
-        ONEZERO_NEEDS_CODE_MESSAGE,
-        'tokenExpired'
-      ).filter((e) => e.type !== 'all-done'); // the reducer reaches 'done' once all are terminal
+      const codeErrors = needsCode
+        .flatMap((a) =>
+          buildSetupFailureEvents(
+            [a.ynabAccountId],
+            oneZeroItemToken(a, bankMap).token === undefined
+              ? ONEZERO_NO_TOKEN_MESSAGE
+              : ONEZERO_NEEDS_CODE_MESSAGE,
+            'tokenExpired'
+          )
+        )
+        .filter((e) => e.type !== 'all-done'); // the reducer reaches 'done' once all are terminal
       commit(
         entry,
         codeErrors.reduce((acc, event) => applyEvent(acc, event), entry.state)
@@ -1031,20 +1117,22 @@ export async function startSyncJob(
       // The worker's timing report (src/sync/sync-timings-io.ts) is matched to this job by id,
       // and its start latency is measured from the moment this start reserved the slot.
       jobId,
+      traceparent: formatTraceparent(entry.trace),
       requestedAt: entry.startedAt,
       timingsDir: path.join(projectRoot, ...TIMINGS_DIR),
-      // A check job says so and says where each account's result goes; a sync's spec has neither.
-      ...(isCheck
-        ? { kind: 'check' as const, checksDir: path.join(projectRoot, ...CHECKS_DIR) }
-        : {}),
+      // Where each account's balance check goes: a check job's result, or what a sync saves
+      // beside its session.
+      checksDir: path.join(projectRoot, ...CHECKS_DIR),
+      // Only a check job says it is one; a sync's spec has no kind.
+      ...(isCheck ? { kind: 'check' as const } : {}),
     };
 
     ensureExitHook();
-    logServer(
-      'info',
-      `[sync] job started: ${runnable.length} account(s) (${[...new Set(runnable.map((a) => a.provider))].join(', ')})`,
-      { jobId }
-    );
+    const providers = [...new Set(runnable.map((a) => a.provider))].join(', ');
+    logJob(entry, 'job.started', {
+      msg: `[sync] job started: ${runnable.length} account(s) (${providers})`,
+      attrs: { kind: isCheck ? 'check' : 'sync', accounts: runnable.length, providers },
+    });
 
     // The worker's code comes from the checkout; its cwd is the data root. They are the same
     // directory except in demo mode, whose data root is a temporary one (DECISIONS #129).
@@ -1067,6 +1155,12 @@ export async function startSyncJob(
 
     entry.child = child;
     entry.closed = false;
+    if (child.pid !== undefined) {
+      logJob(entry, 'worker.spawned', {
+        msg: `[sync-cli] worker started as process ${child.pid}`,
+        attrs: { pid: child.pid },
+      });
+    }
 
     // The no-progress watchdog: every stdout event line re-arms it (stderr does not — see
     // `WORKER_SILENCE_LIMIT_MS`).
@@ -1079,7 +1173,11 @@ export async function startSyncJob(
       entry.watchdog = undefined;
       if (entry.closed) return; // a finished job's pid is never signalled
       const silence = describeSilence(workerSilenceLimitMs);
-      logServer('error', `[sync-cli] watchdog: no worker output for ${silence}`, { jobId });
+      logJob(entry, 'worker.silent', {
+        msg: `[sync-cli] watchdog: no worker output for ${silence}`,
+        code: 'WORKER_SILENT',
+        attrs: { limitMs: workerSilenceLimitMs },
+      });
       killJobGroup(entry);
       if (entry.state.status === 'running') {
         commit(
@@ -1099,7 +1197,12 @@ export async function startSyncJob(
     // web server down. Log it (redacted: the spec holds raw credentials) and let the
     // 'close' handler below record the death as it does for any other early exit.
     child.stdin?.on('error', (err: Error) => {
-      logServer('error', '[sync-cli stdin]', { error: err.message, jobId });
+      logJob(entry, 'worker.spawn_failed', {
+        msg: '[sync-cli stdin]',
+        error: err.message,
+        code: 'WORKER_SPAWN_FAILED',
+        attrs: { stage: 'stdin' },
+      });
     });
 
     // Fold NDJSON stdout → JobState (buffer partial lines). Failures are logged, never
@@ -1113,7 +1216,13 @@ export async function startSyncJob(
     const diagnostic = (kind: keyof typeof budgets, prefix: string, text?: () => string): void => {
       if (budgets[kind] <= 0) return;
       budgets[kind] -= 1;
-      logServer('error', prefix, text ? { error: text(), jobId } : { jobId });
+      const fields = { msg: prefix, attrs: { why: kind } };
+      const code = 'WORKER_OUTPUT_UNUSABLE';
+      logJob(entry, 'worker.output_unusable', {
+        ...fields,
+        code,
+        ...(text ? { error: text() } : {}),
+      });
     };
     const dropOversize = (): void =>
       diagnostic(
@@ -1134,8 +1243,12 @@ export async function startSyncJob(
       try {
         parsed = JSON.parse(line);
       } catch {
-        diagnostic('malformed', '[sync-cli malformed line]', () =>
-          redact(line).slice(0, MALFORMED_LINE_LOG_CHARS)
+        // silent-ok: `diagnostic` logs it, the first few times in a job.
+        // Never its text: a library that prints on stdout could print a row.
+        diagnostic(
+          'malformed',
+          '[sync-cli malformed line]',
+          () => `a line of ${line.length} characters that is not JSON`
         );
         return false;
       }
@@ -1158,8 +1271,15 @@ export async function startSyncJob(
       }
       try {
         // Stamped on receipt: a `waiting` line's pause ends `waitMs` from now (DECISIONS #105).
-        commit(entry, applyEvent(entry.state, parsed as SyncEvent, { receivedAt: Date.now() }));
+        const event = parsed as SyncEvent;
+        commit(entry, applyEvent(entry.state, event, { receivedAt: Date.now() }));
+        if (event.type === 'session' && typeof event.sessionId === 'string') {
+          void closeSupersededSessionsFor(event.sessionId).catch(() => {
+            // silent-ok: closeSupersededSessionsFor logs its own failures.
+          });
+        }
       } catch (error) {
+        // silent-ok: `diagnostic` logs it, the first few times in a job.
         diagnostic('reducer', '[sync-cli event error]', () => describeError(error));
         return false;
       }
@@ -1205,11 +1325,11 @@ export async function startSyncJob(
     });
 
     // stderr is server-only diagnostics — NEVER forwarded to the client. Scraper
-    // libraries can write secrets to stderr directly, so redact before logging
-    // (the web process registered the same secret values above). Each line is printed and
-    // appended to the log file tagged with this job's id (`logWorkerLine`, which redacts it
-    // once more as it writes): the server appends the worker's lines, and the worker never
-    // holds a handle on the log file (DECISIONS #125).
+    // libraries can write secrets to stderr directly, so each line is redacted as it is printed and
+    // appended to the log file (`logWorkerOutput`; the web process registered the same secret
+    // values above). It gets the line as it came: one that holds a record of the worker's own is
+    // read first and its texts redacted after, because redacting JSON can break it. The server
+    // appends the worker's lines, and the worker never holds a handle on the log file (DECISIONS #125, #173).
     //
     // Redaction masks a secret VALUE, and a value that straddles two chunks matches in neither,
     // so stderr is buffered by LINE like stdout: complete lines are redacted and logged (one
@@ -1220,7 +1340,7 @@ export async function startSyncJob(
     let stderrTail = '';
     const logStderrLine = (line: string): void => {
       const text = line.trimEnd();
-      if (text) logWorkerLine(jobId, redact(text));
+      if (text) runWithTrace(entry.trace, () => logWorkerOutput(jobId, text));
     };
     const flushStderrTail = (): void => {
       stderrTail += stderrDecoder.end();
@@ -1244,7 +1364,12 @@ export async function startSyncJob(
     });
 
     child.on('error', (err) => {
-      logServer('error', '[sync-cli spawn error]', { error: err.message, jobId });
+      logJob(entry, 'worker.spawn_failed', {
+        msg: '[sync-cli spawn error]',
+        error: err.message,
+        code: 'WORKER_SPAWN_FAILED',
+        attrs: { stage: 'spawn' },
+      });
       // No pid means the spawn itself failed (a missing `tsx`, …): the worker never ran, so
       // it never logged in and its OneZero token is still good. A pid means a worker started
       // (this 'error' is then a kill/send failure) and may have used the token — never
@@ -1279,6 +1404,7 @@ export async function startSyncJob(
       // left without a newline are a line never folded: they count as anything else.
       if (discarding || buf.trim() !== '' || decoder.end() !== '') mayHaveLoggedIn = true;
       if (!mayHaveLoggedIn) giveBackOneZeroTokens(takenItems);
+      logWorkerEnd(entry, code, signal);
       if (entry.state.status === 'running') {
         commit(entry, workerExitJobState(entry.state, code, signal));
       }
@@ -1297,7 +1423,12 @@ export async function startSyncJob(
       // A throw AFTER the spawn: deleting the entry would orphan a live worker that nothing
       // could wait for or kill. Keep it, stop the child, and report a failed (pollable) job.
       // No token is restored here: the worker may have logged in (the 'close' rule decides).
-      logServer('error', '[sync-cli setup error]', { error, jobId });
+      logJob(entry, 'worker.spawn_failed', {
+        msg: '[sync-cli setup error]',
+        error,
+        code: 'WORKER_SPAWN_FAILED',
+        attrs: { stage: 'setup' },
+      });
       killJobGroup(entry);
       commit(
         entry,
@@ -1317,26 +1448,58 @@ export async function startSyncJob(
   }
 }
 
+/**
+ * How the worker process ended: `worker.died` while its job still ran, `worker.exited` once the
+ * job was over (by its own events, a cancel or the watchdog). Call it before the job's state
+ * takes the death in.
+ */
+function logWorkerEnd(entry: JobEntry, code: number | null, signal: NodeJS.Signals | null): void {
+  const pid = entry.child?.pid;
+  if (pid === undefined) return; // it never started: `worker.spawn_failed` said so
+  const how = code !== null ? `code ${code}` : `signal ${signal ?? 'unknown'}`;
+  const attrs = { pid, exitCode: code ?? undefined, signal: signal ?? undefined };
+  if (entry.state.status === 'running') {
+    logJob(entry, 'worker.died', {
+      msg: `[sync-cli] the worker ended before its job did (${how})`,
+      code: 'WORKER_DIED',
+      attrs,
+    });
+  } else {
+    logJob(entry, 'worker.exited', { msg: `[sync-cli] the worker ended (${how})`, attrs });
+  }
+}
+
 /** SIGTERM the worker's process group, then SIGKILL it after `KILL_GRACE_MS` (its Chromium: rule 11). Callers guard against a finished job's stale pid. */
 function killJobGroup(entry: JobEntry): void {
   const pid = entry.child?.pid;
   // The closed guard: a child that has closed may have a recycled pid. Idempotent: one SIGTERM
   // and one SIGKILL timer per child, however many callers (cancel, watchdog, linger, next start).
   if (!pid || entry.closed || entry.killTimer) return;
-  signalGroup(pid, 'SIGTERM');
+  signalGroup(entry, 'worker', pid, 'SIGTERM');
   entry.killTimer = setTimeout(() => {
     if (entry.closed) return;
-    signalGroup(pid, 'SIGKILL');
+    signalGroup(entry, 'worker', pid, 'SIGKILL');
   }, KILL_GRACE_MS);
 }
 
-/** Signal process group `pid`; a group that is already gone is not an error. */
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
+/** Signal process group `pid`; a group that is already gone is not an error, and is logged as such. */
+function signalGroup(
+  entry: JobEntry,
+  target: 'worker' | 'browser',
+  pid: number,
+  signal: NodeJS.Signals,
+  log?: typeof logEvent
+): void {
+  let delivered = true;
   try {
     process.kill(-pid, signal);
   } catch {
-    /* group already gone */
+    // silent-ok: the record below says that the signal was not delivered.
+    delivered = false; // group already gone
   }
+  const msg = `[sync-cli] ${signal} to the ${target}'s processes${delivered ? '' : ': already gone'}`;
+  const attrs = { target, pid, signal, delivered };
+  logJob(entry, 'worker.signalled', { msg, attrs }, log);
 }
 
 /**
@@ -1360,16 +1523,16 @@ function isReapableChildPid(pid: unknown, workerPid: number | undefined): pid is
 /**
  * What a gone worker leaves, in this order: SIGKILL the group of every child it reported spawned
  * and not exited (rule 11), THEN remove its `PUPPETEER_TMP_DIR` (rule 12), so no browser is still
- * writing to it.
+ * writing to it. `log`: the exit hook's writer, when this server is ending.
  */
-function releaseWorkerLeftovers(entry: JobEntry): void {
-  for (const pid of entry.workerChildren) signalGroup(pid, 'SIGKILL');
+function releaseWorkerLeftovers(entry: JobEntry, log?: typeof logEvent): void {
+  for (const pid of entry.workerChildren) signalGroup(entry, 'browser', pid, 'SIGKILL', log);
   entry.workerChildren.clear();
-  removeBrowserTmpDir(entry);
+  removeBrowserTmpDir(entry, log);
 }
 
 /** Remove the job's `PUPPETEER_TMP_DIR` and its contents (rule 12). Synchronous: the exit hook. */
-function removeBrowserTmpDir(entry: JobEntry): void {
+function removeBrowserTmpDir(entry: JobEntry, log?: typeof logEvent): void {
   const dir = entry.browserTmpDir;
   if (dir === undefined) return;
   entry.browserTmpDir = undefined;
@@ -1377,10 +1540,9 @@ function removeBrowserTmpDir(entry: JobEntry): void {
     // Retries cover a dying browser's last write racing the removal (ENOTEMPTY).
     rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
   } catch (error) {
-    logServer('error', '[sync-cli] could not remove the browser profile directory', {
-      error: describeError(error),
-      jobId: entry.state.jobId,
-    });
+    const msg = '[sync-cli] could not remove the browser profile directory';
+    const code = 'WORKER_LEFTOVER_KEPT';
+    logJob(entry, 'worker.leftover_kept', { msg, error: describeError(error), code }, log);
   }
 }
 
@@ -1406,9 +1568,18 @@ export function getJob(jobId: string): JobState | null {
   return {
     ...entry.state,
     startedAt: entry.startedAt,
+    ...(entry.months !== undefined ? { months: entry.months } : {}),
     ...(entry.terminalAt !== undefined ? { finishedAt: entry.terminalAt } : {}),
     ...(logFile !== null ? { logFile } : {}),
   };
+}
+
+/** The job running now, as `getJob` gives it, with a sync's lookback; null when none runs. */
+export function getRunningJob(): { job: JobState; months?: number } | null {
+  const entry = findRunningJob();
+  const job = entry ? getJob(entry.state.jobId) : null;
+  if (!entry || !job) return null;
+  return { job, ...(entry.months !== undefined ? { months: entry.months } : {}) };
 }
 
 /**
@@ -1429,6 +1600,12 @@ export function cancelJob(jobId: string): boolean {
   // No child yet (the start is still resolving or waiting for a previous worker): there is
   // nothing to kill, but the start must never spawn — it re-checks this flag after each await.
   entry.requestCancel();
+  // In the trace of the click that cancelled it; what follows is in the job's own.
+  logEvent('job.cancel_requested', {
+    msg: '[sync] cancel requested',
+    jobId,
+    attrs: { workerRunning: hasLiveChild(entry) },
+  });
   killJobGroup(entry);
   commit(entry, applyEvent(entry.state, { v: 1, accountId: '', type: 'cancelled' }));
   return true;

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { serverBuildStamp } from '@/lib/app-build';
 import { getCredentialStatus } from '@/lib/credentials';
 import { requireSameOrigin } from '@/lib/origin-guard';
+import { observeRoute } from '@/lib/observed-route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,8 +22,10 @@ export function GET(request: Request) {
   const rejected = requireSameOrigin(request);
   if (rejected) return rejected;
 
-  const build = serverBuildStamp();
-  return NextResponse.json(
-    build === null ? getCredentialStatus() : { ...getCredentialStatus(), build }
-  );
+  return observeRoute(request, 'GET /api/credentials/status', () => {
+    const build = serverBuildStamp();
+    return NextResponse.json(
+      build === null ? getCredentialStatus() : { ...getCredentialStatus(), build }
+    );
+  });
 }

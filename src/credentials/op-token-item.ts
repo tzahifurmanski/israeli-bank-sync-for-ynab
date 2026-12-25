@@ -1,26 +1,24 @@
 /**
  * The token item: the one 1Password item the app writes (DECISIONS #162).
  *
- * The credentials note (`op-note.ts`) holds every bank login, and the app only reads it; the
- * migration script alone writes it. What the app obtains for itself, OneZero's long-lived
- * `idToken` (`otpLongTermToken`) and the phone number a OneZero sign-in captures, lives in a
- * small secure note of its own beside it, titled `<item>-tokens`, in the same vault. A OneZero
- * sign-in rewrites that item only, so no save ever writes a bank password again.
+ * The app only reads the person's own logins (`credential-load.ts`). What it obtains for itself,
+ * OneZero's long-lived `idToken` (`otpLongTermToken`) and the phone number a OneZero sign-in
+ * captures, lives in a small secure note of its own, titled `<item>-tokens`, in the app's vault.
+ * A OneZero sign-in rewrites that item only, so no save ever writes a bank password.
  *
  * The item holds one CONCEALED field, `tokens`, with JSON:
  * `{ schemaVersion: 1, updatedAt, oneZero: { [itemName]: { otpLongTermToken?, phone? } } }`,
- * keyed by the OneZero login's item name in the note.
+ * keyed by the OneZero login's name (its `itemName` in `config/accounts.json`).
  *
  * Every `op` call goes through the injectable `exec` (the bounded runner in `op-exec.ts`), and a
  * value only ever travels on standard input, never on the command line. No message names a value.
  */
 
-import { CredentialBundleParseError, CredentialReadError } from './types.js';
-import { resolveNoteLocation, type NoteLocationOptions } from './op-location.js';
-import { listItems } from './op-note.js';
+import { CredentialBundleParseError } from './types.js';
+import { resolveAppLocation, type AppLocationOptions } from './op-location.js';
+import { listItems } from './op-list.js';
 import { setOpItemField } from './op-item-field.js';
-import { opFieldRef } from './op-read.js';
-import { defaultExec, execMessageOnly, isRecord, OpTimeoutError, type OpExec } from './op-exec.js';
+import { defaultExec, execMessageOnly, isRecord, type OpExec } from './op-exec.js';
 import { PRODUCT_NAME } from '../sync/product.js';
 
 /** The item's one field. */
@@ -35,15 +33,15 @@ export type OneZeroTokens = Partial<Record<TokenItemOneZeroField, string>>;
 export interface TokenItemContent {
   schemaVersion: 1;
   updatedAt: string;
-  /** Keyed by the OneZero login's item name in the credentials note. */
+  /** Keyed by the OneZero login's name (its `itemName` in `config/accounts.json`). */
   oneZero: Record<string, OneZeroTokens>;
 }
 
-export interface TokenItemOptions extends NoteLocationOptions {
+export interface TokenItemOptions extends AppLocationOptions {
   exec?: OpExec;
 }
 
-/** The token item's title: the credentials note's title plus `-tokens`. */
+/** The token item's title: `YNAB_SYNC_OP_ITEM` plus `-tokens`. */
 export function tokenItemTitle(item: string): string {
   return `${item}-tokens`;
 }
@@ -53,25 +51,19 @@ export function isTokenItemOneZeroField(field: string): field is TokenItemOneZer
   return (TOKEN_ITEM_ONEZERO_FIELDS as readonly string[]).includes(field);
 }
 
-/** An empty item's content, stamped `now`. */
-export function emptyTokenItem(now: Date = new Date()): TokenItemContent {
-  return { schemaVersion: 1, updatedAt: now.toISOString(), oneZero: {} };
-}
-
 function where(title: string): string {
   return `the "${title}" item's "${TOKEN_ITEM_FIELD}" field`;
 }
 
 /**
  * Parse the item's JSON. A failure names the place and the fix, never a value: delete the item
- * in 1Password and the app falls back to the note's token, and writes the item again at the next
- * OneZero sign-in.
+ * in 1Password, and the app writes it again at the next OneZero sign-in.
  */
 export function parseTokenItem(raw: string, title: string): TokenItemContent {
   const fail = (detail: string): CredentialBundleParseError =>
     new CredentialBundleParseError(
-      `${where(title)} ${detail}. Delete the "${title}" item in 1Password: the app then uses the ` +
-        `token in the credentials note, and saves this item again at the next OneZero sign-in.`
+      `${where(title)} ${detail}. Delete the "${title}" item in 1Password, and the app then asks for one ` +
+        `OneZero sign-in and saves the item again.`
     );
   let parsed: unknown;
   try {
@@ -115,45 +107,22 @@ export function serializeTokenItem(content: TokenItemContent): string {
   return JSON.stringify({ schemaVersion: 1, updatedAt: content.updatedAt, oneZero });
 }
 
-const MISSING = /isn't an item|not found|no item|isn't a field/i;
-const AMBIGUOUS = /more than one item/i;
-
 /**
- * Read the token item: one `op read op://<vault>/<item>-tokens/tokens`. A missing item (or a
- * missing field) is `null`, "no tokens saved yet": an install from before the item existed reads
- * its OneZero token from the note as it always did. Any other failure is a
- * {@link CredentialReadError}, like the note's.
+ * `content` (null when nothing was saved yet) with `saved` laid over one login's entry, stamped
+ * `now`. Every other login and field stays, because a write replaces the whole item.
  */
-export function readTokenItem(opts: TokenItemOptions = {}): TokenItemContent | null {
-  const { vault, item } = resolveNoteLocation(opts);
-  const title = tokenItemTitle(item);
-  const exec = opts.exec ?? defaultExec;
-  // Validates the vault and the title before any `op` call (throws without echoing a value).
-  const ref = opFieldRef({ vault, item: title, field: TOKEN_ITEM_FIELD });
-
-  let raw: string;
-  try {
-    raw = exec('op', ['read', ref]);
-  } catch (error) {
-    if (error instanceof OpTimeoutError) {
-      throw new CredentialReadError(
-        `${error.message} (The app was reading the "${title}" item in vault "${vault}".)`
-      );
-    }
-    const text = error instanceof Error ? error.message : '';
-    if (AMBIGUOUS.test(text)) {
-      throw new CredentialReadError(
-        `Vault "${vault}" has more than one item titled "${title}". Keep the one modified most ` +
-          `recently, delete the others, then retry.`
-      );
-    }
-    if (MISSING.test(text)) return null;
-    throw new CredentialReadError(
-      `Failed to read ${where(title)} from 1Password. Unlock 1Password (run 'op signin' or ` +
-        `approve the biometric prompt), then retry.${text === '' ? '' : ` op error: ${text}`}`
-    );
-  }
-  return parseTokenItem(raw, title);
+export function withOneZeroToken(
+  content: TokenItemContent | null,
+  itemName: string,
+  saved: OneZeroTokens,
+  now: Date = new Date()
+): TokenItemContent {
+  const oneZero = content?.oneZero ?? {};
+  return {
+    schemaVersion: 1,
+    updatedAt: now.toISOString(),
+    oneZero: { ...oneZero, [itemName]: { ...oneZero[itemName], ...saved } },
+  };
 }
 
 const NOTES_TEXT = `Managed by ${PRODUCT_NAME}: the tokens the app obtains itself (OneZero). Do not hand-edit; delete it and the app saves it again at the next OneZero sign-in.`;
@@ -162,10 +131,10 @@ const NOTES_TEXT = `Managed by ${PRODUCT_NAME}: the tokens the app obtains itsel
  * Write the token item. With no item of that title, one `op item create`; with one, an in-place
  * `op item edit` of its `tokens` field through `setOpItemField` (the item's own JSON, which holds
  * nothing but these tokens, on standard input). Two items of that title fail loud and change
- * nothing. Never touches the credentials note.
+ * nothing. Never touches a login.
  */
 export function writeTokenItem(content: TokenItemContent, opts: TokenItemOptions = {}): void {
-  const { vault, item } = resolveNoteLocation(opts);
+  const { vault, item } = resolveAppLocation(opts);
   const title = tokenItemTitle(item);
   const exec = opts.exec ?? defaultExec;
   const value = serializeTokenItem(content);
@@ -196,7 +165,9 @@ export function writeTokenItem(content: TokenItemContent, opts: TokenItemOptions
       },
     ],
   };
-  // `--template /dev/stdin`, not `-`: see `writeNote` in op-note.ts for why.
+  // `--template /dev/stdin`, not the documented `-`: Node gives the child a socket as its input,
+  // which op does not take for a pipe. With `-` it ignored the template and made an empty item
+  // (observed against op 2.x). Category and title live only in the template: op refuses a flag too.
   execMessageOnly(
     exec,
     ['item', 'create', '--vault', vault, '--template', '/dev/stdin'],

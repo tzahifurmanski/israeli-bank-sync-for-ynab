@@ -26,7 +26,7 @@
 
 import type { AccountSyncInput } from './run-account-sync.js';
 import type { SpanOutcome } from './sync-timings.js';
-import { ISRACARD_FAMILY } from './sync-windows.js';
+import { ISRACARD_FAMILY, type DateWindow } from './sync-windows.js';
 
 /** The visible per-account pipeline steps, in order (mirrors web SYNC_STEPS keys). */
 export type SyncStepKey = 'connect' | 'fetch' | 'match' | 'categorize';
@@ -41,15 +41,23 @@ export type SyncErrorType =
   // A live config file, or a mapping in it, needs a fix before a sync can work. Set only by the
   // app's own producers, never by `classifyScraperError` from a bank's text (DECISIONS #122).
   | 'config'
+  // A retry whose partly synced session is no longer the one to complete: the same request is
+  // refused every time.
+  | 'stale'
   | 'unknown';
 
 /**
  * The failures with no Retry button on the sync screen (DECISIONS #154): a block, whose only fix
  * is waiting and whose every new sign-in feeds the bank's bot score; a configuration error, which
- * fails the same way until the file is fixed; and an expired OneZero token, which has its own
- * Refresh token → Sync again flow.
+ * fails the same way until the file is fixed; an expired OneZero token, which has its own
+ * Refresh token → Sync again flow; and a retry that is out of date (DECISIONS #1088).
  */
-const NO_MANUAL_RETRY: ReadonlySet<SyncErrorType> = new Set(['blocked', 'config', 'tokenExpired']);
+const NO_MANUAL_RETRY: ReadonlySet<SyncErrorType> = new Set([
+  'blocked',
+  'config',
+  'tokenExpired',
+  'stale',
+]);
 
 /**
  * Whether the sync screen offers a person a Retry for an account that failed this way. A person
@@ -97,6 +105,8 @@ export interface SyncEvent {
    * two sign-ins, while the other banks keep syncing (DECISIONS #102, #103).
    */
   waitMs?: number;
+  /** Date windows that failed when other windows of this account succeeded (partly synced). */
+  missingWindows?: DateWindow[];
   /** On `sign-in-waiting`: `true` (or omitted) when waiting, `false` once the sign-in settles. */
   signInWaiting?: boolean;
 }
@@ -149,6 +159,10 @@ export interface AccountProgress {
   waitMs?: number;
   /** While `waiting`: the server clock (ms) when the pause ends, stamped on receipt (DECISIONS #105). */
   waitUntil?: number;
+  /** Date windows that failed when other windows of this account succeeded (partly synced). */
+  missingWindows?: DateWindow[];
+  /** What a retry of missing dates asked for, so a screen that re-attaches can ask it again. */
+  retry?: { windows: DateWindow[]; priorSessionId?: string };
   /** True while an interactive sign-in has been waiting past the threshold without LOGIN_SUCCESS. */
   signInWaiting?: boolean;
 }

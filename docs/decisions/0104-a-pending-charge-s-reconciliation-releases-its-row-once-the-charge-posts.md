@@ -1,9 +1,10 @@
 # 104. A pending charge's reconciliation releases its row once the charge posts
 
-- **Status:** Active
+- **Status:** Amended by [#1088](1088-keep-succeeded-windows-on-partial-sync-and-retry-missing-ones.md)
 - **Date:** 2026-11-15
 - **Area:** Sync and matching
 - **Amends:** [#57](0057-remember-reconciled-rows-in-a-ledger-instead-of-marking.md)
+- **Since then:** [#1088](1088-keep-succeeded-windows-on-partial-sync-and-retry-missing-ones.md) restricts the release of fallback-keyed owners to dates inside `fetchedWindows` on a partial or `windows`-limited sync so an unfetched window never releases a ledger owner.
 
 **Context.** A Visa Cal card kept offering the same −₪1,400 row on every sync. It had been reviewed, approved and imported, and it was in YNAB, a day off.
 

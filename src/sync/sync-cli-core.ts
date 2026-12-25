@@ -49,7 +49,8 @@ import type {
 } from './types.js';
 import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
 import { captureForCheck, type CheckCapture } from './sync-check-capture.js';
-import type { SessionOrigin } from './session-writer.js';
+import type { PriorSessionResult, SessionOrigin } from './session-writer.js';
+import type { DateWindow } from './sync-windows.js';
 import type { UserPreferences } from './preferences.js';
 import { runCheckBody } from './run-account-check.js';
 import type { ReconcileCheck } from './reconcile-check.js';
@@ -884,6 +885,8 @@ async function fetchWindowWithRetry(
     scraper: ScraperPort;
     span: SpanHandle;
     loginOutcomes: Map<string, SpanOutcome>;
+    /** Logins whose last two attempts failed, or whose only known one did. */
+    failingLogins: Set<string>;
     staggerMs: number;
     signInWait?: SignInWaitWatch;
   },
@@ -904,10 +907,16 @@ async function fetchWindowWithRetry(
         options,
         job.signInWait
       );
-      if (login !== undefined) job.loginOutcomes.set(login, 'ok');
+      if (login !== undefined) {
+        job.loginOutcomes.set(login, 'ok');
+        job.failingLogins.delete(login);
+      }
       return window;
     } catch (err) {
-      if (login !== undefined) job.loginOutcomes.set(login, 'error');
+      if (login !== undefined) {
+        if (job.loginOutcomes.get(login) !== 'ok') job.failingLogins.add(login);
+        job.loginOutcomes.set(login, 'error');
+      }
       throw err;
     }
   };
@@ -975,6 +984,13 @@ export interface SyncJobDeps {
   loadLoginOutcomes(): Promise<Map<string, SpanOutcome>>;
   /** Persist a session; matches `writeSyncSession`'s own signature so the shell can pass it straight through. */
   writeSession(session: SyncSession, sessionsDir?: string): Promise<string>;
+  /** Load and verify the partial session a retry completes. */
+  loadPriorSession?: (
+    accountId: string,
+    priorSessionId: string | undefined,
+    expectedMissingWindows: readonly DateWindow[] | undefined,
+    sessionsDir?: string
+  ) => Promise<PriorSessionResult>;
   /** Server-side diagnostic sink (stderr in the real worker) — the fetch-window summary log and unresolved-transfer-target notices. Never carries the NDJSON event stream. */
   logDiag(line: string): void;
   /**
@@ -1243,8 +1259,9 @@ async function runJobBody(
       // The balance check comes from the sync's own sign-in (`captureForCheck`). With nowhere to
       // store one, the account is fetched as a sync alone fetches it.
       const { checksDir } = spec;
+      // A retry of missing dates fetches only some windows, so its capture has holes: no check.
       const saving =
-        checksDir !== undefined && deps.writeCheck !== undefined
+        checksDir !== undefined && deps.writeCheck !== undefined && !acct.windows?.length
           ? {
               checksDir,
               capture: captureForCheck({
@@ -1264,6 +1281,8 @@ async function runJobBody(
             ? saving.capture.fetchWindow(input, start, end)
             : (await ctx.fetchWindow(input, start, end)).rows,
         ...(ctx.betweenWindows ? { betweenWindows: ctx.betweenWindows } : {}),
+        mayTryNextWindow: ctx.mayTryNextWindow,
+        isCancelled: () => deps.isCancelled(),
         getYnabTransactions: async (input, sinceDate) =>
           mapYnabTransactions(
             (
@@ -1282,6 +1301,23 @@ async function runJobBody(
         decisions,
         budgetId: spec.budgetId,
         writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
+        ...(deps.loadPriorSession
+          ? {
+              loadPriorSession: (
+                id: string,
+                priorSessionId: string | undefined,
+                expectedMissingWindows: readonly DateWindow[] | undefined
+              ) =>
+                deps.loadPriorSession
+                  ? deps.loadPriorSession(
+                      id,
+                      priorSessionId,
+                      expectedMissingWindows,
+                      spec.sessionsDir
+                    )
+                  : Promise.resolve({ status: 'none' as const }),
+            }
+          : {}),
         // Diagnostic only → the injected sink (stderr in the real worker), so it
         // never corrupts the NDJSON event stream on stdout.
         logWindow: (line) => deps.logDiag(line),
@@ -1295,9 +1331,13 @@ async function runJobBody(
         ...(deps.origin ? { origin: deps.origin } : {}),
         ...(preferences.detailsInMemo ? { includeDetailsInMemo: true } : {}),
       };
-      const { sessionId } = await runAccount(acct, accountDeps, ctx.accountEmit);
-      // Only beside a session: a failed, cancelled or empty-range account keeps its earlier check.
-      if (saving && sessionId !== undefined) {
+      const { sessionId, error, missingWindows } = await runAccount(
+        acct,
+        accountDeps,
+        ctx.accountEmit
+      );
+      // Only beside a complete session: a failed, partly synced, cancelled or empty-range account keeps its earlier check.
+      if (saving && sessionId !== undefined && !error && !missingWindows?.length) {
         await saveSyncedCheck(deps, acct, saving.capture, saving.checksDir, sessionId);
       }
     },
@@ -1445,6 +1485,8 @@ export interface LaneContext {
   ): Promise<ScrapedWindow>;
   /** Pause before a further window of this account; absent when it shares its login's sign-ins. */
   betweenWindows?: () => Promise<void>;
+  /** After a failed window: whether this account's login may be tried for the next one. */
+  mayTryNextWindow: () => boolean;
   accountSpan: SpanHandle;
   /** Emits an account's event; a terminal one closes the span and carries its duration. */
   accountEmit: (e: SyncEvent) => void;
@@ -1472,6 +1514,7 @@ export async function runInLanes(
   const { loginOutcomes } = opts;
   const signIns = sharedSignIns();
   const seenLogins = new Set<string>();
+  const failingLogins = new Set<string>();
   // "Seen" rather than "previous": staggering must key off whether THIS bank has already run
   // anywhere earlier in its lane, not off the immediately preceding account. Isracard's
   // anti-automation block is IP-level and lasts DAYS, so under-staggering there is not a
@@ -1565,6 +1608,7 @@ export async function runInLanes(
             scraper: signIns.recording(deps.scraperFor(input.provider)),
             span: accountSpan,
             loginOutcomes,
+            failingLogins,
             staggerMs: spec.staggerMs,
             signInWait: {
               onWaiting: () =>
@@ -1588,6 +1632,7 @@ export async function runInLanes(
         );
       },
       ...(sharesSignIn ? {} : { betweenWindows: pauseBeforeSignIn }),
+      mayTryNextWindow: () => login === undefined || !failingLogins.has(login),
       accountSpan,
       accountEmit,
     };

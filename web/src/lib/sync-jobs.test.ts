@@ -178,7 +178,7 @@ function finishJob(child: FakeChild, accountIds: string[]) {
  */
 async function startJobWithFakeChild(
   mappings: SyncAccountMapping[],
-  opts: { pid?: number; months?: number; kind?: 'sync' | 'check' } = {}
+  { pid, ...opts }: { pid?: number } & NonNullable<Parameters<typeof startSyncJob>[1]> = {}
 ) {
   mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings });
   mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
@@ -189,14 +189,11 @@ async function startJobWithFakeChild(
   // OneZero is this file's generic second account: give it an unused token, so it
   // reaches the worker like any other provider (the gate has its own describe below).
   markOneZeroTokenFresh('OneZero');
-  const child = makeFakeChild(opts.pid);
+  const child = makeFakeChild(pid);
   mocks.spawn.mockReturnValue(child);
   const { jobId } = await startSyncJob(
     mappings.map((m) => m.ynabAccountId),
-    {
-      ...(opts.months === undefined ? {} : { months: opts.months }),
-      ...(opts.kind === undefined ? {} : { kind: opts.kind }),
-    }
+    opts
   );
   return { child, jobId };
 }
@@ -655,6 +652,55 @@ describe('startSyncJob', () => {
     const { startDate, maxMonths } = itemAt(spec.accounts, 0);
     expect(maxMonths).toBe(6);
     expect(splitDateRange(startDate, undefined, maxMonths)).toHaveLength(1);
+  });
+
+  it("hands the worker a partly synced account's missing windows and session id", async () => {
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [MAPPING_HAPOALIM] });
+    mocks.getYnabToken.mockReturnValue('YNAB_TOKEN');
+    mocks.getBankCredentialsMap.mockReturnValue({
+      Hapoalim: { userCode: 'U', password: 'P' },
+    });
+    const fakeChild = makeFakeChild();
+    mocks.spawn.mockReturnValue(fakeChild);
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+
+    await startSyncJob(['acct-1'], {
+      windows: { 'acct-1': windows },
+      priorSessionIds: { 'acct-1': 'sess-1' },
+    });
+
+    const written = itemAt(fakeChild.stdin.end.mock.calls, 0)[0] as string;
+    const spec = JSON.parse(written) as { accounts: object[] };
+    expect(itemAt(spec.accounts, 0)).toMatchObject({
+      startDate: '2025-10-02',
+      windows,
+      priorSessionId: 'sess-1',
+    });
+  });
+
+  it('keeps what a retry asks for in the job, through its failure', async () => {
+    const windows = [{ start: '2025-10-02', end: '2026-02-01' }];
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM], {
+      windows: { 'acct-1': windows },
+      priorSessionIds: { 'acct-1': 'sess-1' },
+    });
+    // A page that re-attaches before the worker says anything can still retry the same dates.
+    const asked = { windows, priorSessionId: 'sess-1' };
+    expect(getJob(jobId)?.accounts[0]).toMatchObject({ phase: 'queued', retry: asked });
+
+    emitEvents(child, [
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-error',
+        errorType: 'stale',
+        message: 'A newer sync session superseded the partial sync.',
+      },
+      { v: 1, accountId: '', type: 'all-done' },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(getJob(jobId)?.accounts[0]).toMatchObject({ phase: 'error', retry: asked });
   });
 
   // The derived start, pinned against the clock and the host's time zone: every row must
@@ -2954,6 +3000,25 @@ describe('startSyncJob — the log file (DECISIONS #125)', () => {
       `server job=${jobId} info job.completed: [sync] job done: 1 account(s) synced, 1 failed`
     );
     expect(text).not.toContain('Checking - One Zero'); // account names stay out of the log
+  });
+
+  it('logs a retry that is out of date with its own code', async () => {
+    const { child, jobId } = await startJobWithFakeChild([MAPPING_HAPOALIM]);
+    emitEvents(child, [
+      {
+        v: 1,
+        accountId: 'acct-1',
+        type: 'account-error',
+        errorType: 'stale',
+        message: 'A newer sync session superseded the partial sync.',
+      },
+      { v: 1, accountId: '', type: 'all-done' },
+    ]);
+    child.emit('close', 0, null);
+
+    expect(await logText()).toContain(
+      `server job=${jobId} warn job.account_failed [RETRY_OUT_OF_DATE]: [sync] account acct-1 (hapoalim) failed [stale]`
+    );
   });
 
   it("writes the job's end once, however many commits follow it", async () => {

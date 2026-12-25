@@ -52,6 +52,8 @@ export function accountFailureCode({
       return 'ONEZERO_TOKEN_EXPIRED';
     case 'config':
       return message === CHROME_NOT_INSTALLED_MESSAGE ? 'CHROME_MISSING' : 'ACCOUNT_SETUP_NEEDED';
+    case 'stale':
+      return 'RETRY_OUT_OF_DATE';
     case 'requires2FA':
     case 'unknown':
     case undefined:

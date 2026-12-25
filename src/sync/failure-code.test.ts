@@ -11,6 +11,7 @@ const TYPES = Object.keys({
   network: 0,
   tokenExpired: 0,
   config: 0,
+  stale: 0,
   unknown: 0,
 } satisfies Record<SyncErrorType, 0>) as SyncErrorType[];
 
@@ -70,6 +71,7 @@ describe('accountFailureCode', () => {
       { type: 'auth', message: 'the store cannot be read' },
       'JOB_ACCOUNT_FAILED',
     ],
+    ['an out-of-date retry', { type: 'stale', message: 'x' }, 'RETRY_OUT_OF_DATE'],
     ['no type at all', { message: 'x' }, 'JOB_ACCOUNT_FAILED'],
   ])('names %s', (_name, failure, code) => {
     expect(accountFailureCode(failure)).toBe(code);

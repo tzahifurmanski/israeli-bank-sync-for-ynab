@@ -162,7 +162,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - It records reconciliations (pending rows we updated) and ignores; Skip means Ignore. Never replace it by marking rows `cleared`: YNAB ignores date and amount changes on splits, so a split would be imported again.
 - Change the ledger, the alias file or `config/category-rules.json` only through `updateDecisionStore`, `updateLiveAliasStore` or `updateCategoryRulesStore` under `sharedWriteLock(name)`; never export a store write or call `writeJsonAtomic` on one (`src/ci/store-writers.test.ts`, DECISIONS #69, #1086).
 - Entries carry `bankAmount` as a tie-break; to offer a row again delete its entry, never edit `bankAmount`.
-- A reconciliation keyed without a bank identifier (`isFallbackKey`) releases its row once the key is missing from the fetch; never widen that (DECISIONS #104).
+- A reconciliation keyed without a bank identifier (`isFallbackKey`) releases its row once the key is missing from the fetch, except for dates outside `fetchedWindows` on a partial or windows-limited sync; never widen that (DECISIONS #104, #1088).
 - Captures run after the session file is written (the close route records before its status flip) and go through `captureWithNotices`, which reports failures as `storeNotices` with a project-relative path, never content (DECISIONS #134).
 
 ### Review rows and sessions
@@ -243,7 +243,7 @@ codes and how to investigate.
 - Hapoalim sends an SMS on a new device's first sign-in, handled in a visible browser (`INTERACTIVE_PROVIDERS`).
 - Visa Cal: a ~30 s sign-in ending "wrong username or password" is Cal rejecting it; "… in session storage" is Cal accepting it with a dashboard that never loaded. Each gets one retry, after the pause, only when that login's last attempt succeeded (`shouldRetrySignIn`).
 - Never widen that retry to Isracard, Amex, Hapoalim or other Cal timeouts; `login-check.ts` records only yes or no (DECISIONS #96, #106).
-- The sync screen's Retry is a person's click, only once the job is over, and never for `blocked`, `config` or `tokenExpired`; `offersManualRetry` is the one rule (DECISIONS #154).
+- The sync screen's Retry is a person's click, only once the job is over, and never for `blocked`, `config`, `tokenExpired` or `stale`; `offersManualRetry` is the one rule (DECISIONS #154).
 - A failed account's code and "What to do" line come from `accountFailureCode` (`src/sync/failure-code.ts`) and the code's `todo`, and the server logs that same code; a new `SyncErrorType` gets a case there (`failure-code.test.ts`, DECISIONS #180).
 - OneZero keeps its long-lived `idToken` in `otpLongTermToken`, saved to the token item; never store the single-use OTP token there or send an `idToken` to `/getIdToken` (DECISIONS #94, #162).
 - OneZero allows one phone sign-in per account, so a refresh signs the phone app out; never refresh automatically, each one is a phone call (DECISIONS #100).

@@ -13,7 +13,7 @@ import { loadCategoryRules } from '@sync/category-rules-io';
 import { loadAliasStore } from '@sync/payee-aliases';
 import { loadDecisionLookup } from '@sync/sync-decisions-io';
 import { loadLoginOutcomes } from '@sync/sync-timings-io';
-import { writeSyncSession } from '@sync/session-writer';
+import { loadPriorSyncSession, writeSyncSession } from '@sync/session-writer';
 import { writeReconcileCheck } from '@sync/reconcile-check-io';
 import type { JobSpec, SyncEvent } from '@sync/sync-events';
 import { closeSupersededSessionsFor } from '@/lib/session-store';
@@ -74,6 +74,8 @@ export async function runSync(
     loadAliasStore: () => loadAliasStore(root.configDir),
     loadDecisionLookup: () => loadDecisionLookup(root.dataDir),
     writeSession: (session, sessionsDir) => writeSyncSession(session, sessionsDir),
+    loadPriorSession: (accountId, priorSessionId, expectedMissingWindows, sessionsDir) =>
+      loadPriorSyncSession(accountId, priorSessionId, expectedMissingWindows, sessionsDir),
     // As in the real worker: a check job calls it, and a sync whose spec names `checksDir`.
     writeCheck: writeReconcileCheck,
     // As in the real worker: the retry guard reads the job's timing reports (none here unless

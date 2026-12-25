@@ -25,6 +25,7 @@ import {
   type Pass2State,
   type Tier,
 } from './match-tiers.js';
+import type { DateWindow } from './sync-windows.js';
 import type {
   MatchedBy,
   MatchResult,
@@ -71,6 +72,8 @@ export interface MatchOptions {
    * (a same-payee pending row at another amount). Absent → both passes run, as before.
    */
   exactOnly?: boolean;
+  /** Windows actually fetched in a partial or windows-limited run; fallback keys outside them are not released. */
+  fetchedWindows?: readonly DateWindow[];
 }
 
 /** A tier and the name of its rule, which the match result keeps for diagnosis. */
@@ -121,6 +124,7 @@ export function matchTransactions(
     keyCounts: countKeys(providerTransactions),
     reservedExact,
     claimed,
+    ...(options.fetchedWindows !== undefined ? { fetchedWindows: options.fetchedWindows } : {}),
   };
 
   const newTransactions: ProviderTransaction[] = [];

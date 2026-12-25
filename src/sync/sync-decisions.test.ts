@@ -294,6 +294,48 @@ describe('an owner keyed without a bank identifier, gone from the fetch (2026-11
       true
     );
   });
+
+  it('does not release a fallback-keyed owner whose date fell outside fetchedWindows', () => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [
+        { start: '2026-10-01', end: '2026-10-31' },
+      ])
+    ).toBe(true);
+  });
+
+  it.each([
+    ['after', { start: '2026-11-01', end: '2026-11-14' }],
+    ['before', { start: '2026-11-16', end: '2026-11-30' }],
+  ])('holds a fallback-keyed owner dated one day %s a fetched window', (_side, window) => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [window])
+    ).toBe(true);
+  });
+
+  it('still releases a fallback-keyed owner whose date fell inside fetchedWindows', () => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [
+        { start: '2026-11-01', end: '2026-11-30' },
+      ])
+    ).toBe(false);
+  });
+
+  it('holds an owner dated inside fetchedWindows while its key is still in the fetch', () => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([pendingKey, postedKey]), [
+        { start: '2026-11-01', end: '2026-11-30' },
+      ])
+    ).toBe(true);
+  });
+
+  it.each([
+    ['first', { start: '2026-11-15', end: '2026-11-30' }],
+    ['last', { start: '2026-11-01', end: '2026-11-15' }],
+  ])("counts a fetched window's %s day as fetched", (_day, window) => {
+    expect(
+      isSettledWithOther(lookup, 'ynab-1', postedKey, -1400000, new Set([postedKey]), [window])
+    ).toBe(false);
+  });
 });
 
 // --- upsertDecision ---

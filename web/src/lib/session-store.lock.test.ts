@@ -174,6 +174,241 @@ describe('closeSupersededSessionsFor', () => {
       await readFile(path.join(current.root, 'data', 'sessions', `${id}.json`), 'utf-8')
     ) as SyncSession;
 
+  it('carries the latest edits of the session a retry completes into the retry’s session', async () => {
+    const row = () => candidateRow({ rowId: 'new-1', memo: null });
+    await writeSession(
+      session({
+        id: 's-partial',
+        createdAt: '2026-05-01T10:00:00.000Z',
+        newTransactions: [{ ...row(), memo: 'saved late', reviewStatus: 'approved' }],
+      })
+    );
+    await writeSession(
+      session({
+        id: 's-retry',
+        createdAt: '2026-05-03T10:00:00.000Z',
+        retryOf: 's-partial',
+        newTransactions: [row()],
+      })
+    );
+
+    await closeSupersededSessionsFor('s-retry');
+
+    expect((await readSession('s-retry')).newTransactions[0]).toMatchObject({
+      memo: 'saved late',
+      reviewStatus: 'approved',
+    });
+    expect((await readSession('s-partial')).status).toBe('closed');
+  });
+
+  describe('a retry’s session, until the partly synced one has handed over', () => {
+    const row = () => candidateRow({ rowId: 'new-1', memo: null });
+    const partial = (over: Partial<SyncSession> = {}) =>
+      session({
+        id: 's-partial',
+        createdAt: '2026-05-01T10:00:00.000Z',
+        newTransactions: [{ ...row(), memo: 'saved late', reviewStatus: 'approved' }],
+        ...over,
+      });
+    const retry = () =>
+      session({
+        id: 's-retry',
+        createdAt: '2026-05-03T10:00:00.000Z',
+        retryOf: 's-partial',
+        newTransactions: [{ ...row(), reviewStatus: 'approved' }],
+      });
+    const retried = async () => (await readSession('s-retry')).newTransactions[0];
+
+    it.each(['before the close', 'at the same time'])(
+      'an approval withdrawn in it %s stays withdrawn, beside the late edit',
+      async (when) => {
+        await writeSession(partial());
+        await writeSession(retry());
+
+        const withdraw = () => updateTransaction('s-retry', 'new-1', { reviewStatus: 'pending' });
+        if (when === 'before the close') {
+          await withdraw();
+          await closeSupersededSessionsFor('s-retry');
+        } else {
+          await Promise.all([closeSupersededSessionsFor('s-retry'), withdraw()]);
+        }
+
+        expect(await retried()).toMatchObject({ memo: 'saved late', reviewStatus: 'pending' });
+        expect(await readSession('s-retry')).not.toHaveProperty('retryOf');
+        expect(await readSession('s-partial')).toMatchObject({
+          status: 'closed',
+          superseded: true,
+        });
+      }
+    );
+
+    it('a row the partly synced one imported meanwhile is never offered again', async () => {
+      await writeSession(
+        partial({
+          status: 'imported',
+          newTransactions: [{ ...row(), reviewStatus: 'imported' }],
+        })
+      );
+      await writeSession(retry());
+
+      await closeSupersededSessionsFor('s-retry');
+
+      expect((await retried())?.reviewStatus).toBe('imported');
+      expect((await readSession('s-partial')).status).toBe('imported');
+    });
+
+    it('an approval of a match withdrawn late in the partly synced one stays withdrawn', async () => {
+      const match = pendingRow({ rowId: 'upd-1' });
+      await writeSession(partial({ pendingUpdates: [{ ...match, reviewStatus: 'pending' }] }));
+      await writeSession({
+        ...retry(),
+        pendingUpdates: [{ ...match, reviewStatus: 'approved' }],
+      });
+
+      await closeSupersededSessionsFor('s-retry');
+
+      expect((await readSession('s-retry')).pendingUpdates[0]?.reviewStatus).toBe('pending');
+    });
+
+    it('a row un-ignored in the partly synced one meanwhile is back in review', async () => {
+      await writeSession(partial());
+      await writeSession({
+        ...retry(),
+        newTransactions: [],
+        ignoredRows: [{ side: 'new', row: { ...row(), rowId: 'new-7' } }],
+      });
+
+      await closeSupersededSessionsFor('s-retry');
+
+      const saved = await readSession('s-retry');
+      expect(saved.newTransactions).toMatchObject([
+        { rowId: 'new-7', memo: 'saved late', reviewStatus: 'approved' },
+      ]);
+      expect(saved.ignoredRows).toEqual([]);
+      expect(saved.stats).toMatchObject({ new: 1, ignored: 0 });
+    });
+
+    it('a row skipped in the partly synced one stays ignored', async () => {
+      await writeSession(partial({ newTransactions: [{ ...row(), reviewStatus: 'skipped' }] }));
+      const ignoredRows = [{ side: 'new' as const, row: { ...row(), rowId: 'new-7' } }];
+      await writeSession({ ...retry(), newTransactions: [], ignoredRows });
+
+      await closeSupersededSessionsFor('s-retry');
+
+      const saved = await readSession('s-retry');
+      expect(saved.newTransactions).toEqual([]);
+      expect(saved.ignoredRows).toEqual(ignoredRows);
+    });
+
+    it('is edited as it stands when the partly synced one is gone', async () => {
+      await writeSession(retry());
+
+      await updateTransaction('s-retry', 'new-1', { memo: 'typed' });
+
+      expect(await retried()).toMatchObject({ memo: 'typed' });
+      expect(await readSession('s-retry')).not.toHaveProperty('retryOf');
+    });
+
+    it('refuses an edit while the partly synced one cannot be read', async () => {
+      await writeSession({ ...partial(), schemaVersion: 999 });
+      await writeSession(retry());
+
+      await expect(updateTransaction('s-retry', 'new-1', { memo: 'typed' })).rejects.toThrow();
+      expect(await readSession('s-retry')).toEqual(retry());
+    });
+
+    it('hands over a chain of retries, oldest first', async () => {
+      await writeSession(partial());
+      await writeSession(retry());
+      await writeSession(
+        session({ ...retry(), id: 's-last', retryOf: 's-retry', createdAt: '2026-05-04T10:00:00Z' })
+      );
+
+      await updateTransaction('s-last', 'new-1', { reviewStatus: 'pending' });
+
+      expect((await readSession('s-last')).newTransactions[0]).toMatchObject({
+        memo: 'saved late',
+        reviewStatus: 'pending',
+      });
+      expect((await readSession('s-partial')).status).toBe('closed');
+      expect((await readSession('s-retry')).status).toBe('closed');
+    });
+  });
+
+  it.each([
+    ['holds a row of the missing dates', '2026-02-10', 'approved', 'pending_review'],
+    ['holds only rows that were fetched again', '2025-12-10', 'approved', 'closed'],
+    ['imported its row of the missing dates', '2026-02-10', 'imported', 'closed'],
+  ] as const)(
+    'a partly synced session meets an older review that %s',
+    async (_what, date, reviewStatus, status) => {
+      const base = candidateRow({ rowId: 'new-1' });
+      const older = { ...base, provider: { ...base.provider, date }, reviewStatus };
+      await writeSession(
+        session({ id: 's-full', createdAt: '2026-05-01T10:00:00Z', newTransactions: [older] })
+      );
+      const partialSync = {
+        succeededWindows: [{ start: '2025-11-01', end: '2026-01-31' }],
+        missingWindows: [{ start: '2026-02-01', end: '2026-05-31' }],
+        fetchedRows: [],
+      };
+      await writeSession(
+        session({ id: 's-partial', createdAt: '2026-05-02T10:00:00Z', partialSync })
+      );
+
+      await closeSupersededSessionsFor('s-partial');
+      expect((await readSession('s-full')).status).toBe(status);
+
+      // Its retry covers those dates, so nothing is kept open any longer.
+      await writeSession(
+        session({ id: 's-retry', createdAt: '2026-05-03T10:00:00Z', retryOf: 's-partial' })
+      );
+      await closeSupersededSessionsFor('s-retry');
+      expect((await readSession('s-full')).status).toBe('closed');
+    }
+  );
+
+  it('leaves an older review only the rows no other session has, so none is imported twice', async () => {
+    const newRow = (rowId: string, date: string, reviewStatus: 'approved' | 'imported') => {
+      const base = candidateRow({ rowId });
+      return { ...base, provider: { ...base.provider, date }, reviewStatus };
+    };
+    const match = pendingRow({ rowId: 'upd-1' });
+    await writeSession(
+      session({
+        id: 's-full',
+        createdAt: '2026-05-01T10:00:00Z',
+        status: 'partially_imported',
+        newTransactions: [
+          newRow('new-1', '2025-12-10', 'approved'),
+          newRow('new-2', '2025-12-11', 'imported'),
+          newRow('new-3', '2026-02-10', 'approved'),
+          newRow('new-4', '2025-07-10', 'approved'), // before the newer sync's dates
+        ],
+        pendingUpdates: [{ ...match, provider: { ...match.provider, date: '2025-12-12' } }],
+      })
+    );
+    await writeSession(
+      session({
+        id: 's-partial',
+        createdAt: '2026-05-02T10:00:00Z',
+        partialSync: {
+          succeededWindows: [{ start: '2025-11-01', end: '2026-01-31' }],
+          missingWindows: [{ start: '2026-02-01', end: '2026-05-31' }],
+          fetchedRows: [],
+        },
+      })
+    );
+
+    await closeSupersededSessionsFor('s-partial');
+
+    const kept = await readSession('s-full');
+    expect(kept.status).toBe('partially_imported');
+    expect(kept.newTransactions.map((r) => r.rowId)).toEqual(['new-2', 'new-3', 'new-4']);
+    expect(kept.pendingUpdates).toEqual([]);
+    expect(kept.stats).toMatchObject({ new: 3, pendingMatches: 0 });
+  });
+
   it('closes older open sessions of the same account via mutateSession and leaves newer, done, and other-account sessions untouched', async () => {
     await writeSession(
       session({

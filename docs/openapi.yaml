@@ -2836,6 +2836,41 @@ components:
           description: How many months back to fetch. When absent, the server's `SYNC_DEFAULT_MONTHS`, or 1.
           minimum: 1
           maximum: 12
+        windows:
+          type: object
+          description: >-
+            Optional per-account date windows to fetch (used when retrying only the missing
+            dates of a partly synced account). Keys are YNAB account ids. Each value is a
+            non-empty array of at most 12 non-overlapping `{ start, end }` (`YYYY-MM-DD`,
+            `start <= end`) ranges. Every account named here must also have a `priorSessionIds`
+            entry (400 otherwise); the worker refuses, before any sign-in, dates that are not
+            exactly the missing dates recorded in that session, so no date limit is applied here.
+          additionalProperties:
+            type: array
+            minItems: 1
+            maxItems: 12
+            items:
+              $ref: '#/components/schemas/DateWindow'
+        priorSessionIds:
+          type: object
+          description: >-
+            Per-account partly synced session id that a `windows` retry completes (required for
+            every account in `windows`). The worker verifies the session is a partly synced one,
+            still waiting for that account, the account's newest session of any status, and that
+            its missing dates are exactly the `windows`.
+          additionalProperties:
+            type: string
+
+    DateWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          format: date
 
     JobKind:
       type: string
@@ -3305,9 +3340,10 @@ components:
       description: >-
         `config` comes only from the app's own checks (a config file, a mapping, the OneZero
         certificate file), never from a bank's text. `tokenExpired` means OneZero needs a new
-        code. `blocked` means the bank refused automated access; wait. `requires2FA` is kept for
+        code. `blocked` means the bank refused automated access; wait. `stale` is a retry of missing
+        dates whose partly synced session was finished or superseded. `requires2FA` is kept for
         compatibility and is no longer produced.
-      enum: [requires2FA, auth, blocked, network, tokenExpired, config, unknown]
+      enum: [requires2FA, auth, blocked, network, tokenExpired, config, stale, unknown]
 
     SyncError:
       type: object
@@ -3339,15 +3375,36 @@ components:
           type: integer
         matched:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         neu:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         pending:
           type: integer
+          description: Present once matched, including on a partly synced `error` account.
         sessionId:
           type: string
-          description: The session this account wrote; open it with `GET /api/sessions/{id}`.
+          description: >-
+            The session this account wrote (also present on a partly synced `error` account);
+            open it with `GET /api/sessions/{id}`.
         error:
           $ref: '#/components/schemas/SyncError'
+        missingWindows:
+          type: array
+          description: Date windows that failed when other windows of this account succeeded (partly synced).
+          items:
+            $ref: '#/components/schemas/DateWindow'
+        retry:
+          type: object
+          description: What a retry of missing dates asked for. Absent on any other sync.
+          required: [windows]
+          properties:
+            windows:
+              type: array
+              items:
+                $ref: '#/components/schemas/DateWindow'
+            priorSessionId:
+              type: string
         durationMs:
           type: integer
         waitMs:

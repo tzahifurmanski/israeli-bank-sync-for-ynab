@@ -171,6 +171,35 @@ describe('collectSyncNotifications', () => {
       ]);
     });
 
+    const partly = account({
+      accountId: 'a1',
+      provider: 'visaCal',
+      phase: 'error',
+      neu: 4,
+      pending: 1,
+      sessionId: 's1',
+      missingWindows: [{ start: '2026-02-01', end: '2026-05-31' }],
+    });
+    const texts = (accounts: JobState['accounts']): string[] =>
+      collectSyncNotifications(job(), job({ status: 'done', accounts })).map(
+        ({ title, body }) => `${title}: ${body}`
+      );
+
+    it('says a partly synced account is one, and counts the rows it saved', () => {
+      expect(texts([partly])).toEqual([
+        'Partly synced: 1 account partly synced (Visa Cal).',
+        'Sync finished: 5 transactions waiting to review (Visa Cal).',
+      ]);
+    });
+
+    it('tells a partly synced account from one that failed', () => {
+      const failed = account({ accountId: 'a2', provider: 'max', phase: 'error', neu: 9 });
+      expect(texts([partly, failed])).toEqual([
+        'Sync failed: 1 account failed (Max), 1 account partly synced (Visa Cal).',
+        'Sync finished: 5 transactions waiting to review (Visa Cal).',
+      ]);
+    });
+
     it('uses singular when 1 transaction is waiting', () => {
       const prev = job({ status: 'running', accounts: [account({ phase: 'categorize' })] });
       const next = job({

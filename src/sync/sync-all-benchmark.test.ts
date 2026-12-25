@@ -27,6 +27,7 @@ import {
 } from './sync-timings.js';
 import type { AccountSyncInput } from './run-account-sync.js';
 import type { SyncEvent } from './sync-events.js';
+import type { SyncSession } from './types.js';
 import { accountInput, jobDeps, jobSpec, ynabPort } from './test-support/index.js';
 
 /** Measured cost of one login + download, per bank (see the header). */
@@ -36,6 +37,11 @@ const LOGIN_COST_MS: Record<string, number> = {
   visaCal: 18_000,
   oneZero: 5_000,
 };
+function loginCostMs(provider: string): number {
+  const ms = LOGIN_COST_MS[provider];
+  if (ms === undefined) throw new Error(`no measured login cost for ${provider}`);
+  return ms;
+}
 /** Measured cost of each YNAB read: setup's four, then one history read per account. */
 const YNAB_COST_MS = {
   budgetHistory: 5_600,
@@ -100,7 +106,7 @@ async function runSyncAll(
   const bank: ScraperPort = {
     fetchTransactions: async (provider, _start, _end, itemName) => {
       logins.push(`${provider}/${itemName}`);
-      await after(LOGIN_COST_MS[provider]!, null);
+      await after(loginCostMs(provider), null);
       if (failOnce !== undefined && itemName === failOnce.login) {
         const { result } = failOnce;
         failOnce = undefined;
@@ -219,5 +225,158 @@ describe.each<[string, string, ScraperFetchResult, string[]]>([
   it('takes 2m 30.4s: one more 18 s login and 45 s pause make Visa Cal the slowest bank (144.8 s)', async () => {
     const { summary } = await run();
     expect(summary.metrics.job?.ms).toBe(150_400);
+  });
+});
+
+describe('Long lookback with a middle-window failure and missing-window retry', () => {
+  it('signs in once per window across shared cards with same-bank pauses, and retries only the missing window', async () => {
+    const isracardAccounts: AccountSyncInput[] = [
+      accountInput({
+        ynabAccountId: 'Isracard 3331',
+        ynabAccountName: 'Isracard 3331',
+        provider: 'isracard',
+        itemName: 'Isracard-A',
+        startDate: '2025-09-01',
+        maxMonths: 3,
+        providerAccountNumber: '3331',
+      }),
+      accountInput({
+        ynabAccountId: 'Isracard 3332',
+        ynabAccountName: 'Isracard 3332',
+        provider: 'isracard',
+        itemName: 'Isracard-A',
+        startDate: '2025-09-01',
+        maxMonths: 3,
+        providerAccountNumber: '3332',
+      }),
+      accountInput({
+        ynabAccountId: 'Isracard 3333',
+        ynabAccountName: 'Isracard 3333',
+        provider: 'isracard',
+        itemName: 'Isracard-A',
+        startDate: '2025-09-01',
+        maxMonths: 3,
+        providerAccountNumber: '3333',
+      }),
+    ];
+
+    const logins: string[] = [];
+    const events: SyncEvent[] = [];
+    const writtenSessions = new Map<string, SyncSession>();
+    let callIndex = 0;
+    const bank: ScraperPort = {
+      fetchTransactions: async (provider, _start, _end, itemName) => {
+        callIndex++;
+        logins.push(`${provider}/${itemName}`);
+        await after(loginCostMs(provider), null);
+        if (callIndex === 2) {
+          return { success: false, errorType: 'timeout', errorMessage: 'Request timed out' };
+        }
+        return {
+          success: true,
+          accounts: (CARDS_BY_LOGIN[itemName!] ?? []).map((accountNumber) => ({
+            accountNumber,
+            txns: [],
+          })),
+        };
+      },
+    };
+    const timer = createTimingRecorder(Date.now);
+    const run = runSyncJob(
+      jobSpec({ accounts: isracardAccounts, staggerMs: STAGGER_MS }),
+      jobDeps({
+        ynab: ynabPort({
+          getTransactions: (_budget, options) =>
+            after(options?.accountId ? YNAB_COST_MS.accountHistory : YNAB_COST_MS.budgetHistory, {
+              transactions: [],
+            }),
+          getCategories: () => after(YNAB_COST_MS.categories, { category_groups: [] }),
+          getPayees: () => after(YNAB_COST_MS.payees, { payees: [] }),
+          getAccounts: () => after(YNAB_COST_MS.accounts, { accounts: [] }),
+        }),
+        scraperFor: () => bank,
+        loadLoginOutcomes: () => Promise.resolve(new Map()),
+        writeSession: (s) => {
+          writtenSessions.set(s.id, s);
+          return Promise.resolve(`sessions/${s.id}.json`);
+        },
+        sleep: (ms) => after(ms, undefined),
+        timer,
+      }),
+      (e) => events.push(e)
+    );
+    await jest.runAllTimersAsync();
+    await run;
+
+    // 3 windows over 2025-09-01..2026-05-31 (maxMonths 3): 1 shared login per window = 3 logins,
+    // 2 same-bank pauses (45 s each).
+    expect(logins).toEqual(['isracard/Isracard-A', 'isracard/Isracard-A', 'isracard/Isracard-A']);
+    const summary = summarizeSpans(timer.spans(), Date.now());
+    expect(summary.counts).toEqual({ accounts: 3, logins: 3, pauses: 2 });
+    expect(summary.metrics.pauses).toMatchObject({ ms: 90_000, count: 2 });
+    const errors = events.filter((e) => e.type === 'account-error');
+    expect(errors).toHaveLength(3);
+    const missing = errors[0]?.missingWindows;
+    expect(missing).toHaveLength(1);
+
+    // Retry only the missing window: 1 shared login, 0 pauses, all 3 accounts finish.
+    const retryLogins: string[] = [];
+    const retryEvents: SyncEvent[] = [];
+    const retryTimer = createTimingRecorder(Date.now);
+    const retryBank: ScraperPort = {
+      fetchTransactions: async (provider, _start, _end, itemName) => {
+        retryLogins.push(`${provider}/${itemName}`);
+        await after(loginCostMs(provider), null);
+        return {
+          success: true,
+          accounts: (CARDS_BY_LOGIN[itemName!] ?? []).map((accountNumber) => ({
+            accountNumber,
+            txns: [],
+          })),
+        };
+      },
+    };
+    const retryRun = runSyncJob(
+      jobSpec({
+        accounts: isracardAccounts.map((a) => {
+          const priorSessionId = errors.find((e) => e.accountId === a.ynabAccountId)?.sessionId;
+          return {
+            ...a,
+            ...(missing ? { windows: missing } : {}),
+            ...(priorSessionId ? { priorSessionId } : {}),
+          };
+        }),
+        staggerMs: STAGGER_MS,
+      }),
+      jobDeps({
+        ynab: ynabPort({
+          getTransactions: (_budget, options) =>
+            after(options?.accountId ? YNAB_COST_MS.accountHistory : YNAB_COST_MS.budgetHistory, {
+              transactions: [],
+            }),
+          getCategories: () => after(YNAB_COST_MS.categories, { category_groups: [] }),
+          getPayees: () => after(YNAB_COST_MS.payees, { payees: [] }),
+          getAccounts: () => after(YNAB_COST_MS.accounts, { accounts: [] }),
+        }),
+        scraperFor: () => retryBank,
+        loadLoginOutcomes: () => Promise.resolve(new Map()),
+        loadPriorSession: async (_accountId, priorSessionId) => {
+          const s = priorSessionId ? writtenSessions.get(priorSessionId) : undefined;
+          return s
+            ? { status: 'ok', session: s }
+            : { status: 'superseded', reason: 'missing session' };
+        },
+        sleep: (ms) => after(ms, undefined),
+        timer: retryTimer,
+      }),
+      (e) => retryEvents.push(e)
+    );
+    await jest.runAllTimersAsync();
+    await retryRun;
+
+    expect(retryLogins).toEqual(['isracard/Isracard-A']);
+    const retrySummary = summarizeSpans(retryTimer.spans(), Date.now());
+    expect(retrySummary.counts).toEqual({ accounts: 3, logins: 1, pauses: 0 });
+    expect(retryEvents.filter((e) => e.type === 'account-done')).toHaveLength(3);
   });
 });

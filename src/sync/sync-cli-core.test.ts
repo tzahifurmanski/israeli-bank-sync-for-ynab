@@ -46,6 +46,7 @@ import {
   scriptedScraper,
   scrapedTxn,
   itemAt,
+  session as sessionOf,
   workerLogRecorder,
   type WorkerLogged,
 } from './test-support/index.js';
@@ -2719,6 +2720,42 @@ describe('runSyncJob: the check a sync saves', () => {
     });
   });
 
+  it('saves no check from a retry of missing dates, whose capture has holes', async () => {
+    const missing = [{ start: '2026-04-01', end: '2026-05-31' }];
+    const writeCheck = jest.fn(() => Promise.resolve());
+    const r = await sync(
+      [
+        account('A1', '7101', {
+          startDate: '2026-01-01',
+          windows: missing,
+          priorSessionId: 'prior',
+        }),
+      ],
+      [login('7101')],
+      {
+        writeCheck,
+        loadPriorSession: async () => ({
+          status: 'ok',
+          session: sessionOf({
+            id: 'prior',
+            provider: 'max',
+            ynabAccountId: 'A1',
+            partialSync: {
+              source: { providerAccountNumber: '7101' },
+              succeededWindows: [{ start: '2026-01-01', end: '2026-03-31' }],
+              missingWindows: missing,
+              fetchedRows: [],
+            },
+          }),
+        }),
+      }
+    );
+
+    expect(r.sessions).toHaveLength(1);
+    expect(writeCheck).not.toHaveBeenCalled();
+    expect(r.logged.some((l) => l.event === 'worker.check_not_saved')).toBe(false);
+  });
+
   describe('keeps the earlier check', () => {
     it.each([
       [
@@ -2737,6 +2774,12 @@ describe('runSyncJob: the check a sync saves', () => {
         'of an account with nothing in range',
         account('A1', '7101', { startDate: '2027-01-01' }),
         [],
+        {},
+      ],
+      [
+        'of a partly synced account (one window fails, another succeeds)',
+        account('A1', '7101', { startDate: '2026-01-01', maxMonths: 3 }),
+        [login('7101'), { success: false, errorType: 'GENERIC', errorMessage: 'timed out' }],
         {},
       ],
     ] as const)('%s', async (_name, acct, results, over) => {

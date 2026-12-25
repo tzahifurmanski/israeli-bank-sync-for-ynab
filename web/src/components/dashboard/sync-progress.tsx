@@ -78,6 +78,7 @@ const ERROR_CHIP_LABEL: Partial<Record<SyncErrorType, string>> = {
   tokenExpired: 'OneZero needs a new code',
   blocked: 'Blocked or rate-limited',
   config: 'Configuration error',
+  stale: 'Retry out of date',
 };
 
 /** One configuration problem to show, with the accounts it stopped (none for a job-level one). */
@@ -189,6 +190,16 @@ const HERO: Record<
   },
 };
 
+/** A retry of missing dates that failed without naming any still lacks the ones it asked for. */
+function keepMissingDates(status: AccountStatus, item: SyncPlanItem | undefined): AccountStatus {
+  if (status.phase !== 'error' || status.missingWindows?.length || !item?.windows?.length) {
+    return status;
+  }
+  // Out of date: its session moved on, so neither its dates nor its counts stand.
+  if (status.errorType === 'stale') return { ...status, matched: 0, neu: 0, pending: 0 };
+  return { ...status, missingWindows: item.windows };
+}
+
 export function SyncProgress({
   plan,
   onComplete,
@@ -243,7 +254,20 @@ export function SyncProgress({
   // their rows, so the other accounts' results stay on screen and in the Review CTA.
   // Each entry keeps its plan item beside its index, so the re-run starts exactly the rows it
   // was built from.
-  const [rerun, setRerun] = useState<{ index: number; item: SyncPlanItem }[] | null>(null);
+  const [rerun, setRerun] = useState<
+    | {
+        index: number;
+        item: SyncPlanItem;
+        saved?: {
+          sessionId?: string;
+          matched?: number;
+          neu?: number;
+          pending?: number;
+          fetched?: number;
+        };
+      }[]
+    | null
+  >(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   // The in-flight run's cancel — the same fn the effect cleanup calls, so the "Stop sync"
   // button and the unmount that follows it cancel once (the fn is idempotent).
@@ -266,9 +290,28 @@ export function SyncProgress({
           ? (sub) =>
               setSnapshot((prev) => {
                 const statuses = [...prev.statuses];
-                rerun.forEach(({ index }, k) => {
+                rerun.forEach(({ index, item, saved }, k) => {
                   const next = sub.statuses[k];
-                  if (next) statuses[index] = next;
+                  if (!next) return;
+                  const restoreSaved =
+                    next.phase === 'error' &&
+                    next.errorType !== 'stale' &&
+                    next.sessionId === undefined &&
+                    saved !== undefined;
+                  statuses[index] = {
+                    ...keepMissingDates(next, item),
+                    ...(restoreSaved
+                      ? {
+                          ...(saved.sessionId !== undefined ? { sessionId: saved.sessionId } : {}),
+                          ...(saved.matched !== undefined ? { matched: saved.matched } : {}),
+                          ...(saved.neu !== undefined ? { neu: saved.neu } : {}),
+                          ...(saved.pending !== undefined ? { pending: saved.pending } : {}),
+                          ...(saved.fetched !== undefined && next.fetched === 0
+                            ? { fetched: saved.fetched }
+                            : {}),
+                        }
+                      : {}),
+                  };
                 });
                 // Every account outside the re-run already finished its first run.
                 const others = plan.length - rerun.length;
@@ -280,7 +323,12 @@ export function SyncProgress({
                   overall: Math.round((others * 100 + sub.overall * rerun.length) / plan.length),
                 };
               })
-          : setSnapshot,
+          : (next) =>
+              // A run attached to after leaving the screen can be a retry of missing dates.
+              setSnapshot({
+                ...next,
+                statuses: next.statuses.map((status, i) => keepMissingDates(status, plan[i])),
+              }),
         onDone: () => setAllDone(true),
         onError: setFailure,
       },
@@ -297,16 +345,47 @@ export function SyncProgress({
     onCancel(outcome);
   };
 
-  /** The failed rows a predicate picks, each with its plan item. */
+  const retryPlanItem = (item: SyncPlanItem, s: AccountStatus): SyncPlanItem => {
+    if (!s.missingWindows?.length) return item;
+    const sessionId = s.sessionId ?? item.priorSessionId;
+    return {
+      ...item,
+      windows: s.missingWindows,
+      ...(sessionId ? { priorSessionId: sessionId } : {}),
+    };
+  };
+
+  /** The failed rows a predicate picks, each with its plan item (and missing windows if partly synced). */
   const failedRows = (pick: (s: AccountStatus) => boolean) =>
     plan.flatMap((item, index) => {
       const s = snapshot.statuses[index];
-      return s?.phase === 'error' && pick(s) ? [{ index, item }] : [];
+      if (s?.phase !== 'error' || !pick(s)) return [];
+      return [{ index, item: retryPlanItem(item, s) }];
     });
 
   /** Start a job for these rows alone; the other rows keep what their last run showed. */
   const rerunRows = (rows: { index: number; item: SyncPlanItem }[]) => {
     if (rows.length === 0) return;
+    const withSaved = rows.map((r) => {
+      const s = snapshot.statuses[r.index];
+      const prevSaved = rerun?.find((prev) => prev.index === r.index)?.saved;
+      const hasCounts =
+        s !== undefined &&
+        (s.sessionId !== undefined ||
+          s.matched !== undefined ||
+          s.neu !== undefined ||
+          s.pending !== undefined);
+      const saved = hasCounts
+        ? {
+            ...(s.sessionId !== undefined ? { sessionId: s.sessionId } : {}),
+            ...(s.matched !== undefined ? { matched: s.matched } : {}),
+            ...(s.neu !== undefined ? { neu: s.neu } : {}),
+            ...(s.pending !== undefined ? { pending: s.pending } : {}),
+            fetched: s.fetched,
+          }
+        : prevSaved;
+      return saved ? { ...r, saved } : r;
+    });
     setAllDone(false);
     setFailure(null);
     // The last run's start and elapsed time go: the re-run reports its own.
@@ -314,7 +393,7 @@ export function SyncProgress({
       statuses: prev.statuses.map((s, i) => (rows.some((r) => r.index === i) ? QUEUED : s)),
       overall: prev.overall,
     }));
-    setRerun(rows);
+    setRerun(withSaved);
   };
 
   const syncExpiredAgain = () => rerunRows(failedRows((s) => s.errorType === 'tokenExpired'));
@@ -333,7 +412,7 @@ export function SyncProgress({
   const agg = statuses.reduce(
     (o, s, i) => {
       o.fetched += s.fetched;
-      if (s.phase === 'done') {
+      if (s.phase === 'done' || (s.phase === 'error' && Boolean(s.missingWindows?.length))) {
         const seed = plan[i];
         o.matched += s.matched ?? seed?.matched ?? 0;
         o.neu += s.neu ?? seed?.neu ?? 0;
@@ -351,6 +430,11 @@ export function SyncProgress({
   const accountsWithWork = (isCheck ? [] : plan)
     .filter((p, i) => (statuses[i]?.neu ?? p.neu) + (statuses[i]?.pending ?? p.pending) > 0)
     .map((p) => p.acct);
+
+  // Rows known to be in a session: a failed row's plan counts are only what was expected of it.
+  const savedRows = statuses.some(
+    (s) => s.sessionId !== undefined && (s.neu ?? 0) + (s.pending ?? 0) > 0
+  );
 
   // Interactive providers open a visible Chromium the user may need to act in —
   // surface a calm heads-up naming them while one is connecting or fetching, and
@@ -379,7 +463,10 @@ export function SyncProgress({
   const everyAccountFailed =
     allDone &&
     (statuses.length > 0
-      ? statuses.every((s) => s.phase === 'error')
+      ? statuses.every(
+          (s) =>
+            s.phase === 'error' && (snapshot.jobError !== undefined || !s.missingWindows?.length)
+        )
       : snapshot.jobError !== undefined);
   // Once the run is over, a failure the SERVER reported points at the log file it is writing
   // (DECISIONS #125). The server names the file in its job state only while it writes one, and a
@@ -667,10 +754,30 @@ export function SyncProgress({
                     </span>
                   )}
                   {s.phase === 'error' && (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {s.missingWindows && s.missingWindows.length > 0 && !isCheck && (
+                        <>
+                          {(s.neu ?? 0) > 0 && (
+                            <span className="rounded-full bg-primary-soft-2 px-2 py-0.5 text-xs font-semibold text-[color:var(--brand-ink)]">
+                              {s.neu} new
+                            </span>
+                          )}
+                          {(s.pending ?? 0) > 0 && (
+                            <span className="rounded-full bg-info/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--info-ink)]">
+                              {s.pending} upd
+                            </span>
+                          )}
+                        </>
+                      )}
                       {s.errorType && ERROR_CHIP_LABEL[s.errorType] && (
                         <span className="rounded-full bg-error/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--neg-ink)]">
                           {ERROR_CHIP_LABEL[s.errorType]}
+                        </span>
+                      )}
+                      {s.missingWindows && s.missingWindows.length > 0 && (
+                        <span className="rounded-full bg-warning/12 px-2 py-0.5 text-xs font-semibold text-[color:var(--warn-ink)]">
+                          Partly synced · missing{' '}
+                          {s.missingWindows.map((w) => `${w.start}..${w.end}`).join(', ')}
                         </span>
                       )}
                       <AccountDuration ms={s.durationMs} />
@@ -737,12 +844,20 @@ export function SyncProgress({
                 >
                   {retryable.some((r) => r.index === i) && (
                     <button
-                      onClick={() => rerunRows([{ index: i, item: p }])}
+                      onClick={() => rerunRows([{ index: i, item: retryPlanItem(p, s) }])}
                       aria-label={`Retry ${p.name}`}
                       className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
                     >
                       <RotateCw className="size-3" strokeWidth={2.6} /> Retry
                     </button>
+                  )}
+                  {s.errorType === 'stale' && (
+                    <Link
+                      href="/review"
+                      className="rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-xs font-semibold text-primary transition hover:bg-primary-soft-2"
+                    >
+                      Open review
+                    </Link>
                   )}
                   {s.errorType === 'tokenExpired' && (
                     <button
@@ -775,7 +890,8 @@ export function SyncProgress({
             <RotateCw className="size-[18px]" strokeWidth={2.4} /> Retry failed ({retryable.length})
           </button>
         )}
-        {mode === 'failed' ? (
+        {/* Rows an earlier run of this screen saved still lead to the review. */}
+        {mode === 'failed' && (failure || !savedRows) ? (
           <button
             onClick={() => onComplete([])}
             className="inline-flex h-12 items-center gap-2 rounded-xl border border-border bg-surface px-6 text-[15px] font-semibold text-text-secondary shadow-[var(--sh-1)] transition hover:bg-surface-raised"
@@ -789,7 +905,7 @@ export function SyncProgress({
           >
             Back to dashboard <ArrowRight className="size-[18px]" />
           </button>
-        ) : mode === 'done' ? (
+        ) : mode !== 'running' ? (
           <button
             onClick={() => onComplete(accountsWithWork)}
             className="inline-flex h-12 items-center gap-2 rounded-xl bg-primary px-6 text-[15px] font-semibold text-primary-foreground shadow-[var(--sh-brand)] transition hover:brightness-105"

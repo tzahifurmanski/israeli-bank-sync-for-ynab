@@ -87,6 +87,16 @@ function addMonths(ts: number, n: number): number {
 }
 
 /**
+ * True when an explicit window exceeds `maxMonths` (allowing up to 3 days for a
+ * month-end-clamped anchor window from `splitDateRange`, DECISIONS #82).
+ */
+export function windowExceedsMaxMonths(w: DateWindow, maxMonths: number): boolean {
+  const startTs = parseYmd('start', w.start);
+  const endTs = parseYmd('end', w.end);
+  return endTs > addMonths(startTs, maxMonths) + 3 * ONE_DAY_MS;
+}
+
+/**
  * Split `[start, end]` into ordered, contiguous windows of at most `maxMonths`
  * each (no gaps, no overlaps; window N+1 starts the day after window N ends).
  *

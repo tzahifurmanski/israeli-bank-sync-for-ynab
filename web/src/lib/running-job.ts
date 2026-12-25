@@ -36,6 +36,7 @@ export function planFromJob(job: JobState): SyncPlanItem[] {
             matched: 0,
             neu: 0,
             pending: 0,
+            ...a.retry,
           },
         ];
   });

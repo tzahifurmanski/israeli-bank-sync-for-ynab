@@ -14,6 +14,9 @@ import {
   sessionDirectorySignature,
   SESSION_SCHEMA_VERSION,
   SessionSchemaError,
+  mergeFetchedRows,
+  preserveReviewEdits,
+  loadPriorSyncSession,
 } from './session-writer.js';
 import { buildAliasLookup } from './payee-aliases.js';
 import { rowIsApprovable, providerKey } from './matcher.js';
@@ -2141,6 +2144,369 @@ describe("readSessionDirectory and its signature (the retention rule's view, DEC
       signature: new Map(),
       skipped: [],
     });
+  });
+});
+
+// --- Retrying the missing dates of a partly synced account ---
+
+describe('mergeFetchedRows', () => {
+  const tx = (description: string) => providerTx({ description });
+  const win = (start: string, end: string) => ({ start, end });
+
+  it('puts the rows of a retried window back in their place, each window in fetch order', () => {
+    const prior = session({
+      partialSync: {
+        succeededWindows: [win('2026-01-01', '2026-01-31'), win('2026-03-01', '2026-03-31')],
+        missingWindows: [win('2026-02-01', '2026-02-28')],
+        fetchedRows: [
+          { window: win('2026-01-01', '2026-01-31'), rows: [tx('jan b'), tx('jan a')] },
+          { window: win('2026-03-01', '2026-03-31'), rows: [tx('mar')] },
+        ],
+      },
+    });
+    const merged = mergeFetchedRows(prior, [
+      { window: win('2026-02-01', '2026-02-28'), rows: [tx('feb')] },
+    ]);
+    expect(merged.flatMap((g) => g.rows.map((r) => r.description))).toEqual([
+      'jan b',
+      'jan a',
+      'feb',
+      'mar',
+    ]);
+  });
+
+  it('is just the fetched windows with no prior session', () => {
+    const only = [{ window: win('2026-01-01', '2026-01-31'), rows: [tx('a')] }];
+    expect(mergeFetchedRows(null, only)).toEqual(only);
+  });
+});
+
+describe('preserveReviewEdits', () => {
+  it('carries an edit onto the same bank row, under the new row id', () => {
+    const withId = providerTx({ identifier: 'a' });
+    const noId = providerTx({ description: 'No id' });
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'new-1', provider: withId, memo: 'first', reviewStatus: 'approved' }),
+        candidateRow({ rowId: 'new-2', provider: noId, memo: 'second' }),
+      ],
+    });
+    const added = candidateRow({ rowId: 'new-1', provider: providerTx({ identifier: 'b' }) });
+    const next = session({
+      newTransactions: [
+        added,
+        candidateRow({ rowId: 'new-2', provider: withId }),
+        candidateRow({ rowId: 'new-3', provider: noId }),
+      ],
+    });
+
+    const [fresh, first, second] = preserveReviewEdits(prior, next).newTransactions;
+
+    expect(fresh).toEqual(added);
+    expect(first).toMatchObject({ rowId: 'new-2', memo: 'first', reviewStatus: 'approved' });
+    expect(second).toMatchObject({ rowId: 'new-3', memo: 'second' });
+  });
+
+  it('gives each of two identical rows its own edit, once', () => {
+    const tx = providerTx({ description: 'Twice' });
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'new-1', provider: tx, memo: 'one' }),
+        candidateRow({ rowId: 'new-2', provider: tx, memo: 'two' }),
+      ],
+    });
+    const next = session({
+      newTransactions: ['new-1', 'new-2'].map((rowId) => candidateRow({ rowId, provider: tx })),
+    });
+
+    expect(preserveReviewEdits(prior, next).newTransactions.map((r) => r.memo)).toEqual([
+      'one',
+      'two',
+    ]);
+  });
+
+  it('carries nothing onto lookalikes when there are more of them than were reviewed', () => {
+    const tx = providerTx({ description: 'Twice' });
+    const prior = session({
+      newTransactions: [candidateRow({ rowId: 'new-1', provider: tx, reviewStatus: 'approved' })],
+    });
+    const next = session({
+      newTransactions: ['new-1', 'new-2'].map((rowId) => candidateRow({ rowId, provider: tx })),
+    });
+
+    expect(preserveReviewEdits(prior, next).newTransactions).toEqual(next.newTransactions);
+  });
+
+  it('carries a pending update only while YNAB row and bank row are both the same', () => {
+    const prior = session({ pendingUpdates: [pendingRow({ memo: 'edited' })] });
+    const same = preserveReviewEdits(
+      prior,
+      session({ pendingUpdates: [pendingRow({ rowId: 'upd-9' })] })
+    );
+    expect(same.pendingUpdates[0]).toMatchObject({ rowId: 'upd-9', memo: 'edited' });
+
+    const otherBankRow = pendingRow({ provider: providerTx({ identifier: 'other' }) });
+    const moved = preserveReviewEdits(prior, session({ pendingUpdates: [otherBankRow] }));
+    expect(moved.pendingUpdates).toEqual([otherBankRow]);
+  });
+});
+
+// A bank row with no identifier of its own (the shared builder always gives one).
+const idLess = (memo: string): ProviderTransaction => ({
+  date: '2025-01-15',
+  amount: -100,
+  description: 'Shop',
+  type: 'normal',
+  memo,
+});
+
+describe('preserveReviewEdits — a row the new session still ignores', () => {
+  const candidate = candidateRow({ rowId: 'new-1', memo: null });
+  const match = pendingRow({ rowId: 'upd-1' });
+
+  it.each([
+    ['approved', ['ign-1'], 0],
+    ['pending', ['ign-1'], 0],
+    ['skipped', [], 1],
+  ] as const)('%s in the older one: in review %j', (reviewStatus, rowIds, ignored) => {
+    const sides = [
+      {
+        prior: session({ newTransactions: [{ ...candidate, reviewStatus }] }),
+        entry: { side: 'new' as const, row: { ...candidate, rowId: 'ign-1' } },
+      },
+      {
+        prior: session({ pendingUpdates: [{ ...match, reviewStatus }] }),
+        entry: { side: 'pending' as const, row: { ...match, rowId: 'ign-1' } },
+      },
+    ];
+    for (const { prior, entry } of sides) {
+      const next = session({ newTransactions: [], pendingUpdates: [], ignoredRows: [entry] });
+      const carried = preserveReviewEdits(prior, next);
+      const offered = [...carried.newTransactions, ...carried.pendingUpdates];
+      expect(offered.map((r) => r.rowId)).toEqual(rowIds);
+      expect(offered.every((r) => r.reviewStatus === reviewStatus)).toBe(true);
+      expect(carried.ignoredRows).toHaveLength(ignored);
+    }
+  });
+
+  it('is restored as often as the older one offers it, never more', () => {
+    const entry = (rowId: string) => ({ side: 'new' as const, row: { ...candidate, rowId } });
+    const carried = preserveReviewEdits(
+      session({ newTransactions: [candidate] }),
+      session({ newTransactions: [], ignoredRows: [entry('ign-1'), entry('ign-2')] })
+    );
+    expect(carried.newTransactions.map((r) => r.rowId)).toEqual(['ign-1']);
+    expect(carried.ignoredRows?.map((e) => e.row.rowId)).toEqual(['ign-2']);
+  });
+});
+
+describe('preserveReviewEdits — what is never carried', () => {
+  it('starts a lookalike over when the one it was reviewed as may be gone', () => {
+    const memoOf = idLess;
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'a', provider: memoOf('first'), reviewStatus: 'approved' }),
+        candidateRow({ rowId: 'b', provider: memoOf('first') }),
+      ],
+    });
+    // Only one of the two lookalikes is still new (the other found a YNAB match).
+    const remaining = candidateRow({ rowId: 'x', provider: memoOf('first') });
+
+    const [row] = preserveReviewEdits(
+      prior,
+      session({ newTransactions: [remaining] })
+    ).newTransactions;
+
+    expect(row).toEqual(remaining);
+  });
+
+  it('starts identifier-bearing lookalikes over when one of two disappears', () => {
+    const recurring = (memo: string) =>
+      providerTx({
+        date: '2026-01-10',
+        amount: -50,
+        description: 'Gym',
+        identifier: 'hp-rec',
+        memo,
+      });
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'a', provider: recurring('first'), reviewStatus: 'approved' }),
+        candidateRow({ rowId: 'b', provider: recurring('second') }),
+      ],
+    });
+    const remaining = candidateRow({ rowId: 'x', provider: recurring('second') });
+
+    const [row] = preserveReviewEdits(
+      prior,
+      session({ newTransactions: [remaining] })
+    ).newTransactions;
+
+    expect(row).toEqual(remaining);
+  });
+
+  // A and B differ only in their original amount. A held a pending YNAB row and B was approved
+  // as new; a retry then gave that YNAB row to another charge, so A is new too.
+  it('never moves an approval to a lookalike that differs in any bank field', () => {
+    const a = { ...idLess('same'), originalAmount: -20, originalCurrency: 'USD' };
+    const b = { ...idLess('same'), originalAmount: -30, originalCurrency: 'USD' };
+    const prior = session({
+      newTransactions: [candidateRow({ rowId: 'b', provider: b, reviewStatus: 'approved' })],
+    });
+    const freshA = candidateRow({ rowId: 'x', provider: a });
+    const freshB = candidateRow({ rowId: 'y', provider: b });
+
+    const rows = preserveReviewEdits(
+      prior,
+      session({ newTransactions: [freshA, freshB] })
+    ).newTransactions;
+
+    expect(rows[0]).toEqual(freshA);
+    expect(rows[1]).toMatchObject({ rowId: 'y', reviewStatus: 'approved' });
+  });
+
+  it('tells two charges that differ in memo apart', () => {
+    const shop = idLess;
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'a', provider: shop('first'), reviewStatus: 'approved' }),
+      ],
+    });
+    const other = candidateRow({ rowId: 'x', provider: shop('second') });
+
+    expect(
+      preserveReviewEdits(prior, session({ newTransactions: [other] })).newTransactions
+    ).toEqual([other]);
+  });
+
+  it('reviews a pending update again when its YNAB row changed since it was approved', () => {
+    const prior = session({
+      pendingUpdates: [
+        pendingRow({
+          memo: 'old',
+          reviewStatus: 'approved',
+          ynabTransaction: ynabTx({ id: 'y1', memo: 'old' }),
+        }),
+      ],
+    });
+    const fresh = pendingRow({
+      rowId: 'upd-2',
+      memo: 'edited in YNAB',
+      ynabTransaction: ynabTx({ id: 'y1', memo: 'edited in YNAB' }),
+      categoryLocked: true,
+    });
+
+    const [row] = preserveReviewEdits(prior, session({ pendingUpdates: [fresh] })).pendingUpdates;
+
+    expect(row).toEqual(fresh);
+  });
+
+  it('keeps the fresh lock on a pending update it carries', () => {
+    const ynab = ynabTx({ id: 'y1' });
+    const prior = session({
+      pendingUpdates: [pendingRow({ memo: 'mine', ynabTransaction: ynab })],
+    });
+    const fresh = pendingRow({ rowId: 'upd-2', ynabTransaction: ynab, categoryLocked: true });
+
+    const [row] = preserveReviewEdits(prior, session({ pendingUpdates: [fresh] })).pendingUpdates;
+
+    expect(row).toMatchObject({ rowId: 'upd-2', memo: 'mine', categoryLocked: true });
+  });
+});
+
+describe('loading the session a retry completes', () => {
+  let tmpDir: string;
+  beforeEach(async () => {
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'prior-session-'));
+  });
+  afterEach(async () => {
+    await rm(tmpDir, { recursive: true, force: true });
+  });
+
+  const missing = [
+    { start: '2026-03-01', end: '2026-03-31' },
+    { start: '2026-01-01', end: '2026-01-31' },
+  ];
+  const partial = (overrides: Parameters<typeof session>[0] = {}) =>
+    session({
+      id: 'partial',
+      partialSync: {
+        succeededWindows: [{ start: '2026-02-01', end: '2026-02-28' }],
+        missingWindows: missing,
+        fetchedRows: [],
+      },
+      ...overrides,
+    });
+  const load = (priorSessionId?: string, expected?: typeof missing) =>
+    loadPriorSyncSession('acct-1', priorSessionId, expected, tmpDir);
+
+  it.each([
+    ['no session id', undefined, missing],
+    ['no missing dates', 'partial', undefined],
+  ])('refuses a retry that names %s, however a session waits', async (_words, id, expected) => {
+    await writeSyncSession(partial(), tmpDir);
+
+    const result = await load(id, expected);
+    expect(result).toMatchObject({ status: 'superseded' });
+    expect(result).toHaveProperty('reason', expect.stringContaining('must name'));
+  });
+
+  it('accepts the named session, whatever the order of its missing dates', async () => {
+    await writeSyncSession(partial(), tmpDir);
+
+    expect(await load('partial', [...missing].reverse())).toMatchObject({
+      status: 'ok',
+      session: { id: 'partial' },
+    });
+  });
+
+  it.each([
+    ['no longer exists', null, missing],
+    ['belongs to another account', partial({ ynabAccountId: 'acct-2' }), missing],
+    ['already finished', partial({ status: 'closed' }), missing],
+    ['not a partly synced one', session({ id: 'partial' }), missing],
+    ['different missing dates', partial(), [itemAt(missing, 0)]],
+    [
+      'different missing dates',
+      partial(),
+      [itemAt(missing, 0), { start: '2026-01-01', end: '2026-01-30' }],
+    ],
+  ])('refuses a session that %s', async (words, stored, expected) => {
+    if (stored) await writeSyncSession(stored, tmpDir);
+
+    const result = await load('partial', expected);
+
+    expect(result).toMatchObject({ status: 'superseded' });
+    expect(result).toHaveProperty('reason', expect.stringContaining(words));
+  });
+
+  it('refuses a session that a newer waiting one superseded', async () => {
+    await writeSyncSession(partial(), tmpDir);
+    await writeSyncSession(session({ id: 'newer', createdAt: '2026-02-02T10:00:00.000Z' }), tmpDir);
+
+    expect(await load('partial', missing)).toEqual({
+      status: 'superseded',
+      reason: 'A newer sync session superseded the partial sync.',
+    });
+  });
+
+  it('refuses a session that a newer finished one superseded', async () => {
+    await writeSyncSession(partial(), tmpDir);
+    await writeSyncSession(
+      session({ id: 'newer', status: 'closed', createdAt: '2026-02-02T10:00:00.000Z' }),
+      tmpDir
+    );
+
+    expect(await load('partial', missing)).toMatchObject({
+      status: 'superseded',
+      reason: 'A newer sync session superseded the partial sync.',
+    });
+  });
+
+  it('throws for a session file it cannot read, rather than calling it gone', async () => {
+    await writeFile(path.join(tmpDir, 'partial.json'), '{');
+
+    await expect(load('partial', missing)).rejects.toThrow();
   });
 });
 

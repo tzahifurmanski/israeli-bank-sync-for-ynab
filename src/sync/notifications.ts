@@ -57,6 +57,11 @@ function plural(count: number, singular: string, pluralWord = `${singular}s`): s
   return `${count} ${count === 1 ? singular : pluralWord}`;
 }
 
+/** Whether some of the account's dates failed and the rows of the others are in a session. */
+function isPartlySynced(a: JobState['accounts'][number]): boolean {
+  return a.phase === 'error' && a.sessionId !== undefined && Boolean(a.missingWindows?.length);
+}
+
 /**
  * Derive any notifications triggered by a `JobState` transition (`previous` → `next`).
  */
@@ -94,20 +99,28 @@ export function collectSyncNotifications(
   if (next.status === 'cancelled') return notifications;
 
   // 2. A sync failed (job-level error or one or more accounts errored).
-  const failedAccounts = next.accounts.filter((a) => a.phase === 'error');
-  if (next.status === 'error' || failedAccounts.length > 0) {
-    const providersText = formatProviderNames(failedAccounts.map((a) => a.provider));
+  // A partly synced one (DECISIONS #1088) ends in `error` too, but its fetched rows are saved.
+  const erroredAccounts = next.accounts.filter((a) => a.phase === 'error');
+  const partlySynced = erroredAccounts.filter(isPartlySynced);
+  if (next.status === 'error' || erroredAccounts.length > 0) {
     const isCheck = next.kind === 'check';
+    const counted = (accounts: JobState['accounts'], outcome: string): string[] => {
+      if (accounts.length === 0) return [];
+      const names = formatProviderNames(accounts.map((a) => a.provider));
+      return [`${plural(accounts.length, 'account')} ${outcome}${names ? ` (${names})` : ''}`];
+    };
+    const failedAccounts = erroredAccounts.filter((a) => !isPartlySynced(a));
     const body =
-      failedAccounts.length === 0
+      erroredAccounts.length === 0
         ? isCheck
           ? 'Balance check could not finish.'
           : 'Sync could not finish.'
-        : `${plural(failedAccounts.length, 'account')} failed${providersText ? ` (${providersText})` : ''}.`;
+        : `${[...counted(failedAccounts, 'failed'), ...counted(partlySynced, 'partly synced')].join(', ')}.`;
+    const onlyPartly = partlySynced.length > 0 && failedAccounts.length === 0;
     notifications.push({
       id: `${next.jobId}:failed`,
       kind: 'sync-failed',
-      title: isCheck ? 'Balance check failed' : 'Sync failed',
+      title: isCheck ? 'Balance check failed' : onlyPartly ? 'Partly synced' : 'Sync failed',
       body,
       href: syncHref,
     });
@@ -117,7 +130,9 @@ export function collectSyncNotifications(
   if (next.kind !== 'check') {
     const reviewCount = (a: (typeof next.accounts)[number]): number =>
       (a.neu ?? 0) + (a.pending ?? 0);
-    const withReview = next.accounts.filter((a) => a.phase === 'done' && reviewCount(a) > 0);
+    const withReview = next.accounts.filter(
+      (a) => (a.phase === 'done' || isPartlySynced(a)) && reviewCount(a) > 0
+    );
     const reviewTotal = withReview.reduce((sum, a) => sum + reviewCount(a), 0);
     if (reviewTotal > 0) {
       const providersText = formatProviderNames(withReview.map((a) => a.provider));

@@ -402,6 +402,24 @@ export interface SplitSuggestion {
  */
 export const SESSION_SCHEMA_VERSION = 1;
 
+export interface PartialSyncState {
+  succeededWindows: Array<{ start: string; end: string }>;
+  missingWindows: Array<{ start: string; end: string }>;
+  /** The login and card its rows came from, as the account was mapped then: a retry refuses to
+   *  merge the rows of another one. A field the mapping left out is absent here. */
+  source?: { itemName?: string; providerAccountNumber?: string };
+  /**
+   * Every bank row each succeeded window returned, as fetched and in fetch order, so a retry
+   * re-matches the whole lookback in the order the first pass saw it.
+   */
+  fetchedRows: FetchedWindowRows[];
+}
+
+export interface FetchedWindowRows {
+  window: { start: string; end: string };
+  rows: ProviderTransaction[];
+}
+
 export interface SyncSession {
   /**
    * The session file's schema ({@link SESSION_SCHEMA_VERSION}, DECISIONS #125).
@@ -488,6 +506,12 @@ export interface SyncSession {
    *  a missing or a double row later. Absent before the first one and on older files. Nothing in
    *  the app reads it. */
   importAttempts?: ImportAttempt[];
+  /** Present on a partly synced session so a retry can re-match all fetched bank rows together
+   *  with the union of succeeded windows and verify the missing dates. */
+  partialSync?: PartialSyncState;
+  /** The partly synced session this retry completes, until the server has carried the edits saved
+   *  to it meanwhile into this one and closed it: before any change here (DECISIONS #1088). */
+  retryOf?: string;
 }
 
 /** What one press of Import did. */

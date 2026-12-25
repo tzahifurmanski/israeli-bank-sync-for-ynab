@@ -26,6 +26,19 @@ afterEach(() => {
 });
 
 describe('useKeyboardNav', () => {
+  it('uses Ctrl/Cmd+Z for review undo while leaving text undo and redo alone', () => {
+    const onUndo = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onUndo }));
+    expect(pressKey('z', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(pressKey('z', { metaKey: true }).defaultPrevented).toBe(true);
+    pressKey('z', { ctrlKey: true, shiftKey: true });
+    pressKey('z', {
+      metaKey: true,
+      target: document.body.appendChild(document.createElement('input')),
+    });
+    expect(onUndo).toHaveBeenCalledTimes(2);
+  });
+
   it('starts with nothing focused', () => {
     const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
     expect(result.current.focusedIndex).toBe(-1);
@@ -100,6 +113,40 @@ describe('useKeyboardNav', () => {
     expect(onToggleApprove).toHaveBeenCalledExactlyOnceWith('r1');
   });
 
+  it.each(['Enter', ' '])('leaves %j to the toolbar button after navigating rows', (key) => {
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    const onOpenCategoryPicker = vi.fn();
+    const onToggleApprove = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenCategoryPicker, onToggleApprove }));
+    act(() => {
+      pressKey('j');
+    });
+    button.focus();
+    const event = pressKey(key, { target: button });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(onOpenCategoryPicker).not.toHaveBeenCalled();
+    expect(onToggleApprove).not.toHaveBeenCalled();
+  });
+
+  it('moves focus from a toolbar button to the row before Space approves it', () => {
+    const button = document.createElement('button');
+    const row = document.createElement('div');
+    row.dataset.rowId = 'r1';
+    row.tabIndex = -1;
+    document.body.append(button, row);
+    const onToggleApprove = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onToggleApprove }));
+    button.focus();
+    act(() => {
+      pressKey('j', { target: button });
+    });
+    pressKey(' ', { target: document.activeElement ?? document.body });
+    expect(onToggleApprove).toHaveBeenCalledExactlyOnceWith('r1');
+    expect(row).toHaveFocus();
+  });
+
   it('x calls onToggleSkip for the focused row', () => {
     const onToggleSkip = vi.fn();
     renderHook(() => useKeyboardNav(ROW_IDS, { onToggleSkip }));
@@ -122,6 +169,77 @@ describe('useKeyboardNav', () => {
       pressKey('e');
     });
     expect(onEditPayee).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('m calls onEditMemo for the focused row', () => {
+    const onEditMemo = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onEditMemo }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('m');
+    });
+    expect(onEditMemo).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('t calls onMakeTransfer for the focused row', () => {
+    const onMakeTransfer = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onMakeTransfer }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('t');
+    });
+    expect(onMakeTransfer).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('s calls onOpenSplitEditor for the focused row', () => {
+    const onOpenSplitEditor = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenSplitEditor }));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('s');
+    });
+    expect(onOpenSplitEditor).toHaveBeenCalledExactlyOnceWith('r1');
+  });
+
+  it('? calls onOpenShortcutsHelp even when no row is focused', () => {
+    const onOpenShortcutsHelp = vi.fn();
+    renderHook(() => useKeyboardNav(ROW_IDS, { onOpenShortcutsHelp }));
+    act(() => {
+      pressKey('?', { shiftKey: true });
+    });
+    expect(onOpenShortcutsHelp).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores single-letter shortcuts when Ctrl, Meta, or Alt is held', () => {
+    const actions: KeyboardNavActions = {
+      onEditPayee: vi.fn(),
+      onEditMemo: vi.fn(),
+      onMakeTransfer: vi.fn(),
+      onOpenSplitEditor: vi.fn(),
+      onToggleSkip: vi.fn(),
+    };
+    renderHook(() => useKeyboardNav(ROW_IDS, actions));
+    act(() => {
+      pressKey('j');
+    });
+    act(() => {
+      pressKey('e', { ctrlKey: true });
+      pressKey('m', { metaKey: true });
+      pressKey('t', { altKey: true });
+      pressKey('s', { ctrlKey: true });
+      pressKey('x', { metaKey: true });
+    });
+    expect(actions.onEditPayee).not.toHaveBeenCalled();
+    expect(actions.onEditMemo).not.toHaveBeenCalled();
+    expect(actions.onMakeTransfer).not.toHaveBeenCalled();
+    expect(actions.onOpenSplitEditor).not.toHaveBeenCalled();
+    expect(actions.onToggleSkip).not.toHaveBeenCalled();
   });
 
   it('Ctrl+f and Cmd+f call onFocusSearch; a plain "f" does not', () => {
@@ -154,12 +272,15 @@ describe('useKeyboardNav', () => {
     expect(result.current.focusedRowId).toBeNull();
   });
 
-  it('Enter/Space/x/e are no-ops while nothing is focused', () => {
+  it('Enter/Space/x/e/m/t/s are no-ops while nothing is focused', () => {
     const actions: KeyboardNavActions = {
       onOpenCategoryPicker: vi.fn(),
       onToggleApprove: vi.fn(),
       onToggleSkip: vi.fn(),
       onEditPayee: vi.fn(),
+      onEditMemo: vi.fn(),
+      onMakeTransfer: vi.fn(),
+      onOpenSplitEditor: vi.fn(),
     };
     renderHook(() => useKeyboardNav(ROW_IDS, actions));
     act(() => {
@@ -167,11 +288,17 @@ describe('useKeyboardNav', () => {
       pressKey(' ');
       pressKey('x');
       pressKey('e');
+      pressKey('m');
+      pressKey('t');
+      pressKey('s');
     });
     expect(actions.onOpenCategoryPicker).not.toHaveBeenCalled();
     expect(actions.onToggleApprove).not.toHaveBeenCalled();
     expect(actions.onToggleSkip).not.toHaveBeenCalled();
     expect(actions.onEditPayee).not.toHaveBeenCalled();
+    expect(actions.onEditMemo).not.toHaveBeenCalled();
+    expect(actions.onMakeTransfer).not.toHaveBeenCalled();
+    expect(actions.onOpenSplitEditor).not.toHaveBeenCalled();
   });
 
   it('ignores every shortcut while a [role="dialog"] is open', () => {
@@ -260,6 +387,61 @@ describe('useKeyboardNav', () => {
       });
       expect(result.current.focusedIndex).toBe(-1);
     });
+  });
+
+  describe('when the list changes under the highlight', () => {
+    const start = (at: string) => {
+      const onToggleApprove = vi.fn();
+      const actions = { onToggleApprove };
+      const view = renderHook(({ ids }) => useKeyboardNav(ids, actions), {
+        initialProps: { ids: ROW_IDS },
+      });
+      act(() => {
+        view.result.current.setFocusedRowId(at);
+      });
+      return { ...view, onToggleApprove };
+    };
+
+    it('stays on the row that an edit moved, so Space approves that row', () => {
+      const { result, rerender, onToggleApprove } = start('r1');
+      rerender({ ids: ['r2', 'r3', 'r1'] });
+      expect(result.current.focusedRowId).toBe('r1');
+      expect(result.current.focusedIndex).toBe(2);
+      pressKey(' ');
+      expect(onToggleApprove).toHaveBeenCalledExactlyOnceWith('r1');
+    });
+
+    it('goes to the row that took the place of one that left, and stays with it', () => {
+      const { result, rerender } = start('r2');
+      rerender({ ids: ['r1', 'r3'] });
+      expect(result.current.focusedRowId).toBe('r3');
+      rerender({ ids: ['r3', 'r1'] });
+      expect(result.current.focusedRowId).toBe('r3');
+    });
+
+    it('is on no row while the list is empty, and on the same row once it is back', () => {
+      const { result, rerender } = start('r2');
+      rerender({ ids: [] });
+      expect(result.current.focusedRowId).toBeNull();
+      expect(result.current.focusedIndex).toBe(-1);
+      rerender({ ids: ['r3', 'r2', 'r1'] });
+      expect(result.current.focusedRowId).toBe('r2');
+    });
+  });
+
+  it('follows the focus to a row, but not to a control inside one', () => {
+    for (const id of ['r2', 'r3']) {
+      const row = document.body.appendChild(document.createElement('div'));
+      row.dataset.rowId = id;
+      row.tabIndex = -1;
+      row.appendChild(document.createElement('button'));
+    }
+    const at = (selector: string) => document.querySelector<HTMLElement>(selector);
+    const { result } = renderHook(() => useKeyboardNav(ROW_IDS, {}));
+    act(() => at('[data-row-id="r3"]')?.focus());
+    expect(result.current.focusedRowId).toBe('r3');
+    act(() => at('[data-row-id="r2"] button')?.focus());
+    expect(result.current.focusedRowId).toBe('r3');
   });
 
   it('scrolls the newly-focused row into view', () => {

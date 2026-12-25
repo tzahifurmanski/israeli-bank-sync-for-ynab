@@ -50,6 +50,9 @@ export interface CategoryCellProps {
    *  up next to the editable pill — nothing to remove for a suggestion-only row. */
   onRemoveSplit: () => void;
   onUpdate: (updates: RowUpdate) => void;
+  categoryPickerOpen?: boolean | undefined;
+  onCategoryPickerOpenChange?: ((open: boolean) => void) | undefined;
+  onRestoreFocus?: (() => void) | undefined;
   /** Rendered when `categories` is absent and the row is neither a transfer nor a split. The
    *  two row components differ here (TransactionRow: a bare "No category"; PendingUpdateRow:
    *  the existing YNAB category name), so the leaf is supplied by the caller rather than
@@ -89,6 +92,9 @@ export function CategoryCell({
   onOpenSplitEditor,
   onRemoveSplit,
   onUpdate,
+  categoryPickerOpen,
+  onCategoryPickerOpenChange,
+  onRestoreFocus,
   fallback,
 }: CategoryCellProps) {
   const assignableIds = useMemo(() => assignableCategoryIds(categories ?? []), [categories]);
@@ -155,6 +161,9 @@ export function CategoryCell({
         categories={categories}
         amount={amount}
         suggestion={safeSuggestion}
+        open={categoryPickerOpen}
+        onOpenChange={onCategoryPickerOpenChange}
+        onRestoreFocus={onRestoreFocus}
         onUpdate={handlePickCategory}
       />
       {splitSuggestion && (

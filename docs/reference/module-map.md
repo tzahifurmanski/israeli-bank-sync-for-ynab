@@ -59,6 +59,7 @@ The shared logic. The worker, the web server and the browser all import from her
 | `payee-aliases.ts` | Learned payee aliases: lookup, upsert, a load that only looks, and an update of the live file | files | no |
 | `payee-history.ts` | What YNAB history says about a payee: its usual category overall and per direction (`buildPayeeCategoryMap`, `findPayeeCategory`, sign-aware) and its usual split shape (`buildSplitShapeMap`, `findSplitShape`); transfer-shaped rows are never learned | none | yes |
 | `payee-names.ts` | Payee names: normalisation, the substring match and its minimum length (`payeeNamesMatch`, `findMatchingPayee`), and the transfer-payee label's parser and one producer (`isTransferPayeeName`, `transferPayeeLabel`) | none | yes |
+| `preferences.ts` | Load and save per-user review preferences (`detailsInMemo`, off by default) | files | no |
 | `product.ts` | The product display name and tagline (`PRODUCT_NAME`, `PRODUCT_TAGLINE`): the one place a user-visible string in code takes the name from; `src/ci/product-name.test.ts` enforces it | none | yes |
 | `provider-balance.ts` | What a provider's reported balance means: its basis per provider (`BALANCE_BASIS`), and `providerBalance`, the balance in milliunits (or none) with its Israel date | none | no |
 | `provider-rules.ts` | Provider-rules classifier, transfer-target resolver, and the rules loader (the schema check through `config-files.ts`, then every rule compiled) | files, in the loader only | no |
@@ -180,7 +181,7 @@ only by the demo launcher, the worker in demo mode, and tests.
 
 `src/ynab/test-support/fake-response.ts` builds real `Response` objects for the client's tests.
 
-`src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`), the pure half of the accepted-advisory check (`audit-accepted.ts`) and the reader of quiet failures (`silent-failures.ts`).
+`src/ci/` holds test-only code: the workflow guards, the docs guards, the pure half of the coverage drift check, the local git guard's logic (`git-guard.ts`), the pure half of the accepted-advisory check (`audit-accepted.ts`), the reader of quiet failures (`silent-failures.ts`), the reader of the decision records (`decision-records.ts`) and the changelog entries' format and release (`changelog-entries.ts`).
 
 ## Entry points
 
@@ -207,6 +208,8 @@ Run with `npx tsx`. Only the first three are part of the app. No suite measures 
 | `git-guard.ts` | The entry point of the opt-in local git hooks (`.githooks/pre-push`, `.githooks/commit-msg`): refuses a push to `main`, scans outgoing commits and messages with gitleaks and the private denylist (logic in `src/ci/git-guard.ts`; DECISIONS #113) | git, gitleaks (reads) |
 | `audit-accepted.ts` | Maintainer's hand check, never CI: runs `npm audit --json` and compares it with the advisories accepted in DECISIONS #120 (logic in `src/ci/audit-accepted.ts`); exit 1 on a new high or critical one | `npm audit` (registry), one JSON file |
 | `check-coverage-drift.ts` | CI step: fails when a suite's coverage thresholds are more than 2 points below what it measures (logic in `src/ci/coverage-drift.ts`) | coverage summaries, the four configs |
+| `changelog.ts` | `npm run changelog`: prints what changed since the last release, from `changelog.d/`; with `--release <version>` it moves those entries into `CHANGELOG.md` (logic in `src/ci/changelog-entries.ts`; DECISIONS #1122) | `CHANGELOG.md` and `changelog.d/`, on a release |
+| `decisions.ts` | `npm run decisions`: prints the index of the decision records from their headers (logic in `src/ci/decision-records.ts`; DECISIONS #1122) | none |
 | `check-provider-rule-targets.ts` | Read-only preflight: reports whether each provider-rule transfer target resolves against the open YNAB accounts (`--run`; exit 1 on a missing or ambiguous target) | YNAB read, `op` |
 | `probe-onezero-login.ts` | Investigation probe: one login with the stored token (`--run`), or one phone call then two `/sessions/token` mints from one `idToken` (`--otp`). Prints no values | OneZero API |
 | `probe-payee-map.ts` | Read-only probe of YNAB payee history | YNAB reads |
@@ -245,6 +248,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `onezero-token-freshness.ts` | Decides whether a OneZero sync may log in: a stored `idToken` always, a single-use OTP token once | server |
 | `origin-guard.ts` | `requireSameOrigin`, the first statement of every route handler, GET included; it logs a refusal | server |
 | `payee-aliases-store.ts` | Writes learned aliases to the live alias file, under a lock | server |
+| `preferences-store.ts` | Reads and updates per-user review preferences under a lock | server |
 | `project-root.ts` | Finds the project root from the environment or by walking up from the working directory; in demo mode, checks it is the launcher's temporary root, and finds the code root (the checkout) apart from it | server |
 | `rejected-request.ts` | `logRejectedRequest`: the record of a request refused before a route, holding nothing the caller chose | server, and the proxy |
 | `row-patch.ts` | Validates and applies one row edit inside the session lock: finished or imported rows refuse it, and the category and split rules run | server |
@@ -256,6 +260,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `reconcile-commit.ts` | The two YNAB writes behind `POST /api/reconcile/[accountId]` and its `/cleared` (DECISIONS #157): `commitReconcile` (refusals in a fixed order under one lock per account, one read, the chunked `PATCH` of `{ id, cleared }` with every answer verified, a read-back on an unknown outcome, then the reconcile record) and `changeCleared` | server |
 | `reconcile-status.ts` | `buildReconcileView`, behind `GET /api/reconcile`: each configured account's stored balance check and reconcile record, read from their results directories, with its state against YNAB's cleared balance now, whether its last sync's rows still wait for review, and whether a later sync than the check's saved none; read-only | server |
 | `session-store.ts` | Session access for routes: validate the id, heal on read (refusing a newer schema with a 409), `readSessions` (the summaries and the files that could not be read), `mutateSession`, the read-change-write lock, and the retention prune under that lock (`pruneFinishedSessions`, `scheduleSessionPrune`) | server |
+| `setup-chrome.ts` | Setup's Chrome check: one launch at a time, and one that worked counts for a minute | server |
 | `store-notices.ts` | `captureWithNotices`: runs one best-effort capture for the import and close routes and turns a failure, or a copy the write kept aside (named from the project root), into a `StoreNotice` for the answer (DECISIONS #134) | server |
 | `sync-decisions-store.ts` | Writes reconciliations and ignores to the ledger, and removes an ignore, under a lock | server |
 | `sync-jobs.ts` | The job registry: start a job, spawn the worker, fold its events, cancel, clean up; `runningJobKind` says what is running now | server |
@@ -300,7 +305,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/app/` | Pages: dashboard at the root, `sync` (`?kind=check` follows a balance check), `review`, `sessions`, the single-session `session/[id]`, and `reconcile/[accountId]` (one account's balance check, with Reconcile). The app's own error screens: `error.tsx` (a page failed to render), `global-error.tsx` (the root layout failed; its own document) and `not-found.tsx` (an address with no page), all through `components/error-screen.tsx`. API routes under `api/`, listed in [ARCHITECTURE.md](../ARCHITECTURE.md#8-api-routes). The fonts: `fonts.css` declares the committed files under `fonts/`, one folder per family with its licence, and sets the `--font-*` variables `globals.css` consumes (DECISIONS #88) |
 | `web/src/instrumentation.ts` | The boot hook: hands over to `server-boot.ts` in the Node runtime, and its `onRequestError` writes a request that failed on the server to the log (`logRequestError`) |
 | `web/src/proxy.ts` | Next 16's proxy (the renamed middleware, Node.js runtime; DECISIONS #117). Runs before a page, a route or a static file is served: refuses, and logs, a `Host` that is not a loopback name, and any request from another site except the owner opening a page by a link |
-| `web/src/components/dashboard/` | The dashboard (with each account's balance chip, "Check balances" and "Reconcile all matching" in `reconcile-all.tsx`), its configuration notice, and the sync progress screen |
+| `web/src/components/dashboard/` | The dashboard (with each account's balance chip, "Check balances" and "Reconcile all matching" in `reconcile-all.tsx`), its configuration notice, Setup with the doctor checks, and the sync progress screen |
 | `web/src/components/reconcile/` | The balance chip (`reconcile-chip.tsx`) and one account's balance-check page (`reconcile-account.tsx`: Reconcile, and a cleared-status button on a listed row) |
 | `web/src/components/review/` | Review tables, rows, the category cell, the split editor, headers, toolbars, dialogs, and the review notices (also shown on the dashboard) |
 | `web/src/components/import/` | The import dialog |
@@ -313,7 +318,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/browser-error-reporter.tsx` | Mounted in the root layout: reports the errors and rejected promises nothing in the page caught (DECISIONS #172) |
 | `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and a reference, never an error's message |
-| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-error-reference.ts` (the reference an error screen shows: Next's, or that of the page's own report), `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |
+| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-error-reference.ts` (the reference an error screen shows: Next's, or that of the page's own report), `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-row-editor-request.ts` (both review rows: dispatch keyboard requests to the matching row’s editor and restore row focus) |
 | `web/src/scenarios/` | The cross-layer scenario suite and its harness |
 | `web/e2e/` | Playwright specs |
 

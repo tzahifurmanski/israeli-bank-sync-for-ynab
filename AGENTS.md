@@ -57,7 +57,7 @@ account's balance-check state, through the app's own routes. A person still appr
 - [docs/process.md](docs/process.md) says how changes are made and checked.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the system is built.
 - [docs/openapi.yaml](docs/openapi.yaml) describes the app's HTTP routes (OpenAPI 3.1). The server is loopback-only and same-origin only, with no authentication; approve and import are for the review screen, where a person approves every row.
-- [docs/DECISIONS.md](docs/DECISIONS.md) is the decision index; `docs/decisions/` has one file per decision.
+- `docs/decisions/` has one file per decision, and `npm run decisions` prints the index; [docs/DECISIONS.md](docs/DECISIONS.md) says how to read one.
 - [docs/STATUS.md](docs/STATUS.md) is the current state and known issues.
 - [docs/LESSONS.md](docs/LESSONS.md) holds the engineering lessons behind several rules below.
 - [SECURITY.md](SECURITY.md) is the threat model and its known limits.
@@ -175,6 +175,7 @@ Enable the local commit guard once per clone: `git config core.hooksPath .githoo
 - A repeat close re-runs the capture only when `ledgerCaptured !== true`.
 - Propagation fills a picked or approved row's category into same-payee or same-description pending rows that are uncategorised or still hold an untouched fill (`holdsPropagatedFill`), at `medium`, never persisted, never onto expenses for an income-only category (DECISIONS #59, #152).
 - The bulk "Set category" sets a category only on the selected rows `bulkCategoryFor` accepts, one row PATCH each, keeps them pending and selected, and never propagates (DECISIONS #152).
+- A bulk action acts only on visible rows (a collapsed group is hidden): Approve All and Approve high-confidence take the visible selection, else the visible rows, and send `rowIds` for any narrowed scope (DECISIONS #1077).
 - `waitingSession` is the one rule for which session waits per account, and every sync writes its own session (DECISIONS #72, #101).
 - `closeSessions` never throws; show each failure it returns (DECISIONS #134).
 
@@ -288,7 +289,8 @@ codes and how to investigate.
 
 ## The sync worker
 
-- `POST /api/sync` spawns `scripts/sync-cli.ts`, the only place Puppeteer runs and the only session creator, through `workerCommand` (`node --import` with tsx's loader), never the `tsx` CLI. Any long-running entry point that handles signals does the same (`launcher-signals.test.ts`, DECISIONS #81, #83).
+- `POST /api/sync` spawns `scripts/sync-cli.ts`, the only place a sync runs Puppeteer and the only session creator, through `workerCommand` (`node --import` with tsx's loader), never the `tsx` CLI. Any long-running entry point that handles signals does the same (`launcher-signals.test.ts`, DECISIONS #81, #83).
+- The web server starts Chrome only for Setup's check, through `launchChromeForSetup`: one at a time, closed at once, no page opened (DECISIONS #1075).
 - One job at a time, counted by processes: busy until the child has closed, and every lifecycle test asserts at most one live child on real timers.
 - A worker silent on stdout for 40 minutes is stopped (`WORKER_SILENCE_LIMIT_MS`).
 - A plain cleanup `cancel()` before the start POST returns sends nothing (a Strict-Mode remount re-attaches); only `cancel({ evenBeforeStart: true })` does.
@@ -338,12 +340,12 @@ codes and how to investigate.
 
 ## Docs, decisions and CI
 
-- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), numbered 1000 plus its ticket's number, never the next free one (DECISIONS #183), and named after its whole title; `docs-guards.test.ts` prints its index row.
+- A design decision is a new file in `docs/decisions/` (copy `TEMPLATE.md`), numbered 1000 plus its ticket's number, never the next free one (DECISIONS #183), and named after its whole title. It adds no index row (`docs-guards.test.ts`, DECISIONS #1122).
 - A decision that replaces or changes one says so in `Supersedes` or `Amends`, and the earlier file's `Status` and `Since then` change to match; never rewrite an old body.
 - The docs guard holds the module map equal to the source files and the architecture route table equal to the routes; a route or method change also updates `docs/openapi.yaml` (`openapi-guard.test.ts`, DECISIONS #127).
 - `docs/STATUS.md` is a current-state page, never a log: no dated entry, to-do, pull request or ticket (DECISIONS #116).
 - `REVIEW.md` says how a pull request is reviewed and holds no rule of its own: a rule goes here, and a change to a rule that `REVIEW.md` repeats changes it there in the same diff (DECISIONS #179).
-- A user-visible change gets a `CHANGELOG.md` entry under its topmost unreleased heading.
+- A user-visible change gets an entry in a file of its own, `changelog.d/<ticket>.<kind>.md` ([format](changelog.d/README.md)); only a release edits `CHANGELOG.md`, with `npm run changelog -- --release <version>` (`changelog-entries.test.ts`, DECISIONS #1122).
 - One version: every manifest, the lock file's entries, each MCP server's reported version and `docs/openapi.yaml`'s `info.version` equal the changelog's topmost `## [x.y.z]` (`release-version.test.ts`, DECISIONS #144). A release changes them all at once.
 - The README opens on `docs/images/demo.gif`, made only by `scripts/demo-recording.ts` from a fresh `npm run demo` (it imports to the stand-in, so one demo per take); the stills come from `scripts/demo-screenshots.ts`. Neither is ever made by hand.
 - A change to a screen the recording or the stills pass through makes them due again; never download a browser for them (`DEMO_SCREENSHOTS_CHROMIUM` names one). `readme-assets.test.ts` holds the recording to the first screen, alt text, a looping GIF and 5 MB (DECISIONS #144).

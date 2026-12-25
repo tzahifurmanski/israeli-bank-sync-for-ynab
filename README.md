@@ -80,7 +80,8 @@ READMEs describe them (November 2026):
 | Balance check and reconcile | Yes: when an account's balance check matches, you click Reconcile | — | — |
 
 If you want transactions to arrive on a schedule without a review step, or in a spreadsheet or
-another budgeting app, one of those fits better.
+another budgeting app, one of those fits better. If you are switching to this app from Caspion
+or moneyman, see [Coming from Caspion or moneyman](docs/coming-from-caspion-or-moneyman.md).
 
 ## What it does
 
@@ -383,8 +384,17 @@ running app's HTTP routes (OpenAPI 3.1; loopback and same-origin only, no authen
 `npm run demo -- --no-open` is a sandbox an agent can drive end to end without touching a bank
 or a budget, and [docs/agents.md](docs/agents.md) walks through it with the review agent.
 
-Two optional MCP servers run from this clone after `npm run build`. They are not published as
-npm packages or listed in an MCP registry.
+The optional `review` server runs as `israeli-bank-sync-review` with Node 22 or newer.
+Until its first npm release, install it from this clone after `npm install`:
+
+```bash
+npm pack --workspace=mcp-servers/review
+npm install --global ./israeli-bank-sync-review-*.tgz
+```
+
+After publication, use `npm install --global israeli-bank-sync-review`. The app still runs
+locally. The optional `israeli-banks` server needs this clone and `npm run build` for its
+patched scraper. Remove its entry from the example if you only want review.
 
 | Server (the name it reports) | What it does | What it needs |
 |---|---|---|
@@ -402,7 +412,7 @@ agent with a shell can do whatever you can there; [docs/agents.md](docs/agents.m
 shows how to give a Claude Code session or Claude Desktop only the review tools, and how to
 check it. Each
 server's README lists its tools and safety notes:
-[banks](mcp-servers/israeli-banks/README.md), [review](mcp-servers/review/README.md). Restart the client's MCP connection after a rebuild.
+[banks](mcp-servers/israeli-banks/README.md), [review](mcp-servers/review/README.md). Restart the client's MCP connection after an upgrade.
 
 <details>
 <summary>Claude Code</summary>
@@ -421,8 +431,8 @@ from the repository root. It asks you to approve a project's servers before it s
       }
     },
     "review": {
-      "command": "node",
-      "args": ["mcp-servers/review/dist/index.js"],
+      "command": "israeli-bank-sync-review",
+      "args": [],
       "env": {
         "YNAB_SYNC_APP_URL": "http://127.0.0.1:3141"
       }
@@ -525,7 +535,7 @@ that writes to YNAB. The full picture is in [docs/ARCHITECTURE.md](docs/ARCHITEC
 
 | Symptom | What to do |
 |---|---|
-| You are not sure what is missing, before a first sync or after a change | Run `npm run doctor`. It checks what a real sync needs on this machine, one line each, ok, warning or problem with what to do, and changes nothing. `npm run doctor -- --no-op` skips the one check that can bring up a 1Password prompt. |
+| You are not sure what is missing, before a first sync or after a change | Open **Setup** on the dashboard. It shows what to fix and checks 1Password only when you click. In a terminal, run `npm run doctor -- --no-op` for the same checks or `npm run doctor` to include 1Password. |
 | A blocking credentials screen at start | The 1Password prompt was missed or 1Password is locked. Unlock it and click **Unlock 1Password & Retry**; no restart needed. |
 | The start screen names a login: no item, more than one item, or no such field | Correct that login under [`logins`](#where-each-login-is) in `config/accounts.json`, or its item in 1Password, then click the button. An item moved to another vault gets a new ID. |
 | A sign-in fails after you changed the password at the bank | Update the login in 1Password, then restart the app: it reads 1Password only when it starts. |

@@ -1,5 +1,6 @@
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { describe, it, expect } from 'vitest';
 import nextConfig from '../../next.config';
 
@@ -14,10 +15,55 @@ import nextConfig from '../../next.config';
 const PATCHES_DIR = path.resolve(__dirname, '../../../patches');
 
 /** Run the config's webpack hook on a minimal config (Next types it as `any`). */
-function runHook(cache: unknown): { cache?: unknown } {
+function runHook(cache: unknown): {
+  cache?: unknown;
+  resolve?: { alias?: Record<string, string> };
+} {
   const config: Record<string, unknown> = { resolve: { alias: {} }, cache };
   const hook = nextConfig.webpack as (c: never, o: never) => unknown;
-  return hook(config as never, { nextRuntime: 'nodejs' } as never) as { cache?: unknown };
+  return hook(config as never, { nextRuntime: 'nodejs' } as never) as {
+    cache?: unknown;
+    resolve?: { alias?: Record<string, string> };
+  };
+}
+
+/** Collect runtime relative `.js` specifiers imported or re-exported by a `.ts` file. */
+function runtimeRelativeJsImports(filePath: string): string[] {
+  const source = readFileSync(filePath, 'utf8');
+  const sf = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest, true);
+  const specifiers: string[] = [];
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const clause = stmt.importClause;
+      if (!clause || clause.isTypeOnly) continue;
+      if (
+        !clause.name &&
+        clause.namedBindings &&
+        ts.isNamedImports(clause.namedBindings) &&
+        clause.namedBindings.elements.every((el) => el.isTypeOnly)
+      ) {
+        continue;
+      }
+      const spec = stmt.moduleSpecifier.text;
+      if (spec.startsWith('.') && spec.endsWith('.js')) specifiers.push(spec);
+    } else if (
+      ts.isExportDeclaration(stmt) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteral(stmt.moduleSpecifier)
+    ) {
+      if (stmt.isTypeOnly) continue;
+      if (
+        stmt.exportClause &&
+        ts.isNamedExports(stmt.exportClause) &&
+        stmt.exportClause.elements.every((el) => el.isTypeOnly)
+      ) {
+        continue;
+      }
+      const spec = stmt.moduleSpecifier.text;
+      if (spec.startsWith('.') && spec.endsWith('.js')) specifiers.push(spec);
+    }
+  }
+  return specifiers;
 }
 
 describe('build cache follows the patch files (web/next.config.ts)', () => {
@@ -45,5 +91,23 @@ describe('build cache follows the patch files (web/next.config.ts)', () => {
   it('leaves a memory cache (or no cache) alone', () => {
     expect(runHook({ type: 'memory' }).cache).toEqual({ type: 'memory' });
     expect(runHook(false).cache).toBe(false);
+  });
+});
+
+describe('webpack .js -> .ts aliases (web/next.config.ts)', () => {
+  it('aliases every relative .js runtime import used by any aliased .ts module', () => {
+    const alias = runHook(false).resolve?.alias ?? {};
+    const missing: string[] = [];
+    for (const [from, target] of Object.entries(alias)) {
+      if (!from.endsWith('.js') || !target.endsWith('.ts')) continue;
+      expect(existsSync(target), `alias target missing: ${target}`).toBe(true);
+      for (const spec of runtimeRelativeJsImports(target)) {
+        const resolved = path.resolve(path.dirname(target), spec);
+        if (!(resolved in alias)) {
+          missing.push(`${path.relative(process.cwd(), target)} -> ${spec}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });

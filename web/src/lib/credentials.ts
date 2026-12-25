@@ -121,7 +121,7 @@ export function __resetCredentialStateForTests(): void {
  * that flip it via `vi.stubEnv`/`process.env` mid-run stay deterministic, and
  * so this can never accidentally "stick" from an earlier import.
  */
-function isFakeCredentialsMode(): boolean {
+export function isFakeCredentialsMode(): boolean {
   return process.env.YNAB_SYNC_FAKE_CREDENTIALS === '1' || isDemoMode();
 }
 

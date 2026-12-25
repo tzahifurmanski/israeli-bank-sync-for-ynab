@@ -6,8 +6,9 @@ import { useSessionStore } from '@/stores/session-store';
 import { rowIsApprovable } from '@sync/matcher';
 import { isSessionDone } from '@sync/types';
 import { rowIsReadOnly } from '@sync/review-table-view';
-import { getSessionView } from '@sync/review-merge';
+import { getSessionView, reviewSections } from '@sync/review-merge';
 import { useKeyboardNav } from '@/hooks/use-keyboard-nav';
+import type { RowEditorKind, RowEditorRequest } from '@/hooks/use-row-editor-request';
 import { useRefreshOnFocus } from '@/hooks/use-refresh-on-focus';
 import { useCategoryPropagation } from '@/hooks/use-category-propagation';
 import { ReviewHeader } from '@/components/review/review-header';
@@ -17,6 +18,7 @@ import { ImportDialog } from '@/components/import/import-dialog';
 import { FinishReviewDialog } from '@/components/review/finish-review-dialog';
 import { IgnoredRowsSection } from '@/components/review/ignored-rows-section';
 import { ReviewNotices } from '@/components/review/review-notices';
+import { ShortcutsDialog } from '@/components/review/shortcuts-dialog';
 
 /** This table addresses rows by bare rowId (no cross-session ambiguity to resolve). */
 const rowKey = (_sessionId: string, rowId: string) => rowId;
@@ -30,6 +32,7 @@ export default function SessionPage() {
   const fetchSession = useSessionStore((s) => s.fetchSession);
   const refreshLoadedSessions = useSessionStore((s) => s.refreshLoadedSessions);
   const filter = useSessionStore((s) => s.filter);
+  const collapsed = useSessionStore((s) => s.collapsedSections);
   const sort = useSessionStore((s) => s.sort);
   const search = useSessionStore((s) => s.search);
   const [importOpen, setImportOpen] = useState(false);
@@ -50,11 +53,15 @@ export default function SessionPage() {
   );
 
   const rowIds = useMemo(
-    () => [...newTransactions.map((t) => t.rowId), ...pendingUpdates.map((t) => t.rowId)],
-    [newTransactions, pendingUpdates]
+    () =>
+      reviewSections(newTransactions, pendingUpdates, sort)
+        .filter((section) => !collapsed.has(section.title))
+        .flatMap((section) => section.rows.map((row) => row.rowId)),
+    [newTransactions, pendingUpdates, sort, collapsed]
   );
 
   const updateTransaction = useSessionStore((s) => s.updateTransaction);
+  const onUndo = useSessionStore((s) => (s.lastStatus ? s.undoLastStatus : undefined));
   const restoreIgnoredRow = useSessionStore((s) => s.restoreIgnoredRow);
   const propagateCategory = useCategoryPropagation(rowKey);
 
@@ -101,16 +108,30 @@ export default function SessionPage() {
     el?.focus();
   }, []);
 
-  const [categoryPickerRowId, setCategoryPickerRowId] = useState<string | null>(null);
-  // Keyboard navigation state, as on /review (`setPayeeEditGid` there). The value has no
-  // consumer, so the edit-payee key does nothing on either screen.
-  const [, setPayeeEditRowId] = useState<string | null>(null);
+  const [editorRequest, setEditorRequest] = useState<RowEditorRequest | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  const requestEditor = useCallback(
+    (rowId: string, kind: RowEditorKind) => {
+      if (!activeSession) return;
+      const allRows = [...activeSession.newTransactions, ...activeSession.pendingUpdates];
+      const row = allRows.find((r) => r.rowId === rowId);
+      if (!row || rowIsReadOnly(row.reviewStatus, isSessionDone(activeSession.status))) return;
+      setEditorRequest({ key: rowId, kind });
+    },
+    [activeSession]
+  );
 
   const { focusedRowId } = useKeyboardNav(rowIds, {
+    onUndo,
     onToggleApprove: handleToggleApprove,
     onToggleSkip: handleToggleSkip,
-    onOpenCategoryPicker: setCategoryPickerRowId,
-    onEditPayee: setPayeeEditRowId,
+    onOpenCategoryPicker: (id) => requestEditor(id, 'category'),
+    onEditPayee: (id) => requestEditor(id, 'payee'),
+    onEditMemo: (id) => requestEditor(id, 'memo'),
+    onMakeTransfer: (id) => requestEditor(id, 'transfer'),
+    onOpenSplitEditor: (id) => requestEditor(id, 'split'),
+    onOpenShortcutsHelp: () => setShortcutsOpen(true),
     onFocusSearch: handleFocusSearch,
   });
 
@@ -153,14 +174,12 @@ export default function SessionPage() {
       />
       <ReviewNotices className="max-w-7xl px-6 pt-4" />
       <div className="max-w-7xl mx-auto">
-        <FilterBar readOnly={readOnly} />
+        <FilterBar readOnly={readOnly} onOpenShortcuts={() => setShortcutsOpen(true)} />
         <TransactionTable
           readOnly={readOnly}
           focusedRowId={focusedRowId}
-          openEditorKey={categoryPickerRowId}
-          onEditorConsumed={() => setCategoryPickerRowId(null)}
-          onOpenCategoryPicker={setCategoryPickerRowId}
-          onEditPayee={setPayeeEditRowId}
+          editorRequest={editorRequest}
+          onEditorRequestConsumed={() => setEditorRequest(null)}
           onToggleApprove={handleToggleApprove}
           onToggleSkip={handleToggleSkip}
           onCategoryPicked={propagateCategory}
@@ -190,6 +209,7 @@ export default function SessionPage() {
           />
         </>
       )}
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
     </div>
   );
 }

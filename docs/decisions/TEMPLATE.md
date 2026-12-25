@@ -12,7 +12,7 @@ How to add a decision
    becomes a hyphen: `onezero-s`). The docs guard holds the name to the title: a shortened name
    must be the title's first whole words and must not end on a word such as "and", "the" or
    "not".
-2. Fill in the header. `Area` must be one of the section names in `docs/DECISIONS.md`.
+2. Fill in the header. `Area` must be one of the areas that `npm run decisions` prints.
 3. If this decision replaces an earlier one, add a header line here:
        - **Supersedes:** [#N](NNNN-short-title.md)
    and change the earlier file's status to `Superseded by [#M](MMMM-this-file.md)`.
@@ -20,9 +20,8 @@ How to add a decision
    `Amended by` there in the same way. In both cases add or extend the earlier file's
    `- **Since then:**` line: one or two sentences on what changed, naming this decision.
    Never delete or rewrite the BODY of an earlier decision. Its reasoning is the record.
-4. Run `npm run test:sync -- src/ci/docs-guards.test.ts`. It checks the header, checks that the
-   relation is stated at both ends, and prints the index rows `docs/DECISIONS.md` must carry.
-   Paste them.
+4. Run `npm run test:sync -- src/ci/docs-guards.test.ts`. It checks the header and that the
+   relation is stated at both ends. There is no index to update: `npm run decisions` prints it.
 5. Delete this comment.
 
 The only header keys are Status, Date, Area, Original title, Supersedes, Amends, Recorded and

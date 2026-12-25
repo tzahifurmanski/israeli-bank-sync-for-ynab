@@ -416,6 +416,14 @@ export function isChromeNotInstalled(message: string): boolean {
 }
 
 /**
+ * Chromium flags for every browser the worker launches, headless and visible. Puppeteer starts
+ * Chromium in a process group of its own, so no kill of the worker's group reaches it. Over a
+ * pipe (fds 3/4) instead of a WebSocket port, Chromium exits by itself when the worker dies, even
+ * by SIGKILL: the kernel closes the worker's end (DECISIONS #85; #84's reap is the backstop).
+ */
+export const WORKER_BROWSER_ARGS: readonly string[] = ['--remote-debugging-pipe'];
+
+/**
  * The one command that installs the Chrome build Puppeteer pins. Naming the browser installs it
  * even though `.puppeteerrc.cjs` skips the download (DECISIONS #145).
  */

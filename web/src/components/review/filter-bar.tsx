@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
-import { Search, ArrowUpDown, CheckCheck } from 'lucide-react';
+import { Search, ArrowUpDown, CheckCheck, HelpCircle } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import {
@@ -14,6 +14,9 @@ import {
 import { Progress } from '@/components/ui/progress';
 import { useSessionStore, type FilterState, type SortState } from '@/stores/session-store';
 import { tabPredicate } from '@sync/review-merge';
+import { DetailsInMemoToggle } from './details-in-memo-toggle';
+
+import { ReviewFilters } from './review-filters';
 
 const SORT_OPTIONS: { value: SortState['field']; label: string }[] = [
   { value: 'date', label: 'Date' },
@@ -37,7 +40,13 @@ const TABS: TabDef[] = [
 ];
 
 /** `readOnly`: the session is finished, so "Approve All" is not offered. */
-export function FilterBar({ readOnly = false }: { readOnly?: boolean } = {}) {
+export function FilterBar({
+  readOnly = false,
+  onOpenShortcuts,
+}: {
+  readOnly?: boolean;
+  onOpenShortcuts?: (() => void) | undefined;
+} = {}) {
   const activeSession = useSessionStore((s) => s.activeSession);
   const filter = useSessionStore((s) => s.filter);
   const sort = useSessionStore((s) => s.sort);
@@ -93,17 +102,20 @@ export function FilterBar({ readOnly = false }: { readOnly?: boolean } = {}) {
           </span>
         </div>
 
-        {/* Approve All — not on a finished review */}
+        {/* Approve All and memo toggle — not on a finished review */}
         {!readOnly && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="ml-2 h-8 text-xs gap-1.5 text-success border-success/40 hover:bg-success/10 hover:text-success"
-            onClick={() => bulkApproveCategorized(activeSession.id)}
-          >
-            <CheckCheck className="h-3.5 w-3.5" />
-            Approve All
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-2 h-8 text-xs gap-1.5 text-success border-success/40 hover:bg-success/10 hover:text-success"
+              onClick={() => bulkApproveCategorized(activeSession.id)}
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              Approve All
+            </Button>
+            <DetailsInMemoToggle />
+          </>
         )}
 
         <div className="flex-1" />
@@ -125,7 +137,7 @@ export function FilterBar({ readOnly = false }: { readOnly?: boolean } = {}) {
         <Select
           value={sort.field}
           onValueChange={(value) =>
-            setSort({ field: value as SortState['field'], direction: sort.direction })
+            setSort({ ...sort, field: value as SortState['field'], direction: sort.direction })
           }
         >
           <SelectTrigger className="w-24 h-8 text-sm">
@@ -145,6 +157,7 @@ export function FilterBar({ readOnly = false }: { readOnly?: boolean } = {}) {
           size="icon-xs"
           onClick={() =>
             setSort({
+              ...sort,
               field: sort.field,
               direction: sort.direction === 'asc' ? 'desc' : 'asc',
             })
@@ -154,7 +167,20 @@ export function FilterBar({ readOnly = false }: { readOnly?: boolean } = {}) {
         >
           <ArrowUpDown className="h-3.5 w-3.5" />
         </Button>
+
+        {onOpenShortcuts && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </div>
+      <ReviewFilters />
     </div>
   );
 }

@@ -97,13 +97,15 @@ function freshState(): DepsState {
 // prior: the retry must always name the session it completes (and its exact missing dates).
 function emptyPrior(
   missing: DateWindow[],
-  succeededWindows: DateWindow[] = []
+  succeededWindows: DateWindow[] = [],
+  provider = 'max'
 ): Partial<AccountSyncDeps> {
   return {
     loadPriorSession: async () => ({
       status: 'ok',
       session: sessionOf({
         id: 'prior',
+        provider,
         partialSync: { succeededWindows, missingWindows: missing, fetchedRows: [] },
       }),
     }),
@@ -828,7 +830,7 @@ describe('runAccountSync', () => {
     const state = freshState();
     const deps = makeDeps(
       {
-        ...emptyPrior([{ start: '2026-02-28', end: '2026-05-29' }]),
+        ...emptyPrior([{ start: '2026-02-28', end: '2026-05-29' }], [], 'isracard'),
         fetchWindow: async (_input, start, end) => {
           state.fetchCalls.push({ start, end });
           return [
@@ -1019,6 +1021,7 @@ describe('runAccountSync', () => {
   const priorWith = (memo: string | null): SyncSession =>
     sessionOf({
       id: 'prior',
+      provider: 'max',
       stats: { totalFetched: 4, matched: 3, pendingMatches: 0, new: 1, skipped: 0 },
       newTransactions: [candidateRow({ rowId: 'new-1', provider: makeTx(), memo })],
       partialSync: {
@@ -1102,6 +1105,48 @@ describe('runAccountSync', () => {
       expect(error).not.toHaveProperty('sessionId');
     }
   );
+
+  it.each([
+    ['another card', { providerAccountNumber: '7103' }],
+    ['another login', { itemName: 'Max-Other' }],
+    ['another bank', { provider: 'visaCal' }],
+  ])('refuses a retry once the account is mapped to %s', async (_what, mapped) => {
+    const state = freshState();
+    const mapping = { provider: 'max', itemName: 'Max-Login', providerAccountNumber: '7102' };
+    const from = { startDate: '2026-01-01', maxMonths: 3, ...mapping };
+    await runAccountSync(
+      makeInput(from),
+      makeDeps(
+        {
+          fetchWindow: async (_input, start) => {
+            if (start !== '2026-01-01') throw new Error('Request timed out');
+            return [makeTx({ date: '2026-01-10' })];
+          },
+        },
+        state
+      ),
+      collect().onEvent
+    );
+    const prior = itemAt(state.written, 0);
+    const windows = prior.partialSync?.missingWindows ?? [];
+    expect(windows).toHaveLength(1);
+
+    const retry = async (now: Partial<AccountSyncInput>): Promise<SyncEvent | undefined> => {
+      const { events, onEvent } = collect();
+      const deps = makeDeps(
+        { loadPriorSession: async () => ({ status: 'ok', session: structuredClone(prior) }) },
+        state
+      );
+      const input = makeInput({ ...from, windows, priorSessionId: prior.id, ...now });
+      await runAccountSync(input, deps, onEvent);
+      return events.at(-1);
+    };
+
+    expect(await retry(mapped)).toMatchObject({ type: 'account-error', errorType: 'stale' });
+    expect(state.fetchCalls).toEqual([]);
+    expect(state.written).toHaveLength(1);
+    expect(await retry({})).toMatchObject({ type: 'account-done' });
+  });
 
   it('merges a prior waiting session into the new session on a windows-limited retry', async () => {
     const state = freshState();

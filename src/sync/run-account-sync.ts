@@ -42,6 +42,7 @@ import { redact } from './redact.js';
 import type {
   FetchedWindowRows,
   MatchedBy,
+  PartialSyncState,
   ProviderTransaction,
   YnabTransaction,
   SplitShape,
@@ -138,6 +139,12 @@ export interface AccountSyncDeps {
    * `account-error` path, so no further window is fetched.
    */
   betweenWindows?: () => Promise<void>;
+  /**
+   * Asked after a failed window: false stops the account there, because its sign-in is not known
+   * to work and each further window is another one (a timeout can be a password the bank rejected,
+   * DECISIONS #106). Absent → the next window is tried.
+   */
+  mayTryNextWindow?: () => boolean;
   /** Put original currency/amount and instalment position into new row memos (off by default). */
   includeDetailsInMemo?: boolean;
   /** Injected clock (ms epoch) — defaults to the wall clock in production. */
@@ -300,6 +307,33 @@ interface RetryState {
   prior?: SyncSession | undefined;
 }
 
+/** A retry that can never succeed: the same request is refused every time. */
+function staleRetry(reason: string): Error {
+  return Object.assign(
+    new Error(`${reason} Open the review, or sync this account again from the dashboard.`),
+    { syncErrorType: 'stale' satisfies SyncErrorType }
+  );
+}
+
+function bankSourceOf(input: AccountSyncInput): NonNullable<PartialSyncState['source']> {
+  return {
+    ...(input.itemName !== undefined ? { itemName: input.itemName } : {}),
+    ...(input.providerAccountNumber !== undefined
+      ? { providerAccountNumber: input.providerAccountNumber }
+      : {}),
+  };
+}
+
+/** Whether `prior`'s rows came from the bank account `input` fetches from. */
+function sameBankSource(prior: SyncSession, input: AccountSyncInput): boolean {
+  const was = prior.partialSync?.source;
+  return (
+    prior.provider === input.provider &&
+    was?.itemName === input.itemName &&
+    was?.providerAccountNumber === input.providerAccountNumber
+  );
+}
+
 /**
  * The full per-account sync body — everything `runAccountSync`'s try/catch wraps
  * (fetch, cross-window dedup, provider-rules classification, matching, categorize +
@@ -347,10 +381,12 @@ async function syncAccountBody(
       retry.prior = undefined; // nothing left to retry
       const reason =
         priorRes.status === 'superseded' ? priorRes.reason : 'The partial sync session is missing.';
-      throw Object.assign(
-        new Error(`${reason} Open the review, or sync this account again from the dashboard.`),
-        { syncErrorType: 'stale' satisfies SyncErrorType }
-      );
+      throw staleRetry(reason);
+    }
+    // Its rows came from another card or login: they must never be merged with this one's.
+    if (!sameBankSource(priorRes.session, input)) {
+      retry.prior = undefined;
+      throw staleRetry('This account is now mapped to another bank account.');
     }
     retry.prior = priorRes.session;
     return priorRes.session;
@@ -385,8 +421,13 @@ async function syncAccountBody(
       windowErrors.push({ error: classified, rawError: err });
       missingWindows.push(w);
       // Stop fetching further windows if the failure is non-retryable or auth-related
-      // (blocked feeds bot score; tokenExpired/auth/config will fail every window).
-      if (!offersManualRetry(classified.type) || classified.type === 'auth') {
+      // (blocked feeds bot score; tokenExpired/auth/config will fail every window), or if the
+      // login itself keeps failing.
+      if (
+        !offersManualRetry(classified.type) ||
+        classified.type === 'auth' ||
+        deps.mayTryNextWindow?.() === false
+      ) {
         missingWindows.push(...windows.slice(i + 1));
         break;
       }
@@ -545,6 +586,7 @@ async function syncAccountBody(
         partialSync: {
           succeededWindows: combinedWindows,
           missingWindows,
+          source: bankSourceOf(input),
           fetchedRows: combinedGroups,
         },
       };

@@ -825,6 +825,8 @@ async function fetchWindowWithRetry(
     scraper: ScraperPort;
     span: SpanHandle;
     loginOutcomes: Map<string, SpanOutcome>;
+    /** Logins whose last two attempts failed, or whose only known one did. */
+    failingLogins: Set<string>;
     staggerMs: number;
   },
   deps: Pick<SyncJobDeps, 'sleep' | 'isCancelled' | 'logDiag' | 'log'>,
@@ -843,10 +845,16 @@ async function fetchWindowWithRetry(
         deps.log ?? NO_WORKER_LOG,
         options
       );
-      if (login !== undefined) job.loginOutcomes.set(login, 'ok');
+      if (login !== undefined) {
+        job.loginOutcomes.set(login, 'ok');
+        job.failingLogins.delete(login);
+      }
       return window;
     } catch (err) {
-      if (login !== undefined) job.loginOutcomes.set(login, 'error');
+      if (login !== undefined) {
+        if (job.loginOutcomes.get(login) !== 'ok') job.failingLogins.add(login);
+        job.loginOutcomes.set(login, 'error');
+      }
       throw err;
     }
   };
@@ -1211,6 +1219,7 @@ async function runJobBody(
             ? saving.capture.fetchWindow(input, start, end)
             : (await ctx.fetchWindow(input, start, end)).rows,
         ...(ctx.betweenWindows ? { betweenWindows: ctx.betweenWindows } : {}),
+        mayTryNextWindow: ctx.mayTryNextWindow,
         getYnabTransactions: async (input, sinceDate) =>
           mapYnabTransactions(
             (
@@ -1413,6 +1422,8 @@ export interface LaneContext {
   ): Promise<ScrapedWindow>;
   /** Pause before a further window of this account; absent when it shares its login's sign-ins. */
   betweenWindows?: () => Promise<void>;
+  /** After a failed window: whether this account's login may be tried for the next one. */
+  mayTryNextWindow: () => boolean;
   accountSpan: SpanHandle;
   /** Emits an account's event; a terminal one closes the span and carries its duration. */
   accountEmit: (e: SyncEvent) => void;
@@ -1440,6 +1451,7 @@ export async function runInLanes(
   const { loginOutcomes } = opts;
   const signIns = sharedSignIns();
   const seenLogins = new Set<string>();
+  const failingLogins = new Set<string>();
   // "Seen" rather than "previous": staggering must key off whether THIS bank has already run
   // anywhere earlier in its lane, not off the immediately preceding account. Isracard's
   // anti-automation block is IP-level and lasts DAYS, so under-staggering there is not a
@@ -1533,6 +1545,7 @@ export async function runInLanes(
             scraper: signIns.recording(deps.scraperFor(input.provider)),
             span: accountSpan,
             loginOutcomes,
+            failingLogins,
             staggerMs: spec.staggerMs,
           },
           deps,
@@ -1540,6 +1553,7 @@ export async function runInLanes(
         );
       },
       ...(sharesSignIn ? {} : { betweenWindows: pauseBeforeSignIn }),
+      mayTryNextWindow: () => login === undefined || !failingLogins.has(login),
       accountSpan,
       accountEmit,
     };

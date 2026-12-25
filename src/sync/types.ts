@@ -405,6 +405,9 @@ export const SESSION_SCHEMA_VERSION = 1;
 export interface PartialSyncState {
   succeededWindows: Array<{ start: string; end: string }>;
   missingWindows: Array<{ start: string; end: string }>;
+  /** The login and card its rows came from, as the account was mapped then: a retry refuses to
+   *  merge the rows of another one. A field the mapping left out is absent here. */
+  source?: { itemName?: string; providerAccountNumber?: string };
   /**
    * Every bank row each succeeded window returned, as fetched and in fetch order, so a retry
    * re-matches the whole lookback in the order the first pass saw it.

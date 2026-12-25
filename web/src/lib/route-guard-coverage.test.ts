@@ -263,10 +263,10 @@ describe('the walk finds every route handler', () => {
   it('found the handlers', () => {
     // EXACT on purpose: update these numbers whenever a route is added or removed, so a
     // route dropped by accident (a renamed export, a deleted file) is noticed HERE and not
-    // only by the docs guard. Today: 28 handlers in 26 route files, 11 GET, 17 mutating.
-    expect(routeFiles.length).toBe(26);
-    expect(handlers.length).toBe(28);
-    expect(handlers.filter(({ method }) => method === 'GET').length).toBe(11);
+    // only by the docs guard. Today: 30 handlers in 27 route files, 12 GET, 18 mutating.
+    expect(routeFiles.length).toBe(27);
+    expect(handlers.length).toBe(30);
+    expect(handlers.filter(({ method }) => method === 'GET').length).toBe(12);
   });
 });
 

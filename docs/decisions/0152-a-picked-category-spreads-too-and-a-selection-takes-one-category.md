@@ -1,10 +1,10 @@
 # 152. A picked category spreads too, and a selection takes one category
 
-- **Status:** Active
+- **Status:** Amended by [#1077](1077-bulk-actions-touch-only-the-rows-the-review-shows.md)
 - **Date:** 2026-12-15
 - **Area:** Web app and review
 - **Amends:** [#59](0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md)
-- **Since then:** A pick and an Approve on one row spread one after the other, never at once (`propagateCategoryToSiblings` waits for the earlier run from the same row), so the Approve's run finds nothing left to fill and one toast covers every fill, as this decision says.
+- **Since then:** A pick and an Approve on one row spread one after the other, never at once (`propagateCategoryToSiblings` waits for the earlier run from the same row), so the Approve's run finds nothing left to fill and one toast covers every fill, as this decision says. A bulk set takes only the selected rows the screen shows, not those a filter or a collapsed group hides ([#1077](1077-bulk-actions-touch-only-the-rows-the-review-shows.md)).
 
 **Context.** [#59](0059-propagate-a-category-within-the-review-only-with-no-persisted-store.md)
 spreads a category to the other rows of the same expense only when a row is approved. The owner

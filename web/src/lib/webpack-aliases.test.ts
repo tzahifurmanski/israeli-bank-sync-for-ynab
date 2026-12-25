@@ -14,9 +14,9 @@ const WEB_SRC = path.resolve(__dirname, '..');
 const SYNC = path.resolve(WEB_SRC, '../../src/sync');
 
 /** The modules a file imports at runtime (excluding type-only imports and exports). */
-function runtimeImports(file: string, needle: string): string[] {
+function runtimeImports(file: string, needle?: string): string[] {
   const source = readFileSync(file, 'utf8');
-  if (!source.includes(needle)) return [];
+  if (needle !== undefined && !source.includes(needle)) return [];
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.ESNext, false);
   const out: string[] = [];
 

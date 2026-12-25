@@ -50,6 +50,7 @@ import type {
 import { runAccountSync, type AccountSyncInput, type AccountSyncDeps } from './run-account-sync.js';
 import { captureForCheck, type CheckCapture } from './sync-check-capture.js';
 import type { SessionOrigin } from './session-writer.js';
+import type { UserPreferences } from './preferences.js';
 import { runCheckBody } from './run-account-check.js';
 import type { ReconcileCheck } from './reconcile-check.js';
 import { NO_WORKER_LOG, type WorkerLog } from './log-file.js';
@@ -807,6 +808,10 @@ function scrapedWindow(
         ...(t.memo !== undefined ? { memo: t.memo } : {}),
         ...(t.identifier !== undefined ? { identifier: t.identifier } : {}),
         ...(t.category !== undefined ? { category: t.category } : {}),
+        ...(t.originalAmount !== undefined ? { originalAmount: t.originalAmount } : {}),
+        ...(t.originalCurrency !== undefined ? { originalCurrency: t.originalCurrency } : {}),
+        ...(t.chargedCurrency !== undefined ? { chargedCurrency: t.chargedCurrency } : {}),
+        ...(t.installments !== undefined ? { installments: t.installments } : {}),
       });
       read.push({ row, hasBillingDay: t.processedDate !== undefined });
     } catch (error) {
@@ -961,6 +966,8 @@ export interface SyncJobDeps {
   loadAliasStore(): Promise<PayeeAliasStore>;
   /** Sync-decisions ledger. Same try/catch placement as `loadAliasStore`. */
   loadDecisionLookup(): Promise<DecisionLookup>;
+  /** User preferences (e.g. `detailsInMemo`). Optional; defaults to `DEFAULT_PREFERENCES`. */
+  loadPreferences?(): Promise<UserPreferences>;
   /**
    * Each login's last recorded attempt (`loadLoginOutcomes` over `spec.timingsDir`), for the
    * rejected-sign-in retry guard (DECISIONS #96). A rejection is no history, never a setup failure.
@@ -1109,6 +1116,7 @@ async function runJobBody(
   let splitShapes: Map<string, SplitShape>;
   let transferTargets: TargetIndex;
   let budgetAccounts: YnabAccountRaw[];
+  let preferences: UserPreferences = { detailsInMemo: false };
   // Names of CLOSED (not deleted) accounts — only to word the fail-loud message below.
   // Each login's last attempt, for the rejected-sign-in retry (DECISIONS #96). Never a setup
   // failure: no history only means no retry. A copy: this job's attempts update it.
@@ -1130,6 +1138,7 @@ async function runJobBody(
         // transfer directives can resolve their target-account NAMES to ids.
         timed(setup, 'setup.ynab.accounts', () => deps.ynab.getAccounts(spec.budgetId)),
       ]);
+    preferences = deps.loadPreferences ? await deps.loadPreferences() : { detailsInMemo: false };
     // Same mapped history array feeds BOTH maps — buildSplitShapeMap reads
     // `subtransactions`, which was already present on every history row and simply being
     // thrown away, so learning split shapes from it costs zero extra API calls.
@@ -1283,6 +1292,7 @@ async function runJobBody(
         span: ctx.accountSpan,
         ...(deps.log ? { log: deps.log } : {}),
         ...(deps.origin ? { origin: deps.origin } : {}),
+        ...(preferences.detailsInMemo ? { includeDetailsInMemo: true } : {}),
       };
       const { sessionId } = await runAccount(acct, accountDeps, ctx.accountEmit);
       // Only beside a session: a failed, cancelled or empty-range account keeps its earlier check.

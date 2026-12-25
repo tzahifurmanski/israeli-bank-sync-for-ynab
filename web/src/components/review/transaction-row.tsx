@@ -12,11 +12,11 @@ import { MemoInput } from './memo-input';
 import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
-import { useSplitEditorRequest } from '@/hooks/use-split-editor-request';
+import { useRowEditorRequest, type RowEditorRequest } from '@/hooks/use-row-editor-request';
 import { RowAccountTile } from './row-account-tile';
 import { rowIsApprovable, expectedTotalMilliunits, generateImportId } from '@sync/matcher';
 import { CLEAR_CATEGORY, CLEAR_TRANSFER, CLEAR_SPLIT } from '@sync/splits';
-import { formatAmount } from '@sync/money-format';
+import { appendMemoDetails, formatAmount, formatTransactionDetails } from '@sync/money-format';
 import { toMilliunits } from '@sync/milliunits';
 import {
   formatReviewDate,
@@ -80,16 +80,8 @@ interface TransactionRowProps {
   /** This row's own YNAB account id — excluded from the transfer picker (no self-transfer).
    *  Omitted on the single-session path → falls back to `activeSession.ynabAccountId`. */
   currentAccountId?: string | undefined;
-  /**
-   * When this equals the row's own key (`gid ?? row.rowId`), the split editor opens for THIS
-   * row (if it's a split or carries a `splitSuggestion`) — the keyboard `Enter` action's only
-   * effect for a split-shaped row; a no-op for every other row. The page/table thread this
-   * through from a single piece of state and clear it via `onEditorConsumed` once opened.
-   */
-  openEditorKey?: string | null | undefined;
-  onEditorConsumed?: (() => void) | undefined;
-  onOpenCategoryPicker?: ((rowId: string) => void) | undefined;
-  onEditPayee?: ((rowId: string) => void) | undefined;
+  editorRequest?: RowEditorRequest | null | undefined;
+  onEditorRequestConsumed?: (() => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
   /** A category was picked on this row and saved: the screen spreads it to the other rows of
@@ -101,6 +93,8 @@ interface TransactionRowProps {
    * Ignore and no selection, since the server would refuse them all (DECISIONS #71).
    */
   readOnly?: boolean | undefined;
+  /** Override the store's `detailsInMemo` preference (used by unit tests). */
+  detailsInMemo?: boolean | undefined;
 }
 
 export function TransactionRow({
@@ -114,12 +108,13 @@ export function TransactionRow({
   existingPayees: existingPayeesProp,
   payeeCategoryMap: payeeCategoryMapProp,
   currentAccountId: currentAccountIdProp,
-  openEditorKey,
-  onEditorConsumed,
+  editorRequest,
+  onEditorRequestConsumed,
   onToggleApprove,
   onToggleSkip,
   onCategoryPicked,
   readOnly = false,
+  detailsInMemo: detailsInMemoProp,
 }: TransactionRowProps) {
   // Globally-unique key for selection / focus / DOM hooks; bare rowId on the
   // single-session path. Category/payee/memo edits intentionally keep the bare
@@ -153,18 +148,6 @@ export function TransactionRow({
   // row's fields are text too.
   const locked = frozen || (!!row.createOutcomeUnknown && row.reviewStatus !== 'imported');
 
-  // Keyboard `Enter` seam: opens the editor only for a row that is a split or carries a
-  // suggestion; every other row's `openEditorKey` match is ignored (no-op), exactly as the
-  // picker-focused Enter behavior always was for a plain row. A row that takes no edits never
-  // opens an editor (see `locked` above).
-  useSplitEditorRequest({
-    requestedKey: openEditorKey,
-    rowKey: key,
-    canOpen: !locked && (!!splitLines?.length || !!splitSuggestion),
-    open: () => setExpanded('split'),
-    onConsumed: onEditorConsumed,
-  });
-
   // Source row data from props, falling back to the active session so
   // the single-session screen renders identically.
   const categories = categoriesProp ?? activeSession?.categories;
@@ -176,10 +159,42 @@ export function TransactionRow({
   const isTransfer = !!row.transferPayeeId;
   const isSplit = !!splitLines?.length;
 
+  const {
+    categoryOpen,
+    setCategoryOpen,
+    payeeOpen,
+    payeeMode,
+    handlePayeeOpenChange,
+    memoRef,
+    rowRef,
+    restoreFocus,
+  } = useRowEditorRequest({
+    editorRequest,
+    rowKey: key,
+    locked,
+    canOpenCategory: !isTransfer && !isSplit && !!categories,
+    canEditPayee: !!(existingPayees && payeeCategoryMap),
+    canOpenSplitOnEnter: isSplit,
+    canOpenSplit: true,
+    onOpenSplit: () => setExpanded('split'),
+    onConsumed: onEditorRequestConsumed,
+  });
+
   const isApproved = row.reviewStatus === 'approved';
   const isSkipped = row.reviewStatus === 'skipped';
 
   const amount = formatAmount(toMilliunits(row.provider.amount));
+  const details = formatTransactionDetails(row.provider);
+  const storeDetailsInMemo = useSessionStore((s) => s.detailsInMemo);
+  const detailsInMemo = detailsInMemoProp ?? storeDetailsInMemo;
+  const detailsMemo =
+    detailsInMemo && !locked && details.detailText
+      ? appendMemoDetails(row.memo, details.detailText)
+      : null;
+  const detailsHint =
+    detailsMemo && detailsMemo !== (row.memo ?? null)
+      ? { label: 'Details', value: detailsMemo }
+      : null;
   const outcomeNote = importOutcomeNote({
     reviewStatus: row.reviewStatus,
     duplicateImportId: row.duplicateImportId,
@@ -195,9 +210,11 @@ export function TransactionRow({
   return (
     <>
       <tr
+        ref={rowRef}
+        tabIndex={-1}
         data-row-id={key}
         className={cn(
-          'border-b border-border transition-colors',
+          'border-b border-border transition-colors focus:outline-none',
           getRowBackground(row),
           // outline (not ring) so the focus indicator composes with the
           // conf-edge inset box-shadow instead of overriding it.
@@ -246,6 +263,22 @@ export function TransactionRow({
           >
             {amount.text}
           </span>
+          {details.originalAmountText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Original currency and amount"
+            >
+              {details.originalAmountText}
+            </div>
+          )}
+          {details.installmentText && (
+            <div
+              className="font-mono tabular-nums text-[10px] text-text-muted whitespace-nowrap"
+              title="Instalment"
+            >
+              {details.installmentText}
+            </div>
+          )}
         </td>
 
         {/* Payee — dir="auto" + bidi isolation so Hebrew renders RTL in the LTR table */}
@@ -262,6 +295,10 @@ export function TransactionRow({
               transferAccounts={transferAccounts}
               currentAccountId={currentAccountId}
               suppressCategoryHint={isSplit}
+              open={payeeOpen}
+              mode={payeeMode}
+              onOpenChange={handlePayeeOpenChange}
+              onRestoreFocus={restoreFocus}
               onOpen={fetchTransferAccounts}
               onUpdate={(updates) => updateTransaction(sessionId, row.rowId, updates)}
             />
@@ -299,6 +336,9 @@ export function TransactionRow({
                 onRemoveSplit={() =>
                   void updateTransaction(sessionId, row.rowId, { ...CLEAR_SPLIT })
                 }
+                categoryPickerOpen={categoryOpen}
+                onCategoryPickerOpenChange={setCategoryOpen}
+                onRestoreFocus={restoreFocus}
                 // CategoryCell calls this only for a picked category: once it is saved, spread it
                 // to the other rows of the same expense (`@sync/category-propagation`). Not after
                 // a refused save: the row is back on its old category, which must not spread.
@@ -336,7 +376,10 @@ export function TransactionRow({
           ) : (
             <MemoInput
               memo={row.memo}
+              inputRef={memoRef}
+              onExitFocus={restoreFocus}
               onCommit={(memo) => void updateTransaction(sessionId, row.rowId, { memo })}
+              hint={detailsHint}
             />
           )}
           {agentOwnsMemo(row) && <AgentProposalChip reason={row.agentMemo?.reason} />}
@@ -386,7 +429,10 @@ export function TransactionRow({
           initialLines={splitLines ?? splitSuggestion?.lines ?? []}
           categories={categories ?? []}
           payeeName={row.payeeName}
-          onCancel={() => setExpanded('none')}
+          onCancel={() => {
+            setExpanded('none');
+            restoreFocus();
+          }}
           onSave={(lines) => {
             void updateTransaction(sessionId, row.rowId, {
               splitLines: lines,
@@ -394,6 +440,7 @@ export function TransactionRow({
               ...CLEAR_TRANSFER,
             });
             setExpanded('none');
+            restoreFocus();
           }}
         />
       )}

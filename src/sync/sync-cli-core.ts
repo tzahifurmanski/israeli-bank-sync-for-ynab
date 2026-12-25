@@ -914,9 +914,7 @@ export interface SyncJobDeps {
   loadLoginOutcomes(): Promise<Map<string, SpanOutcome>>;
   /** Persist a session; matches `writeSyncSession`'s own signature so the shell can pass it straight through. */
   writeSession(session: SyncSession, sessionsDir?: string): Promise<string>;
-  /** Load the latest waiting session for an account, so a windows retry keeps its rows. */
-  loadWaitingSession?: (accountId: string, sessionsDir?: string) => Promise<SyncSession | null>;
-  /** Load and verify a specific partial session (or fall back to waiting session when id is absent). */
+  /** Load and verify the partial session a retry completes. */
   loadPriorSession?: (
     accountId: string,
     priorSessionId: string | undefined,
@@ -1191,8 +1189,9 @@ async function runJobBody(
       // The balance check comes from the sync's own sign-in (`captureForCheck`). With nowhere to
       // store one, the account is fetched as a sync alone fetches it.
       const { checksDir } = spec;
+      // A retry of missing dates fetches only some windows, so its capture has holes: no check.
       const saving =
-        checksDir !== undefined && deps.writeCheck !== undefined
+        checksDir !== undefined && deps.writeCheck !== undefined && !acct.windows?.length
           ? {
               checksDir,
               capture: captureForCheck({
@@ -1229,14 +1228,6 @@ async function runJobBody(
         splitShapes,
         decisions,
         writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
-        ...(deps.loadWaitingSession
-          ? {
-              loadWaitingSession: (id: string) =>
-                deps.loadWaitingSession
-                  ? deps.loadWaitingSession(id, spec.sessionsDir)
-                  : Promise.resolve(null),
-            }
-          : {}),
         ...(deps.loadPriorSession
           ? {
               loadPriorSession: (

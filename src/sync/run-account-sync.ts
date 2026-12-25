@@ -27,7 +27,7 @@ import { addDaysYmd, israelYmd } from './calendar.js';
 import { matchTransactions, HISTORY_LOOKBACK_DAYS } from './matcher.js';
 import {
   createSyncSession,
-  extractSessionBankRows,
+  mergeFetchedRows,
   preserveReviewEdits,
   requireDirective,
   type PriorSessionResult,
@@ -39,6 +39,7 @@ import { type CategoryRules } from './category-rules.js';
 import { type DecisionLookup } from './sync-decisions.js';
 import { redact } from './redact.js';
 import type {
+  FetchedWindowRows,
   MatchedBy,
   ProviderTransaction,
   YnabTransaction,
@@ -108,9 +109,7 @@ export interface AccountSyncDeps {
   decisions: DecisionLookup;
   /** Persist the session; returns its path. */
   writeSession(session: SyncSession): Promise<string>;
-  /** Load the latest waiting (not done) session for this account, so a windows retry keeps its rows. */
-  loadWaitingSession?: (ynabAccountId: string) => Promise<SyncSession | null>;
-  /** Load and verify a specific partial session (or fall back to waiting session when id is absent). */
+  /** Load and verify the partial session a retry completes (required for any retry). */
   loadPriorSession?: (
     ynabAccountId: string,
     priorSessionId: string | undefined,
@@ -309,28 +308,27 @@ async function syncAccountBody(
     return { accountId, stats: { ...ZERO_STATS } };
   }
 
+  // A retry names the partly synced session it completes and exactly the dates that are missing
+  // from it; anything else stops here, before any sign-in (never merge an unrelated session).
+  const isRetry = Boolean(input.priorSessionId) || Boolean(input.windows?.length);
   const resolvePriorSession = async (): Promise<SyncSession | null> => {
-    if (deps.loadPriorSession && (input.priorSessionId || input.windows?.length)) {
-      const priorRes = await deps.loadPriorSession(accountId, input.priorSessionId, input.windows);
-      if (priorRes.status === 'superseded') {
-        throw new Error(priorRes.reason);
-      }
-      return priorRes.status === 'ok' ? priorRes.session : null;
+    if (!isRetry) return null;
+    if (!deps.loadPriorSession) throw new Error('A retry needs the partial sync session to load');
+    const priorRes = await deps.loadPriorSession(accountId, input.priorSessionId, input.windows);
+    if (priorRes.status !== 'ok') {
+      throw new Error(
+        priorRes.status === 'superseded' ? priorRes.reason : 'The partial sync session is missing.'
+      );
     }
-    if (input.windows?.length && deps.loadWaitingSession) {
-      return await deps.loadWaitingSession(accountId);
-    }
-    return null;
+    return priorRes.session;
   };
 
-  if (input.priorSessionId) {
-    await resolvePriorSession();
-  }
+  if (isRetry) await resolvePriorSession();
 
   // Fetch — windowed.
   emit({ type: 'phase', phase: 'fetch' });
-  const providerTxs: ProviderTransaction[] = [];
   const succeededWindows: DateWindow[] = [];
+  const fetchedGroups: FetchedWindowRows[] = [];
   const missingWindows: DateWindow[] = [];
   const windowErrors: Array<{
     error: { type: SyncErrorType; message: string };
@@ -341,14 +339,14 @@ async function syncAccountBody(
     if (i > 0) await deps.betweenWindows?.();
     try {
       const txs = await deps.fetchWindow(input, w.start, w.end);
-      providerTxs.push(...txs);
+      fetchedGroups.push({ window: w, rows: txs });
       succeededWindows.push(w);
       // Fetch progress tick — deliberately the RAW running total, not the deduped one
       // below: this is "how much have we pulled so far", not a final count, so it stays
       // monotonically increasing across the fetch phase even though the settled
       // `fetched` count (in the `counts` event after matching, and in `stats`) can come
       // out lower once cross-window duplicates are dropped.
-      emit({ type: 'counts', fetched: providerTxs.length });
+      emit({ type: 'counts', fetched: fetchedGroups.reduce((n, g) => n + g.rows.length, 0) });
     } catch (err) {
       const classified = classifyError(err);
       windowErrors.push({ error: classified, rawError: err });
@@ -391,7 +389,7 @@ async function syncAccountBody(
     const prior = await resolvePriorSession();
     const combinedWindows = (
       prior
-        ? [...(prior.partialSync?.succeededWindows ?? [prior.fetchDateRange]), ...succeededWindows]
+        ? [...(prior.partialSync?.succeededWindows ?? []), ...succeededWindows]
         : succeededWindows
     ).sort((a, b) => a.start.localeCompare(b.start));
     const firstWindow = combinedWindows[0];
@@ -410,7 +408,8 @@ async function syncAccountBody(
     // one, and merging them would silently drop a real transaction. Everything
     // downstream (classification, matching, the final fetched count) uses this deduped
     // array.
-    const rawCombinedTxs = prior ? [...extractSessionBankRows(prior), ...providerTxs] : providerTxs;
+    const combinedGroups = mergeFetchedRows(prior, fetchedGroups);
+    const rawCombinedTxs = combinedGroups.flatMap((g) => g.rows);
     const { rows: dedupedTxs, dropped: droppedDuplicates } = dedupeAcrossWindows(rawCombinedTxs);
     if (droppedDuplicates > 0) {
       deps.logWindow?.(
@@ -520,17 +519,12 @@ async function syncAccountBody(
     });
     let session = prior ? preserveReviewEdits(prior, freshSession) : freshSession;
     if (missingWindows.length > 0) {
-      const unmatched = new Set<ProviderTransaction>([
-        ...matchResult.newTransactions,
-        ...matchResult.pendingMatches.map((m) => m.provider),
-      ]);
-      const matchedTransactions = dedupedTxs.filter((tx) => !unmatched.has(tx));
       session = {
         ...session,
         partialSync: {
           succeededWindows: combinedWindows,
           missingWindows,
-          matchedTransactions,
+          fetchedRows: combinedGroups,
         },
       };
     }

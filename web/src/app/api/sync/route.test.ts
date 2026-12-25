@@ -200,7 +200,9 @@ describe('POST /api/sync', () => {
         ],
       };
 
-      const res = await POST(req({ accountIds: ['a'], windows }));
+      const res = await POST(
+        req({ accountIds: ['a'], windows, priorSessionIds: { a: '2025-10-01T00-00-00_max_a' } })
+      );
 
       expect(res.status).toBe(200);
       expect(mocks.startSyncJob).toHaveBeenCalledWith(['a'], {
@@ -211,7 +213,7 @@ describe('POST /api/sync', () => {
             { start: today, end: today },
           ],
         },
-        priorSessionIds: undefined,
+        priorSessionIds: { a: '2025-10-01T00-00-00_max_a' },
       });
     });
 
@@ -256,11 +258,27 @@ describe('POST /api/sync', () => {
       expect(res.status).toBe(400);
     });
 
-    it('400s when a window starts before the 12-month lookback limit', async () => {
+    it('400s when windows come with no partial session to complete', async () => {
+      const today = new Date().toISOString().slice(0, 10);
       const res = await POST(
-        req({ accountIds: ['a'], windows: { a: [{ start: '2000-01-01', end: '2000-02-01' }] } })
+        req({ accountIds: ['a'], windows: { a: [{ start: today, end: today }] } })
       );
       expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toContain('priorSessionIds.a');
+      expect(mocks.startSyncJob).not.toHaveBeenCalled();
+    });
+
+    it('does not date-limit a retry of the oldest window, which the lookback moves past at midnight', async () => {
+      mocks.startSyncJob.mockResolvedValue({ jobId: 'j-old' });
+      const res = await POST(
+        req({
+          accountIds: ['a'],
+          windows: { a: [{ start: '2000-01-01', end: '2000-02-01' }] },
+          priorSessionIds: { a: '2025-10-01T00-00-00_max_a' },
+        })
+      );
+      // The worker refuses dates that are not the named session's missing ones (before any sign-in).
+      expect(res.status).toBe(200);
     });
 
     it('400s when windows for an account overlap', async () => {
@@ -274,6 +292,7 @@ describe('POST /api/sync', () => {
               { start: today, end: today },
             ],
           },
+          priorSessionIds: { a: '2025-10-01T00-00-00_max_a' },
         })
       );
       expect(res.status).toBe(400);
@@ -282,7 +301,13 @@ describe('POST /api/sync', () => {
     it('400s when an account has more than 12 windows', async () => {
       const today = new Date().toISOString().slice(0, 10);
       const many = Array.from({ length: 13 }, () => ({ start: today, end: today }));
-      const res = await POST(req({ accountIds: ['a'], windows: { a: many } }));
+      const res = await POST(
+        req({
+          accountIds: ['a'],
+          windows: { a: many },
+          priorSessionIds: { a: '2025-10-01T00-00-00_max_a' },
+        })
+      );
       expect(res.status).toBe(400);
     });
   });

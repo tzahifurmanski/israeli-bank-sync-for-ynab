@@ -36,6 +36,11 @@ const LOGIN_COST_MS: Record<string, number> = {
   visaCal: 18_000,
   oneZero: 5_000,
 };
+function loginCostMs(provider: string): number {
+  const ms = LOGIN_COST_MS[provider];
+  if (ms === undefined) throw new Error(`no measured login cost for ${provider}`);
+  return ms;
+}
 /** Measured cost of each YNAB read: setup's four, then one history read per account. */
 const YNAB_COST_MS = {
   budgetHistory: 5_600,
@@ -100,7 +105,7 @@ async function runSyncAll(
   const bank: ScraperPort = {
     fetchTransactions: async (provider, _start, _end, itemName) => {
       logins.push(`${provider}/${itemName}`);
-      await after(LOGIN_COST_MS[provider]!, null);
+      await after(loginCostMs(provider), null);
       if (failOnce !== undefined && itemName === failOnce.login) {
         const { result } = failOnce;
         failOnce = undefined;
@@ -261,7 +266,7 @@ describe('Long lookback with a middle-window failure and missing-window retry', 
       fetchTransactions: async (provider, _start, _end, itemName) => {
         callIndex++;
         logins.push(`${provider}/${itemName}`);
-        await after(LOGIN_COST_MS[provider]!, null);
+        await after(loginCostMs(provider), null);
         if (callIndex === 2) {
           return { success: false, errorType: 'timeout', errorMessage: 'Request timed out' };
         }
@@ -315,7 +320,7 @@ describe('Long lookback with a middle-window failure and missing-window retry', 
     const retryBank: ScraperPort = {
       fetchTransactions: async (provider, _start, _end, itemName) => {
         retryLogins.push(`${provider}/${itemName}`);
-        await after(LOGIN_COST_MS[provider]!, null);
+        await after(loginCostMs(provider), null);
         return {
           success: true,
           accounts: (CARDS_BY_LOGIN[itemName!] ?? []).map((accountNumber) => ({

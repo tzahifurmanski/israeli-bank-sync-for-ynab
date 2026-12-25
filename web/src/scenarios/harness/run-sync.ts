@@ -13,11 +13,7 @@ import { loadCategoryRules } from '@sync/category-rules-io';
 import { loadAliasStore } from '@sync/payee-aliases';
 import { loadDecisionLookup } from '@sync/sync-decisions-io';
 import { loadLoginOutcomes } from '@sync/sync-timings-io';
-import {
-  loadPriorSyncSession,
-  loadWaitingSyncSession,
-  writeSyncSession,
-} from '@sync/session-writer';
+import { loadPriorSyncSession, writeSyncSession } from '@sync/session-writer';
 import { writeReconcileCheck } from '@sync/reconcile-check-io';
 import type { JobSpec, SyncEvent } from '@sync/sync-events';
 
@@ -77,7 +73,6 @@ export async function runSync(
     loadAliasStore: () => loadAliasStore(root.configDir),
     loadDecisionLookup: () => loadDecisionLookup(root.dataDir),
     writeSession: (session, sessionsDir) => writeSyncSession(session, sessionsDir),
-    loadWaitingSession: (accountId, sessionsDir) => loadWaitingSyncSession(accountId, sessionsDir),
     loadPriorSession: (accountId, priorSessionId, expectedMissingWindows, sessionsDir) =>
       loadPriorSyncSession(accountId, priorSessionId, expectedMissingWindows, sessionsDir),
     // As in the real worker: a check job calls it, and a sync whose spec names `checksDir`.

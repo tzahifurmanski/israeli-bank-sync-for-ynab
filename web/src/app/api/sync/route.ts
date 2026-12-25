@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { startSyncJob, SyncAlreadyRunningError } from '@/lib/sync-jobs';
-import { parseSyncMonths, SYNC_MONTHS_MAX } from '@/lib/sync-months';
+import { parseSyncMonths } from '@/lib/sync-months';
 import { requireSameOrigin } from '@/lib/origin-guard';
 import { observeRoute } from '@/lib/observed-route';
 import { ApiError, errorResponse, parseJsonObjectBody, refusal } from '@/lib/api-errors';
 import { ymdProblem } from '@sync/calendar';
-import { syncLookbackStart, type DateWindow } from '@sync/sync-windows';
+import type { DateWindow } from '@sync/sync-windows';
 
 const MAX_SYNC_WINDOWS = 12;
 
@@ -16,7 +16,6 @@ function parseSyncWindows(
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return { ok: false, error: 'windows must be an object mapping accountId to date windows' };
   }
-  const earliestStart = syncLookbackStart(SYNC_MONTHS_MAX);
   const out: Record<string, DateWindow[]> = {};
   for (const [accountId, value] of Object.entries(raw)) {
     if (!Array.isArray(value) || value.length === 0) {
@@ -44,12 +43,6 @@ function parseSyncWindows(
         return {
           ok: false,
           error: `windows.${accountId} must contain valid YYYY-MM-DD { start, end } ranges`,
-        };
-      }
-      if (start < earliestStart) {
-        return {
-          ok: false,
-          error: `windows.${accountId} cannot start before the ${SYNC_MONTHS_MAX}-month lookback limit (${earliestStart})`,
         };
       }
       list.push({ start, end });
@@ -130,6 +123,14 @@ export async function POST(request: Request) {
       const parsedPriorSessionIds = parsePriorSessionIds(body.priorSessionIds);
       if (!parsedPriorSessionIds.ok) {
         return refusal(400, parsedPriorSessionIds.error);
+      }
+      // A retry of missing dates names the partly synced session it completes. The worker checks
+      // the windows against that session's recorded missing dates, so no date limit is applied
+      // here (it would shift at midnight under a retry of the oldest window).
+      for (const accountId of Object.keys(parsedWindows.windows ?? {})) {
+        if (!parsedPriorSessionIds.priorSessionIds?.[accountId]) {
+          return refusal(400, `priorSessionIds.${accountId} is required with windows`);
+        }
       }
       const { jobId } = await startSyncJob(accountIds, {
         months: parsed.months,

@@ -45,6 +45,7 @@ import {
   scriptedScraper,
   scrapedTxn,
   itemAt,
+  session as sessionOf,
   workerLogRecorder,
   type WorkerLogged,
 } from './test-support/index.js';
@@ -2662,6 +2663,40 @@ describe('runSyncJob: the check a sync saves', () => {
         { fields: { accountId: 'A1', provider: over.provider, code: 'CHECK_NOT_SAVED' } },
       ]);
     });
+  });
+
+  it('saves no check from a retry of missing dates, whose capture has holes', async () => {
+    const missing = [{ start: '2026-04-01', end: '2026-05-31' }];
+    const writeCheck = jest.fn(() => Promise.resolve());
+    const r = await sync(
+      [
+        account('A1', '7101', {
+          startDate: '2026-01-01',
+          windows: missing,
+          priorSessionId: 'prior',
+        }),
+      ],
+      [login('7101')],
+      {
+        writeCheck,
+        loadPriorSession: async () => ({
+          status: 'ok',
+          session: sessionOf({
+            id: 'prior',
+            ynabAccountId: 'A1',
+            partialSync: {
+              succeededWindows: [{ start: '2026-01-01', end: '2026-03-31' }],
+              missingWindows: missing,
+              fetchedRows: [],
+            },
+          }),
+        }),
+      }
+    );
+
+    expect(r.sessions).toHaveLength(1);
+    expect(writeCheck).not.toHaveBeenCalled();
+    expect(r.logged.some((l) => l.event === 'worker.check_not_saved')).toBe(false);
   });
 
   describe('keeps the earlier check', () => {

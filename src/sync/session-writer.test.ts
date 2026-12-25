@@ -14,10 +14,9 @@ import {
   sessionDirectorySignature,
   SESSION_SCHEMA_VERSION,
   SessionSchemaError,
-  extractSessionBankRows,
+  mergeFetchedRows,
   preserveReviewEdits,
   loadPriorSyncSession,
-  loadWaitingSyncSession,
 } from './session-writer.js';
 import { buildAliasLookup } from './payee-aliases.js';
 import { rowIsApprovable, providerKey } from './matcher.js';
@@ -2149,39 +2148,35 @@ describe("readSessionDirectory and its signature (the retention rule's view, DEC
 
 // --- Retrying the missing dates of a partly synced account ---
 
-describe('extractSessionBankRows', () => {
-  it('returns every bank row a session holds, the matched ones of a partial sync included', () => {
-    const tx = (description: string) => providerTx({ description });
-    const rows = extractSessionBankRows(
-      session({
-        newTransactions: [candidateRow({ provider: tx('new') })],
-        pendingUpdates: [pendingRow({ provider: tx('pending') })],
-        skippedTransactions: [{ transaction: tx('skipped'), reason: 'skip rule' }],
-        ignoredRows: [
-          {
-            side: 'new',
-            row: candidateRow({ provider: tx('ignored') }),
-            reason: 'duplicate_import_id',
-          },
+describe('mergeFetchedRows', () => {
+  const tx = (description: string) => providerTx({ description });
+  const win = (start: string, end: string) => ({ start, end });
+
+  it('puts the rows of a retried window back in their place, each window in fetch order', () => {
+    const prior = session({
+      partialSync: {
+        succeededWindows: [win('2026-01-01', '2026-01-31'), win('2026-03-01', '2026-03-31')],
+        missingWindows: [win('2026-02-01', '2026-02-28')],
+        fetchedRows: [
+          { window: win('2026-01-01', '2026-01-31'), rows: [tx('jan b'), tx('jan a')] },
+          { window: win('2026-03-01', '2026-03-31'), rows: [tx('mar')] },
         ],
-        partialSync: {
-          succeededWindows: [{ start: '2026-01-01', end: '2026-01-31' }],
-          missingWindows: [{ start: '2026-02-01', end: '2026-02-28' }],
-          matchedTransactions: [tx('matched')],
-        },
-      })
-    );
-    expect(rows.map((r) => r.description)).toEqual([
-      'new',
-      'pending',
-      'skipped',
-      'ignored',
-      'matched',
+      },
+    });
+    const merged = mergeFetchedRows(prior, [
+      { window: win('2026-02-01', '2026-02-28'), rows: [tx('feb')] },
+    ]);
+    expect(merged.flatMap((g) => g.rows.map((r) => r.description))).toEqual([
+      'jan b',
+      'jan a',
+      'feb',
+      'mar',
     ]);
   });
 
-  it('returns nothing for a session with no rows', () => {
-    expect(extractSessionBankRows(session())).toEqual([]);
+  it('is just the fetched windows with no prior session', () => {
+    const only = [{ window: win('2026-01-01', '2026-01-31'), rows: [tx('a')] }];
+    expect(mergeFetchedRows(null, only)).toEqual(only);
   });
 });
 
@@ -2246,6 +2241,84 @@ describe('preserveReviewEdits', () => {
   });
 });
 
+// A bank row with no identifier of its own (the shared builder always gives one).
+const idLess = (memo: string): ProviderTransaction => ({
+  date: '2025-01-15',
+  amount: -100,
+  description: 'Shop',
+  type: 'normal',
+  memo,
+});
+
+describe('preserveReviewEdits — what is never carried', () => {
+  it('starts a lookalike over when the one it was reviewed as may be gone', () => {
+    const memoOf = idLess;
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'a', provider: memoOf('first'), reviewStatus: 'approved' }),
+        candidateRow({ rowId: 'b', provider: memoOf('first') }),
+      ],
+    });
+    // Only one of the two lookalikes is still new (the other found a YNAB match).
+    const remaining = candidateRow({ rowId: 'x', provider: memoOf('first') });
+
+    const [row] = preserveReviewEdits(
+      prior,
+      session({ newTransactions: [remaining] })
+    ).newTransactions;
+
+    expect(row).toEqual(remaining);
+  });
+
+  it('tells two charges that differ in memo apart', () => {
+    const shop = idLess;
+    const prior = session({
+      newTransactions: [
+        candidateRow({ rowId: 'a', provider: shop('first'), reviewStatus: 'approved' }),
+      ],
+    });
+    const other = candidateRow({ rowId: 'x', provider: shop('second') });
+
+    expect(
+      preserveReviewEdits(prior, session({ newTransactions: [other] })).newTransactions
+    ).toEqual([other]);
+  });
+
+  it('reviews a pending update again when its YNAB row changed since it was approved', () => {
+    const prior = session({
+      pendingUpdates: [
+        pendingRow({
+          memo: 'old',
+          reviewStatus: 'approved',
+          ynabTransaction: ynabTx({ id: 'y1', memo: 'old' }),
+        }),
+      ],
+    });
+    const fresh = pendingRow({
+      rowId: 'upd-2',
+      memo: 'edited in YNAB',
+      ynabTransaction: ynabTx({ id: 'y1', memo: 'edited in YNAB' }),
+      categoryLocked: true,
+    });
+
+    const [row] = preserveReviewEdits(prior, session({ pendingUpdates: [fresh] })).pendingUpdates;
+
+    expect(row).toEqual(fresh);
+  });
+
+  it('keeps the fresh lock on a pending update it carries', () => {
+    const ynab = ynabTx({ id: 'y1' });
+    const prior = session({
+      pendingUpdates: [pendingRow({ memo: 'mine', ynabTransaction: ynab })],
+    });
+    const fresh = pendingRow({ rowId: 'upd-2', ynabTransaction: ynab, categoryLocked: true });
+
+    const [row] = preserveReviewEdits(prior, session({ pendingUpdates: [fresh] })).pendingUpdates;
+
+    expect(row).toMatchObject({ rowId: 'upd-2', memo: 'mine', categoryLocked: true });
+  });
+});
+
 describe('loading the session a retry completes', () => {
   let tmpDir: string;
   beforeEach(async () => {
@@ -2265,20 +2338,22 @@ describe('loading the session a retry completes', () => {
       partialSync: {
         succeededWindows: [{ start: '2026-02-01', end: '2026-02-28' }],
         missingWindows: missing,
-        matchedTransactions: [],
+        fetchedRows: [],
       },
       ...overrides,
     });
   const load = (priorSessionId?: string, expected?: typeof missing) =>
     loadPriorSyncSession('acct-1', priorSessionId, expected, tmpDir);
 
-  it('finds the waiting session of the account when no id is given', async () => {
-    expect(await load()).toEqual({ status: 'none' });
-    expect(await loadWaitingSyncSession('acct-1', tmpDir)).toBeNull();
-
+  it.each([
+    ['no session id', undefined, missing],
+    ['no missing dates', 'partial', undefined],
+  ])('refuses a retry that names %s, however a session waits', async (_words, id, expected) => {
     await writeSyncSession(partial(), tmpDir);
 
-    expect(await load()).toMatchObject({ status: 'ok', session: { id: 'partial' } });
+    const result = await load(id, expected);
+    expect(result).toMatchObject({ status: 'superseded' });
+    expect(result).toHaveProperty('reason', expect.stringContaining('must name'));
   });
 
   it('accepts the named session, whatever the order of its missing dates', async () => {
@@ -2291,9 +2366,10 @@ describe('loading the session a retry completes', () => {
   });
 
   it.each([
-    ['no longer exists', null, undefined],
-    ['belongs to another account', partial({ ynabAccountId: 'acct-2' }), undefined],
-    ['already finished', partial({ status: 'closed' }), undefined],
+    ['no longer exists', null, missing],
+    ['belongs to another account', partial({ ynabAccountId: 'acct-2' }), missing],
+    ['already finished', partial({ status: 'closed' }), missing],
+    ['not a partly synced one', session({ id: 'partial' }), missing],
     ['different missing dates', partial(), [itemAt(missing, 0)]],
     [
       'different missing dates',
@@ -2319,10 +2395,23 @@ describe('loading the session a retry completes', () => {
     });
   });
 
+  it('refuses a session that a newer finished one superseded', async () => {
+    await writeSyncSession(partial(), tmpDir);
+    await writeSyncSession(
+      session({ id: 'newer', status: 'closed', createdAt: '2026-02-02T10:00:00.000Z' }),
+      tmpDir
+    );
+
+    expect(await load('partial', missing)).toMatchObject({
+      status: 'superseded',
+      reason: 'A newer sync session superseded the partial sync.',
+    });
+  });
+
   it('throws for a session file it cannot read, rather than calling it gone', async () => {
     await writeFile(path.join(tmpDir, 'partial.json'), '{');
 
-    await expect(load('partial')).rejects.toThrow();
+    await expect(load('partial', missing)).rejects.toThrow();
   });
 });
 

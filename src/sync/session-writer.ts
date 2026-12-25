@@ -38,6 +38,7 @@ import {
 import { isSessionDone, SESSION_SCHEMA_VERSION } from './types.js';
 import type { DateWindow } from './sync-windows.js';
 import type {
+  FetchedWindowRows,
   IgnoredRow,
   IgnoreReason,
   ProviderTransaction,
@@ -868,27 +869,37 @@ export async function removeSyncSessionFiles(id: string, sessionsDir?: string): 
   return order;
 }
 
-/** Stable bank-row identity key for carrying review edits across re-matching. */
+/**
+ * Stable bank-row identity key for carrying review edits across re-matching. A row with no bank
+ * identifier is told apart by its memo as well, so two lookalike charges are two identities.
+ */
 function bankRowIdentityKey(tx: ProviderTransaction): string {
   return tx.identifier
     ? `id:${tx.date}|${tx.amount}|${tx.identifier}`
-    : `fb:${tx.date}|${tx.amount}|${tx.description}`;
+    : `fb:${tx.date}|${tx.amount}|${tx.description}|${tx.memo ?? ''}`;
 }
 
-/** Extract every bank transaction held in a session (for one-pass re-matching on retry). */
-export function extractSessionBankRows(session: SyncSession): ProviderTransaction[] {
-  return [
-    ...session.newTransactions.map((r) => r.provider),
-    ...session.pendingUpdates.map((p) => p.provider),
-    ...session.skippedTransactions.map((s) => s.transaction),
-    ...(session.ignoredRows ?? []).map((r) => r.row.provider),
-    ...(session.partialSync?.matchedTransactions ?? []),
-  ];
+/**
+ * The fetched bank rows of a partly synced session, in the order they were fetched, with the
+ * rows of `fetched` (the windows a retry just fetched) put in their place by window start.
+ * Re-matching them in this order gives every bank row the same YNAB claim it had the first time.
+ */
+export function mergeFetchedRows(
+  prior: SyncSession | null,
+  fetched: readonly FetchedWindowRows[]
+): FetchedWindowRows[] {
+  return [...(prior?.partialSync?.fetchedRows ?? []), ...fetched].sort((a, b) =>
+    a.window.start.localeCompare(b.window.start)
+  );
 }
 
 /**
  * Carry user review edits from `prior` onto `next` by bank-row identity (and YNAB transaction id
  * for pending updates), while keeping `next`'s fresh unique `rowId`s. Pure.
+ *
+ * A carried edit must belong to the same row: a no-identifier row is carried only while as many
+ * lookalikes remain as there were (otherwise it is unclear which one is gone), and a pending
+ * update only while its YNAB row is unchanged. Anything else comes back fresh, to be reviewed again.
  */
 export function preserveReviewEdits(prior: SyncSession, next: SyncSession): SyncSession {
   const priorNewByKey = new Map<string, SyncSessionCandidate[]>();
@@ -898,8 +909,19 @@ export function preserveReviewEdits(prior: SyncSession, next: SyncSession): Sync
     if (list) list.push(row);
     else priorNewByKey.set(k, [row]);
   }
+  const nextNewCount = new Map<string, number>();
+  for (const row of next.newTransactions) {
+    const k = bankRowIdentityKey(row.provider);
+    nextNewCount.set(k, (nextNewCount.get(k) ?? 0) + 1);
+  }
   const newTransactions = next.newTransactions.map((row) => {
-    const prev = priorNewByKey.get(bankRowIdentityKey(row.provider))?.shift();
+    const k = bankRowIdentityKey(row.provider);
+    const priorRows = priorNewByKey.get(k);
+    // A lookalike went elsewhere (a new YNAB match): which one is unknown, so none is carried.
+    if (priorRows && !row.provider.identifier && priorRows.length > (nextNewCount.get(k) ?? 0)) {
+      return row;
+    }
+    const prev = priorRows?.shift();
     if (!prev) return row;
     return {
       ...prev,
@@ -916,11 +938,14 @@ export function preserveReviewEdits(prior: SyncSession, next: SyncSession): Sync
     if (!prev || bankRowIdentityKey(prev.provider) !== bankRowIdentityKey(row.provider)) {
       return row;
     }
+    // The YNAB row changed since it was reviewed (a memo, a split): review it again, fresh.
+    if (JSON.stringify(prev.ynabTransaction) !== JSON.stringify(row.ynabTransaction)) return row;
     return {
       ...prev,
       rowId: row.rowId,
       provider: row.provider,
       ynabTransaction: row.ynabTransaction,
+      ...(row.categoryLocked !== undefined ? { categoryLocked: row.categoryLocked } : {}),
     };
   });
 
@@ -940,9 +965,10 @@ function sameSortedWindows(a: readonly DateWindow[], b: readonly DateWindow[]): 
 }
 
 /**
- * Load and verify the partial session a retry intends to merge with. When `priorSessionId` is
- * given, verifies it exists, belongs to `accountId`, is still waiting, has not been superseded
- * by a newer waiting session, and matches `expectedMissingWindows`.
+ * Load and verify the partial session a retry completes. The retry must name it, and it must
+ * exist, belong to `accountId`, be a partly synced session still waiting, be the account's newest
+ * session of any status, and have exactly `expectedMissingWindows` missing. Anything else is
+ * `superseded` and the retry stops before any sign-in.
  */
 export async function loadPriorSyncSession(
   accountId: string,
@@ -950,12 +976,16 @@ export async function loadPriorSyncSession(
   expectedMissingWindows: readonly DateWindow[] | undefined,
   sessionsDir?: string
 ): Promise<PriorSessionResult> {
-  if (!priorSessionId) {
-    const waiting = await loadWaitingSyncSession(accountId, sessionsDir);
-    return waiting ? { status: 'ok', session: waiting } : { status: 'none' };
+  if (!priorSessionId || !expectedMissingWindows?.length) {
+    return {
+      status: 'superseded',
+      reason: 'A retry must name the partial sync session and the missing dates it completes.',
+    };
   }
   const summaries = await listSyncSessions(sessionsDir);
-  const latestWaiting = waitingSession(summaries, { id: accountId });
+  const latest = summaries
+    .filter((s) => s.ynabAccountId === accountId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   let prior: SyncSession;
   try {
     prior = await loadSyncSession(priorSessionId, sessionsDir);
@@ -971,17 +1001,16 @@ export async function loadPriorSyncSession(
   if (isSessionDone(prior.status)) {
     return { status: 'superseded', reason: 'The partial sync session was already finished.' };
   }
-  if (latestWaiting && latestWaiting.id !== prior.id) {
+  if (latest && latest.id !== prior.id) {
     return {
       status: 'superseded',
       reason: 'A newer sync session superseded the partial sync.',
     };
   }
-  if (
-    prior.partialSync?.missingWindows &&
-    expectedMissingWindows &&
-    !sameSortedWindows(prior.partialSync.missingWindows, expectedMissingWindows)
-  ) {
+  if (!prior.partialSync) {
+    return { status: 'superseded', reason: 'The session is not a partly synced one.' };
+  }
+  if (!sameSortedWindows(prior.partialSync.missingWindows, expectedMissingWindows)) {
     return {
       status: 'superseded',
       reason: 'The partial sync session has different missing dates.',

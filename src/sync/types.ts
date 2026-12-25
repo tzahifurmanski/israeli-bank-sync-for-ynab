@@ -403,7 +403,16 @@ export const SESSION_SCHEMA_VERSION = 1;
 export interface PartialSyncState {
   succeededWindows: Array<{ start: string; end: string }>;
   missingWindows: Array<{ start: string; end: string }>;
-  matchedTransactions: ProviderTransaction[];
+  /**
+   * Every bank row each succeeded window returned, as fetched and in fetch order, so a retry
+   * re-matches the whole lookback in the order the first pass saw it.
+   */
+  fetchedRows: FetchedWindowRows[];
+}
+
+export interface FetchedWindowRows {
+  window: { start: string; end: string };
+  rows: ProviderTransaction[];
 }
 
 export interface SyncSession {

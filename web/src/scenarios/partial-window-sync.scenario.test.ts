@@ -165,7 +165,7 @@ describe('scenario: partly synced multi-window sync', () => {
             startDate: '2025-10-02',
             endDate: '2026-02-01',
             maxMonths: 4,
-            ...(missing ? { windows: missing } : {}),
+            ...(missing ? { windows: missing, priorSessionId: sessionId } : {}),
           },
         ],
       })
@@ -197,8 +197,8 @@ describe('scenario: partly synced multi-window sync', () => {
     };
     expect(reviewBody.newTransactions.map((r) => r.provider.description)).toEqual([
       'First window',
-      'Third window',
       'Second window',
+      'Third window',
     ]);
     const rowIds = reviewBody.newTransactions.map((r) => r.rowId);
     expect(new Set(rowIds).size).toBe(3);

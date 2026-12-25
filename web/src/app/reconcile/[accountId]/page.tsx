@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ReconcileAccount } from '@/components/reconcile/reconcile-account';
+import { useShowRunning } from '@/components/running-sync-bar';
 import { loadReconcile } from '@/lib/reconcile-client';
 import type { ReconcileAccountView } from '@/lib/reconcile-status';
 import { useJourneyStore } from '@/stores/journey-store';
@@ -26,6 +27,7 @@ export default function ReconcilePage() {
   const { accountId } = useParams<{ accountId: string }>();
   const router = useRouter();
   const setSyncPlan = useJourneyStore((s) => s.setSyncPlan);
+  const showRunning = useShowRunning();
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
 
   // Reads can be answered out of order: an answer that is not the latest read's is null, so a
@@ -109,7 +111,7 @@ export default function ReconcilePage() {
       [{ id: accountId, name: account.ynabAccountName, provider }],
       accountId
     );
-    if (item === null) return;
+    if (item === null || showRunning()) return;
     setSyncPlan([item], [accountId]);
     router.push('/sync?kind=check');
   };

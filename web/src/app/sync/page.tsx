@@ -1,11 +1,13 @@
 'use client';
 
-import { Suspense, useEffect, useMemo } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { toast } from 'sonner';
 import { SyncProgress } from '@/components/dashboard/sync-progress';
 import { createRealSyncRunner, type CancelOutcome, type JobKind } from '@/lib/sync-runner';
 import { useJourneyStore } from '@/stores/journey-store';
+import { fetchRunningJob } from '@/lib/running-job';
+import type { SyncPlanItem } from '@sync/sync-plan';
 
 /** What the dashboard says about a cancel, once the server has answered it. */
 function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
@@ -14,6 +16,8 @@ function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
       ? ['check', 'keep their results on the dashboard']
       : ['sync', 'are ready to review on the dashboard'];
   switch (outcome) {
+    case 'detached':
+      return; // nothing was asked of the server
     case 'cancelled':
       toast(`${name === 'check' ? 'Check' : 'Sync'} cancelled`, {
         description: `Accounts that finished before the cancel ${results}.`,
@@ -48,33 +52,70 @@ function announceCancel(kind: JobKind, outcome: CancelOutcome): void {
  *   otherwise (default)     → the simulated timer, so CI + the Playwright journey
  *                             never hit real banks.
  *
- * A direct visit or refresh has no plan (the store is in-memory) → return home.
+ * Leaving this screen never cancels the job. A return attaches to it by id and starts nothing.
+ * A direct visit or refresh has no plan (the store is in-memory) → the running job, else home.
  */
+/** What this visit to /sync shows: a launch to start, or (`jobId`) a job to re-attach to. */
+interface Visit {
+  plan: SyncPlanItem[];
+  kind: JobKind;
+  jobId?: string;
+  months: number;
+  launch: number;
+}
+
+/** The visit the journey store describes, or null when this page load launched nothing. */
+function visitFromStore(urlKind: JobKind): Visit | null {
+  const { plan, job, launchMonths: months, launch } = useJourneyStore.getState();
+  if (job) return { plan: job.plan, kind: job.kind, jobId: job.id, months, launch };
+  if (plan.length > 0) return { plan, kind: urlKind, months, launch };
+  return null;
+}
+
+/** How long to wait before asking again for a job whose accounts are not resolved yet. */
+const RESOLVING_RETRY_MS = 500;
+
 function SyncScreen() {
   const router = useRouter();
-  const kind = useSearchParams().get('kind') === 'check' ? 'check' : 'sync';
-  const plan = useJourneyStore((s) => s.plan);
-  // The lookback snapshotted by setSyncPlan at launch time — stable for the life
-  // of this screen (only the dashboard's launch gesture writes it), so a dropdown
-  // change elsewhere can never recreate the runner and cancel the in-flight job.
-  const launchMonths = useJourneyStore((s) => s.launchMonths);
+  const urlKind = useSearchParams().get('kind') === 'check' ? 'check' : 'sync';
+  // Read once: a later change to the store (the job id arriving, the plan cleared on the way
+  // out) must neither recreate the runner nor restart the run.
+  const [visit, setVisit] = useState(() => visitFromStore(urlKind));
+  const [askAgain, setAskAgain] = useState(0);
+
+  // Nothing launched here (a reload, a direct visit): follow the running job, else go home.
+  useEffect(() => {
+    if (visit) return;
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void fetchRunningJob()
+      // silent-ok: going home is the answer, and the dashboard shows what it cannot read.
+      .catch(() => null)
+      .then((running) => {
+        if (stale) return;
+        if (!running) return router.replace('/');
+        useJourneyStore.getState().adoptJob(running);
+        const adopted = visitFromStore(running.job.kind ?? 'sync');
+        if (adopted) setVisit(adopted);
+        else timer = setTimeout(() => setAskAgain((n) => n + 1), RESOLVING_RETRY_MS);
+      });
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [visit, askAgain, router]);
 
   // Memoize so the SyncProgress effect doesn't restart each render.
   const realRunner = useMemo(
     () =>
-      process.env.NEXT_PUBLIC_REAL_SYNC === '1'
-        ? createRealSyncRunner({ months: launchMonths, kind })
+      visit && process.env.NEXT_PUBLIC_REAL_SYNC === '1'
+        ? createRealSyncRunner({ months: visit.months, kind: visit.kind })
         : undefined,
-    [launchMonths, kind]
+    [visit]
   );
 
-  // Mount-only guard. Reading via getState() (not the `plan` dep) means clearing
-  // the plan on completion below does NOT re-fire this and stomp the navigation.
-  useEffect(() => {
-    if (useJourneyStore.getState().plan.length === 0) router.replace('/');
-  }, [router]);
-
-  if (plan.length === 0) return null;
+  if (!visit) return null;
+  const { plan, kind, launch } = visit;
 
   // `accountsWithWork` is computed inside <SyncProgress> from the live snapshot
   // (real runner) or the plan seeds (simulated) — so this navigates to exactly the
@@ -94,12 +135,23 @@ function SyncScreen() {
   const handleCancel = (outcome: Promise<CancelOutcome>) => {
     router.replace('/');
     useJourneyStore.getState().clearSync();
+    // Or a launch made before the next ask would be shown the job just cancelled.
+    useJourneyStore.getState().setRunning(null);
     void outcome.then((how) => announceCancel(kind, how));
   };
 
   return (
     <SyncProgress
       plan={plan}
+      attachJobId={visit.jobId}
+      onJob={(id, rows) => useJourneyStore.getState().setJob(launch, { id, kind, plan: rows })}
+      onGone={() => {
+        useJourneyStore.getState().clearSync();
+        router.replace('/');
+        toast('That sync is no longer available', {
+          description: 'Accounts that finished are on the dashboard.',
+        });
+      }}
       onComplete={handleComplete}
       onCancel={handleCancel}
       runner={realRunner}

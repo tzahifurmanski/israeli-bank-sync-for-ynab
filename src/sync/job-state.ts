@@ -30,7 +30,7 @@ function isTerminal(phase: AccountPhase): boolean {
  */
 export function initJobState(
   jobId: string,
-  accounts: Array<{ accountId: string; name?: string; provider?: string }>
+  accounts: Array<Pick<AccountProgress, 'accountId' | 'name' | 'provider' | 'retry'>>
 ): JobState {
   return {
     jobId,
@@ -39,6 +39,7 @@ export function initJobState(
       accountId: a.accountId,
       ...(a.name !== undefined ? { name: a.name } : {}),
       ...(a.provider !== undefined ? { provider: a.provider } : {}),
+      ...(a.retry !== undefined ? { retry: a.retry } : {}),
       phase: 'queued',
       fetched: 0,
     })),

@@ -556,6 +556,7 @@ interface JobAccountSpec {
   startDate: string;
   maxMonths: number;
   windows?: DateWindow[];
+  priorSessionId?: string;
 }
 
 function ymd(d: Date): string {
@@ -956,6 +957,14 @@ export async function startSyncJob(
           accountId: a.ynabAccountId,
           name: a.ynabAccountName,
           provider: a.provider,
+          ...(a.windows
+            ? {
+                retry: {
+                  windows: a.windows,
+                  ...(a.priorSessionId ? { priorSessionId: a.priorSessionId } : {}),
+                },
+              }
+            : {}),
         })),
         ...notConfigured.map((accountId) => ({ accountId })),
       ])

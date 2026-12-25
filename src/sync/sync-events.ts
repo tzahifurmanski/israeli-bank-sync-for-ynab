@@ -161,6 +161,8 @@ export interface AccountProgress {
   waitUntil?: number;
   /** Date windows that failed when other windows of this account succeeded (partly synced). */
   missingWindows?: DateWindow[];
+  /** What a retry of missing dates asked for, so a screen that re-attaches can ask it again. */
+  retry?: { windows: DateWindow[]; priorSessionId?: string };
   /** True while an interactive sign-in has been waiting past the threshold without LOGIN_SUCCESS. */
   signInWaiting?: boolean;
 }

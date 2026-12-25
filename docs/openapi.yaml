@@ -3394,6 +3394,17 @@ components:
           description: Date windows that failed when other windows of this account succeeded (partly synced).
           items:
             $ref: '#/components/schemas/DateWindow'
+        retry:
+          type: object
+          description: What a retry of missing dates asked for. Absent on any other sync.
+          required: [windows]
+          properties:
+            windows:
+              type: array
+              items:
+                $ref: '#/components/schemas/DateWindow'
+            priorSessionId:
+              type: string
         durationMs:
           type: integer
         waitMs:

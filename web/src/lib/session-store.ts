@@ -177,6 +177,10 @@ export interface MutateContext {
  * The callback mutates `session` in place and its return value is passed through. Throwing
  * skips the write (the file keeps its previous, still-atomic contents).
  *
+ * A retry's session (`retryOf`) first takes over the partly synced one it completes
+ * ({@link closeSuperseded}): nothing may be decided in it before the edits of that one are in it,
+ * or they would overwrite the decision.
+ *
  * `fn` may be sync OR async (`T | Promise<T>`) — several callers (a plain status flip, a bulk
  * predicate loop) touch nothing async and would otherwise trip `require-await`.
  */
@@ -184,9 +188,23 @@ export async function mutateSession<T>(
   id: string,
   fn: (session: SyncSession, ctx: MutateContext) => T | Promise<T>
 ): Promise<T> {
+  for (;;) {
+    const outcome = await mutateStored(id, fn, { unlessRetry: true });
+    if ('result' in outcome) return outcome.result;
+    await takeOverRetried(outcome.retry);
+  }
+}
+
+/** {@link mutateSession}'s critical section; with `unlessRetry`, hands a retry's session back. */
+async function mutateStored<T>(
+  id: string,
+  fn: (session: SyncSession, ctx: MutateContext) => T | Promise<T>,
+  opts: { unlessRetry?: boolean } = {}
+): Promise<{ result: T } | { retry: SyncSession }> {
   validateSessionId(id);
   return withSessionLock(id, async () => {
     const session = await readSession(id);
+    if (opts.unlessRetry && session.retryOf !== undefined) return { retry: session };
     let write = true;
     const result = await fn(session, {
       skipWrite: () => {
@@ -194,8 +212,22 @@ export async function mutateSession<T>(
       },
     });
     if (write) await writeSyncSession(session, getSessionsDir());
-    return result;
+    return { result };
   });
+}
+
+/** Close the session `newer` retried, handing its edits over. A deleted one has none to hand. */
+async function takeOverRetried(newer: SyncSession): Promise<void> {
+  if (newer.retryOf === undefined) return;
+  try {
+    await closeSuperseded(newer.retryOf, newer, Date.now());
+  } catch (error) {
+    // Gone: retention or a person removed the file, and the retry read its edits before that.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    await mutateStored(newer.id, (latest) => {
+      delete latest.retryOf;
+    });
+  }
 }
 
 /**
@@ -418,8 +450,7 @@ export function __sessionPruneRunsForTests(): number {
  * `superseded: true` tells `POST /api/sessions/[id]/close` to skip `captureIgnores` while
  * still allowing `captureDecisions` retry for any `partially_imported` rows.
  *
- * The session a retry completes (`newer.retryOf`) hands its latest edits to the retry's session
- * first, under both locks: the worker read it earlier, and it may have been edited since.
+ * The session a retry completes (`newer.retryOf`) hands its latest edits over as it closes.
  *
  * Never throws: directory/newer-session read failures and per-session errors each log
  * `session.superseded_close_failed` and continue so remaining sessions still close.
@@ -445,49 +476,17 @@ export async function closeSupersededSessionsFor(
   }
 
   const account = { id: newer.ynabAccountId, name: newer.ynabAccountName };
-  const finishedAt = new Date(nowMs).toISOString();
   const closedIds: string[] = [];
 
   for (const entry of entries) {
     if (entry.fileId === newer.id) continue;
     if (!belongsToAccount(entry.summary, account)) continue;
-    if (isSessionDone(entry.summary.status)) continue;
+    // A finished one still hands over what it imported while the retry ran.
+    if (isSessionDone(entry.summary.status) && entry.fileId !== newer.retryOf) continue;
     if (entry.summary.createdAt.localeCompare(newer.createdAt) > 0) continue;
 
     try {
-      const didClose = await mutateSession(entry.fileId, async (old, ctx) => {
-        if (isSessionDone(old.status)) {
-          ctx.skipWrite();
-          return false;
-        }
-        if (old.status === 'partially_imported' && old.ledgerCaptured !== true) {
-          const drafts = decisionsForSession(old, providerKey, toMilliunits);
-          if (drafts.length > 0) {
-            const notices: StoreNotice[] = [];
-            const captured = await captureWithNotices(
-              'ledger',
-              notices,
-              {
-                msg: '[sessions] capturing decisions for superseded session failed (non-fatal)',
-                sessionId: old.id,
-              },
-              (onKept) => captureDecisions(drafts, nowMs, onKept)
-            );
-            old.ledgerCaptured = captured !== undefined;
-          }
-        }
-        if (old.id === newer.retryOf) {
-          await mutateSession(newer.id, (latest) => {
-            const merged = preserveReviewEdits(old, latest);
-            latest.newTransactions = merged.newTransactions;
-            latest.pendingUpdates = merged.pendingUpdates;
-          });
-        }
-        old.status = 'closed';
-        old.finishedAt = finishedAt;
-        old.superseded = true;
-        return true;
-      });
+      const didClose = await closeSuperseded(entry.fileId, newer, nowMs);
       if (didClose) closedIds.push(entry.fileId);
     } catch (error) {
       logEvent('session.superseded_close_failed', {
@@ -500,4 +499,53 @@ export async function closeSupersededSessionsFor(
     }
   }
   return closedIds;
+}
+
+/**
+ * Close one session that `newer` supersedes; false when it was finished already.
+ *
+ * When `newer` is its retry, its edits go over first: the worker read them earlier, and they may
+ * have changed since. Both locks are held, always the older session's first, so two of these never
+ * wait for each other. Until `retryOf` is gone nothing else can have changed `newer`
+ * ({@link mutateSession}), so the copy overwrites no decision made there.
+ */
+async function closeSuperseded(oldId: string, newer: SyncSession, nowMs: number): Promise<boolean> {
+  return mutateSession(oldId, async (old, ctx) => {
+    if (newer.retryOf === old.id) {
+      await mutateStored(newer.id, (latest, latestCtx) => {
+        if (latest.retryOf !== old.id) {
+          latestCtx.skipWrite();
+          return;
+        }
+        const merged = preserveReviewEdits(old, latest);
+        latest.newTransactions = merged.newTransactions;
+        latest.pendingUpdates = merged.pendingUpdates;
+        delete latest.retryOf;
+      });
+    }
+    if (isSessionDone(old.status)) {
+      ctx.skipWrite();
+      return false;
+    }
+    if (old.status === 'partially_imported' && old.ledgerCaptured !== true) {
+      const drafts = decisionsForSession(old, providerKey, toMilliunits);
+      if (drafts.length > 0) {
+        const notices: StoreNotice[] = [];
+        const captured = await captureWithNotices(
+          'ledger',
+          notices,
+          {
+            msg: '[sessions] capturing decisions for superseded session failed (non-fatal)',
+            sessionId: old.id,
+          },
+          (onKept) => captureDecisions(drafts, nowMs, onKept)
+        );
+        old.ledgerCaptured = captured !== undefined;
+      }
+    }
+    old.status = 'closed';
+    old.finishedAt = new Date(nowMs).toISOString();
+    old.superseded = true;
+    return true;
+  });
 }

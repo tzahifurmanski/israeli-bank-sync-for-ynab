@@ -128,6 +128,7 @@ export function NotificationSettings() {
             type="button"
             role="switch"
             aria-label="macOS notifications when no tab is open"
+            aria-describedby="macos-notifications-hint"
             aria-checked={macOsEnabled ?? false}
             disabled={saving || macOsEnabled === null}
             onClick={() => void toggleMacOs()}
@@ -144,6 +145,9 @@ export function NotificationSettings() {
             />
           </button>
         </label>
+        <span id="macos-notifications-hint">
+          They come from Script Editor, and clicking one does not open this app.
+        </span>
       </div>
     </div>
   );

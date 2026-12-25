@@ -5,7 +5,7 @@
  *   notifications are pushed over SSE so the browser posts them via the
  *   Notifications API.
  * - When no tab is open, macOS notifications are posted via `osascript`
- *   (AppKit) ONLY if the user enabled the setting (off by default).
+ *   ONLY if the user enabled the setting (off by default).
  *
  * Settings live in `data/notification-settings.json` (gitignored with `data/`).
  */
@@ -21,47 +21,12 @@ import { isPlainObject } from './sanitize-row-update';
 
 export const NOTIFICATION_SETTINGS_RELATIVE_PATH = path.join('data', 'notification-settings.json');
 
-// AppleScript's display notification cannot report clicks. Use the built-in
-// JavaScript bridge to AppKit and keep the delegate alive while a click can still open the app.
-// Only the fixed activation result crosses back to Node. The URL stays out of the banner.
-const OSASCRIPT_TIMEOUT_MS = 125_000;
-const DISPLAY_NOTIFICATION_SCRIPT = `
-ObjC.import('AppKit');
-function run(argv) {
-  const center = $.NSUserNotificationCenter.defaultUserNotificationCenter;
-  const note = $.NSUserNotification.alloc.init;
-  note.informativeText = argv[0];
-  note.title = argv[1];
-  note.identifier = $.NSUUID.UUID.UUIDString;
-  let clicked = false;
-  // No 'protocols': macOS 26 answers "protocol does not exist" and no banner is posted.
-  ObjC.registerSubclass({
-    name: 'SyncBannerDelegate',
-    methods: {
-      'userNotificationCenter:didActivateNotification:': {
-        types: ['void', ['id', 'id']],
-        implementation: function(sender, activated) {
-          // NSUserNotificationActivationTypeContentsClicked is 1.
-          if (activated.activationType === 1 && activated.identifier.isEqualToString(note.identifier)) {
-            clicked = true;
-          }
-        }
-      }
-    }
-  });
-  const delegate = $.SyncBannerDelegate.alloc.init;
-  center.delegate = delegate;
-  center.deliverNotification(note);
-  const deadline = $.NSDate.dateWithTimeIntervalSinceNow(120);
-  while (!clicked && deadline.timeIntervalSinceNow > 0) {
-    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.25));
-  }
-  // One nobody clicked stays in Notification Center, for a person who was away.
-  if (!clicked) return 'expired';
-  center.removeDeliveredNotification(note);
-  return 'clicked';
-}
-`;
+// The title and body arrive as arguments, never as script text. macOS shows this kind only: a banner
+// posted through AppKit has osascript as its app, and macOS 26 drops it without an error. This kind
+// cannot report a click.
+const OSASCRIPT_TIMEOUT_MS = 10_000;
+const DISPLAY_NOTIFICATION_SCRIPT =
+  'on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run';
 
 export interface NotificationSettingsRecord {
   schemaVersion: 1;
@@ -160,34 +125,11 @@ function postMacOsNotification(notification: SyncNotification): void {
   try {
     execFile(
       '/usr/bin/osascript',
-      [
-        '-l',
-        'JavaScript',
-        '-e',
-        DISPLAY_NOTIFICATION_SCRIPT,
-        notification.body,
-        notification.title,
-      ],
+      ['-e', DISPLAY_NOTIFICATION_SCRIPT, notification.body, notification.title],
       { timeout: OSASCRIPT_TIMEOUT_MS, killSignal: 'SIGKILL' },
-      (error, stdout) => {
+      (error) => {
         if (error) {
           reportFailure(typeof error.code === 'number' ? `exit ${error.code}` : 'command failed');
-          return;
-        }
-        if (stdout?.trim() !== 'clicked') return;
-        const port = Number(process.env.PORT ?? 3141);
-        if (!Number.isInteger(port) || port < 1 || port > 65535) return;
-        try {
-          execFile(
-            '/usr/bin/open',
-            [`http://localhost:${port}${notification.href}`],
-            { timeout: 5000, killSignal: 'SIGKILL' },
-            (openError) => {
-              if (openError) reportFailure('open failed');
-            }
-          );
-        } catch {
-          reportFailure('open failed');
         }
       }
     );

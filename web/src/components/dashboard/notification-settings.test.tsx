@@ -82,6 +82,9 @@ describe('NotificationSettings', () => {
       expect(toggle).toBeEnabled();
     });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toHaveAccessibleDescription(
+      'They come from Script Editor, and clicking one does not open this app.'
+    );
 
     fireEvent.click(toggle);
 

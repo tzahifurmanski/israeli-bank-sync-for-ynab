@@ -1218,6 +1218,7 @@ async function runJobBody(
         categoryRules,
         splitShapes,
         decisions,
+        budgetId: spec.budgetId,
         writeSession: (session) => deps.writeSession(session, spec.sessionsDir),
         // Diagnostic only → the injected sink (stderr in the real worker), so it
         // never corrupts the NDJSON event stream on stdout.

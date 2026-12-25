@@ -96,7 +96,7 @@ export function buildUpdates(
 /** Update every approved pending row in YNAB; one error per row that did not fully land. */
 export async function updatePendingRows(
   client: UpdateClient,
-  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'categories'>,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'categories' | 'budgetId'>,
   approved: SyncSessionPendingUpdate[],
   pending: PendingPartition,
   progress: ImportProgress
@@ -108,12 +108,13 @@ export async function updatePendingRows(
 
 async function sendUpdates(
   client: UpdateClient,
-  session: Pick<SyncSession, 'id' | 'ynabAccountId'>,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'budgetId'>,
   updates: YnabUpdateTransaction[],
   rowIdOf: Map<string, string>,
   progress: ImportProgress
 ): Promise<RowError[]> {
   const errors: RowError[] = [];
+  const budgetId = session.budgetId ?? getBudgetId();
   for (const updateTx of updates) {
     const rowId = rowIdOf.get(updateTx.id) ?? updateTx.id;
     try {
@@ -123,7 +124,7 @@ async function sendUpdates(
       // a matching whitelist edit to ever reach the API. This is type-safe by construction:
       // whatever `YnabUpdateTransaction` carries besides `id` is exactly what gets sent.
       const { id, ...body } = updateTx;
-      await client.updateTransaction(getBudgetId(), id, body);
+      await client.updateTransaction(budgetId, id, body);
       // YNAB has now durably accepted this update — same "do not retry" reasoning as the
       // batch create, and it applies here even if the split read-back below then finds the split
       // didn't land: the PUT itself still succeeded and changed the row.
@@ -140,7 +141,7 @@ async function sendUpdates(
       // transaction and require non-empty `subtransactions` before trusting the update. Only for
       // rows that actually carry `subtransactions` — a plain update stays a single call.
       if (body.subtransactions && body.subtransactions.length > 0) {
-        const readBack = await client.getTransactionById(getBudgetId(), id);
+        const readBack = await client.getTransactionById(budgetId, id);
         if (
           !readBack.transaction.subtransactions ||
           readBack.transaction.subtransactions.length === 0

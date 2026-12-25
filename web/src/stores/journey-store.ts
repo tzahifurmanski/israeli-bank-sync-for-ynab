@@ -3,6 +3,15 @@
 import { create } from 'zustand';
 import type { SyncPlanItem } from '@sync/sync-plan';
 import { reviewNoticeKey, type ReviewNotice } from '@sync/review-notices';
+import type { JobKind } from '@/lib/sync-runner';
+import { planFromJob, type RunningJob } from '@/lib/running-job';
+
+/** The server job the launched sync follows; `plan` is the rows that job runs. */
+export interface FollowedJob {
+  id: string;
+  kind: JobKind;
+  plan: SyncPlanItem[];
+}
 
 /**
  * Ephemeral state for the journey (Dashboard → Sync → Review → Import).
@@ -38,6 +47,10 @@ import { reviewNoticeKey, type ReviewNotice } from '@sync/review-notices';
  *                          shows them on the review screens and the dashboard
  *                          until dismissed. A full reload drops them; the log keeps
  *                          the store ones.
+ *  - `job`               — the server job the screen follows, kept when the screen is left
+ *                          so a return attaches to it and never starts another.
+ *  - `launch`            — counts launches, so a late job id of an earlier one is dropped.
+ *  - `running`           — the job the server says is running now (`RunningSyncBar` reads it).
  *
  * Kept deliberately separate from `session-store` (which owns durable per-session
  * review data) — one store, one concern.
@@ -49,6 +62,14 @@ interface JourneyState {
   syncMonths: number;
   launchMonths: number;
   reviewNotices: ReviewNotice[];
+  job: FollowedJob | null;
+  launch: number;
+  running: RunningJob | null;
+  setRunning: (running: RunningJob | null) => void;
+  /** Record the job of launch `launch`; ignored once another launch or a clear replaced it. */
+  setJob: (launch: number, job: FollowedJob) => void;
+  /** Follow a running job, unless it is the one already followed. */
+  adoptJob: (running: RunningJob) => void;
   setSyncPlan: (plan: SyncPlanItem[], scope: string[]) => void;
   clearSync: () => void;
   setLastImportedScope: (ids: string[]) => void;
@@ -65,9 +86,34 @@ export const useJourneyStore = create<JourneyState>((set) => ({
   syncMonths: 1,
   launchMonths: 1,
   reviewNotices: [],
+  job: null,
+  launch: 0,
+  running: null,
+  setRunning: (running) => set({ running }),
+  setJob: (launch, job) => set((s) => (s.launch === launch ? { job } : {})),
+  adoptJob: ({ job, months }) =>
+    set((s) => {
+      if (s.job?.id === job.jobId) return {};
+      const plan = planFromJob(job);
+      // Its accounts are not resolved yet: follow nothing, and /sync asks the server again.
+      const followed = plan.length > 0 ? { id: job.jobId, kind: job.kind ?? 'sync', plan } : null;
+      return {
+        plan,
+        syncScope: plan.map((p) => p.acct),
+        launchMonths: months ?? s.syncMonths,
+        job: followed,
+        launch: s.launch + 1,
+      };
+    }),
   setSyncPlan: (plan, scope) =>
-    set((s) => ({ plan, syncScope: scope, launchMonths: s.syncMonths })),
-  clearSync: () => set({ plan: [], syncScope: [] }),
+    set((s) => ({
+      plan,
+      syncScope: scope,
+      launchMonths: s.syncMonths,
+      job: null,
+      launch: s.launch + 1,
+    })),
+  clearSync: () => set((s) => ({ plan: [], syncScope: [], job: null, launch: s.launch + 1 })),
   setLastImportedScope: (ids) => set({ lastImportedScope: ids }),
   setSyncMonths: (months) => set({ syncMonths: months }),
   addReviewNotices: (notices) =>

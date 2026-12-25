@@ -266,6 +266,9 @@ describe('scenario A: fresh sync → PATCH categorize → bulk approve → impor
     // Act 5 / Assert 7 — a second import attempt is rejected.
     const reimport = await importSession<{ error: string }>(sessionId);
     expect(reimport.status).toBe(409);
-    expect(reimport.body).toEqual({ error: 'Session has already been imported' });
+    expect(reimport.body).toEqual({
+      error: 'Session has already been imported',
+      reason: 'alreadyImported',
+    });
   });
 });

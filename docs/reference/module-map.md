@@ -251,6 +251,8 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `payee-aliases-store.ts` | Writes learned aliases to the live alias file, under a lock | server |
 | `preferences-store.ts` | Reads and updates per-user review preferences under a lock | server |
 | `project-root.ts` | Finds the project root from the environment or by walking up from the working directory; in demo mode, checks it is the launcher's temporary root, and finds the code root (the checkout) apart from it | server |
+| `redact-job-state.ts` | `redactJobState`: the last redaction of a job's messages before a read route answers | server |
+| `running-job.ts` | `fetchRunningJob`, the browser's one reader of `GET /api/sync/current`; `planFromJob`, the sync screen's rows for a job this page did not launch; `syncHref` | client |
 | `rejected-request.ts` | `logRejectedRequest`: the record of a request refused before a route, holding nothing the caller chose | server, and the proxy |
 | `row-patch.ts` | Validates and applies one row edit inside the session lock: finished or imported rows refuse it, and the category and split rules run | server |
 | `sanitize-row-update.ts` | Narrows a request body to a valid `RowUpdate`, naming the bad fields, and holds the text-size limits | server |
@@ -264,7 +266,7 @@ Server-side modules behind the API routes, plus a few client-safe contracts.
 | `setup-chrome.ts` | Setup's Chrome check: one launch at a time, and one that worked counts for a minute | server |
 | `store-notices.ts` | `captureWithNotices`: runs one best-effort capture for the import and close routes and turns a failure, or a copy the write kept aside (named from the project root), into a `StoreNotice` for the answer (DECISIONS #134) | server |
 | `sync-decisions-store.ts` | Writes reconciliations and ignores to the ledger, and removes an ignore, under a lock | server |
-| `sync-jobs.ts` | The job registry: start a job, spawn the worker, fold its events, cancel, clean up; `runningJobKind` says what is running now | server |
+| `sync-jobs.ts` | The job registry: start a job, spawn the worker, fold its events, cancel, clean up; `runningJobKind` and `getRunningJob` say what is running now | server |
 | `sync-months.ts` | The months-to-sync range and its wording, shared by the dropdown and the route | both |
 | `sync-runner.ts` | What the sync screen drives: the real runner that posts and polls, and the simulated one | browser |
 | `utils.ts` | `cn` for class names, and a key-event helper for row buttons | browser |
@@ -294,7 +296,7 @@ Client state, in memory only. Nothing is kept in browser storage.
 
 | Module | What it does |
 |---|---|
-| `journey-store.ts` | What carries between screens: the sync plan, the chosen number of months, and the review notices until they are dismissed (DECISIONS #134) |
+| `journey-store.ts` | What carries between screens: the sync plan, the chosen number of months, the job the sync screen follows and the one the server says is running, and the review notices until they are dismissed (DECISIONS #134) |
 | `session-store.ts` | The review state: loaded sessions, filters, selection, row edits with optimistic revert, bulk actions, propagation |
 
 ### Other web directories
@@ -316,6 +318,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/ui/` | shadcn primitives, vendored |
 | `web/src/components/credentials-gate.tsx` | The overlay that blocks the app until credentials are loaded |
 | `web/src/components/ynab-acknowledgement-gate.tsx` | YNAB's third-party notice over every page until it is acknowledged, once; none in demo mode (DECISIONS #158) |
+| `web/src/components/running-sync-bar.tsx` | The header that says a sync or a check is running, with the way back to its progress (DECISIONS #1089) |
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/browser-error-reporter.tsx` | Mounted in the root layout: reports the errors and rejected promises nothing in the page caught (DECISIONS #172) |
 | `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and a reference, never an error's message |

@@ -25,7 +25,8 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
 - The lookback is 1 to 12 months. A longer lookback is split into the requests above, each its
   own sign-in. Sync all asks first when the lookback is over one month.
 - The sync screen shows each account's progress, counts each pause down, and has a Cancel
-  button. Failures get readable messages; an expired OneZero token gets a "Refresh token" button.
+  button. A sync runs until it ends, is cancelled or the app stops; while it runs, a header on
+  the other pages links back to it. Failures get readable messages; an expired OneZero token gets a "Refresh token" button.
 - A configuration problem is reported in the app: the dashboard raises a notice for a config
   file it cannot use (with the line or the path) and lists every file's state in a collapsed
   "Configuration files" list, and a sync that a config file stops names the file, what is
@@ -196,17 +197,15 @@ the `israeli-bank-scrapers` library, pinned to one version and patched
   can change.
 - If one request of a multi-request sync fails, the whole account fails, and the rows of the
   requests that worked are not offered either.
-- Every sync writes a new review session, and older open sessions of the same account stay
-  open. The dashboard and the review use the newest, but the Sessions page lists them all, and
-  an older one can still be imported.
+- Every sync writes a new review session and closes any older open sessions of the same
+  account without recording ignores for their unreviewed rows. The Sessions page still lists
+  those closed sessions as read-only history.
 - Session files keep full bank rows in plain text under `data/sessions/`. They are kept until
   you set a retention period (`YNAB_SYNC_SESSION_RETENTION_DAYS`, in days); then a finished
-  session is removed that long after it finished. An open review is never removed, so the
-  older open sessions above stay.
+  session (imported or closed) is removed that long after it finished. An open review is never
+  removed.
 - A running sync's state is held in the server's memory. Restarting the app mid-sync loses the
   progress screen. Sync again: matching makes that safe.
-- Leaving the sync screen inside the app cancels the sync, except in the moment before the
-  server has answered the start request.
 - YNAB ignores a category change on an existing split, so the app never edits one. Turning a
   pending scheduled transaction into a split is unproven, so the import reads the result back.
 

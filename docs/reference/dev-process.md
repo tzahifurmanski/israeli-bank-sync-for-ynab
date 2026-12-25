@@ -281,6 +281,54 @@ this is the local half, for what only you know.
   SHA, so `gh pr checks --watch` right after `gh pr ready` can exit on the stale skipped one. Wait
   for the new run to appear.
 
+## Release
+
+A release is cut when a milestone closes, or monthly, whichever comes first.
+
+### Who does what
+
+- **Agent.** May prepare one pull request updating `CHANGELOG.md` and every versioned file
+  listed below, and run the checks (`npm run lint`, `npm run typecheck`,
+  `npm run format:check`, `npm test`, `npm run build`).
+- **Maintainer only.** Approves and merges the pull request, runs a real sync on the maintainer's
+  own accounts before tagging, creates and pushes the `v<x.y.z>` tag, and publishes the GitHub
+  release.
+
+### Steps
+
+1. **Update the changelog and every versioned file in one pull request** (DECISIONS #144).
+   `src/ci/release-version.test.ts` holds all of these equal to the topmost versioned heading in
+   `CHANGELOG.md`:
+   - `CHANGELOG.md` — run `npm run changelog -- --release x.y.z` to collect the entries from
+     `changelog.d/` under `## [x.y.z] - YYYY-MM-DD`, leave the `## [Unreleased]` pointer above it,
+     delete the collected entry files, and update the `[Unreleased]` and `[x.y.z]` comparison links
+     at the bottom of the file to use the new tag.
+   - Every package manifest (`version`): `package.json`, `web/package.json`,
+     `mcp-servers/israeli-banks/package.json`, `mcp-servers/review/package.json`.
+   - `package-lock.json` — its top-level `version` and its `packages[""]`, `packages["web"]`,
+     `packages["mcp-servers/israeli-banks"]`, and `packages["mcp-servers/review"]` entries,
+     refreshed with `npm install --package-lock-only` so only the version fields change.
+   - Each MCP server's reported version literal in `new Server({ name, version })`:
+     `mcp-servers/israeli-banks/src/index.ts`, `mcp-servers/review/src/index.ts`.
+   - `docs/openapi.yaml` — `info.version`.
+2. **Merge the pull request** through the [merge gate](#merge-gate). The maintainer alone
+   performs this and all remaining steps.
+3. **Run a real sync on the maintainer's own accounts.** Check out the merged release commit on
+   `main`, record its SHA with `git rev-parse HEAD`, and run the sync from that checkout.
+4. **Tag that exact commit only after the real sync passes.** Replace `x.y.z` with the version
+   from `CHANGELOG.md` and `commit-sha` with the SHA recorded before the sync.
+
+   ```sh
+   version="x.y.z"
+   commit="commit-sha"
+   git tag -a "v$version" -m "v$version" "$commit"
+   git push origin "v$version"
+   ```
+
+5. **Publish the GitHub release** for the pushed tag. Take the release notes from that version's
+   section in `CHANGELOG.md`. Remove every private reference and any mention of repository tickets
+   or pull requests, internal change labels, short commit hashes or personal data.
+
 ## The automated review (`claude-review`)
 
 `.github/workflows/claude-code-review.yml` runs on same-repository pull requests that are not

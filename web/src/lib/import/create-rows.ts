@@ -183,13 +183,14 @@ export function buildCreates(
 /** Send the batch, when it carries anything, and read back what an unanswered attempt may have left. */
 export async function createNewRows(
   client: CreateClient,
-  session: Pick<SyncSession, 'id' | 'ynabAccountId'>,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'budgetId'>,
   built: BuiltCreates,
   progress: ImportProgress
 ): Promise<CreatedRows> {
   const sent = await sendBatch(client, session, built, progress);
   const readBack = await readBackUnanswered(
     client,
+    session.budgetId ?? getBudgetId(),
     session.ynabAccountId,
     [...built.regular, ...built.transfers],
     sent.duplicateRowIds
@@ -205,7 +206,7 @@ export async function createNewRows(
 
 async function sendBatch(
   client: CreateClient,
-  session: Pick<SyncSession, 'id' | 'ynabAccountId'>,
+  session: Pick<SyncSession, 'id' | 'ynabAccountId' | 'budgetId'>,
   built: BuiltCreates,
   progress: ImportProgress
 ): Promise<{ duplicateImportIds: string[]; duplicateRowIds: string[]; errors: RowError[] }> {
@@ -214,7 +215,10 @@ async function sendBatch(
   const errors: RowError[] = [];
   if (built.regular.length > 0 || built.transfers.length > 0) {
     try {
-      const result = await client.createTransactions(getBudgetId(), built.payloads);
+      const result = await client.createTransactions(
+        session.budgetId ?? getBudgetId(),
+        built.payloads
+      );
       // A created transfer comes back TWICE — YNAB also saves (and returns) its mirror in the
       // target account — so count only this session's account, or "1 row" reads "2 created"
       // (live, 2026-09-30). Without `transactions`, the ids are all we have.
@@ -269,6 +273,7 @@ async function sendBatch(
  */
 async function readBackUnanswered(
   client: CreateClient,
+  budgetId: string,
   accountId: string,
   sentRows: SyncSessionCandidate[],
   duplicateRowIds: string[]
@@ -283,7 +288,7 @@ async function readBackUnanswered(
   if (toConfirm.length > 0) {
     const sinceDate = toConfirm.map((t) => t.provider.date).sort()[0];
     try {
-      const { transactions } = await client.getTransactions(getBudgetId(), {
+      const { transactions } = await client.getTransactions(budgetId, {
         accountId,
         ...(sinceDate === undefined ? {} : { sinceDate }),
       });

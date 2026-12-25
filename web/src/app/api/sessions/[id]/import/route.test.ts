@@ -2606,4 +2606,78 @@ describe('POST /api/sessions/[id]/import — what an import leaves behind (DECIS
       error: { code: 'SESSION_NOT_SAVED' },
     });
   });
+
+  it('refuses import with 409 when session.budgetId differs from current getBudgetId()', async () => {
+    const prevBudget = process.env.YNAB_BUDGET_ID;
+    process.env.YNAB_BUDGET_ID = 'budget-new';
+    try {
+      mocks.session = makeSession({
+        budgetId: 'budget-old',
+        newTransactions: [newRow({ reviewStatus: 'approved' })],
+      });
+
+      const res = await callImport();
+      expect(res.status).toBe(409);
+      const body = (await res.json()) as { error: string; reason?: string };
+      expect(body.reason).toBe('budgetMismatch');
+      expect(body.error).toMatch(/budget-old/);
+      expect(body.error).toMatch(/budget-new/);
+      expect(mocks.createTransactions).not.toHaveBeenCalled();
+      expect(mocks.updateTransaction).not.toHaveBeenCalled();
+      // The log must NOT hold the budget IDs (logAs redaction).
+      const rawLog = await log.text();
+      expect(rawLog).toContain('Session was synced against a different YNAB budget');
+      expect(rawLog).not.toContain('budget-old');
+      expect(rawLog).not.toContain('budget-new');
+    } finally {
+      if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
+      else process.env.YNAB_BUDGET_ID = prevBudget;
+    }
+  });
+
+  it('imports to session.budgetId when it matches getBudgetId(), and falls back to getBudgetId() for legacy sessions without budgetId', async () => {
+    const prevBudget = process.env.YNAB_BUDGET_ID;
+    process.env.YNAB_BUDGET_ID = 'budget-match';
+    try {
+      answered();
+      inYnab({
+        budgetId: 'budget-match',
+        newTransactions: [secretRow()],
+      });
+      const res1 = await callImport();
+      expect(res1.status).toBe(200);
+      expect(mocks.createTransactions).toHaveBeenCalledWith('budget-match', expect.any(Array));
+
+      mocks.createTransactions.mockClear();
+      answered();
+      inYnab({
+        newTransactions: [secretRow()],
+      });
+      expect(mocks.session).not.toHaveProperty('budgetId');
+      const res2 = await callImport();
+      expect(res2.status).toBe(200);
+      expect(mocks.createTransactions).toHaveBeenCalledWith('budget-match', expect.any(Array));
+    } finally {
+      if (prevBudget === undefined) delete process.env.YNAB_BUDGET_ID;
+      else process.env.YNAB_BUDGET_ID = prevBudget;
+    }
+  });
+
+  it('returns reason alreadyImported vs superseded on 409 for finished sessions', async () => {
+    mocks.session = makeSession({ status: 'imported' });
+    const resImported = await callImport();
+    expect(resImported.status).toBe(409);
+    expect(await resImported.json()).toEqual({
+      error: 'Session has already been imported',
+      reason: 'alreadyImported',
+    });
+
+    mocks.session = makeSession({ status: 'closed', superseded: true });
+    const resSuperseded = await callImport();
+    expect(resSuperseded.status).toBe(409);
+    expect(await resSuperseded.json()).toEqual({
+      error: 'Session was superseded by a newer sync',
+      reason: 'superseded',
+    });
+  });
 });

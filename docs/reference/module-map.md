@@ -316,7 +316,7 @@ Not enforced by the guard test. Listed so the map is complete.
 | `web/src/components/demo-banner.tsx` | The demo banner, a server component read per request (DECISIONS #129) |
 | `web/src/components/browser-error-reporter.tsx` | Mounted in the root layout: reports the errors and rejected promises nothing in the page caught (DECISIONS #172) |
 | `web/src/components/error-screen.tsx` | The error and not-found screens: fixed text, Try again, the way back to the dashboard, and a reference, never an error's message |
-| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-error-reference.ts` (the reference an error screen shows: Next's, or that of the page's own report), `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-split-editor-request.ts` (both review rows: open the split editor when the table's keyboard request names the row, once per request) |
+| `web/src/hooks/` | `use-keyboard-nav.ts`, `use-category-propagation.ts`, `use-error-reference.ts` (the reference an error screen shows: Next's, or that of the page's own report), `use-greeting.ts` (the dashboard's greeting for the browser's local time, neutral on the server), `use-now.ts` (the clock behind /sync's live timers), `use-refresh-on-focus.ts` (the review screens reload their sessions on window focus), and `use-row-editor-request.ts` (both review rows: dispatch keyboard requests to the matching row’s editor and restore row focus) |
 | `web/src/scenarios/` | The cross-layer scenario suite and its harness |
 | `web/e2e/` | Playwright specs |
 

@@ -11,6 +11,7 @@ import { SectionHeader } from './section-header';
 import { BulkCategoryButton } from './bulk-category-button';
 import { ReviewColGroup, REVIEW_MAX_WIDTH } from './review-layout';
 import { getSessionView, reviewSections } from '@sync/review-merge';
+import type { RowEditorRequest } from '@/hooks/use-row-editor-request';
 import type { SyncSessionCategory, PayeeCategoryMapping } from '@sync/types';
 
 interface TransactionTableProps {
@@ -23,13 +24,8 @@ interface TransactionTableProps {
   categories?: SyncSessionCategory[] | undefined;
   existingPayees?: string[] | undefined;
   payeeCategoryMap?: PayeeCategoryMapping[] | undefined;
-  /** The row key (`gid ?? rowId`) whose split editor the keyboard `Enter` seam should open —
-   *  a no-op for a row that isn't a split/suggestion. Threaded to every row; only the
-   *  ONE matching row reacts. */
-  openEditorKey?: string | null | undefined;
-  onEditorConsumed?: (() => void) | undefined;
-  onOpenCategoryPicker?: ((rowId: string) => void) | undefined;
-  onEditPayee?: ((rowId: string) => void) | undefined;
+  editorRequest?: RowEditorRequest | null | undefined;
+  onEditorRequestConsumed?: (() => void) | undefined;
   onToggleApprove?: ((rowId: string) => void) | undefined;
   onToggleSkip?: ((rowId: string) => void) | undefined;
   /** See `TransactionRow`'s `onCategoryPicked`. */
@@ -44,10 +40,8 @@ export function TransactionTable({
   categories,
   existingPayees,
   payeeCategoryMap,
-  openEditorKey,
-  onEditorConsumed,
-  onOpenCategoryPicker,
-  onEditPayee,
+  editorRequest,
+  onEditorRequestConsumed,
   onToggleApprove,
   onToggleSkip,
   onCategoryPicked,
@@ -194,10 +188,8 @@ export function TransactionTable({
                         categories={categories}
                         existingPayees={existingPayees}
                         payeeCategoryMap={payeeCategoryMap}
-                        openEditorKey={openEditorKey}
-                        onEditorConsumed={onEditorConsumed}
-                        onOpenCategoryPicker={onOpenCategoryPicker}
-                        onEditPayee={onEditPayee}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
                         onCategoryPicked={onCategoryPicked}
@@ -214,10 +206,8 @@ export function TransactionTable({
                         categories={categories}
                         existingPayees={existingPayees}
                         payeeCategoryMap={payeeCategoryMap}
-                        openEditorKey={openEditorKey}
-                        onEditorConsumed={onEditorConsumed}
-                        onOpenCategoryPicker={onOpenCategoryPicker}
-                        onEditPayee={onEditPayee}
+                        editorRequest={editorRequest}
+                        onEditorRequestConsumed={onEditorRequestConsumed}
                         onToggleApprove={onToggleApprove}
                         onToggleSkip={onToggleSkip}
                         onCategoryPicked={onCategoryPicked}

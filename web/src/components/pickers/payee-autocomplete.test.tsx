@@ -303,3 +303,33 @@ describe('PayeeAutocomplete — a payee is found in its history by its normalize
     expect(itemAt(onUpdate.mock.calls, 0)[0]).not.toHaveProperty('categoryId');
   });
 });
+
+describe('PayeeAutocomplete — controlled open and transfer mode', () => {
+  it('opens with search focused when open={true} and shows only transfer accounts in mode="transfer"', async () => {
+    const onOpen = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <PayeeAutocomplete
+        sessionId="s1"
+        rowId="new-1"
+        value="פוקס"
+        originalValue="פוקס"
+        existingPayees={existingPayees}
+        payeeCategoryMap={payeeCategoryMap}
+        amount={-100}
+        transferAccounts={transferAccounts}
+        currentAccountId="acct-self"
+        open={true}
+        mode="transfer"
+        onOpen={onOpen}
+        onOpenChange={onOpenChange}
+        onUpdate={vi.fn()}
+      />
+    );
+    const input = await screen.findByPlaceholderText('Search accounts...');
+    expect(input).toHaveFocus();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Transfer to/from account')).toBeInTheDocument();
+    expect(screen.queryByText('נורית שפירא')).not.toBeInTheDocument();
+  });
+});

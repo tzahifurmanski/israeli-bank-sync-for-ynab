@@ -536,7 +536,7 @@ describe('PendingUpdateRow', () => {
         expect(rows[1]?.querySelector('td')).toHaveAttribute('colspan', '9');
       });
 
-      it('openEditorKey does not open anything for a split-suggestion row when unsupported', () => {
+      it('s cannot open the editor for a split suggestion when conversion is unsupported', () => {
         const { container } = renderRow(
           <PendingUpdateRow
             row={makePending({
@@ -553,7 +553,7 @@ describe('PendingUpdateRow', () => {
             })}
             {...PROPS_DATA}
             allowSplitConversion={false}
-            openEditorKey="p1"
+            editorRequest={{ key: 'p1', kind: 'split' }}
           />
         );
         expect(container.querySelectorAll('tbody > tr')).toHaveLength(1);
@@ -632,6 +632,63 @@ describe('PendingUpdateRow', () => {
       renderRow(<PendingUpdateRow row={makePending({ categoryId: 'c1' })} {...PROPS_DATA} />);
       expect(screen.getByPlaceholderText('Add memo...')).toBeInTheDocument();
       expect(screen.getByLabelText('Approve')).toBeInTheDocument();
+    });
+
+    it('opens category, payee, transfer, and memo editors on editorRequest, and ignores them when read-only', async () => {
+      const cat = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'category' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search categories...')).toHaveFocus();
+      cat.unmount();
+
+      const payee = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'payee' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search payees...')).toHaveFocus();
+      payee.unmount();
+
+      const xfer = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'transfer' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(await screen.findByPlaceholderText('Search accounts...')).toHaveFocus();
+      xfer.unmount();
+
+      const memo = renderRow(
+        <PendingUpdateRow
+          row={makePending({ categoryId: 'c1' })}
+          editorRequest={{ key: 'p1', kind: 'memo' }}
+          {...PROPS_DATA}
+        />
+      );
+      expect(screen.getByPlaceholderText('Add memo...')).toHaveFocus();
+      memo.unmount();
+
+      for (const kind of ['category', 'payee', 'transfer', 'memo', 'split'] as const) {
+        const ro = renderRow(
+          <PendingUpdateRow
+            row={makePending({ categoryId: 'c1', reviewStatus: 'imported' })}
+            editorRequest={{ key: 'p1', kind }}
+            {...PROPS_DATA}
+          />
+        );
+        expect(ro.container.querySelectorAll('tbody > tr')).toHaveLength(1);
+        expect(screen.queryByPlaceholderText('Search categories...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search payees...')).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('Search accounts...')).not.toBeInTheDocument();
+        ro.unmount();
+      }
     });
   });
 });

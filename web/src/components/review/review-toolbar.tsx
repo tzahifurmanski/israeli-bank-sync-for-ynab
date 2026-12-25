@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
-import { Search, ArrowUpDown, CheckCheck } from 'lucide-react';
+import { Search, ArrowUpDown, CheckCheck, HelpCircle } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import {
@@ -41,9 +41,10 @@ export interface ReviewTabCounts {
  */
 interface ReviewToolbarProps {
   counts: ReviewTabCounts;
+  onOpenShortcuts?: (() => void) | undefined;
 }
 
-export function ReviewToolbar({ counts }: ReviewToolbarProps) {
+export function ReviewToolbar({ counts, onOpenShortcuts }: ReviewToolbarProps) {
   const filter = useSessionStore((s) => s.filter);
   const sort = useSessionStore((s) => s.sort);
   const search = useSessionStore((s) => s.search);
@@ -143,6 +144,18 @@ export function ReviewToolbar({ counts }: ReviewToolbarProps) {
         >
           <ArrowUpDown className="h-3.5 w-3.5" />
         </Button>
+
+        {onOpenShortcuts && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </div>
       <ReviewFilters merged />
     </div>

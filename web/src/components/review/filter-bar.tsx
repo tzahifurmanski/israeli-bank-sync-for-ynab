@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
-import { Search, ArrowUpDown, CheckCheck } from 'lucide-react';
+import { Search, ArrowUpDown, CheckCheck, HelpCircle } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,7 +39,13 @@ const TABS: TabDef[] = [
 ];
 
 /** `readOnly`: the session is finished, so "Approve All" is not offered. */
-export function FilterBar({ readOnly = false }: { readOnly?: boolean } = {}) {
+export function FilterBar({
+  readOnly = false,
+  onOpenShortcuts,
+}: {
+  readOnly?: boolean;
+  onOpenShortcuts?: (() => void) | undefined;
+} = {}) {
   const activeSession = useSessionStore((s) => s.activeSession);
   const filter = useSessionStore((s) => s.filter);
   const sort = useSessionStore((s) => s.sort);
@@ -157,6 +163,18 @@ export function FilterBar({ readOnly = false }: { readOnly?: boolean } = {}) {
         >
           <ArrowUpDown className="h-3.5 w-3.5" />
         </Button>
+
+        {onOpenShortcuts && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={onOpenShortcuts}
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </div>
       <ReviewFilters />
     </div>

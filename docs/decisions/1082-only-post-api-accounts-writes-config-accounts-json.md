@@ -38,7 +38,9 @@ other config file. The app's other writes to `config/` have their own routes:
   has not been read, which includes a load with no OneZero account, a new or changed OneZero source
   is refused once: the refusal makes the next credential load read the item, whatever the accounts
   are, so the same request after `POST /api/credentials/reload` is answered from what is saved. The
-  route itself never reads 1Password.
+  route itself never reads 1Password. The names with a saved token are remembered through a failed
+  load, so a source that cannot be loaded (a mistyped item) can be corrected through the route; only
+  after a restart with such a file is it corrected by hand.
 - A OneZero sign-in is held to the same rule from the other side (`web/src/lib/login-source.ts`).
   It carries the login it began with, by name and references. No code is asked for or spent while
   the loaded login is not the one the file names, and the token is saved under the accounts lock,
@@ -48,8 +50,8 @@ other config file. The app's other writes to `config/` have their own routes:
   after it, as the script says.
 - A file on disk whose credential plan already fails counts as broken: it is refused with 409 and
   left alone, even when the edit would repair it. So is a file that a save would change beyond the
-  edit, because a name in it is repeated or is a whole number written after another name (a parsed
-  object keeps one of the first and moves the second).
+  edit, because a name in it is repeated, a whole-number name comes after another name, or a number has
+  more digits than a parsed one keeps.
 - A login name that every object inherits (`constructor`, `toString`) is refused, on a mapping and
   on a `logins` entry, because the credential load keys plain objects by it.
 - A validator refusal names a `logins` entry, and a name under its `fields`, by position

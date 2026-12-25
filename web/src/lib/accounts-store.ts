@@ -376,7 +376,7 @@ function assertNoTokenReuse(
       409,
       `config/accounts.json: ${at}: the saved OneZero tokens have not been read, so a OneZero ` +
         "login's source cannot be added or changed yet. Reload the credentials and retry: the " +
-        'reload reads them.'
+        'reload reads them. If they cannot load, correct config/accounts.json by hand.'
     );
   }
   if (moved.some(({ itemName }) => saved.has(itemName))) {
@@ -421,20 +421,35 @@ function planOrRefuse(doc: Record<string, unknown>, status: 400 | 409): PlannedL
 /** The JSON tokens whose spelling can differ for one value, and the space between tokens. */
 const RESPELLED = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\s+/g;
 
+/** A JSON number's digits and exponent, the same for every spelling of one value. */
+function exactNumber(token: string): string {
+  const [mantissa = '', exponent = '0'] = token.replace('-', '').toLowerCase().split('e');
+  const [whole = '', fraction = ''] = mantissa.split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  const significant = digits.replace(/0+$/, '');
+  if (significant === '') return '0';
+  return `${significant}e${Number(exponent) - fraction.length + digits.length - significant.length}`;
+}
+
+/** How a save writes a token of the file, or the token itself when a save would change its value. */
+function savedToken(token: string): string {
+  if (token.trim() === '') return '';
+  const saved = JSON.stringify(JSON.parse(token));
+  return token.startsWith('"') || exactNumber(saved) === exactNumber(token) ? saved : token;
+}
+
 /**
  * Refuse a file that a save would change beyond the edit: a parsed object puts whole-number names
- * first and keeps only the last of a repeated name.
+ * first and keeps only the last of a repeated name, and a parsed number keeps about 16 digits.
  */
 function assertSavesAsWritten(text: string, doc: Record<string, unknown>): void {
-  const compact = text.replace(RESPELLED, (token) =>
-    token.trim() === '' ? '' : JSON.stringify(JSON.parse(token))
-  );
-  if (compact === JSON.stringify(doc)) return;
+  if (text.replace(RESPELLED, savedToken) === JSON.stringify(doc)) return;
   throw new ApiError(
     409,
-    'config/accounts.json: a name in it is repeated, or is a whole number written after another ' +
-      'name, so saving would change entries you did not edit. Correct it by hand: remove the ' +
-      'repeat, or move the whole-number names first, in ascending order.'
+    'config/accounts.json: a name in it is repeated, a name that is a whole number comes after ' +
+      'another name, or a number is too long to keep, so saving would change entries you did not ' +
+      'edit. Correct it by hand: remove the repeat, move the whole-number names first, in ' +
+      'ascending order, or put the long number in quotes.'
   );
 }
 

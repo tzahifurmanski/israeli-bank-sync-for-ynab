@@ -61,9 +61,12 @@ interface CredentialState {
   tokens?: TokenItemContent;
   /** What the bundle was read for; absent for the fake and demo bundles, which read nothing. */
   logins?: PlannedLogin[];
-  /** Whether the last load read the token item, or found that there is none. */
-  tokensRead?: boolean;
-  /** Set for good once asked (`readSavedTokensOnNextLoad`): every later load reads it. */
+  /**
+   * The OneZero logins with something saved in the token item; absent while that is not known. It
+   * outlives a failed load: only this process saves there, and it saves nothing while not ready.
+   */
+  savedOneZero?: Set<string>;
+  /** Set by `readSavedTokensOnNextLoad`, for one load: if that one fails, the next is as before. */
   wantTokens?: boolean;
   errorMessage?: string;
   errorKind?: CredentialErrorKind;
@@ -223,7 +226,7 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     state.bundle = makeFakeBundle();
     delete state.tokens;
     delete state.logins;
-    state.tokensRead = true;
+    state.savedOneZero = new Set();
     delete state.errorMessage;
     delete state.errorKind;
     delete state.dirty;
@@ -252,13 +255,18 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
   delete state.pendingPersistError;
 
   const readSavedTokens = state.wantTokens === true;
+  delete state.wantTokens;
   try {
     const { bundle, tokens, logins } = await loadConfiguredCredentials(getConfigDir(), {
       readSavedTokens,
     });
     state.bundle = bundle;
     state.logins = logins;
-    state.tokensRead = readSavedTokens || logins.some(isOneZero);
+    if (readSavedTokens || logins.some(isOneZero)) {
+      state.savedOneZero = new Set(Object.keys(tokens?.oneZero ?? {}));
+    } else {
+      delete state.savedOneZero;
+    }
     if (tokens) state.tokens = tokens;
     else delete state.tokens;
     state.status = 'ready';
@@ -275,7 +283,6 @@ async function loadCredentialsOnce(): Promise<LoadResult> {
     delete state.bundle;
     delete state.tokens;
     delete state.logins;
-    delete state.tokensRead;
     if (error instanceof CredentialReadError) {
       state.errorKind = 'read';
       state.errorMessage = redact(error.message);
@@ -349,13 +356,12 @@ export function getLoadedLogins(): LoadedLogin[] | null {
 
 /**
  * The names of the OneZero logins with a saved token or phone, or null when the token item has
- * not been read: nothing is loaded, or what was loaded had no OneZero account and nobody had
- * asked for the tokens (`readSavedTokensOnNextLoad`).
+ * not been read in this process, or the last good load had no OneZero account and nobody had asked
+ * for the tokens (`readSavedTokensOnNextLoad`). A failed load keeps the last answer, so a source
+ * that cannot be loaded can still be corrected.
  */
 export function getSavedOneZeroLogins(): ReadonlySet<string> | null {
-  const state = getState();
-  if (state.status !== 'ready' || !state.bundle || state.tokensRead !== true) return null;
-  return new Set(Object.keys(state.tokens?.oneZero ?? {}));
+  return getState().savedOneZero ?? null;
 }
 
 /**
@@ -443,6 +449,7 @@ export function updateBankField(
 
   const tokens = withOneZeroToken(state.tokens ?? null, itemName, { [field]: value });
   state.tokens = tokens;
+  (state.savedOneZero ??= new Set()).add(itemName);
 
   // TEST-ONLY: never call the real (op-backed) write in fake-credentials mode — report
   // success as if persisted, keeping this path fully hermetic.

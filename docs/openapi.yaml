@@ -381,7 +381,7 @@ paths:
         '409':
           description: >-
             A sync or balance check job is running, `config/accounts.json` is broken (its credential
-            plan included) or has names a save would reorder or drop, a mapping
+            plan included) or has names or numbers a save would change, a mapping
             with that `ynabAccountId` already exists or is duplicated, `config/accounts.json`
             is missing for a login change, or a mapping or login change would give a OneZero login
             a new source while a token is saved under its name or the saved tokens have not been

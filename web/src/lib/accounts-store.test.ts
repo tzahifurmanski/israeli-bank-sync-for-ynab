@@ -704,6 +704,16 @@ describe('mutateAccountsConfig', () => {
     expect(readFileSync(accountsFile, 'utf8')).toBe(before);
   });
 
+  it('adds a removed OneZero mapping back from the source it is still loaded from', async () => {
+    writeRaw({ mappings: [MAPPING_1] });
+    load({ mappings: [MAPPING_1, ONEZERO] });
+    mocks.savedOneZero = new Set(['Sam-Login']);
+
+    await expect(
+      mutateAccountsConfig(parseAccountsMutation({ action: 'add', mapping: ONEZERO }))
+    ).resolves.toEqual({ ok: true, reloadNeeded: false });
+  });
+
   it('refuses adding a removed OneZero mapping back under its saved token from another source', async () => {
     const initial = {
       mappings: [MAPPING_1, ONEZERO],
@@ -758,9 +768,22 @@ describe('mutateAccountsConfig', () => {
     expect(readFileSync(accountsFile, 'utf8')).toBe(before);
   });
 
+  it.each(['12345678901234567891', '1e400', '0.12345678901234567891'])(
+    'refuses a file holding %s, a number a save would change',
+    async (number) => {
+      writeRaw(`{"iban":${number},"mappings":[${JSON.stringify(MAPPING_1)}]}`);
+      const before = readFileSync(accountsFile, 'utf8');
+
+      await expect(
+        mutateAccountsConfig(parseAccountsMutation({ action: 'add', mapping: MAPPING_2 }))
+      ).rejects.toMatchObject({ status: 409 });
+      expect(readFileSync(accountsFile, 'utf8')).toBe(before);
+    }
+  );
+
   it('edits a file whose whole-number names come first, escapes, numbers and spacing included', async () => {
     writeRaw(
-      `{ "note" : [1.50, -2e1, true, null, "\\u0041\\/ \\"x\\" 7"],\n\t` +
+      `{ "note" : [1.50, -2e1, 0, 0.0, -0.050, 1200, 1E+3, true, null, "\\u0041\\/ \\"x\\" 7"],\n\t` +
         rawLogins('{"1234":{"vault":"B"},"Max":{"vault":"A"}}').slice(1)
     );
 

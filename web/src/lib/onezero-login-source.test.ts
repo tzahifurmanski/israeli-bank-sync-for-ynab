@@ -49,6 +49,9 @@ vi.mock('@credentials/credential-load', async (importOriginal) => {
       real.loadConfiguredCredentials(dir, {
         ...opts,
         exec: (_file, _args, input) => {
+          if (String(input).includes('/Typo-Item/')) {
+            throw new Error('could not find item Typo-Item');
+          }
           if (mocks.tokenItem === null && String(input).includes('-tokens/tokens')) {
             throw new Error(`could not find item YNAB-Sync-Credentials-tokens`);
           }
@@ -183,6 +186,15 @@ describe('a OneZero sign-in and a change of its login source', () => {
     expect(mocks.writeTokenItem).not.toHaveBeenCalled();
   });
 
+  it('says that the file changed when its logins no longer make a plan', async () => {
+    write({ mappings: [ONEZERO], logins: { 'Gone-Login': { vault: 'Finance' } } });
+
+    const res = await request();
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(/changed since.*restart/);
+  });
+
   it('waits for a change that is being written, then saves nothing', async () => {
     const flowId = await startFlow();
     let release!: () => void;
@@ -247,6 +259,35 @@ describe('a OneZero sign-in and a change of its login source', () => {
   });
 });
 
+describe('a OneZero source that cannot be loaded', () => {
+  const pointAt = (item: string) =>
+    mutate({ action: 'setLogin', itemName: 'OneZero', login: { item } });
+
+  it('can be corrected while the app runs, because it knows no token is saved', async () => {
+    await pointAt('Typo-Item');
+    expect(await loadCredentials()).toMatchObject({ status: 'error' });
+
+    await expect(pointAt('Another-Item')).resolves.toEqual({ ok: true, reloadNeeded: true });
+    expect(await loadCredentials()).toEqual({ status: 'ready' });
+  });
+
+  it('still keeps a token saved in this run from a new source after a failed load', async () => {
+    await verify(await startFlow());
+    write({ mappings: [ONEZERO], logins: { OneZero: { item: 'Typo-Item' } } });
+    await loadCredentials();
+
+    await expect(pointAt('Another-Item')).rejects.toThrow(/new "itemName"/);
+  });
+
+  it('is corrected by hand after a restart, and the refusal says so', async () => {
+    await pointAt('Typo-Item');
+    __resetCredentialStateForTests();
+    await loadCredentials();
+
+    await expect(pointAt('Another-Item')).rejects.toThrow(/cannot load.*by hand/);
+  });
+});
+
 describe('the first OneZero account', () => {
   const add = () => mutate({ action: 'add', mapping: ONEZERO });
 
@@ -264,6 +305,14 @@ describe('the first OneZero account', () => {
     expect(await loadCredentials()).toEqual({ status: 'ready' });
 
     await expect(add()).resolves.toEqual({ ok: true, reloadNeeded: true });
+  });
+
+  it('costs one failed reload, not a restart, when the saved tokens cannot be read', async () => {
+    mocks.tokenItem = 'not JSON';
+    await expect(add()).rejects.toThrow(/Reload the credentials and retry/);
+    expect(await loadCredentials()).toMatchObject({ status: 'error' });
+
+    expect(await loadCredentials()).toEqual({ status: 'ready' });
   });
 
   it("is still refused when an earlier login's token is saved under its name", async () => {

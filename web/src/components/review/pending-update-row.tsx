@@ -13,6 +13,7 @@ import { MemoInput } from './memo-input';
 import { PayeeAutocomplete } from '@/components/pickers/payee-autocomplete';
 import { SplitEditorRow } from './split-editor-row';
 import { useSessionStore } from '@/stores/session-store';
+import { offerCategoryRuleForRow } from '@/hooks/use-category-rule-offer';
 import { useRowEditorRequest, type RowEditorRequest } from '@/hooks/use-row-editor-request';
 import { RowAccountTile } from './row-account-tile';
 import {
@@ -356,11 +357,22 @@ export function PendingUpdateRow({
                 // CategoryCell calls this only for a picked category: once it is saved, spread it
                 // to the other rows of the same expense (`@sync/category-propagation`). Not after
                 // a refused save: the row is back on its old category, which must not spread.
-                onUpdate={(updates) =>
+                onUpdate={(updates) => {
+                  const snapshot = {
+                    payeeName: row.payeeName,
+                    resolvedPayeeName: row.resolvedPayeeName,
+                    payeeAutoResolved: row.payeeAutoResolved,
+                    categoryId: row.categoryId,
+                    categorySuggestion: row.categorySuggestion,
+                    provider: row.provider,
+                  };
+                  const hasSplitSuggestion = splitSuggestion !== null;
                   void updateTransaction(sessionId, row.rowId, updates).then((saved) => {
-                    if (saved) onCategoryPicked?.(sessionId, row.rowId);
-                  })
-                }
+                    if (!saved) return;
+                    onCategoryPicked?.(sessionId, row.rowId);
+                    offerCategoryRuleForRow({ row: snapshot, updates, hasSplitSuggestion });
+                  });
+                }}
                 fallback={
                   <span className="text-sm break-words" dir="auto">
                     {row.categoryName ?? (

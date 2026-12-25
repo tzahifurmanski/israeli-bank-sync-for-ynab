@@ -522,3 +522,21 @@ describe('updateStoreFile: a snapshot that cannot be taken', () => {
     }
   );
 });
+
+describe('updateStoreFile: strict mode refuses unusable files without moving or overwriting', () => {
+  it.each([
+    ['not JSON', '{ not json', 'it is not valid JSON'],
+    ['not a store', '{"rows":"not an array"}', 'it has no rows array'],
+  ])('throws on %s and leaves the file untouched with no backup', async (_n, text, why) => {
+    await writeFile(file, text, 'utf-8');
+    const update = jest.fn((store: Doc) => ({ rows: [...store.rows, 'new'] }));
+
+    await expect(
+      updateStoreFile(file, validate, empty, update, NOW, { strict: true })
+    ).rejects.toThrow(why);
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await readFile(file, 'utf-8')).toBe(text);
+    expect(await readdir(dir)).toEqual(['ledger.json']);
+  });
+});

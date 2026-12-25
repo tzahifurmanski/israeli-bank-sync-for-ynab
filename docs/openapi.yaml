@@ -156,6 +156,53 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api/category-rules:
+    post:
+      operationId: addCategoryRule
+      tags: [Sessions]
+      summary: Add or update an exact-payee category rule from review
+      description: >-
+        Writes an exact-payee rule with `source: "review"` to `config/category-rules.json`
+        under `sharedWriteLock('category-rules')`, validated against
+        `config/category-rules.schema.json`. Refuses income-only categories on outflows and
+        never overwrites a broken rules file.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payee, sign, categoryName]
+              properties:
+                payee:
+                  type: string
+                sign:
+                  type: string
+                  enum: [outflow, inflow]
+                categoryName:
+                  type: string
+      responses:
+        '200':
+          description: The rule was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved]
+                properties:
+                  saved:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The existing `config/category-rules.json` is broken and must be fixed first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+
   /api/preferences:
     get:
       operationId: getPreferences
@@ -199,7 +246,6 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
           description: '`Failed to update preferences`.'
-
   /api/acknowledgement:
     get:
       operationId: getYnabAcknowledgement

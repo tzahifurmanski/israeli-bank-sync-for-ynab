@@ -15,12 +15,44 @@
  * corrupt rules file would silently disable the conventions.
  */
 import path from 'node:path';
-import { ConfigFileError, readConfigFile } from './config-files.js';
+import {
+  checkConfigDocument,
+  ConfigFileError,
+  isConfigFileError,
+  readConfigFile,
+  summarizeIssues,
+} from './config-files.js';
 import { validateCategoryRules, type CategoryRules } from './category-rules.js';
 import { describeRuleError } from './rule-pattern.js';
+import { StoreUnusableError, updateStoreFile, type Usable } from './store-file.js';
+
+const LIVE_FILE = 'category-rules.json';
 
 function getConfigDir(configDir?: string): string {
   return configDir ?? path.join(process.cwd(), 'config');
+}
+
+async function validateStoreDocument(parsed: unknown): Promise<Usable<CategoryRules>> {
+  const { errors } = await checkConfigDocument('category-rules', parsed);
+  if (errors.length > 0) {
+    throw new ConfigFileError(
+      'category-rules',
+      `does not match config/category-rules.schema.json at ${summarizeIssues(errors)}`
+    );
+  }
+  const doc = parsed as CategoryRules & Record<string, unknown>;
+  const store: CategoryRules = {
+    ...doc,
+    rules: [...doc.rules],
+  };
+  try {
+    validateCategoryRules(store);
+  } catch (error) {
+    throw new ConfigFileError('category-rules', describeRuleError('category-rules', error), {
+      cause: error,
+    });
+  }
+  return { ok: true, value: store };
 }
 
 /**
@@ -50,4 +82,54 @@ export async function readCategoryRulesFile(
 export async function loadCategoryRules(configDir?: string): Promise<CategoryRules> {
   const read = await readCategoryRulesFile(configDir);
   return read.status === 'missing' ? { rules: [] } : read.rules;
+}
+
+/**
+ * Change the live `config/category-rules.json`: load and validate it first, apply `update`,
+ * validate the result against `config/category-rules.schema.json`, take the daily snapshot via
+ * `updateStoreFile`, and write via `writeJsonAtomic`.
+ *
+ * Unlike the alias store, a broken `category-rules.json` is NEVER moved aside or
+ * overwritten — `readConfigFile` / `validateCategoryRules` throws `ConfigFileError` naming
+ * `config/category-rules.json` and leaves the file untouched.
+ *
+ * Callers serialize their own calls under `sharedWriteLock('category-rules')`
+ * (`web/src/lib/category-rules-store.ts`).
+ */
+export async function updateCategoryRulesStore(
+  update: (store: CategoryRules) => CategoryRules,
+  configDir?: string,
+  now: number = Date.now()
+): Promise<CategoryRules> {
+  const dir = getConfigDir(configDir);
+  try {
+    return await updateStoreFile(
+      path.join(dir, LIVE_FILE),
+      validateStoreDocument,
+      (): CategoryRules => ({ rules: [] }),
+      async (before) => {
+        const after = update(before);
+        if (after === before) return after;
+
+        const { errors } = await checkConfigDocument('category-rules', after);
+        if (errors.length > 0) {
+          throw new ConfigFileError(
+            'category-rules',
+            `does not match config/category-rules.schema.json at ${summarizeIssues(errors)}`
+          );
+        }
+        validateCategoryRules(after);
+        return after;
+      },
+      now,
+      { strict: true }
+    );
+  } catch (error) {
+    if (isConfigFileError(error)) throw error;
+    await readCategoryRulesFile(dir);
+    if (error instanceof StoreUnusableError) {
+      throw new ConfigFileError('category-rules', error.reason, { cause: error });
+    }
+    throw error;
+  }
 }

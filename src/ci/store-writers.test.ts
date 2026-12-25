@@ -61,11 +61,20 @@ describe('the ledger and the alias file have one writer each', () => {
       'src/sync/payee-aliases.ts',
       'web/src/lib/payee-aliases-store.ts',
     ]);
+    expect(naming(/\bupdateCategoryRulesStore\s*\(/)).toEqual([
+      'src/sync/category-rules-io.ts',
+      'web/src/lib/category-rules-store.ts',
+    ]);
   });
 
-  it('only the two io modules name the files as strings, so nothing else can open them', () => {
+  it('only the io modules name the files as strings, so nothing else can open them', () => {
     // String literals only: comments may mention the files.
     expect(naming(/['"`]sync-decisions\.json['"`]/)).toEqual(['src/sync/sync-decisions-io.ts']);
     expect(naming(/['"`]payee-aliases\.json['"`]/)).toEqual(['src/sync/payee-aliases.ts']);
+    expect(naming(/['"`]category-rules\.json['"`]/)).toEqual([
+      'src/demo/demo-root.ts',
+      'src/sync/category-rules-io.ts',
+      'web/src/scenarios/harness/scenario-root.ts',
+    ]);
   });
 });

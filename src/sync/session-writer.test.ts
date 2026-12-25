@@ -858,6 +858,7 @@ describe('createSyncSession — provider-rule directives (standalone PR2)', () =
       categoryId: 'cat-groc',
       categoryName: '🍎 Groceries',
       source: 'rule',
+      ruleKind: 'provider',
       confidence: 'medium',
       reason: 'Provider rule: category "Groceries"',
     });

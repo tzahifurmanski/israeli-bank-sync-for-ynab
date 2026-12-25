@@ -124,6 +124,19 @@ describe('readPlannedCredentials', () => {
     expect(tokens?.oneZero['OneZero-Gone']?.otpLongTermToken).toBe('orphan');
   });
 
+  it('reads the saved tokens without a OneZero login only when asked to', () => {
+    const config: AccountsCredentialConfig = { mappings: [{ provider: 'isracard' }] };
+    const { exec, calls } = fakeInject(FIELDS);
+
+    expect(read(exec, config).tokens).toBeNull();
+    expect(calls[0]?.input).not.toContain('Creds-tokens');
+
+    const plan = planCredentialSources(config, { ...LOC, readSavedTokens: true });
+    const { bundle, tokens } = readPlannedCredentials(plan, { ...LOC, exec });
+    expect(tokens?.oneZero.OneZero?.otpLongTermToken).toBe('token-1');
+    expect(Object.keys(bundle.banks)).toEqual(['Isracard']);
+  });
+
   it('the bundle never prints its values', () => {
     const { bundle } = read(fakeInject(FIELDS).exec);
     expect(JSON.stringify(bundle)).toBe('"[REDACTED CredentialBundle]"');

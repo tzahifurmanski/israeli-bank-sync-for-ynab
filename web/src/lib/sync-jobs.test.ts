@@ -56,6 +56,8 @@ vi.mock('./credentials', () => ({
   getYnabToken: mocks.getYnabToken,
   getBankCredentialsMap: mocks.getBankCredentialsMap,
 }));
+// Only the two code routes ask it, and it reaches `op`'s runner, which needs `child_process`.
+vi.mock('./login-source', () => ({ unchangedLogin: vi.fn() }));
 vi.mock('@sync/redact', () => ({
   redact: mocks.redact,
   registerSecretValues: mocks.registerSecretValues,
@@ -87,6 +89,7 @@ import {
   STDOUT_LINE_CAP_CHARS,
   WAITING_SESSION_REFUSAL,
 } from './sync-jobs';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from './write-lock';
 import {
   markOneZeroTokenFresh,
   oneZeroTokenState,
@@ -1287,6 +1290,20 @@ describe('startSyncJob — one job at a time', () => {
     expect(getRunningJob()).toMatchObject({ job: { jobId, status: 'running' }, months: 1 });
     finishJob(child, ['acct-1']);
     expect(getRunningJob()).toBeNull();
+  });
+
+  it('getRunningJob has the window while the start still waits for an account write', async () => {
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const write = sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(() => held);
+    mocks.loadSyncAccounts.mockResolvedValue({ ok: true, mappings: [] });
+    const start = startSyncJob(['acct-1'], { months: 3 });
+
+    const running = getRunningJob();
+    release();
+    await Promise.all([write, start]);
+
+    expect(running).toMatchObject({ job: { status: 'running' }, months: 3 });
   });
 
   it('allows a new start once the running job has ended', async () => {

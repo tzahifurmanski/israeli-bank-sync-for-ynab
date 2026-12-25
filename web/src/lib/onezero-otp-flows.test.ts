@@ -13,7 +13,12 @@ import {
 } from './onezero-otp-flows';
 
 const T0 = 1_750_000_000_000;
-const entry = { otpContext: 'CTX-1', phone: '+972500000000', phoneFromClient: false };
+const entry = {
+  login: { itemName: 'OneZero', provider: 'oneZero' },
+  otpContext: 'CTX-1',
+  phone: '+972500000000',
+  phoneFromClient: false,
+};
 
 beforeEach(() => __resetOtpFlowsForTests());
 

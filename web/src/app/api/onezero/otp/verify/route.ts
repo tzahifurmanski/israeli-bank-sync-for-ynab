@@ -11,8 +11,10 @@ import {
 } from '@/lib/onezero-credentials';
 import { getFlow, deleteFlow, recordFailedAttempt } from '@/lib/onezero-otp-flows';
 import { updateBankField } from '@/lib/credentials';
+import { sameLogin, unchangedLogin } from '@/lib/login-source';
 import { markOneZeroTokenFresh } from '@/lib/onezero-token-freshness';
 import { OTP_CODE_RE, type OtpErrorResponse, type OtpVerifyResponse } from '@/lib/onezero-otp-api';
+import { ACCOUNTS_CONFIG_LOCK, sharedWriteLock } from '@/lib/write-lock';
 import { getOneZeroIdToken, verifyOneZeroOtp, OneZeroOtpError } from '@sync/onezero-otp';
 import { logEvent } from '@sync/log-file';
 
@@ -70,6 +72,16 @@ export async function POST(request: Request) {
     const resolution = await resolveOneZeroCredentialItem();
     if (!resolution.ok) {
       return refusal(resolution.status, resolution.error);
+    }
+    if (!sameLogin(resolution.login, flow.login)) {
+      deleteFlow(flowId);
+      return refusal(
+        400,
+        'The OneZero login changed since the code was sent — request a new code',
+        {
+          errorKind: 'flowExpired',
+        } satisfies Omit<OtpErrorResponse, 'error'>
+      );
     }
 
     let otpToken: string;
@@ -132,13 +144,21 @@ export async function POST(request: Request) {
     // means everything (token included) made it after all.
     let persisted: boolean;
     try {
-      persisted = updateBankField(resolution.itemName, ONEZERO_TOKEN_FIELD, token).persisted;
-      if (flow.phoneFromClient) {
-        persisted = updateBankField(resolution.itemName, ONEZERO_PHONE_FIELD, flow.phone).persisted;
-      }
+      // The token is kept by the login's name alone, so it is saved only while that name still
+      // means the login the code was for. The lock keeps `POST /api/accounts` out until the save.
+      persisted = await sharedWriteLock(ACCOUNTS_CONFIG_LOCK)(async () => {
+        const login = await unchangedLogin(flow.login.itemName);
+        if (login === null || !sameLogin(login, flow.login)) {
+          throw new Error('the OneZero login changed during its sign-in; its token was not saved');
+        }
+        const saved = updateBankField(login.itemName, ONEZERO_TOKEN_FIELD, token);
+        return flow.phoneFromClient
+          ? updateBankField(login.itemName, ONEZERO_PHONE_FIELD, flow.phone).persisted
+          : saved.persisted;
+      });
     } catch (error) {
       // The credential store changed between the resolve above and this write
-      // (flipped non-ready / the item vanished). The one-shot code is SPENT
+      // (flipped non-ready, the item vanished, or its login was pointed elsewhere). The one-shot code is SPENT
       // either way — the identity API already accepted it — so delete the flow;
       // re-verifying against a consumed context can't succeed. Fixed value-free
       // message: a thrown error's text could carry values, so only the redacted log keeps it.

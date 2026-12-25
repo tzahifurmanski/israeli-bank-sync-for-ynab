@@ -31,6 +31,11 @@ vi.mock('@/lib/credentials', () => ({
   getBankCredentialsMap: mocks.getBankCredentialsMap,
   updateBankField: mocks.updateBankField,
 }));
+// `onezero-login-source.test.ts` covers a login that changed.
+vi.mock('@/lib/login-source', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/login-source')>()),
+  unchangedLogin: (itemName: string) => Promise.resolve({ itemName, provider: 'oneZero' }),
+}));
 vi.mock('@sync/onezero-otp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sync/onezero-otp')>()),
   requestOneZeroOtp: mocks.requestOneZeroOtp,
@@ -53,7 +58,13 @@ function req(body: unknown) {
 
 function storedFlow(over: Partial<Parameters<typeof createFlow>[0]> = {}, nowMs?: number): string {
   return createFlow(
-    { otpContext: 'SECRET_CTX', phone: '+972500000000', phoneFromClient: false, ...over },
+    {
+      login: { itemName: 'OneZero', provider: 'oneZero' },
+      otpContext: 'SECRET_CTX',
+      phone: '+972500000000',
+      phoneFromClient: false,
+      ...over,
+    },
     nowMs
   );
 }

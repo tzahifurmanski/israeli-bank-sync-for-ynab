@@ -75,7 +75,8 @@ export function isMacOsNotificationsEnabled(root: string = getProjectRoot()): bo
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     logEvent('store.file_unusable', {
       msg: `[notifications] could not read ${NOTIFICATION_SETTINGS_RELATIVE_PATH}, defaulting to off`,
-      error,
+      // A JSON parse error can quote the settings file.
+      error: 'unreadable',
       code: 'STORE_FILE_UNUSABLE',
       attrs: { file: NOTIFICATION_SETTINGS_RELATIVE_PATH, problem: 'unreadable' },
     });
@@ -105,30 +106,32 @@ export async function saveNotificationSettings(
 export interface DispatchNotificationDeps {
   root?: string;
   platform?: string;
-  exec?: typeof execFile;
 }
 
-function postMacOsNotification(
-  notification: SyncNotification,
-  deps: DispatchNotificationDeps
-): void {
-  const platform = deps.platform ?? process.platform;
-  if (platform !== 'darwin') return;
-  const exec = deps.exec ?? execFile;
-  exec(
-    'osascript',
-    ['-e', DISPLAY_NOTIFICATION_SCRIPT, notification.body, notification.title],
-    { timeout: OSASCRIPT_TIMEOUT_MS, killSignal: 'SIGKILL' },
-    (error) => {
-      if (!error) return;
-      logEvent('notification.failed', {
-        msg: '[notifications] macOS notification failed',
-        error,
-        code: 'MACOS_NOTIFICATION_FAILED',
-        attrs: { kind: notification.kind },
-      });
-    }
-  );
+function postMacOsNotification(notification: SyncNotification): void {
+  // execFile errors include the full command line and stderr.
+  function reportFailure(reason: string): void {
+    logEvent('notification.failed', {
+      msg: '[notifications] macOS notification failed',
+      error: reason,
+      code: 'MACOS_NOTIFICATION_FAILED',
+      attrs: { kind: notification.kind },
+    });
+  }
+
+  try {
+    execFile(
+      '/usr/bin/osascript',
+      ['-e', DISPLAY_NOTIFICATION_SCRIPT, notification.body, notification.title],
+      { timeout: OSASCRIPT_TIMEOUT_MS, killSignal: 'SIGKILL' },
+      (error) => {
+        if (!error) return;
+        reportFailure(typeof error.code === 'number' ? `exit ${error.code}` : 'command failed');
+      }
+    );
+  } catch {
+    reportFailure('launch failed');
+  }
 }
 
 /**
@@ -145,27 +148,25 @@ export function dispatchSyncNotifications(
   if (notifications.length === 0) return;
 
   const subscribers = getSubscribers();
-  if (subscribers.size > 0) {
-    for (const notification of notifications) {
-      for (const listener of [...subscribers]) {
-        try {
-          listener(notification);
-        } catch (error) {
-          subscribers.delete(listener);
-          logEvent('notification.failed', {
-            msg: '[notifications] failed to deliver to a browser tab',
-            error,
-            code: 'TAB_NOTIFICATION_FAILED',
-            attrs: { kind: notification.kind },
-          });
-        }
+  let macOsEnabled: boolean | undefined;
+  for (const notification of notifications) {
+    let delivered = false;
+    for (const listener of [...subscribers]) {
+      try {
+        listener(notification);
+        delivered = true;
+      } catch {
+        subscribers.delete(listener);
+        logEvent('notification.failed', {
+          msg: '[notifications] failed to deliver to a browser tab',
+          error: 'stream write failed',
+          code: 'TAB_NOTIFICATION_FAILED',
+          attrs: { kind: notification.kind },
+        });
       }
     }
-    return;
-  }
-
-  if (!isMacOsNotificationsEnabled(deps.root)) return;
-  for (const notification of notifications) {
-    postMacOsNotification(notification, deps);
+    if (delivered || (deps.platform ?? process.platform) !== 'darwin') continue;
+    macOsEnabled ??= isMacOsNotificationsEnabled(deps.root);
+    if (macOsEnabled) postMacOsNotification(notification);
   }
 }

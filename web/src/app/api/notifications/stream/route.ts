@@ -22,6 +22,10 @@ export function GET(request: Request) {
 
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
+        if (request.signal.aborted) {
+          controller.close();
+          return;
+        }
         let closed = false;
         const send = (chunk: string): void => {
           if (closed) return;

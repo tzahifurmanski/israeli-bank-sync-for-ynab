@@ -145,6 +145,10 @@ describe('SyncNotifications', () => {
       body: '3 transactions waiting to review (Bank Hapoalim).',
       href: '/review?accounts=a1',
     };
+    for (const href of ['https://example.org', '//example.org', '/review/../import', '/syncing']) {
+      es.current?.emit('notification', { ...reviewNote, href });
+    }
+    expect(instances).toHaveLength(0);
     es.current?.emit('notification', reviewNote);
 
     const failedNote: SyncNotification = {
@@ -186,6 +190,22 @@ describe('SyncNotifications', () => {
 
     unmount();
     expect(es.current?.close).toHaveBeenCalled();
+  });
+
+  it('closes the stream if permission changes before the browser returns its status', async () => {
+    const es = installFakeEventSource();
+    const browser = { permission: 'granted' };
+    vi.stubGlobal('Notification', browser);
+    const status = new EventTarget();
+    vi.stubGlobal('navigator', { permissions: { query: async () => status } });
+
+    render(<SyncNotifications />);
+    expect(es.current).toBeTruthy();
+    browser.permission = 'denied';
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(es.current?.close).toHaveBeenCalledOnce();
   });
 
   it('synchronizes permission across tabs and takes over the stream when the granting tab closes', async () => {
@@ -302,6 +322,8 @@ describe('SyncNotifications', () => {
     const es = installFakeEventSource();
     const focusSpy = vi.fn();
     vi.stubGlobal('focus', focusSpy);
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
     useJourneyStore.getState().setSyncRunning(true);
 
     const instances: Array<{
@@ -349,6 +371,7 @@ describe('SyncNotifications', () => {
 
     instances[0]?.onclick?.();
     expect(nav.push).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith('/review?accounts=a1', '_blank', 'noopener');
     expect(instances[0]?.close).toHaveBeenCalled();
 
     instances[1]?.onclick?.();

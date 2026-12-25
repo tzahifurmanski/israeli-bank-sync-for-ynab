@@ -8,10 +8,9 @@ import { Button } from '@/components/ui/button';
 import {
   NOTIFICATION_PERMISSION_CHANNEL,
   NOTIFICATION_PERMISSION_EVENT,
+  useNotificationPermission,
 } from '@/components/sync-notifications';
 import { cn } from '@/lib/utils';
-
-type BrowserPermissionState = NotificationPermission | 'unsupported';
 
 /**
  * Quiet notification controls on the dashboard:
@@ -19,37 +18,13 @@ type BrowserPermissionState = NotificationPermission | 'unsupported';
  * - macOS notifications when no tab is open (persisted server-side, off by default).
  */
 export function NotificationSettings() {
-  const [permission, setPermission] = useState<BrowserPermissionState>('unsupported');
+  const permission = useNotificationPermission();
   const [macOsEnabled, setMacOsEnabled] = useState<boolean | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const mutationSeqRef = useRef(0);
 
   useEffect(() => {
-    const syncPermission = () => {
-      if (typeof Notification !== 'undefined') {
-        setPermission(Notification.permission);
-      }
-    };
-    syncPermission();
-    window.addEventListener('focus', syncPermission);
-    document.addEventListener('visibilitychange', syncPermission);
-
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel(NOTIFICATION_PERMISSION_CHANNEL);
-      channel.addEventListener(
-        'message',
-        (event: MessageEvent<{ permission?: NotificationPermission }>) => {
-          if (event.data?.permission) {
-            setPermission(event.data.permission);
-          } else {
-            syncPermission();
-          }
-        }
-      );
-    }
-
     let cancelled = false;
     void (async () => {
       try {
@@ -78,23 +53,17 @@ export function NotificationSettings() {
     })();
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', syncPermission);
-      document.removeEventListener('visibilitychange', syncPermission);
-      if (channel) {
-        channel.close();
-      }
     };
   }, []);
 
   const requestBrowserPermission = async () => {
     if (typeof Notification === 'undefined') return;
     try {
-      const next = await Notification.requestPermission();
-      setPermission(next);
+      await Notification.requestPermission();
       window.dispatchEvent(new Event(NOTIFICATION_PERMISSION_EVENT));
       if (typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel(NOTIFICATION_PERMISSION_CHANNEL);
-        channel.postMessage({ type: 'permission-changed', permission: next });
+        channel.postMessage({ type: 'permission-changed' });
         channel.close();
       }
     } catch {

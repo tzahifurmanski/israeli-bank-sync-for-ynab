@@ -18,6 +18,12 @@ describe('GET /api/notifications/stream', () => {
     __resetNotificationSubscribersForTests();
   });
 
+  it('leaves no subscriber if the request already disconnected', async () => {
+    const res = GET(routeRequest('/api/notifications/stream', { signal: AbortSignal.abort() }));
+    expect(hasOpenTab()).toBe(false);
+    expect(await res.text()).toBe('');
+  });
+
   it('opens an SSE stream, tracks tab presence, and emits notification events', async () => {
     const controller = new AbortController();
     const res = GET(routeRequest('/api/notifications/stream', { signal: controller.signal }));

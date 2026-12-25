@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { toast } from 'sonner';
 import type { SyncNotification } from '@sync/notifications';
 import { useJourneyStore } from '@/stores/journey-store';
 
@@ -23,29 +22,25 @@ function parseNotification(raw: string): SyncNotification | null {
     typeof candidate.id !== 'string' ||
     typeof candidate.title !== 'string' ||
     typeof candidate.body !== 'string' ||
-    typeof candidate.href !== 'string'
+    typeof candidate.href !== 'string' ||
+    !/^\/(review|sync)(?:\?|$)/.test(candidate.href)
   ) {
     return null;
   }
   return candidate as unknown as SyncNotification;
 }
 
-function hasGrantedPermission(): boolean {
-  return typeof Notification !== 'undefined' && Notification.permission === 'granted';
+function browserPermission() {
+  return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
 }
 
-/**
- * Mounted in the root layout. Opens a single shared SSE connection to
- * `/api/notifications/stream` (coordinated across tabs via Web Locks) ONLY when
- * browser notification permission is `'granted'`, so tabs without permission
- * neither consume a connection slot nor suppress macOS notifications.
- */
-export function SyncNotifications() {
-  const router = useRouter();
-  const [permitted, setPermitted] = useState(hasGrantedPermission);
+export function useNotificationPermission() {
+  const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>(
+    'unsupported'
+  );
 
   useEffect(() => {
-    const syncPermission = () => setPermitted(hasGrantedPermission());
+    const syncPermission = () => setPermission(browserPermission());
     syncPermission();
     window.addEventListener(NOTIFICATION_PERMISSION_EVENT, syncPermission);
     window.addEventListener('focus', syncPermission);
@@ -65,6 +60,7 @@ export function SyncNotifications() {
         .then((status) => {
           if (!active) return;
           permStatus = status;
+          syncPermission();
           status.addEventListener('change', syncPermission);
         })
         .catch(() => {
@@ -85,13 +81,24 @@ export function SyncNotifications() {
     };
   }, []);
 
+  return permission;
+}
+
+/**
+ * Share one stream across tabs via Web Locks. Only a tab with permission
+ * should hold a connection and suppress macOS notifications.
+ */
+export function SyncNotifications() {
+  const router = useRouter();
+  const permission = useNotificationPermission();
+
   useEffect(() => {
-    if (!permitted || typeof EventSource === 'undefined') return;
+    if (permission !== 'granted' || typeof EventSource === 'undefined') return;
 
     const openStream = () => {
       const source = new EventSource('/api/notifications/stream');
       const onNotification = (event: Event) => {
-        if (!hasGrantedPermission()) return;
+        if (browserPermission() !== 'granted') return;
         const data = (event as MessageEvent<unknown>).data;
         if (typeof data !== 'string') return;
         const item = parseNotification(data);
@@ -103,14 +110,11 @@ export function SyncNotifications() {
         });
         note.onclick = () => {
           window.focus();
-          if (useJourneyStore.getState().syncRunning && !item.href.startsWith('/sync')) {
-            toast('Sync in progress', {
-              description: 'Finish or cancel the current sync before opening another screen.',
-            });
-            note.close();
-            return;
+          if (useJourneyStore.getState().syncRunning && item.href.startsWith('/review')) {
+            window.open(item.href, '_blank', 'noopener');
+          } else {
+            router.push(item.href);
           }
-          router.push(item.href);
           note.close();
         };
       };
@@ -146,7 +150,7 @@ export function SyncNotifications() {
     }
 
     return openStream();
-  }, [permitted, router]);
+  }, [permission, router]);
 
   return null;
 }

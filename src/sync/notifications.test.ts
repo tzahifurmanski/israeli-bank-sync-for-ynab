@@ -37,12 +37,27 @@ describe('collectSyncNotifications', () => {
 
       expect(collectSyncNotifications(prev, next)).toEqual([
         {
-          id: 'job-1:sign-in:acc-1',
+          id: 'job-1:sign-in:0',
           kind: 'sign-in-waiting',
           title: 'Sign-in waiting',
           body: 'Bank Hapoalim is waiting for you in the browser window.',
           href: '/sync?job=job-1',
         },
+      ]);
+    });
+
+    it('keeps same-provider tags distinct when accounts start waiting on separate ticks', () => {
+      const first = account({ accountId: '12-345-67890', provider: 'hapoalim', phase: 'fetch' });
+      const second = account({ accountId: '99887766', provider: 'hapoalim', phase: 'fetch' });
+      const start = job({ accounts: [first, second] });
+      const one = job({ accounts: [{ ...first, signInWaiting: true }, second] });
+      const both = job({ accounts: one.accounts.map((a) => ({ ...a, signInWaiting: true })) });
+
+      expect(collectSyncNotifications(start, one).map((note) => note.id)).toEqual([
+        'job-1:sign-in:0',
+      ]);
+      expect(collectSyncNotifications(one, both).map((note) => note.id)).toEqual([
+        'job-1:sign-in:1',
       ]);
     });
 
@@ -245,7 +260,7 @@ describe('collectSyncNotifications', () => {
   });
 
   describe('AC-2: notification text holds no payee, amount, account number or memo', () => {
-    it('never leaks account name, account number, payee, amount, or memo in title or body', () => {
+    it('keeps private data out of browser tags, titles and bodies for all three events', () => {
       const sensitive = [
         'Supermarket Shufersal',
         '12-345-67890',
@@ -345,9 +360,16 @@ describe('collectSyncNotifications', () => {
       const emitted: SyncNotification[] = states.flatMap(([prev, next]) =>
         collectSyncNotifications(prev, next)
       );
-      expect(emitted).toHaveLength(3);
+      expect(emitted.map(({ title, body }) => ({ title, body }))).toEqual([
+        {
+          title: 'Sign-in waiting',
+          body: 'Bank Hapoalim is waiting for you in the browser window.',
+        },
+        { title: 'Sync finished', body: '7 transactions waiting to review (Max).' },
+        { title: 'Sync failed', body: '1 account failed (Visa Cal).' },
+      ]);
       for (const note of emitted) {
-        const text = `${note.title} ${note.body}`;
+        const text = `${note.id} ${note.title} ${note.body}`;
         for (const token of sensitive) {
           expect(text).not.toContain(token);
         }

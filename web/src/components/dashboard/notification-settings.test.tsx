@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { NotificationSettings } from './notification-settings';
 
 describe('NotificationSettings', () => {
@@ -30,21 +30,41 @@ describe('NotificationSettings', () => {
   });
 
   it('asks for browser notification permission on click', async () => {
-    const requestPermission = vi.fn(async (): Promise<NotificationPermission> => 'granted');
-    vi.stubGlobal('Notification', {
+    const requestPermission = vi.fn(async (): Promise<NotificationPermission> => {
+      browser.permission = 'granted';
+      return 'granted';
+    });
+    const browser = {
       permission: 'default',
       requestPermission,
-    });
+    };
+    vi.stubGlobal('Notification', browser);
 
     render(<NotificationSettings />);
 
     const btn = await screen.findByRole('button', { name: 'Enable browser notifications' });
+    expect(requestPermission).not.toHaveBeenCalled();
     fireEvent.click(btn);
 
     await waitFor(() => {
       expect(requestPermission).toHaveBeenCalledTimes(1);
       expect(screen.getByText('Browser notifications on')).toBeInTheDocument();
     });
+  });
+
+  it('reflects permission changes from browser settings while the dashboard is open', async () => {
+    const browser = { permission: 'granted' };
+    vi.stubGlobal('Notification', browser);
+    const status = new EventTarget();
+    vi.stubGlobal('navigator', { permissions: { query: async () => status } });
+
+    render(<NotificationSettings />);
+    await screen.findByText('Browser notifications on');
+    browser.permission = 'denied';
+    act(() => {
+      status.dispatchEvent(new Event('change'));
+    });
+    expect(screen.getByText('Browser notifications blocked in browser')).toBeInTheDocument();
   });
 
   it('loads macOS notification setting (off by default) and persists toggle', async () => {

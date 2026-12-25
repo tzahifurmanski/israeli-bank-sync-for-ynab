@@ -74,11 +74,12 @@ export function collectSyncNotifications(
     const prevWaiting = new Map(
       previous?.accounts.map((a) => [a.accountId, a.signInWaiting === true])
     );
-    for (const account of next.accounts) {
+    for (const [index, account] of next.accounts.entries()) {
       if (account.signInWaiting !== true || prevWaiting.get(account.accountId) === true) continue;
       if (!account.provider || !INTERACTIVE_PROVIDERS.has(account.provider)) continue;
       notifications.push({
-        id: `${next.jobId}:sign-in:${account.accountId}`,
+        // The browser passes this tag to the OS. Use the account's position within this job.
+        id: `${next.jobId}:sign-in:${index}`,
         kind: 'sign-in-waiting',
         title: 'Sign-in waiting',
         body: `${providerLabel(account.provider)} is waiting for you in the browser window.`,

@@ -2161,7 +2161,7 @@ describe('extractSessionBankRows', () => {
           {
             side: 'new',
             row: candidateRow({ provider: tx('ignored') }),
-            reason: 'user',
+            reason: 'duplicate_import_id',
           },
         ],
         partialSync: {

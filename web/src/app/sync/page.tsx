@@ -64,7 +64,11 @@ function SyncScreen() {
   const searchParams = useSearchParams();
   const rawJob = searchParams.get('job')?.trim();
   const attachJobId = rawJob && rawJob.length > 0 ? rawJob : undefined;
-  const queryKind: JobKind = searchParams.get('kind') === 'check' ? 'check' : 'sync';
+  // A notification can change the query while the launch runner is mounted.
+  // Changing its kind would dispose (and cancel) the current run and POST another.
+  const [launchKind] = useState<JobKind>(() =>
+    searchParams.get('kind') === 'check' ? 'check' : 'sync'
+  );
   const plan = useJourneyStore((s) => s.plan);
   // The lookback snapshotted by setSyncPlan at launch time — stable for the life
   // of this screen (only the dashboard's launch gesture writes it), so a dropdown
@@ -80,14 +84,11 @@ function SyncScreen() {
     plan: SyncPlanItem[];
   } | null>(null);
 
-  const matchesLiveLaunch = Boolean(
-    attachJobId && plan.length > 0 && launchJobIds.has(attachJobId)
-  );
+  const matchesLiveLaunch = Boolean(attachJobId && !attached && launchJobIds.has(attachJobId));
   // Keep an attached session mounted when a retry started from it is running or when ?job=
   // names a job this screen started, so clicking its notification does not unmount and cancel it.
   const keepAttachedSession = Boolean(
     attachJobId &&
-    plan.length === 0 &&
     attached &&
     attachJobId !== attached.jobId &&
     (launchJobIds.has(attachJobId) || liveRunning)
@@ -95,7 +96,7 @@ function SyncScreen() {
   // Ignore a stale notification for an older job while the live launch is still running, so
   // clicking it does not unmount SyncProgress and cancel the active job.
   const ignoreStaleNotification = Boolean(
-    attachJobId && !matchesLiveLaunch && plan.length > 0 && !attached && liveRunning
+    attachJobId && !matchesLiveLaunch && !attached && liveRunning
   );
   const effectiveAttachJobId = ignoreStaleNotification
     ? undefined
@@ -105,7 +106,7 @@ function SyncScreen() {
 
   useEffect(() => {
     if (ignoreStaleNotification) {
-      routerRef.current.replace(queryKind === 'check' ? '/sync?kind=check' : '/sync');
+      routerRef.current.replace(launchKind === 'check' ? '/sync?kind=check' : '/sync');
       return;
     }
     if (keepAttachedSession && attached) {
@@ -115,7 +116,7 @@ function SyncScreen() {
           : `/sync?job=${encodeURIComponent(attached.jobId)}`
       );
     }
-  }, [ignoreStaleNotification, keepAttachedSession, attached, queryKind]);
+  }, [ignoreStaleNotification, keepAttachedSession, attached, launchKind]);
 
   const fetchedAttachJobIdRef = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -142,7 +143,7 @@ function SyncScreen() {
         if (!cancelled) {
           setAttached({
             jobId: effectiveAttachJobId,
-            kind: job.kind === 'check' ? 'check' : queryKind,
+            kind: job.kind ?? 'sync',
             months: job.months,
             plan: planItemsFromJobState(job),
           });
@@ -156,20 +157,26 @@ function SyncScreen() {
       cancelled = true;
       fetchedAttachJobIdRef.current = undefined;
     };
-  }, [effectiveAttachJobId, matchesLiveLaunch, queryKind]);
+  }, [effectiveAttachJobId, matchesLiveLaunch]);
 
   const isAttaching = Boolean(effectiveAttachJobId && !matchesLiveLaunch);
-  const activeKind: JobKind = isAttaching ? (attached?.kind ?? queryKind) : queryKind;
+  const activeKind: JobKind = isAttaching ? (attached?.kind ?? launchKind) : launchKind;
   const activePlan = isAttaching ? attached?.plan : plan;
 
-  const handleJobId = useCallback((jobId: string) => {
-    setLaunchJobIds((prev) => {
-      if (prev.has(jobId)) return prev;
-      const next = new Set(prev);
-      next.add(jobId);
-      return next;
-    });
-  }, []);
+  const observedJobId = attached?.jobId;
+  const handleJobId = useCallback(
+    (jobId: string) => {
+      // Polling an existing job does not make it ours. A manual retry gets a fresh id.
+      if (jobId === observedJobId) return;
+      setLaunchJobIds((prev) => {
+        if (prev.has(jobId)) return prev;
+        const next = new Set(prev);
+        next.add(jobId);
+        return next;
+      });
+    },
+    [observedJobId]
+  );
 
   const handleRunningChange = useCallback((running: boolean) => {
     setLiveRunning(running);
@@ -186,9 +193,9 @@ function SyncScreen() {
   const launchRunner = useMemo(
     () =>
       process.env.NEXT_PUBLIC_REAL_SYNC === '1'
-        ? createRealSyncRunner({ months: launchMonths, kind: queryKind })
+        ? createRealSyncRunner({ months: launchMonths, kind: launchKind })
         : undefined,
-    [launchMonths, queryKind]
+    [launchMonths, launchKind]
   );
 
   const attachRunner = useMemo(

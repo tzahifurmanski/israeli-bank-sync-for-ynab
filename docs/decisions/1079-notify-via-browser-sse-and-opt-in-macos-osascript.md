@@ -3,6 +3,7 @@
 - **Status:** Active
 - **Date:** 2026-12-24
 - **Area:** Web app and review
+- **Since then:** The macOS fallback gained click handling through the built-in JavaScript bridge to AppKit. A bounded `osascript` process listens for activation of its own banner for two minutes, then removes it. Only a click triggers `/usr/bin/open` with the app's loopback review or sync URL. This keeps the same dependency and opt-in model. Native delivery and permissions need a real Mac check.
 
 **Context.** Ticket #79 asked to notify the user when a sync finishes with rows to review, when a sync or balance check fails, or when an interactive bank sign-in is waiting for a person, without adding external dependencies, extra permission prompts, or off-machine channels (DECISIONS #125).
 

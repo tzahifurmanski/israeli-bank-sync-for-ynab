@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { toast } from 'sonner';
 import { useJourneyStore } from '@/stores/journey-store';
 import type { CancelOutcome, RealRunnerDeps, SyncRunner } from '@/lib/sync-runner';
@@ -45,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   nav.params = new URLSearchParams();
   useJourneyStore.getState().clearSync();
@@ -149,7 +150,6 @@ describe('/sync page', () => {
       expect(String(url)).toContain('/api/sync/status?job=job-42');
       expect((init as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
     }
-    vi.unstubAllGlobals();
   });
 
   it('with ?kind=check&job= attaches even with a leftover plan, without starting a new job', async () => {
@@ -178,18 +178,20 @@ describe('/sync page', () => {
     );
     vi.stubGlobal('fetch', fetchSpy);
 
-    render(<SyncPage />);
+    const actual = await vi.importActual<typeof import('@/lib/sync-runner')>('@/lib/sync-runner');
+    nav.createRunner.mockImplementation(actual.createRealSyncRunner);
 
-    await waitFor(() => {
-      expect(screen.getByText('Max Card')).toBeInTheDocument();
+    await act(async () => {
+      render(<SyncPage />);
     });
+    expect(screen.getByText('Max Card')).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(nav.replace).not.toHaveBeenCalled();
     expect(nav.createRunner).toHaveBeenCalledWith({ attachJobId: 'check-7', kind: 'check' });
     for (const [url, init] of fetchSpy.mock.calls) {
       expect(String(url)).toContain('/api/sync/status?job=check-7');
       expect((init as RequestInit | undefined)?.method ?? 'GET').toBe('GET');
     }
-    vi.unstubAllGlobals();
   });
 
   it('clicking a sign-in alert for the currently running job keeps the runner mounted and never cancels it', async () => {
@@ -257,7 +259,6 @@ describe('/sync page', () => {
         .mock.calls.map(([u]) => u)
         .filter((u) => u.includes('/api/sync/cancel'))
     ).toEqual([]);
-    vi.unstubAllGlobals();
   });
 
   it('retrying a failed job opened from a notification starts a fresh job instead of re-polling the old one', async () => {
@@ -336,7 +337,6 @@ describe('/sync page', () => {
         vi.mocked(fetcher).mock.calls.some(([u, i]) => u === '/api/sync' && i?.method === 'POST')
       ).toBe(true);
     });
-    vi.unstubAllGlobals();
   });
 
   it('retrying after clicking a notification for the on-screen job does not cancel the retry', async () => {
@@ -432,14 +432,19 @@ describe('/sync page', () => {
         .mock.calls.map(([u]) => u)
         .filter((u) => u.includes('/api/sync/cancel'))
     ).toEqual([]);
-    vi.unstubAllGlobals();
   });
 
-  it('clicking an older job notification during a running sync keeps the running sync mounted and never cancels it', async () => {
+  it.each([
+    ['', 'job=job-1', '/api/sync', '/sync'],
+    ['', 'kind=check&job=job-1', '/api/sync', '/sync'],
+    ['kind=check', 'job=job-1', '/api/reconcile/check', '/sync?kind=check'],
+  ])('keeps %s running through stale %s', async (launch, stale, endpoint, route) => {
+    nav.replace.mockClear();
+    nav.params = new URLSearchParams(launch);
     const actualRunner =
       await vi.importActual<typeof import('@/lib/sync-runner')>('@/lib/sync-runner');
     const fetcher = vi.fn<RealRunnerDeps['fetcher']>(async (url, init) => {
-      if (url === '/api/sync' && init?.method === 'POST') {
+      if (url === endpoint && init?.method === 'POST') {
         return new Response(JSON.stringify({ jobId: 'job-2' }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -502,15 +507,19 @@ describe('/sync page', () => {
 
     const { rerender } = render(<SyncPage />);
     await waitFor(() => {
-      expect(screen.getByText(/Fetching from Acct A/)).toBeInTheDocument();
+      expect(
+        screen.getByText(launch ? 'Checking balances' : /Fetching from Acct A/)
+      ).toBeInTheDocument();
     });
 
     // User clicks a stale notification for an older job (job-1) while job-2 is running.
-    nav.params = new URLSearchParams('job=job-1');
+    nav.params = new URLSearchParams(stale);
     rerender(<SyncPage />);
 
     await waitFor(() => {
-      expect(screen.getByText(/Fetching from Acct A/)).toBeInTheDocument();
+      expect(
+        screen.getByText(launch ? 'Checking balances' : /Fetching from Acct A/)
+      ).toBeInTheDocument();
     });
     expect(
       vi
@@ -518,7 +527,8 @@ describe('/sync page', () => {
         .mock.calls.map(([u]) => u)
         .filter((u) => u.includes('/api/sync/cancel'))
     ).toEqual([]);
-    vi.unstubAllGlobals();
+    expect(nav.replace).toHaveBeenCalledWith(route);
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
 
   it('retrying a failed job opened from a notification uses the job lookback months', async () => {
@@ -604,11 +614,13 @@ describe('/sync page', () => {
         months: 3,
       });
     });
-    vi.unstubAllGlobals();
   });
 
-  it('clicking a notification for a retry started from an attached /sync view keeps it mounted and never cancels it', async () => {
-    useJourneyStore.getState().clearSync();
+  it.each([
+    ['job=job-2', true],
+    ['kind=check&job=older', false],
+  ] as const)('keeps an attached retry running through %s', async (query, leftover) => {
+    if (!leftover) useJourneyStore.getState().clearSync();
     nav.replace.mockClear();
     nav.params = new URLSearchParams('job=job-1');
     const actualRunner =
@@ -695,9 +707,10 @@ describe('/sync page', () => {
       expect(screen.getByText(/Fetching from Hapoalim Checking/)).toBeInTheDocument();
     });
 
-    // Simulate clicking the sign-in notification for the retry job (/sync?job=job-2).
-    nav.params = new URLSearchParams('job=job-2');
-    rerender(<SyncPage />);
+    nav.params = new URLSearchParams(query);
+    await act(async () => {
+      rerender(<SyncPage />);
+    });
 
     await waitFor(() => {
       expect(screen.getByText(/Fetching from Hapoalim Checking/)).toBeInTheDocument();
@@ -708,6 +721,7 @@ describe('/sync page', () => {
         .mock.calls.map(([u]) => u)
         .filter((u) => u.includes('/api/sync/cancel'))
     ).toEqual([]);
-    vi.unstubAllGlobals();
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    expect(nav.replace).toHaveBeenCalledWith('/sync?job=job-1');
   });
 });

@@ -1,15 +1,23 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
-import { accountProgress as account, jobState as job } from '@sync/test-support';
+import { accountProgress as account, itemAt, jobState as job } from '@sync/test-support';
 
 const logMock = vi.hoisted(() => ({ logEvent: vi.fn() }));
 const exec = vi.hoisted(() =>
-  vi.fn((_cmd: string, _args: string[], _opts: unknown, cb: (error: Error | null) => void) => {
-    cb(null);
-  })
+  vi.fn(
+    (
+      _cmd: string,
+      _args: string[],
+      _opts: unknown,
+      cb: (error: Error | null, stdout?: string) => void
+    ) => {
+      cb(null);
+    }
+  )
 );
 vi.mock('node:child_process', () => ({ execFile: exec }));
 vi.mock('@sync/log-file', () => ({ logEvent: logMock.logEvent }));
@@ -36,6 +44,7 @@ describe('notifications server store and dispatch', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     fs.rmSync(rootState.dir, { recursive: true, force: true });
     __resetNotificationSubscribersForTests();
   });
@@ -129,12 +138,101 @@ describe('notifications server store and dispatch', () => {
       expect(exec).toHaveBeenCalledTimes(1);
       expect(exec).toHaveBeenCalledWith(
         '/usr/bin/osascript',
-        ['-e', expect.stringContaining('display notification (item 1 of argv)'), body, title],
-        { timeout: 5000, killSignal: 'SIGKILL' },
+        [
+          '-l',
+          'JavaScript',
+          '-e',
+          expect.stringContaining('userNotificationCenter:didActivateNotification:'),
+          body,
+          title,
+        ],
+        { timeout: 125000, killSignal: 'SIGKILL' },
         expect.any(Function)
       );
     }
   );
+
+  it.each([
+    [
+      job({ status: 'done', accounts: [account({ phase: 'done', neu: 2 })] }),
+      '/review?accounts=acc-1',
+    ],
+    [job({ status: 'error', kind: 'check' }), '/sync?kind=check&job=job-1'],
+    [job({ accounts: [account({ phase: 'fetch', signInWaiting: true })] }), '/sync?job=job-1'],
+  ] as const)('opens the local app only on activation (case %#)', async (next, href) => {
+    await saveNotificationSettings(true);
+    vi.stubEnv('PORT', '3141');
+    exec.mockImplementationOnce((_cmd, _args, _opts, cb) => cb(null, 'clicked\n'));
+    dispatchSyncNotifications(job(), next, { platform: 'darwin' });
+    expect(exec).toHaveBeenCalledTimes(2);
+    expect(exec).toHaveBeenLastCalledWith(
+      '/usr/bin/open',
+      [`http://localhost:3141${href}`],
+      expect.any(Object),
+      expect.any(Function)
+    );
+  });
+
+  it.each([
+    ['this banner', 1, 'clicked'],
+    ['another banner', 1, 'expired'],
+    ['this banner', 0, 'expired'],
+  ] as const)(
+    'handles activation of %s with type %i in the banner delegate',
+    async (id, type, result) => {
+      await saveNotificationSettings(true);
+      dispatchSyncNotifications(job(), job({ status: 'error' }), { platform: 'darwin' });
+      const [, , , script] = itemAt(exec.mock.calls, 0)[1];
+      expect(script).toBeDefined();
+
+      // Exercise the exact JavaScript sent to osascript against an in-memory AppKit stand-in.
+      const note = {};
+      const center = {
+        deliverNotification() {
+          activate(center, {
+            identifier: { isEqualToString: (own: string) => own === id },
+            activationType: type,
+          });
+        },
+        removeDeliveredNotification: vi.fn(),
+      };
+      let activate: (sender: unknown, banner: unknown) => void = () => {};
+      const output: unknown = runInNewContext(
+        `${script}\nrun(['body', 'title'])`,
+        {
+          ObjC: {
+            import: vi.fn(),
+            registerSubclass({
+              methods,
+            }: {
+              methods: Record<string, { implementation: typeof activate }>;
+            }) {
+              activate =
+                methods['userNotificationCenter:didActivateNotification:']?.implementation ??
+                activate;
+            },
+          },
+          $: {
+            NSUserNotificationCenter: { defaultUserNotificationCenter: center },
+            NSUserNotification: { alloc: { init: note } },
+            NSUUID: { UUID: { UUIDString: 'this banner' } },
+            SyncBannerDelegate: { alloc: { init: {} } },
+            NSDate: { dateWithTimeIntervalSinceNow: () => ({ timeIntervalSinceNow: 0 }) },
+          },
+        },
+        { timeout: 1000 }
+      );
+      expect(output).toBe(result);
+      expect(center.removeDeliveredNotification).toHaveBeenCalledWith(note);
+    }
+  );
+
+  it('does not open a screen when a banner expires', async () => {
+    await saveNotificationSettings(true);
+    exec.mockImplementationOnce((_cmd, _args, _opts, cb) => cb(null, 'expired\n'));
+    dispatchSyncNotifications(job(), job({ status: 'error' }), { platform: 'darwin' });
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
 
   it('does not post macOS notification on non-darwin platforms', async () => {
     await saveNotificationSettings(true, rootState.dir);

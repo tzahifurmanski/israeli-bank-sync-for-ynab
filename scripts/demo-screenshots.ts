@@ -115,7 +115,8 @@ async function walk(page: Page, outDir: string): Promise<void> {
   await row(page, 'מעסיק - החזר מקדמה').getByRole('button', { name: 'Ignore' }).click();
   const toys = row(page, 'צעצועי ירח');
   await toys.first().getByText('Select category...').click();
-  await page.getByRole('option', { name: '🎲 Kids & Toys' }).click();
+  // In the picker's dialog: the review filter lists every category as an option too.
+  await page.getByRole('dialog').getByRole('option', { name: '🎲 Kids & Toys' }).click();
   await toys.first().getByRole('button', { name: 'Approve' }).click();
   const approve = page.locator('tr[data-row-id] button[aria-label="Approve"]:not([disabled])');
   for (let guard = 0; guard < 40 && (await approve.count()) > 0; guard++) {

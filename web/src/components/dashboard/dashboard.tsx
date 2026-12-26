@@ -253,7 +253,7 @@ function AcctGroup({
   onSync: (id: string) => void;
 }) {
   return (
-    <div className="self-start rounded-2xl border border-border bg-surface p-2 shadow-[var(--sh-1)]">
+    <div className="rounded-2xl border border-border bg-surface p-2 shadow-[var(--sh-1)]">
       <div className="flex items-center gap-2 px-3.5 pb-2 pt-3">
         <Icon className="size-4 text-text-muted" />
         <span className="text-base font-bold tracking-tight">{title}</span>
@@ -540,8 +540,10 @@ export function Dashboard({
           />
         </div>
 
-        {/* Accounts */}
-        <div className="grid grid-cols-1 gap-[18px] lg:grid-cols-2">
+        {/* Accounts: one column, so a row has the width for its name, its reconcile chip and
+            its state on one line; two columns left a row too narrow and the chips dropped under
+            the name. */}
+        <div className="flex flex-col gap-[18px]">
           <AcctGroup
             title="Bank accounts"
             icon={Landmark}

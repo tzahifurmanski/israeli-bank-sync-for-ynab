@@ -19,7 +19,7 @@
  * that is not a demo (`scripts/demo-browser.ts`), and checks the "Demo data" banner on every
  * page it films. A drawn cursor shows where each click lands; headless screenshots have none.
  *
- * Frames are Playwright screenshots at 1280x800, device scale 1, light theme, each held for a
+ * Frames are Playwright screenshots at 1280x850, device scale 1, light theme, each held for a
  * chosen time. `sharp` (Next.js brings it; the screenshot script uses it too) joins them into
  * one looping GIF with a shared palette and no dithering, which keeps flat UI colours flat and
  * the file small. `src/ci/readme-assets.test.ts` holds the GIF to its own size cap.
@@ -42,7 +42,8 @@ import {
 } from './demo-browser.js';
 
 const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const VIEWPORT = { width: 1280, height: 800 };
+// Tall enough for the review screen's first toy-shop row to clear the bar at the bottom.
+const VIEWPORT = { width: 1280, height: 850 };
 
 /** A GIF frame delay is in hundredths of a second, and browsers slow anything under 20 ms. */
 const MIN_DELAY_MS = 40;
@@ -56,8 +57,11 @@ const MOVE_STEPS = 5;
 const MOVE_FRAME_MS = 40;
 const PRESS_MS = 180;
 
-/** Where the cursor rests on the dashboard, at the start and the end: an empty spot. */
-const RESTING = { x: 360, y: 580 };
+/**
+ * Where the cursor rests on the dashboard, at the start and the end: an empty spot, right of
+ * the headline and above the summary tiles, whichever buttons the header shows.
+ */
+const RESTING = { x: 1000, y: 160 };
 
 /** A cursor drawn into the page: an arrow that follows the mouse, with a ring on a press. */
 const CURSOR_SCRIPT = `(() => {
@@ -99,6 +103,14 @@ interface Frame {
   delayMs: number;
 }
 
+/** What `moveTo` reads of an element in the page; these scripts are checked without DOM types. */
+interface HitElement {
+  tagName: string;
+  ownerDocument: { elementFromPoint(x: number, y: number): HitElement | null };
+  contains(other: HitElement): boolean;
+  getBoundingClientRect(): { x: number; y: number; width: number; height: number };
+}
+
 /** The frames of the recording, and the drawn cursor's position. */
 class Reel {
   readonly frames: Frame[] = [];
@@ -132,6 +144,20 @@ class Reel {
   /** Glides the cursor to the middle of `target`, filming the way. */
   async moveTo(target: Locator): Promise<void> {
     await target.scrollIntoViewIfNeeded();
+    // A sticky bar can lie over a target the browser counts as in view, and the press would
+    // land on the bar. Scrolling would take the banner out of the frame, so say it instead:
+    // the fix is a frame tall enough to show the target (`VIEWPORT`).
+    const cover = await target.evaluate((el: HitElement) => {
+      const rect = el.getBoundingClientRect();
+      const top = el.ownerDocument.elementFromPoint(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2
+      );
+      return top === null || el.contains(top) || top.contains(el) ? null : top.tagName;
+    });
+    if (cover !== null) {
+      throw new Error(`the click target ${String(target)} is under a <${cover.toLowerCase()}>`);
+    }
     const box = await target.boundingBox();
     if (box === null) throw new Error('a click target has no box on screen');
     const to = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -214,11 +240,16 @@ async function walk(page: Page, reel: Reel): Promise<void> {
   await reel.hold(1000);
   const toys = row(page, 'צעצועי ירח').first();
   await reel.click(toys.getByText('Select category...'));
-  const option = page.getByRole('option', { name: '🎲 Kids & Toys' });
+  // In the picker's dialog: the review filter lists every category as an option too.
+  const option = page.getByRole('dialog').getByRole('option', { name: '🎲 Kids & Toys' });
   await option.waitFor();
   await reel.hold(400);
   await reel.click(option);
   await reel.hold(800); // the pick fills the shop's other row, with an undo
+  // The toast lies over the row's buttons: wait, off camera, until it has left.
+  await page.waitForFunction('document.querySelector("[data-sonner-toast]") === null', null, {
+    timeout: 30_000,
+  });
   await reel.click(toys.getByRole('button', { name: 'Approve' }));
   await reel.hold(300);
   await reel.click(page.getByRole('button', { name: 'Approve high-confidence' }));
